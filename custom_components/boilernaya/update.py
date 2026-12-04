@@ -44,6 +44,7 @@ class RpFirmwareUpdate(UpdateEntity):
         self._attr_device_info = hub.device_info("heating")
         self._manifest: tuple[int, str, int] | None = None
         self._installing = False
+        self._retried = False
 
     @property
     def _base(self) -> str:
@@ -61,7 +62,15 @@ class RpFirmwareUpdate(UpdateEntity):
     def _ch(self, _ev) -> None:
         st = self.hub.state(self.hub.h("fw_status"))
         s = st.state if st else ""
-        if self._installing and (s.startswith("обновлено") or s.startswith("ошибка") or s == "отменено"):
+        if self._installing and s.startswith("RP не начал") and not self._retried:
+            # бывает, что RP пропускает команду (занята шина) - один повтор
+            self._retried = True
+            if btn := self.hub.h("fw_button"):
+                self.hass.async_create_task(self.hass.services.async_call(
+                    "button", "press", {"entity_id": btn}))
+            return
+        if self._installing and (s.startswith("обновлено") or s.startswith("ошибка") or s == "отменено"
+                                 or s.startswith("RP не начал")):
             self._installing = False
         self.async_write_ha_state()
 
@@ -132,6 +141,7 @@ class RpFirmwareUpdate(UpdateEntity):
         if not btn:
             raise HomeAssistantError("На контроллере нет кнопки обновления RP (нужна прошивка ESP с поддержкой OTA)")
         self._installing = True
+        self._retried = False
         self.async_write_ha_state()
         await asyncio.sleep(2)
         await self.hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)

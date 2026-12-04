@@ -23,7 +23,18 @@ import generator
 LOG = logging.getLogger("boilernaya")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+def _token() -> str:
+    tok = os.environ.get("SUPERVISOR_TOKEN", "")
+    if not tok:   # под s6-overlay окружение контейнера лежит в файлах
+        try:
+            with open("/run/s6/container_environment/SUPERVISOR_TOKEN", encoding="utf-8") as fh:
+                tok = fh.read().strip()
+        except OSError:
+            pass
+    return tok
+
+
+TOKEN = _token()
 CORE_API = "http://supervisor/core/api"
 CORE_WS = "ws://supervisor/core/websocket"
 HERE = os.path.dirname(os.path.abspath(__file__))
