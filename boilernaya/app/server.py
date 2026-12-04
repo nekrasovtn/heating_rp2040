@@ -258,6 +258,8 @@ async def collect() -> dict:
         if maps[key]:
             try:
                 groups[name] = generator.build_all(name, maps, inactive, znames)[1]
+                if name == "water":
+                    groups[name] = salt_relabel(groups[name])
             except Exception:  # noqa: BLE001
                 LOG.exception("settings groups %s", name)
     want = set(own.values()) | {i["entity_id"] for g in groups.values() for gr in g for i in gr["items"]}
@@ -404,6 +406,21 @@ async def current_config(url: str) -> dict | None:
         return None
 
 
+SALT_WORDS = (("Обезжелезивание (Оксидайзер)", "Умягчитель"), ("Обезжелезивание", "Умягчитель"),
+              ("оксидайзером", "умягчителем"), ("оксидайзера", "умягчителя"), ("оксидайзеру", "умягчителю"),
+              ("Оксидайзера", "Умягчителя"), ("оксидайзер", "умягчитель"), ("Оксидайзер", "Умягчитель"))
+
+
+def salt_relabel(obj):
+    """Один клапан с солью (комбинированный фильтр): на панелях он «Умягчитель», а не «Оксидайзер»."""
+    if load_settings().get("water_scheme") != "salt":
+        return obj
+    t = json.dumps(obj, ensure_ascii=False)
+    for a, b in SALT_WORDS:
+        t = t.replace(a, b)
+    return json.loads(t)
+
+
 async def generate_all(info: dict | None = None) -> dict[str, dict]:
     info = info or await collect()
     maps = info["maps"]
@@ -415,6 +432,8 @@ async def generate_all(info: dict | None = None) -> dict[str, dict]:
         if (name == "heating" and not maps["H"]) or (name == "water" and not maps["W"]):
             continue
         out[name] = generator.build(name, maps, inactive, znames)[0]
+        if name == "water":
+            out[name] = salt_relabel(out[name])
     return out
 
 
@@ -1361,7 +1380,14 @@ VALVE_KEYS = {
 def sync_cards_entities(maps: dict) -> None:
     """Записать в cards.json, какие сущности показывать карточкам (чтобы их можно было добавить без кода)."""
     ents = {}
-    for kind, (mk, title, opt) in VALVE_KEYS.items():
+    if load_settings().get("water_scheme") == "salt":   # один клапан с солью - это «умягчитель» на основной плате
+        w = maps.get("W") or {}
+        if w.get("sensor/Remaining volume"):
+            opt = dict(VALVE_KEYS["oxidizer"][2])
+            opt.update({k: v for k, v in VALVE_KEYS["softener"][2].items() if k.startswith("salt")})
+            ents["softener"] = {"title": "Умягчитель", "entity": w["sensor/Remaining volume"],
+                                "optional": {k: w[key] for k, (_m, key) in opt.items() if w.get(key)}}
+    for kind, (mk, title, opt) in (() if ents else VALVE_KEYS.items()):
         main = (maps.get(mk) or {}).get("sensor/Remaining volume")
         if not main:
             continue

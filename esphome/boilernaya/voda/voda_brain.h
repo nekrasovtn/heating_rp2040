@@ -406,7 +406,7 @@ class Brain {
     }
   }
   void regen_events_(const In &in, uint32_t ms) {
-    this->regen_one_(in.ox_regen, ox_reg_on_, ox_reg_raw_, ox_reg_change_, ox_reg_start_, ox_reg_end_ms_, ms, in.has_so ? "оксидайзера" : "фильтра", !in.has_so && in.single_salt);
+    this->regen_one_(in.ox_regen, ox_reg_on_, ox_reg_raw_, ox_reg_change_, ox_reg_start_, ox_reg_end_ms_, ms, in.has_so || !in.single_salt ? "оксидайзера" : "умягчителя", !in.has_so && in.single_salt);
     this->regen_one_(in.so_regen, so_reg_on_, so_reg_raw_, so_reg_change_, so_reg_start_, so_reg_end_ms_, ms, "умягчителя", true);
   }
   // ресурс между регенерациями: остаток через минуту после регенерации, либо наибольший остаток
@@ -452,14 +452,15 @@ class Brain {
     };
     bool daily19 = in.tvalid && in.hour == 19 && in.minute == 0 && last_daily_19_ != (int) (in.now / 86400);
     bb(o.bb_in_pct, prev_bbi_, "BB20 вход (перед оксидайзером)", daily19);
-    bb(o.bb_out_pct, prev_bbo_, in.has_so ? "BB20 выход (после умягчителя)" : "BB20 выход (после фильтра)", daily19);
+    bb(o.bb_out_pct, prev_bbo_, in.has_so || in.single_salt ? "BB20 выход (после умягчителя)" : "BB20 выход (после оксидайзера)", daily19);
     if (daily19) last_daily_19_ = in.now / 86400;
     // --- прогноз регенерации на ночь (20:00)
     if (in.tvalid && in.hour == 20 && in.minute == 0 && last_daily_20_ != (int) (in.now / 86400)) {
       last_daily_20_ = in.now / 86400;
       if (ox_next && ox_next < in.now + 16 * 3600) {
-        snprintf(b, sizeof(b), "Сегодня ночью %s ожидается регенерация оксидайзера. Остаток %.2f м³.", hhmm_(ox_next).c_str(), in.ox_rem);
-        this->alert_('f', "💧 Регенерация оксидайзера", b);
+        const char *nm = in.has_so || !in.single_salt ? "оксидайзера" : "умягчителя";
+        snprintf(b, sizeof(b), "Сегодня ночью %s ожидается регенерация %s. Остаток %.2f м³.", hhmm_(ox_next).c_str(), nm, in.ox_rem);
+        this->alert_('f', std::string("💧 Регенерация ") + nm, b);
       }
       if (so_next && so_next < in.now + 16 * 3600) {
         snprintf(b, sizeof(b), "Сегодня ночью %s ожидается регенерация умягчителя. Остаток %.2f м³.", hhmm_(so_next).c_str(), in.so_rem);
@@ -479,7 +480,7 @@ class Brain {
         this->alert_('z', std::string("Вода: ") + n + " — ресурс исчерпан", b);
       }
     };
-    zero(in.ox_rem, in.ox_regen, in.ox_link, ox_zero_since_, ox_zero_sent_, in.has_so ? "Оксидайзер" : "Фильтр", ox_next, pos_(in.so_rem));
+    zero(in.ox_rem, in.ox_regen, in.ox_link, ox_zero_since_, ox_zero_sent_, in.has_so || !in.single_salt ? "Оксидайзер" : "Умягчитель", ox_next, pos_(in.so_rem));
     zero(in.so_rem, in.so_regen, in.so_link, so_zero_since_, so_zero_sent_, "Умягчитель", so_next, pos_(in.ox_rem));
     // --- нет связи 15 минут
     auto nolink = [&](bool link, uint32_t &since, bool &sent, const char *n) {
@@ -487,7 +488,7 @@ class Brain {
       if (since == 0) since = ms;
       if (!sent && ms - since > 900000) { sent = true; this->alert_('l', "⚠️ Нет связи с клапаном", std::string(n) + ": данные с клапана не приходят 15 минут."); }
     };
-    nolink(in.ox_link, ox_nolink_since_, ox_nolink_sent_, in.has_so ? "Оксидайзер" : "Фильтр");
+    nolink(in.ox_link, ox_nolink_since_, ox_nolink_sent_, in.has_so || !in.single_salt ? "Оксидайзер" : "Умягчитель");
     if (in.has_so) nolink(in.so_link, so_nolink_since_, so_nolink_sent_, "Умягчитель");
     // --- септик
     if (in.septic_on) {

@@ -305,11 +305,14 @@ function bindInputs(root) {
     const ssid = (WIFI.ssid || ESP.wifi_ssid || "").trim(); if (!ssid) return toast("Укажите имя сети", true);
     if (!ESP.wifi_ok && !WIFI.pass && !confirm("Пароль пустой — сеть без пароля?")) return;
     try { await api("api/esp/wifi", {ssid, password: WIFI.pass || (ESP.wifi_ok ? null : "")}); ESP.wifi_ok = true; ESP.wifi_ssid = ssid; WIFI = {edit: false, ssid: "", pass: ""}; toast("Wi-Fi сохранён"); render(); } catch (e) { toast(e.message, true); } });
-  root.querySelectorAll("[data-use]").forEach(el => el.onclick = e => { e.preventDefault(); const k = el.dataset.use; draft.use[k] = !draft.use[k];
-    if (!draft.use[k]) draft.devices[k] = ""; else if (!draft.devices[k]) draft.devices[k] = S.ha?.devices?.[k]?.id || "";
-    if (!draft.use.softener_device && draft.scheme === "two") draft.scheme = "salt"; if (draft.use.softener_device) draft.scheme = "two"; render(); });
+  root.querySelectorAll("[data-use]").forEach(el => el.onclick = e => { e.preventDefault(); const k = el.dataset.use, wasSolo = soloSoft();
+    draft.use[k] = !draft.use[k];
+    if (k !== "heating_device" && wasSolo !== soloSoft()) { draft.devices.water_device = ""; draft.devices.softener_device = ""; }   // поменялась схема - плату выбрать заново
+    for (const [rk] of ROLES3.slice(1)) if (!draft.use[rk] && slot(rk) === rk) draft.devices[rk] = "";
+    if (!draft.use.heating_device) draft.devices.heating_device = "";
+    const dk = slot(k); if (draft.use[k] && !draft.devices[dk]) draft.devices[dk] = (soloSoft() && k === "softener_device" ? "" : S.ha?.devices?.[dk]?.id) || "";
+    render(); });
   root.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { const k = b.dataset.mode; draft.devices[k] = b.dataset.v === "new" ? "__new__" : (S.ha?.devices?.[k]?.id || ""); render(); });
-  root.querySelectorAll("[data-scheme]").forEach(b => b.onclick = () => { draft.scheme = b.dataset.scheme; render(); });
   root.querySelectorAll("[data-disc]").forEach(b => b.onclick = () => { DISC = "…"; render(); loadDisc(); });
   root.querySelectorAll("[data-dkey]").forEach(el => el.addEventListener("input", () => { (DISCKEY[el.dataset.dkey] = DISCKEY[el.dataset.dkey] || {}).key = el.value.trim(); }));
   root.querySelectorAll("[data-dconn]").forEach(b => b.onclick = async () => { const id = b.dataset.dconn, k = DISCKEY[id] = DISCKEY[id] || {};
@@ -349,9 +352,16 @@ function bindInputs(root) {
 // ---------- разделы настроек ----------
 const C = () => S.ha?.candidates || {energy:[],power:[],notify:[],media_player:[],weather:[]};
 const ROLES3 = [["heating_device", "🔥", "Отопление", "контроллер котельной (RP2040 + ESP32)"],
-  ["water_device", "💧", "Водоочистка — основной клапан", "оксидайзер или единственный клапан (комбинированный фильтр)"],
-  ["softener_device", "🧂", "Водоочистка — умягчитель", "второй клапан, если клапанов два"]];
-const SCHEMES = [["two", "Два клапана", "оксидайзер + умягчитель"], ["salt", "Один клапан с солью", "комбинированный фильтр или только умягчитель"], ["plain", "Один клапан без соли", "только обезжелезивание"]];
+  ["water_device", "💧", "Обезжелезивание (оксидайзер)", "клапан без соли"],
+  ["softener_device", "🧂", "Умягчитель или комбинированный фильтр", "клапан с солью"]];
+// схема водоочистки по отмеченным клапанам. Один клапан с солью работает на «полной» прошивке
+// (она сама считает соль, ресурс и шлёт уведомления), поэтому в настройках он занимает место water_device.
+function soloSoft() { return !!(draft?.use?.softener_device && !draft?.use?.water_device); }
+function schemeOf() { const u = draft?.use || {}; return u.water_device && u.softener_device ? "two" : u.softener_device ? "salt" : u.water_device ? "plain" : null; }
+function slot(k) { return k === "softener_device" && soloSoft() ? "water_device" : k; }
+function isSalt() { return (draft?.use ? schemeOf() : S.settings?.water_scheme) === "salt"; }
+function roleTitle(role) { return role === "water-filter" && isSalt() ? "Умягчитель (комбинированный фильтр)" : ROLE_TITLE[role]; }
+function wLbl(t) { return isSalt() ? t.replace(/Обезжелезивание \(Оксидайзер\)/g, "Умягчитель").replace(/оксидайзер/g, "умягчитель").replace(/Оксидайзер/g, "Умягчитель") : t; }
 let DISC = null, DISCKEY = {}, rewiz = false, WIFI = {edit: false, ssid: "", pass: ""};
 function loadDisc() { DISC = DISC || "…"; api("api/esp/discover").then(d => { DISC = d; render(); }).catch(() => { DISC = []; render(); }); }
 function wifiBlock() {
@@ -376,20 +386,20 @@ function discBlock() {
 }
 function secDevices() {
   const devs = S.ha?.esphome_devices || [], wiz = !S.ha?.entry || rewiz;
-  if (!draft.use) draft.use = Object.fromEntries(ROLES3.map(([k]) => [k, !!draft.devices[k]]));
-  if (!draft.scheme) draft.scheme = S.settings?.water_scheme || (draft.devices.softener_device || !draft.devices.water_device ? "two" : "salt");
-  const roleCard = ([k, ico, title, sub]) => { const on = draft.use[k], v = draft.devices[k], isNew = v === "__new__";
+  if (!draft.use) { draft.use = Object.fromEntries(ROLES3.map(([k]) => [k, !!draft.devices[k]]));
+    if (S.settings?.water_scheme === "salt" && draft.devices.water_device && !draft.devices.softener_device) { draft.use.water_device = false; draft.use.softener_device = true; } }
+  const roleCard = ([k, ico, title, sub]) => { const on = draft.use[k], dk = slot(k), v = draft.devices[dk], isNew = v === "__new__";
     return `<div class="role ${on ? "on" : ""}"><div class="rh" data-use="${k}"><span class="toggle"><input type="checkbox" ${on ? "checked" : ""} tabindex="-1"><i></i></span><span class="ri">${ico}</span><div><b>${title}</b><small>${sub}</small></div>
       ${on && v && !isNew ? `<span class="okpill" style="margin-left:auto">подключён</span>` : on && isNew ? `<span class="badpill" style="margin-left:auto;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)">прошьём</span>` : ""}</div>
-      ${on ? `<div class="rb">${wiz ? `<div class="seg"><button type="button" class="${!isNew ? "on" : ""}" data-mode="${k}" data-v="have">Плата уже работает</button><button type="button" class="${isNew ? "on" : ""}" data-mode="${k}" data-v="new">Прошить новую плату</button></div>` : ""}
+      ${on ? `<div class="rb">${wiz ? `<div class="seg"><button type="button" class="${!isNew ? "on" : ""}" data-mode="${dk}" data-v="have">Плата уже работает</button><button type="button" class="${isNew ? "on" : ""}" data-mode="${dk}" data-v="new">Прошить новую плату</button></div>` : ""}
+        ${k === "softener_device" && soloSoft() ? `<div class="hint" style="margin-top:8px">Клапан один — плата прошивается полной прошивкой водоочистки: сама считает соль, ресурс, BB20 и шлёт уведомления. Если на ней сейчас прошивка «второго умягчителя», её нужно прошить заново.</div>` : ""}
         ${isNew ? `<div class="hint" style="margin-top:8px">На следующем шаге выберете модель платы и способ прошивки.</div>`
-          : `<label class="field" style="margin-top:10px"><span>Какой это контроллер в Home Assistant</span>${select(k, v, devs, devs.length ? "— выберите —" : "— в Home Assistant нет контроллеров ESPHome —", "data-dev")}</label>
+          : `<label class="field" style="margin-top:10px"><span>Какой это контроллер в Home Assistant</span>${select(dk, v, devs, devs.length ? "— выберите —" : "— в Home Assistant нет контроллеров ESPHome —", "data-dev")}</label>
              ${!devs.length ? `<div class="hint">Если плата прошита, но не видна — она могла не добавиться в HA (например, после переустановки). Посмотрите список «Найдены в сети» ниже или прошейте плату заново.</div>` : ""}`}</div>` : ""}</div>`; };
-  const oneValve = draft.use.water_device && !draft.use.softener_device;
   return `<h2>Устройства</h2><div class="hint">Отметьте, что есть в доме. Можно только отопление, только водоочистку или всё сразу. Для каждой платы укажите, работает ли она уже или её нужно прошить.</div>
     ${discBlock()}
     ${ROLES3.map(roleCard).join("")}
-    ${oneValve ? `<div class="lbl2" style="margin-top:6px">Клапан водоочистки один — какой он?</div><div class="opts">${SCHEMES.slice(1).map(([k, t, d]) => `<div class="radio ${draft.scheme === k ? "on" : ""}" data-scheme="${k}"><input type="radio" ${draft.scheme === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>` : ""}
+    <div class="hint">Водоочистка: два клапана — отметьте оба; комбинированный фильтр или один умягчитель — только «Умягчитель»; один клапан без соли — только «Обезжелезивание».</div>
     ${!wiz ? `<h3 style="margin-top:18px">Wi-Fi для контроллеров</h3>${wifiBlock()}` : ""}
     ${!wiz ? `<div class="dash" style="margin-top:16px"><b>Добавить новое устройство</b><div class="hint">Например, сначала подключили водоочистку, а теперь появился контроллер отопления. Мастер настройки проведёт по шагам: прошивка, зоны, панели. Текущие настройки сохранятся.</div><button style="margin-top:8px" data-rewiz>➕ Запустить мастер настройки</button></div>` : ""}`;
 }
@@ -666,7 +676,7 @@ function espPinsCard(role) {
   const W = (ESP.wrappers || []).filter(w => w.role === role); if (!W.length) return "";
   return W.map(w => { const B = boardsOf(role), P = {...(BOARD_PINS[w.board] || {}), ...(w.pins || {})};
     const pinF = (k, t) => `<div class="crow"><div class="top"><div><div class="t">${t}</div><div class="d">Для платы ${esc((B.list.find(b => b.id === w.board) || {}).title || w.board)} по умолчанию ${esc(BOARD_PINS[w.board]?.[k] || "")}</div></div><input type="text" data-espin="${esc(w.file)}" data-k="${k}" value="${esc(P[k] || "")}" style="width:140px"></div></div>`;
-    return `<div class="ccard"><h4><span class="ico">📟</span>${esc(ROLE_TITLE[role])}: плата и выводы ESP</h4><div class="ghint">Если плата другая или провода подключены к другим выводам. После сохранения прошивка ESP пересоберётся и загрузится по воздуху (3–10 мин).</div><div class="rows">
+    return `<div class="ccard"><h4><span class="ico">📟</span>${esc(roleTitle(role))}: плата и выводы ESP</h4><div class="ghint">Если плата другая или провода подключены к другим выводам. После сохранения прошивка ESP пересоберётся и загрузится по воздуху (3–10 мин).</div><div class="rows">
       <div class="crow"><div class="t">Плата</div><div class="opts">${B.list.map(b => `<div class="radio ${w.board === b.id ? "on" : ""}" data-espboard="${esc(w.file)}" data-id="${b.id}"><input type="radio" ${w.board === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b></span></div>`).join("")}</div></div>
       ${role === "heating" ? pinF("rs485_tx", "RS-485 TX (к DI/TXD модуля)") + pinF("rs485_rx", "RS-485 RX (от RO/RXD модуля)") : pinF("runxin_pin", "Вход данных дисплея клапана")}
       <div class="crow"><div class="top"><button type="button" class="ghost" data-wiring="${role}" data-board="${esc(w.board)}">ⓘ Схема подключения</button><button type="button" data-espsave="${esc(w.file)}" data-role="${role}">Сохранить и перепрошить</button></div></div></div></div>`; }).join("");
@@ -719,7 +729,7 @@ function espRows() {
   return Object.entries(E).map(([k, d]) => { const role = roleOf[k]; if (!role) return "";
     const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
     const need = latest && (!cur || cur !== latest);
-    return updRow(`${esc(ROLE_TITLE[role])}${d.name && d.name !== ROLE_TITLE[role] ? ": " + esc(d.name) : ""}`,
+    return updRow(`${esc(roleTitle(role))}${d.name && d.name !== roleTitle(role) ? ": " + esc(d.name) : ""}`,
       `${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : ""}`,
       `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>${need ? `<button data-espupd="${role}" data-haname="${esc(d.orig || d.name || "")}">${cur ? "Обновить" : "Перейти на версию с GitHub"}</button>` : `<span class="okpill">актуальна</span>`}`,
       whatsNew(role, cur, latest)); }).join("");
@@ -943,10 +953,10 @@ function overview() {
   }
   if (hasW() && !hasH()) {
     const flow = (num(E("W", "sensor/Flow rate"), 2) || 0), used = num(E("W", "sensor/Oxidizer used 24h"), 2);
-    const nx = [["оксидайзер", raw(E("W", "text_sensor/Oxidizer next regeneration"))], ["умягчитель", raw(E("W", "text_sensor/Softener next regeneration"))]].filter(x => x[1] && /^\d{4}-/.test(x[1])).sort((a, b) => a[1] < b[1] ? -1 : 1)[0];
+    const nx = [[wLbl("оксидайзер"), raw(E("W", "text_sensor/Oxidizer next regeneration"))], ["умягчитель", raw(E("W", "text_sensor/Softener next regeneration"))]].filter(x => x[1] && /^\d{4}-/.test(x[1])).sort((a, b) => a[1] < b[1] ? -1 : 1)[0];
     const sl = num(E("W", "sensor/Salt level"), 0), bbi = num(E("W", "sensor/BB20 in resource"), 0), bbo = num(E("W", "sensor/BB20 out resource"), 0);
     const bbMin = bbi == null ? bbo : bbo == null ? bbi : Math.min(bbi, bbo);
-    const lost = [["water_device", "оксидайзер"], ["softener_device", "умягчитель"]].filter(([k]) => S.ha.devices[k] && raw(E(k === "water_device" ? "W" : "S", "binary_sensor/Valve link")) === "off").map(x => "нет связи: " + x[1]);
+    const lost = [["water_device", wLbl("оксидайзер")], ["softener_device", "умягчитель"]].filter(([k]) => S.ha.devices[k] && raw(E(k === "water_device" ? "W" : "S", "binary_sensor/Valve link")) === "off").map(x => "нет связи: " + x[1]);
     const wp = [...lost, ...(sl != null && sl < 20 ? ["мало соли"] : []), ...(bbMin != null && bbMin < 10 ? ["заменить BB20"] : []), ...(wAlert && !/^(OK|ok|—|unknown|)$/.test(wAlert) ? [wAlert] : [])];
     const regenNow = on(E("W", "binary_sensor/Regenerating")) || on(E("S", "binary_sensor/Regenerating"));
     h += `<div class="heroes" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
@@ -959,7 +969,7 @@ function overview() {
     </div>`;
   }
   if (hasW()) {
-    h += dailyCharts([["Вся вода в дом", "через оксидайзер", E("W", "sensor/Water used")], ["Через умягчитель", "", E("S", "sensor/Water used")]]);
+    h += dailyCharts([["Вся вода в дом", wLbl("через оксидайзер"), E("W", "sensor/Water used")], ["Через умягчитель", "", E("S", "sensor/Water used")]]);
     const salt = num(E("W", "sensor/Salt level"), 0), kg = num(E("W", "sensor/Salt in tank")), enough = num(E("W", "sensor/Salt enough for"), 0);
     const bar = (label, pct, sub) => `<div class="wbar"><div class="row spread"><span>${label}</span><b>${pct == null ? "—" : pct + " %"}</b></div><div class="zbar big"><i class="${pct != null && pct < 20 ? "low" : ""}" style="width:${pct ?? 0}%"></i></div>${sub ? `<div class="zsub">${sub}</div>` : ""}</div>`;
     const bbIn = num(E("W", "sensor/BB20 in resource"), 0), bbOut = num(E("W", "sensor/BB20 out resource"), 0);
@@ -969,8 +979,8 @@ function overview() {
       ${bar("🧴 Картридж BB20 на входе", bbIn, `осталось ${fmt(num(E("W", "sensor/BB20 in days left"), 0), "дн.", 0)}`)}
       ${bar("🧴 Картридж BB20 на выходе", bbOut, `осталось ${fmt(num(E("W", "sensor/BB20 out days left"), 0), "дн.", 0)}`)}</div>
       <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:12px">
-        <span class="stat2">промывка оксидайзера: <b>${esc(fmtWhen(raw(E("W", "text_sensor/Oxidizer next regeneration"))))}</b></span>
-        <span class="stat2">промывка умягчителя: <b>${esc(fmtWhen(raw(E("W", "text_sensor/Softener next regeneration"))))}</b></span>
+        <span class="stat2">${wLbl("промывка оксидайзера")}: <b>${esc(fmtWhen(raw(E("W", "text_sensor/Oxidizer next regeneration"))))}</b></span>
+        ${isSalt() ? "" : `<span class="stat2">промывка умягчителя: <b>${esc(fmtWhen(raw(E("W", "text_sensor/Softener next regeneration"))))}</b></span>`}
         ${B.water_ox_day ? `<span class="stat2">воды сегодня <b>${fmt(num(B.water_ox_day, 2), "м³", 2)}</b></span>` : ""}
         <span class="stat2">за 24 ч <b>${fmt(num(E("W", "sensor/Oxidizer used 24h"), 2), "м³", 2)}</b></span>
       </div>${wAlert && !/^(OK|ok|—|unknown|)$/.test(wAlert) ? `<div class="hint" style="margin-top:8px">Последнее событие: ${esc(wAlert)}</div>` : ""}</div>`;
@@ -980,7 +990,7 @@ function overview() {
     return `<div class="devrow"><span class="dot ${ok ? "ok" : "bad"}"></span><b>${esc(t)}</b><span class="muted">${esc(d.name)}</span><span class="muted" style="margin-left:auto">${esc(String(ha.esp?.[k]?.sw || "").replace(/ \(.*/, ""))}</span></div>`; };
   h += `<div class="cgrid"><div class="ccard"><h4><span class="ico">📡</span>Контроллеры</h4><div class="rows" style="padding:6px 16px 12px">
       ${dev("heating_device", "Отопление (ESP)", null)}${hasH() ? `<div class="devrow"><span class="dot ${on(E("H", "binary_sensor/Связь: RP2040 8")) ? "bad" : "ok"}"></span><b>RP2040</b><span class="muted">${on(E("H", "binary_sensor/Связь: RP2040 8")) ? "нет связи" : "на связи"}</span><span class="muted" style="margin-left:auto">${esc(raw(E("H", "text_sensor/RP прошивка: версия")) || "")}</span></div>` : ""}
-      ${dev("water_device", "Оксидайзер", null)}${dev("softener_device", "Умягчитель", null)}</div></div>
+      ${dev("water_device", wLbl("Оксидайзер"), null)}${dev("softener_device", "Умягчитель", null)}</div></div>
     <div class="ccard"><h4><span class="ico">🧭</span>Быстрые действия</h4><div class="rows" style="padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px">
       ${(S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-")).map(d => `<a class="pill" style="text-decoration:none" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}
       ${B.test_notify ? `<button class="pill" data-press="${B.test_notify}">🔔 Проверить уведомления</button>` : ""}
@@ -1141,7 +1151,7 @@ function wiringSteps(role, board) {
 function wiringModal(role, board) {
   const m = document.createElement("div"); m.className = "modal";
   const B = boardsOf(role), bt = (B.list.find(b => b.id === board) || {}).title || board;
-  m.innerHTML = `<div class="box" style="max-width:860px;overflow:auto"><div class="row spread"><h2 style="margin:0">Как подключить: ${esc(ROLE_TITLE[role])}</h2><button class="secondary" data-close>Закрыть</button></div>
+  m.innerHTML = `<div class="box" style="max-width:860px;overflow:auto"><div class="row spread"><h2 style="margin:0">Как подключить: ${esc(roleTitle(role))}</h2><button class="secondary" data-close>Закрыть</button></div>
     <div class="pills">${B.list.map(b => `<button type="button" class="pill ${b.id === board ? "on" : ""}" data-wb="${b.id}">${esc(b.title)}</button>`).join("")}</div>
     <div class="hint">Плата: <b>${esc(bt)}</b> — ${esc(BOARD_PIC[board] || "")}. Жёлтые точки — выводы, к которым припаиваются провода; подписи — как на самой плате.</div>
     ${wiringSVG(role, board)}
@@ -1191,7 +1201,8 @@ async function buildEsp(role, opts, m) {
     if (!hit) throw new Error("Не нашёл файл этого контроллера в ESPHome Device Builder");
     opts.config = hit.configuration;
   }
-  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board});
+  const names = !opts.config && role === "water-filter" && isSalt() ? {device_name: "water-softener", friendly_name: "Умягчитель"} : {};
+  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board, ...names});
   m.status(`Собираю прошивку ${p.version} в ESPHome Device Builder — это 3–10 минут…`);
   if (!await esphomeCmd("compile", {configuration: p.config}, m)) throw new Error("сборка не удалась, посмотрите журнал выше");
   return p;
@@ -1248,7 +1259,7 @@ async function flashEsp(role, opts = {}) {
   if (!ESP.addon?.installed) return toast("Нужно приложение ESPHome Device Builder: Настройки → Приложения → Магазин → ESPHome", true);
   if (ESP.addon.state !== "started") return toast("Запустите приложение ESPHome Device Builder", true);
   const method = opts.method || (opts.port ? "ha" : "ha");
-  const m = modal((opts.port === "OTA" ? "Обновление: " : "Прошивка: ") + ROLE_TITLE[role]);
+  const m = modal((opts.port === "OTA" ? "Обновление: " : "Прошивка: ") + roleTitle(role));
   try {
     const p = await buildEsp(role, opts, m);
     if (method === "ha") {
@@ -1294,7 +1305,7 @@ function secFlash() {
   else if (addon.state !== "started") h += `<div class="card banner"><div><b>Запустите ESPHome Device Builder</b><div class="hint">Настройки → Приложения → ESPHome Device Builder → Запустить.</div></div></div>`;
   h += wifiBlock();
   for (const role of want) { const B = boardsOf(role); boardSel[role] = boardSel[role] || B.def; flashSel[role] = flashSel[role] || "ha";
-    h += `<div class="dash"><b>${ROLE_TITLE[role]}</b>
+    h += `<div class="dash"><b>${roleTitle(role)}</b>
     <div class="lbl2">Какая у вас плата</div>
     <div class="boards">${B.list.map(b => `<label class="radio ${boardSel[role] === b.id ? "on" : ""}" data-board="${role}" data-id="${b.id}"><input type="radio" ${boardSel[role] === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b><small>${esc(BOARD_PIC[b.id] || "")}${b.tested ? " · проверена" : " · не проверялась, но должна подойти"}</small></span></label>`).join("")}</div>
     <div class="row" style="margin:6px 0 2px"><button type="button" class="ghost" data-wiring="${role}">ⓘ Как подключить плату (схема)</button></div>
@@ -1326,7 +1337,7 @@ function wizard() {
 async function saveAll(withDash) {
   if (busy) return; busy = true; render();
   try {
-    await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old, ...(draft.scheme ? {water_scheme: draft.use?.softener_device ? "two" : draft.scheme} : {})});
+    await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old, ...(draft.use && schemeOf() ? {water_scheme: schemeOf()} : {})});
     rewiz = false;
     if (withDash) await api("api/dashboards", {action: "apply", names: null, hide_old: draft.hide_old});
     toast(withDash ? "Готово: настройки применены, панели созданы" : "Сохранено");
@@ -1369,8 +1380,7 @@ function render() {
   on("next", () => {
     if (step === 0) { const u = draft.use || {};
       if (!ROLES3.some(([k]) => u[k])) return toast("Отметьте хотя бы одно устройство", true);
-      if (u.softener_device && !u.water_device) return toast("Умягчитель работает в паре с основным клапаном. Если клапан один — отметьте «основной клапан» и выберите «Один клапан с солью»", true);
-      const miss = ROLES3.find(([k]) => u[k] && !draft.devices[k]); if (miss) return toast(`«${miss[2]}»: выберите контроллер или «Прошить новую плату»`, true); }
+      const miss = ROLES3.find(([k]) => u[k] && !draft.devices[slot(k)]); if (miss) return toast(`«${miss[2]}»: выберите контроллер или «Прошить новую плату»`, true); }
     if (step === 4 && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true);
     if (step === 1 && Object.values(draft.devices).includes("__new__")) return toast("Сначала прошейте новые платы (или вернитесь и выберите «— нет —»)", true);
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
