@@ -21,7 +21,7 @@
  * Стиль для всех карточек хранится в /local/boilernaya/cards.json ({"style": "ring"}),
  * его меняет приложение (вкладка «Панели» -> «Карточки водоочистки»).
  */
-const BN_VERSION = "1.2.0";
+const BN_VERSION = "1.2.1";
 const BN_STYLES = ["ring", "tile", "thermostat"];
 let bnGlobal = {}, bnLoaded = false;
 const bnStyleReady = fetch(`/local/boilernaya/cards.json?t=${Date.now()}`)
@@ -175,12 +175,16 @@ class BoilernayaValveCard extends HTMLElement {
     const pt = a => [cx + R * Math.cos(a * Math.PI / 180), cy + R * Math.sin(a * Math.PI / 180)];
     const arc = (from, to) => { const [x1, y1] = pt(from), [x2, y2] = pt(to); return `M ${x1} ${y1} A ${R} ${R} 0 ${to - from > 180 ? 1 : 0} 1 ${x2} ${y2}`; };
     const end = a0 + span * p / 100, [hx, hy] = pt(end);
+    const T = (y, size, txt, cls = "") => `<text x="${cx}" y="${y}" text-anchor="middle" font-size="${size}" class="${cls}">${txt}</text>`;
+    const big = (v, u) => { const w = [...String(v)].reduce((n, ch) => n + (/[0-9]/.test(ch) ? 25.5 : 12), 0);
+      return `<text x="${cx}" y="137" text-anchor="middle" font-size="46" class="tv">${v}</text><text x="${cx + w / 2 + 3}" y="116" font-size="17" class="tu">${u}</text>`; };
+    const centre = d.regenerating
+      ? T(96, 12, "Промывка", "tl") + big(f0(d.progress ?? 0), "%") + T(158, 11, esc(d.stage || ""), "tl") + (d.left != null ? T(173, 11, `ещё ${f0(d.left)} мин`, "tl") : "")
+      : T(96, 12, "Ресурс", "tl") + big(f0(d.pct), "%") + T(158, 11, `${f1(d.remaining)} м³ до промывки`, "tl") + (d.capacity != null ? T(173, 11, `из ${f1(d.capacity)} м³`, "tl") : "");
     const dial = `<svg viewBox="0 0 240 220" class="dial">
       <path d="${arc(a0, a0 + span)}" stroke="${C.track}" stroke-width="20" fill="none" stroke-linecap="round"/>
       ${p > 0.5 ? `<path d="${arc(a0, end)}" stroke="${col}" stroke-width="20" fill="none" stroke-linecap="round"/>` : ""}
-      <circle cx="${hx}" cy="${hy}" r="13" fill="var(--card-background-color, #fff)" stroke="${col}" stroke-width="3"/></svg>`;
-    const main = d.regenerating ? `<div class="dlab">Промывка</div><div class="dval">${f0(d.progress ?? 0)}<span>%</span></div><div class="dsub">${esc(d.stage || "")}${d.left != null ? ` · ещё ${f0(d.left)} мин` : ""}</div>`
-      : `<div class="dlab">До промывки</div><div class="dval">${f1(d.remaining)}<span>м³</span></div><div class="dsub">${d.capacity != null ? `из ${f1(d.capacity)} м³ · ` : ""}${f0(d.pct)}%</div>`;
+      <circle cx="${hx}" cy="${hy}" r="13" fill="var(--card-background-color, #fff)" stroke="${col}" stroke-width="3"/>${centre}</svg>`;
     const feats = [];
     if (!d.regenerating) feats.push(["Промывка", d.next]);
     if (d.flow != null) feats.push(["Сейчас", d.flow > 0 ? `${f1(d.flow)} м³/ч` : "нет расхода"]);
@@ -190,7 +194,7 @@ class BoilernayaValveCard extends HTMLElement {
     return `<div class="th">
       <div class="thtop"><span class="chipwrap">${d.regenerating ? `<span class="chip regen">${ICON_SYNC}промывка</span>` : d.link === false ? `<span class="chip off">нет связи</span>` : ""}</span>
         <span class="more" data-more="${esc(this._config.entity)}">${ICON_DOTS}</span></div>
-      <div class="dialwrap" data-more="${esc(this._config.entity)}">${dial}<div class="dcenter">${main}</div></div>
+      <div class="dialwrap" data-more="${esc(this._config.entity)}">${dial}</div>
       <div class="thname">${esc(d.title)}</div>
       <div class="feats">${feats.map(([k, v, bad]) => `<div class="feat ${bad ? "bad" : ""}"><span>${k}</span><b>${esc(v)}</b></div>`).join("")}</div>
     </div>`;
@@ -242,7 +246,8 @@ ha-card, .hcf { padding:16px; color:var(--primary-text-color, #1f2933); font-siz
 .more { color:var(--secondary-text-color, #6b7785); cursor:pointer; display:inline-flex }
 .dialwrap { position:relative; width:100%; max-width:300px; margin:-8px auto 0; cursor:pointer }
 .dial { width:100%; display:block }
-.dcenter { position:absolute; inset:0 0 8% 0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center }
+.dial text { font-family:inherit; fill:var(--primary-text-color, #1f2933) }
+.dial .tl, .dial .tu { fill:var(--secondary-text-color, #6b7785) }
 .dlab { font-size:13px; color:var(--secondary-text-color, #6b7785) }
 .dval { font-size:52px; font-weight:400; line-height:1.05; letter-spacing:-1px }
 .dval span { font-size:20px; margin-left:3px; vertical-align:top; position:relative; top:8px; color:var(--secondary-text-color, #6b7785) }
