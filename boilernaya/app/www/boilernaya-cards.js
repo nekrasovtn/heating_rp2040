@@ -21,7 +21,7 @@
  * Стиль для всех карточек хранится в /local/boilernaya/cards.json ({"style": "ring"}),
  * его меняет приложение (вкладка «Панели» -> «Карточки водоочистки»).
  */
-const BN_VERSION = "1.1.0";
+const BN_VERSION = "1.2.0";
 const BN_STYLES = ["ring", "tile", "thermostat"];
 let bnGlobal = {}, bnLoaded = false;
 const bnStyleReady = fetch(`/local/boilernaya/cards.json?t=${Date.now()}`)
@@ -78,7 +78,7 @@ class BoilernayaValveCard extends HTMLElement {
   }
   set hass(h) { this._hass = h; this._render(); }
   getCardSize() { return 4; }
-  getGridOptions() { return {columns: 6, min_columns: 6, rows: "auto"}; }
+  getGridOptions() { return {columns: 12, min_columns: 6, rows: "auto"}; }
 
   _data() {
     const h = this._hass, c = this._config, o = c.optional;
@@ -256,11 +256,11 @@ ha-card, .hcf { padding:16px; color:var(--primary-text-color, #1f2933); font-siz
 `;
 
 class BoilernayaOxidizerCard extends BoilernayaValveCard {
-  static getStubConfig() { return {}; }
+  static getStubConfig() { return {style: "thermostat"}; }
   setConfig(c) { super.setConfig({...c, kind: "oxidizer"}); }
 }
 class BoilernayaSoftenerCard extends BoilernayaValveCard {
-  static getStubConfig() { return {}; }
+  static getStubConfig() { return {style: "thermostat"}; }
   setConfig(c) { super.setConfig({...c, kind: "softener"}); }
 }
 // простой визуальный редактор: только стиль (всё остальное карточка находит сама)
@@ -268,15 +268,15 @@ class BoilernayaCardEditor extends HTMLElement {
   setConfig(c) { this._c = {...c}; this._draw(); }
   set hass(h) { this._h = h; }
   _draw() {
-    const v = this._c.style || "";
+    const v = this._c.style || bnGlobal.style || "ring";
     this.innerHTML = `<div style="padding:8px 0;display:flex;flex-direction:column;gap:8px">
       <label style="font-size:14px">Стиль карточки</label>
       <select style="padding:10px;border-radius:8px;font-size:15px;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color)">
-        ${[["", "Как выбрано в приложении"], ["ring", "Кольцо"], ["tile", "Плитка"], ["thermostat", "Термостат"]].map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("")}
+        ${[["ring", "Кольцо"], ["tile", "Плитка"], ["thermostat", "Термостат"]].map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("")}
       </select>
       <div style="font-size:12.5px;color:var(--secondary-text-color)">Данные карточка берёт сама — настраивать ничего не нужно.</div></div>`;
     this.querySelector("select").onchange = e => {
-      const c = {...this._c}; if (e.target.value) c.style = e.target.value; else delete c.style;
+      const c = {...this._c}; c.style = e.target.value;
       this._c = c;
       this.dispatchEvent(new CustomEvent("config-changed", {detail: {config: c}, bubbles: true, composed: true}));
     };
