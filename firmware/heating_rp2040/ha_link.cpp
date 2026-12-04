@@ -59,7 +59,8 @@ bool HaLink::pullSetpoints(SystemState& state) {
 
   for (uint8_t i = 0; i < ZONE_COUNT; i++) {
     uint16_t zm = buf[REG_SET_ZONE_MODE_BASE + i];
-    if (zm <= ZONE_MODE_COMBO) state.zoneModeRequested[i] = (uint8_t)zm;
+    if ((zm & ZONE_MODE_MASK) <= ZONE_MODE_COMBO && (zm & ~(uint16_t)(ZONE_MODE_MASK | ZONE_INACTIVE_BIT)) == 0)
+      state.zoneModeRequested[i] = (uint8_t)zm;   // v6.8: + бит неактивной зоны
   }
 
   // v6.7: минуту не пишем напрямую - её ведут часы RP (HaLink::tick), здесь только синхронизация

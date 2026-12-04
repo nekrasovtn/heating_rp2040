@@ -126,11 +126,24 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
   state.zoneFloorSensorOk[zoneIdx] = floorOk;
 
   uint8_t effMode;
-  if (airOk && floorOk)   effMode = state.zoneModeRequested[zoneIdx];
+  uint8_t reqMode = state.zoneModeRequested[zoneIdx] & ZONE_MODE_MASK;
+  if (airOk && floorOk)   effMode = reqMode;
   else if (floorOk)       effMode = ZONE_MODE_FLOOR;
   else if (airOk)         effMode = ZONE_MODE_AIR;
-  else                    effMode = state.zoneModeRequested[zoneIdx];
+  else                    effMode = reqMode;
   state.zoneEffectiveMode[zoneIdx] = effMode;
+
+  // v6.8: неактивная зона - клапан закрыт, в расчётах (тревоги, средние, ГВС) не участвует
+  if (state.zoneModeRequested[zoneIdx] & ZONE_INACTIVE_BIT) {
+    state.zoneControlTemp[zoneIdx] = NAN;
+    state.zoneDutyRawPct[zoneIdx] = 0;
+    state.zoneDutyPct[zoneIdx] = 0;
+    state.zoneValveOn[zoneIdx] = false;
+    _valve = false; _tFilt = NAN;
+    state.zoneNextOnSec[zoneIdx] = 65535;
+    zc.idle(state, zoneIdx);
+    return;
+  }
 
   if (!state.heatingEnabled || state.floorHeatingBlocked) {
     state.zoneDutyPct[zoneIdx] = 0;

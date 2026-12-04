@@ -388,7 +388,7 @@ void HouseLoss::update(SystemState& st, unsigned long nowMs) {
   // средняя температура в доме - по воздушным датчикам зон
   float sum = 0; uint8_t n = 0;
   for (uint8_t i = 0; i < ZONE_COUNT; i++)
-    if (st.zoneAirSensorOk[i] && !isnan(st.zoneAirTemp[i])) { sum += st.zoneAirTemp[i]; n++; }
+    if (st.zoneAirSensorOk[i] && !isnan(st.zoneAirTemp[i]) && !(st.zoneModeRequested[i] & ZONE_INACTIVE_BIT)) { sum += st.zoneAirTemp[i]; n++; }
   float tin = n ? sum / n : NAN;
   st.houseIndoorAvg = tin;
 
@@ -699,9 +699,12 @@ void ClimateManager::updateForecast(SystemState& st, unsigned long nowMs) {
   float t = (_fcSxy + FC_LEARN_PRIOR_WEIGHT * FC_LEARN_PRIOR_TRUST) / (_fcSxx + FC_LEARN_PRIOR_WEIGHT);
   st.fcTrust = clampf(t, 0.0f, 1.0f);
   // общая мощность отопления - среднее по зонам
-  float d = 0;
-  for (uint8_t z = 0; z < ZONE_COUNT; z++) d += isnan(st.zoneDutyPct[z]) ? 0.0f : st.zoneDutyPct[z];
-  st.totalDutyPct = d / ZONE_COUNT;
+  float d = 0; uint8_t na = 0;
+  for (uint8_t z = 0; z < ZONE_COUNT; z++) {
+    if (st.zoneModeRequested[z] & ZONE_INACTIVE_BIT) continue;   // v6.8
+    d += isnan(st.zoneDutyPct[z]) ? 0.0f : st.zoneDutyPct[z]; na++;
+  }
+  st.totalDutyPct = na ? d / na : 0.0f;
   st.climateTeffShift = climateTeffShift(st);
 }
 
@@ -713,8 +716,11 @@ void ClimateManager::update(SystemState& st, const SensorHub& sensors, unsigned 
   updateOutdoor(st, sensors, nowMs);
   _solar.update(st, nowMs);
   _house.update(st, nowMs);
-  float prog = 0;
-  for (uint8_t z = 0; z < ZONE_COUNT; z++) prog += _zone[z].progressPct();
-  st.learnProgressPct = prog / ZONE_COUNT;
+  float prog = 0; uint8_t np = 0;
+  for (uint8_t z = 0; z < ZONE_COUNT; z++) {
+    if (st.zoneModeRequested[z] & ZONE_INACTIVE_BIT) continue;   // v6.8
+    prog += _zone[z].progressPct(); np++;
+  }
+  st.learnProgressPct = np ? prog / np : 0.0f;
   updateStore(st, nowMs);
 }

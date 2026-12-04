@@ -52,6 +52,9 @@ enum ZoneMode : uint8_t {
   ZONE_MODE_FLOOR = 1,
   ZONE_MODE_COMBO = 2
 };
+// v6.8: бит "зона неактивна" в регистре режима зоны (выключена, нигде не учитывается)
+#define ZONE_INACTIVE_BIT 0x10
+#define ZONE_MODE_MASK    0x0F
 
 struct ZoneConfig {
   const char* name;
@@ -410,7 +413,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE             670     // 670 = v6.7
+#define FW_VERSION_CODE 680     // 680 = v6.8
 // v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
 #ifndef ZONE_NOSENSOR_FOLLOW
 #define ZONE_NOSENSOR_FOLLOW        1
