@@ -641,7 +641,7 @@ def role_boards(ver: dict, role: str) -> tuple[list[str], str]:
     return allowed, r.get("board_default") or ROLE_BOARD[role]
 
 
-PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin")
+PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3")
 
 
 def parse_wrapper(txt: str) -> dict:
@@ -1064,6 +1064,70 @@ async def api_esp(_req):
     return ok({"versions": ver, "addon": await esphome_addon(), "wrappers": esp_wrappers(ver),
                "wifi_ok": bool(read_secrets().get("wifi_ssid")), "wifi_ssid": read_secrets().get("wifi_ssid", ""),
                "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2"})
+
+
+# ---------------------------------------------------------------- сканер кнопок клапана
+KS_KEYS = ("status", "DATA", "K1", "K2", "K3")
+
+
+async def _ks_device(dev: str):
+    info = await collect()
+    mk = {"water_device": "W", "softener_device": "S"}.get(dev)
+    m = (info["maps"].get(mk) or {}) if mk else {}
+    ents = {k: m.get(f"text_sensor/Key scan {k}") for k in KS_KEYS}
+    return info, ents
+
+
+@routes.post("/api/keyscan")
+async def api_keyscan_start(req):
+    """Запустить запись на плате клапана (действие ESPHome key_scan)."""
+    b = await req.json()
+    dev = b.get("dev")
+    info, ents = await _ks_device(dev)
+    if not ents["status"]:
+        return fail("Нужна прошивка водоочистки со сканером кнопок (оксидайзер 1.3.0 / умягчитель 1.2.0) — обновите на вкладке «Обновления»")
+    ver = await esp_versions()
+    role = {"water_device": "water-filter", "softener_device": "water-softener"}[dev]
+    names = [w.get("device_name") for w in esp_wrappers(ver) if w.get("role") == role and w.get("device_name")]
+    try:
+        svcs = (await ha.call({"type": "get_services"})).get("esphome", {})
+    except HAError as err:
+        return fail(err.message)
+    cand = [n.replace("-", "_") + "_key_scan" for n in names]
+    svc = next((c for c in cand if c in svcs), None)
+    if not svc:
+        allks = [k for k in svcs if k.endswith("_key_scan")]
+        svc = allks[0] if len(allks) == 1 else None
+    if not svc:
+        return fail("Не нашёл действие key_scan у этой платы в Home Assistant")
+    try:
+        await ha.call({"type": "call_service", "domain": "esphome", "service": svc,
+                       "service_data": {"step": str(b.get("step") or "idle"), "seconds": float(b.get("seconds") or 5)}})
+    except HAError as err:
+        return fail(err.message)
+    return ok({"service": svc})
+
+
+@routes.get("/api/keyscan")
+async def api_keyscan_read(req):
+    _info, ents = await _ks_device(req.query.get("dev", ""))
+    out = {}
+    for k, eid in ents.items():
+        if eid:
+            try:
+                out[k] = (await ha.rest("GET", f"/states/{eid}") or {}).get("state")
+            except HAError:
+                out[k] = None
+    return ok(out)
+
+
+@routes.post("/api/keyscan/save")
+async def api_keyscan_save(req):
+    b = await req.json()
+    s = load_settings()
+    s.setdefault("keyscan", {})[b.get("dev") or "?"] = {"time": b.get("time"), "results": b.get("results")}
+    save_settings(s)
+    return ok()
 
 
 @routes.post("/api/esp/wifi")
