@@ -670,7 +670,7 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
     await asyncio.get_running_loop().run_in_executor(None, upgrade_wrappers, ver)
 
     dn, fn = ROLE_DEFAULTS[role]
-    device_name = re.sub(r"[^a-z0-9-]", "-", (device_name or dn).lower()).strip("-") or dn
+    device_name = re.sub(r"[^a-z0-9-]", "-", (device_name or dn).lower()).strip("-")[:31].strip("-") or dn
     friendly_name = friendly_name or fn
     config = os.path.basename(config or f"{device_name}.yaml")
     path = os.path.join(ESP_DIR, config)
@@ -898,7 +898,9 @@ async def api_esp(_req):
                "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2"})
 
 
-TEST_PREFIX = "zz-boilernaya-test-"
+TEST_PREFIX = "zz-bn-test-"
+_SHORT = {"heating": "h", "water-filter": "wf", "water-softener": "ws", "esp32dev": "dev",
+          "esp32s3_supermini": "s3", "esp32c3_supermini": "c3", "d1_mini": "d1"}
 
 
 @routes.post("/api/esp/selftest")
@@ -909,7 +911,7 @@ async def api_esp_selftest(req):
     role, board = b.get("role"), b.get("board")
     if not ver or role not in ROLE_KEYS or board not in role_boards(ver, role)[0]:
         return fail("неизвестная роль или плата")
-    name = f"{TEST_PREFIX}{role}-{board}".replace("_", "-")
+    name = f"{TEST_PREFIX}{_SHORT.get(role, role)}-{_SHORT.get(board, board)}"   # имя в сети - не длиннее 31
     with open(os.path.join(ESP_DIR, name + ".yaml"), "w", encoding="utf-8") as fh:
         fh.write(wrapper_text(role, ver, name, "Тест " + role, board, "http://homeassistant.local:8123/local/rp2040/"))
     return ok({"config": name + ".yaml"})
@@ -919,7 +921,7 @@ async def api_esp_selftest(req):
 async def api_esp_selftest_cleanup(req):
     gone = []
     for f in os.listdir(ESP_DIR):
-        if f.startswith(TEST_PREFIX) and f.endswith(".yaml"):
+        if f.startswith((TEST_PREFIX, "zz-boilernaya-test-")) and f.endswith(".yaml"):
             os.remove(os.path.join(ESP_DIR, f))
             gone.append(f)
     return ok(gone)
