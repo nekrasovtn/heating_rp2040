@@ -1,6 +1,6 @@
 {
   "heating": {
-    "version": "3.12.0",
+    "version": "3.13.0",
     "file": "heating.yaml",
     "title": "Контроллер отопления",
     "board_default": "esp32s3_supermini",
@@ -41,6 +41,11 @@
       {
         "id": "esp32c3_supermini",
         "title": "ESP32-C3 Supermini",
+        "tested": false
+      },
+      {
+        "id": "d1_mini",
+        "title": "Wemos D1 mini (ESP8266)",
         "tested": false
       }
     ]

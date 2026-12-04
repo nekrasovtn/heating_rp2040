@@ -244,7 +244,8 @@ async def collect() -> dict:
     st = {s["entity_id"]: s for s in states}
     maps = {"H": by_dev.get(devices.get("heating_device") or "", {}),
             "W": by_dev.get(devices.get("water_device") or "", {}),
-            "S": by_dev.get(devices.get("softener_device") or "", {}), "B": own}
+            "S": by_dev.get(devices.get("softener_device") or "", {}), "B": own,
+            "O": {"forecast_hours": str(opts.get("forecast_hours") or 3)}}   # настройки - для подписей на панелях
     inactive = {int(z) for z in (opts.get("inactive_zones") or []) if str(z).isdigit()}
     znames = {int(k): v for k, v in (opts.get("zone_names") or {}).items() if str(k).isdigit() and v}
     groups = {}

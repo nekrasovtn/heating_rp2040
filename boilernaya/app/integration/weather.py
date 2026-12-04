@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_FORECAST,
+    CONF_FORECAST_HOURS,
     CONF_OUTDOOR_HA,
     CONF_SOLAR_LUX_FULL,
     CONF_SOLAR_SENSOR,
@@ -35,8 +36,8 @@ from .hub import Hub
 from .logic import (
     PRESSURE_TO_HPA,
     WIND_TO_MS,
+    forecast_ahead,
     forecast_at,
-    forecast_inputs,
     lux_index,
     solar_index,
     sun_elevation,
@@ -135,7 +136,8 @@ class WeatherFeeder:
             forecast_at(self._fc, now, 0, "cloud_coverage")
         cloud_1h = forecast_at(self._fc, now, 1, "cloud_coverage")
         cloud_1h = cloud_now if cloud_1h is None else cloud_1h
-        delta, wind_ahead = forecast_inputs(self._fc, now, unit) if self._fc else (None, None)
+        hours = max(1, min(6, int(o.get(CONF_FORECAST_HOURS) or 3)))
+        t_ahead, delta, wind_ahead = forecast_ahead(self._fc, now, hours, unit) if self._fc else (None, None, None)
         outdoor_src = o.get(CONF_OUTDOOR_HA)
         outdoor = self._num(outdoor_src) if outdoor_src else (
             float(a["temperature"]) if isinstance(a.get("temperature"), (int, float)) else None)
@@ -144,6 +146,7 @@ class WeatherFeeder:
         self.v = {
             "outdoor": None if outdoor is None else round(outdoor, 1),
             "delta": delta, "wind_now": self._wind_now(wst, unit), "wind_ahead": wind_ahead,
+            "outdoor_ahead": t_ahead, "hours": hours,
             "cloud": None if cloud_now is None else round(float(cloud_now)),
             "humidity": a.get("humidity") if isinstance(a.get("humidity"), (int, float)) else None,
             "pressure": round(float(p) * PRESSURE_TO_HPA.get(a.get("pressure_unit", "hPa"), 1.0))

@@ -27,8 +27,9 @@ class ValueSensor(SensorEntity):
                  state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT,
                  precision: int | None = None, icon: str | None = None,
                  unit_fn: Callable[[], str | None] | None = None,
-                 attrs_fn: Callable[[], dict] | None = None) -> None:
+                 attrs_fn: Callable[[], dict] | None = None, fixed_unit: bool = False) -> None:
         self.hub = hub
+        self._fixed_unit = fixed_unit
         self._fn = fn
         self._sources = sources
         self._unit_fn = unit_fn
@@ -47,6 +48,15 @@ class ValueSensor(SensorEntity):
     async def async_added_to_hass(self) -> None:
         for lst in self._sources:
             lst.append(self._changed)
+        if self._fixed_unit and self.entity_id:
+            # HA пересчитывает скорость ветра в единицы системы (км/ч, мили/ч); нам нужны м/с
+            from homeassistant.helpers import entity_registry as er
+            reg = er.async_get(self.hass)
+            ent = reg.async_get(self.entity_id)
+            want = self._attr_native_unit_of_measurement
+            if ent and (ent.options.get("sensor") or {}).get("unit_of_measurement") != want:
+                reg.async_update_entity_options(self.entity_id, "sensor",
+                                                {**(ent.options.get("sensor") or {}), "unit_of_measurement": want})
 
     async def async_will_remove_from_hass(self) -> None:
         for lst in self._sources:
@@ -119,9 +129,10 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
         T = SensorDeviceClass.TEMPERATURE
         for key, name, unit, dc, icon, prec in (
             ("outdoor", "Погода: улица (для контроллера)", "°C", T, None, 1),
-            ("delta", "Погода: изменение улицы через 2–5 ч", "°C", None, "mdi:thermometer-chevron-down", 1),
+            ("outdoor_ahead", "Погода: улица по прогнозу", "°C", T, "mdi:thermometer-auto", 1),
+            ("delta", "Погода: изменение улицы по прогнозу", "°C", None, "mdi:thermometer-chevron-down", 1),
             ("wind_now", "Погода: ветер сейчас", "m/s", SensorDeviceClass.WIND_SPEED, None, 1),
-            ("wind_ahead", "Погода: ветер через 2–5 ч", "m/s", SensorDeviceClass.WIND_SPEED, None, 1),
+            ("wind_ahead", "Погода: ветер по прогнозу", "m/s", SensorDeviceClass.WIND_SPEED, None, 1),
             ("cloud", "Погода: облачность", PERCENTAGE, None, "mdi:weather-cloudy", 0),
             ("humidity", "Погода: влажность", PERCENTAGE, SensorDeviceClass.HUMIDITY, None, 0),
             ("pressure", "Погода: давление", "hPa", SensorDeviceClass.ATMOSPHERIC_PRESSURE, None, 0),
@@ -132,7 +143,10 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
             out.append(ValueSensor(hub, f"wx_{key}", name, "heating", lambda k=key: wf.v.get(k),
                                    [wf.listeners], unit=unit, device_class=dc, precision=prec, icon=icon,
                                    attrs_fn=(lambda: {"обновлено": wf.v.get("updated"),
-                                                      "погода": wf.v.get("condition")}) if key == "outdoor" else None))
+                                                      "погода": wf.v.get("condition")}) if key == "outdoor" else
+                                   (lambda: {"через_часов": wf.v.get("hours")}) if key in ("outdoor_ahead", "delta", "wind_ahead")
+                                   else None,
+                                   fixed_unit=key.startswith("wind")))
     bp = s.get("boiler_power")
     if bp and bp.entities:
         out.append(ValueSensor(hub, "boiler_power", "Котёл: мощность сейчас", "heating", bp.power,

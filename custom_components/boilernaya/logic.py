@@ -107,6 +107,19 @@ def forecast_at(forecast: list[dict[str, Any]], now: datetime, hours: float, fie
     return best
 
 
+def forecast_ahead(forecast: list[dict[str, Any]], now: datetime, hours: float, wind_unit: str = "km/h"
+                   ) -> tuple[float | None, float | None, float | None]:
+    """Прогноз ровно через hours часов: (температура, изменение относительно «сейчас», ветер в м/с).
+    Изменение считается по самому прогнозу (прогноз «через N ч» минус прогноз «сейчас»),
+    чтобы не зависеть от расхождения прогноза с уличным датчиком."""
+    k = WIND_TO_MS.get(wind_unit, 1.0)
+    t_now = forecast_at(forecast, now, 0, "temperature")
+    t_ahead = forecast_at(forecast, now, hours, "temperature")
+    w = forecast_at(forecast, now, hours, "wind_speed")
+    delta = round(t_ahead - t_now, 1) if t_now is not None and t_ahead is not None else None
+    return (None if t_ahead is None else round(t_ahead, 1), delta, None if w is None else round(w * k, 1))
+
+
 def forecast_inputs(forecast: list[dict[str, Any]], now: datetime, wind_unit: str = "km/h"
                     ) -> tuple[float | None, float | None]:
     """(ожидаемое изменение улицы через 2–5 ч, ветер через 2–5 ч в м/с).

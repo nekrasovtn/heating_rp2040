@@ -176,3 +176,11 @@ def test_sun_and_solar_index():
     now = datetime(2026, 12, 4, 10, 5, tzinfo=timezone.utc)
     assert forecast_at(fc, now, 0, "cloud_coverage") == 80
     assert forecast_at(fc, now, 1, "cloud_coverage") == 20
+
+
+def test_forecast_ahead_fixed_hours():
+    now = datetime(2026, 12, 4, 10, 5, tzinfo=timezone.utc)
+    fc = [{"datetime": f"2026-12-04T{h:02d}:00:00+00:00", "temperature": -2 - (h - 10), "wind_speed": 18} for h in range(10, 17)]
+    t, d, w = L.forecast_ahead(fc, now, 3, "km/h")
+    assert t == -5 and d == -3 and w == 5.0
+    assert L.forecast_ahead([], now, 3) == (None, None, None)

@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.12.0"
+    version: "3.13.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -579,49 +579,49 @@ modbus_server:
           float t = id(zone1_climate).target_temperature;
           if (isnan(t)) t = id(zone1_climate).target_temperature_low;
           if (isnan(t)) return (int16_t)0x7FFF;
-          return (int16_t)(t * 10);
+          return (int16_t)lroundf(t * 10);
       - address: 0x0001
         value_type: S_WORD
         read_lambda: |-
           float t = id(zone2_climate).target_temperature;
           if (isnan(t)) t = id(zone2_climate).target_temperature_low;
           if (isnan(t)) return (int16_t)0x7FFF;
-          return (int16_t)(t * 10);
+          return (int16_t)lroundf(t * 10);
       - address: 0x0002
         value_type: S_WORD
         read_lambda: |-
           float t = id(zone3_climate).target_temperature;
           if (isnan(t)) t = id(zone3_climate).target_temperature_low;
           if (isnan(t)) return (int16_t)0x7FFF;
-          return (int16_t)(t * 10);
+          return (int16_t)lroundf(t * 10);
       - address: 0x0003
         value_type: S_WORD
         read_lambda: |-
           float t = id(zone4_climate).target_temperature;
           if (isnan(t)) t = id(zone4_climate).target_temperature_low;
           if (isnan(t)) return (int16_t)0x7FFF;
-          return (int16_t)(t * 10);
+          return (int16_t)lroundf(t * 10);
       - address: 0x0004
         value_type: S_WORD
         read_lambda: |-
           float t = id(zone5_climate).target_temperature;
           if (isnan(t)) t = id(zone5_climate).target_temperature_low;
           if (isnan(t)) return (int16_t)0x7FFF;
-          return (int16_t)(t * 10);
+          return (int16_t)lroundf(t * 10);
       - address: 0x0005
         value_type: S_WORD
         read_lambda: |-
           float t = id(zone6_climate).target_temperature;
           if (isnan(t)) t = id(zone6_climate).target_temperature_low;
           if (isnan(t)) return (int16_t)0x7FFF;
-          return (int16_t)(t * 10);
+          return (int16_t)lroundf(t * 10);
       - address: 0x0006
         value_type: S_WORD
         read_lambda: |-
           float t = id(zone7_climate).target_temperature;
           if (isnan(t)) t = id(zone7_climate).target_temperature_low;
           if (isnan(t)) return (int16_t)0x7FFF;
-          return (int16_t)(t * 10);
+          return (int16_t)lroundf(t * 10);
       # Уставка бойлера / гистерезис (ОТКАЧЕНО обратно на одиночную уставку
       # + отдельный number - двухточечный target_temperature_low/high не
       # подошёл: HA показывает диапазонный слайдер ТОЛЬКО в режиме
@@ -634,7 +634,7 @@ modbus_server:
           float t = id(boiler_climate).target_temperature;
           if (isnan(t)) t = id(boiler_climate).target_temperature_low;
           if (isnan(t)) return (int16_t)0x7FFF;
-          return (int16_t)(t * 10);
+          return (int16_t)lroundf(t * 10);
       - address: 0x0008
         value_type: S_WORD
         read_lambda: 'return (int16_t)(id(boiler_hysteresis_number).state * 10);'
@@ -3023,7 +3023,7 @@ climate:
     min_idle_time: 30s
     heat_action: {lambda: 'return;'}
     idle_action: {lambda: 'return;'}
-    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: {target_temperature: 0.1, current_temperature: 0.1}}
     default_preset: "Комбинированный"
     preset:
       - name: "Воздух"
@@ -3044,7 +3044,7 @@ climate:
     min_idle_time: 30s
     heat_action: {lambda: 'return;'}
     idle_action: {lambda: 'return;'}
-    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: {target_temperature: 0.1, current_temperature: 0.1}}
     default_preset: "Воздух"
     preset:
       - name: "Воздух"
@@ -3065,7 +3065,7 @@ climate:
     min_idle_time: 30s
     heat_action: {lambda: 'return;'}
     idle_action: {lambda: 'return;'}
-    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: {target_temperature: 0.1, current_temperature: 0.1}}
     default_preset: "Воздух"
     preset:
       - name: "Воздух"
@@ -3086,7 +3086,7 @@ climate:
     min_idle_time: 30s
     heat_action: {lambda: 'return;'}
     idle_action: {lambda: 'return;'}
-    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: {target_temperature: 0.1, current_temperature: 0.1}}
     default_preset: "Пол"
     preset:
       - name: "Воздух"
@@ -3107,7 +3107,7 @@ climate:
     min_idle_time: 30s
     heat_action: {lambda: 'return;'}
     idle_action: {lambda: 'return;'}
-    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: {target_temperature: 0.1, current_temperature: 0.1}}
     default_preset: "Пол"
     preset:
       - name: "Воздух"
@@ -3128,7 +3128,7 @@ climate:
     min_idle_time: 30s
     heat_action: {lambda: 'return;'}
     idle_action: {lambda: 'return;'}
-    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: {target_temperature: 0.1, current_temperature: 0.1}}
     default_preset: "Пол"
     preset:
       - name: "Воздух"
@@ -3149,7 +3149,7 @@ climate:
     min_idle_time: 30s
     heat_action: {lambda: 'return;'}
     idle_action: {lambda: 'return;'}
-    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: {target_temperature: 0.1, current_temperature: 0.1}}
     default_preset: "Комбинированный"
     preset:
       - name: "Воздух"

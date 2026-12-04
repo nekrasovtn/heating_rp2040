@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "boilernaya"
 PLATFORMS = ["sensor", "binary_sensor", "update", "switch", "number", "time", "button"]
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 
 # --- данные записи (мастер) ---
 CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство контроллера отопления (termo2)
@@ -23,6 +23,7 @@ CONF_NOTIFY_LOAD = "notify_load"
 CONF_LOAD_THRESHOLD = "load_threshold"     # % загрузки котла за 24 ч
 CONF_WEATHER = "weather_entity"
 CONF_FORECAST = "forecast_enabled"
+CONF_FORECAST_HOURS = "forecast_hours"     # через сколько часов смотреть прогноз (1..6)
 CONF_WEATHER_INTERVAL = "weather_interval"   # как часто запрашивать прогноз, мин
 CONF_WIND_SENSOR = "wind_sensor"             # свой датчик ветра (пусто = из прогноза)
 CONF_OUTDOOR_HA = "outdoor_ha_sensor"        # запасная улица для RP (пусто = температура из прогноза)
@@ -63,6 +64,7 @@ DEFAULT_OPTIONS = {
     CONF_WEATHER: "",
     CONF_FORECAST: True,
     CONF_WEATHER_INTERVAL: 30,
+    CONF_FORECAST_HOURS: 3,
     CONF_WIND_SENSOR: "",
     CONF_OUTDOOR_HA: "",
     CONF_SOLAR_SOURCE: "auto",
@@ -90,7 +92,7 @@ DEFAULT_OPTIONS = {
 # опции, которые меняются переключателями на панелях: без перезапуска интеграции
 LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
                 CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
-                CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES, CONF_WEATHER, CONF_WEATHER_INTERVAL,
+                CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES, CONF_WEATHER, CONF_WEATHER_INTERVAL, CONF_FORECAST_HOURS,
                 CONF_WIND_SENSOR, CONF_OUTDOOR_HA, CONF_SOLAR_SOURCE, CONF_SOLAR_SENSOR, CONF_SOLAR_LUX_FULL,
                 "texts", "water_texts", "alice_phrases", "alice_answers"}
 

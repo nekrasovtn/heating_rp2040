@@ -451,11 +451,11 @@ _Сгенерировано `tools/gen_docs.py`. Ссылки ведут на с
 
 | Имя | Тип | Комментарий | Строка |
 |---|---|---|---|
-| RP: адрес платы гальваноразвязки | template |  | [heating.yaml:2218](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2218) |
-| RP: адрес ESP на шине | template |  | [heating.yaml:2224](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2224) |
-| RP: вывод RS-485 TX | template |  | [heating.yaml:2230](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2230) |
-| RP: вывод RS-485 RX | template |  | [heating.yaml:2236](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2236) |
-| RP: вывод датчиков DS18B20 | template |  | [heating.yaml:2242](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2242) |
+| HW6 RP: адрес платы гальваноразвязки | template |  | [heating.yaml:2218](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2218) |
+| HW7 RP: адрес ESP на шине | template |  | [heating.yaml:2224](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2224) |
+| HW8 RP: вывод RS-485 TX | template |  | [heating.yaml:2230](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2230) |
+| HW9 RP: вывод RS-485 RX | template |  | [heating.yaml:2236](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2236) |
+| HW10 RP: вывод датчиков DS18B20 | template |  | [heating.yaml:2242](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2242) |
 | RP прошивка: прогресс обновления | template |  | [heating.yaml:2249](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2249) |
 | Z1 Гостиная: температура | template |  | [heating.yaml:2257](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2257) |
 | Z2 Спальня 1: температура | template |  | [heating.yaml:2264](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L2264) |
@@ -576,8 +576,8 @@ _Сгенерировано `tools/gen_docs.py`. Ссылки ведут на с
 | Норма |  |  | [heating.yaml:3183](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3183) |
 | Стерилизация |  |  | [heating.yaml:3186](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3186) |
 | Эко |  |  | [heating.yaml:3189](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3189) |
-| RP: новый вывод RS-485 TX | template |  | [heating.yaml:3196](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3196) |
-| RP: новый вывод RS-485 RX | template |  | [heating.yaml:3203](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3203) |
+| HW3 RP: новый вывод RS-485 TX | template |  | [heating.yaml:3196](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3196) |
+| HW4 RP: новый вывод RS-485 RX | template |  | [heating.yaml:3203](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3203) |
 | Рециркуляция: режим | template |  | [heating.yaml:3210](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3210) |
 | Сценарий отопления | template |  | [heating.yaml:3221](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3221) |
 | Счётчик энергии: мощность котла | template |  | [heating.yaml:3233](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3233) |
@@ -586,8 +586,8 @@ _Сгенерировано `tools/gen_docs.py`. Ссылки ведут на с
 | K10 Климат: режим | template |  | [heating.yaml:3275](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3275) |
 | K11 Солнце: источник | template |  | [heating.yaml:3284](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3284) |
 | K24 Стерилизация: день недели | template |  | [heating.yaml:3294](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3294) |
-| RP: новый адрес платы гальваноразвязки | template |  | [heating.yaml:3310](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3310) |
-| RP: новый вывод датчиков DS18B20 | template |  | [heating.yaml:3319](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3319) |
+| HW1 RP: новый адрес платы гальваноразвязки | template |  | [heating.yaml:3310](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3310) |
+| HW2 RP: новый вывод датчиков DS18B20 | template |  | [heating.yaml:3319](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3319) |
 | HA 1: улица по погоде | template |  | [heating.yaml:3330](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3330) |
 | HA 2: солнце сейчас | template |  | [heating.yaml:3341](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3341) |
 | HA 3: солнце через час | template |  | [heating.yaml:3352](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3352) |
@@ -619,7 +619,7 @@ _Сгенерировано `tools/gen_docs.py`. Ссылки ведут на с
 | K14 Климат: термоголовки установлены | template |  | [heating.yaml:3610](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3610) |
 | K19 Бойлер: ограничение ГВС | template |  | [heating.yaml:3618](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3618) |
 | K23 Стерилизация: раз в неделю | template |  | [heating.yaml:3627](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3627) |
-| RP: применить адреса и выводы | template |  | [heating.yaml:3642](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3642) |
+| HW5 RP: применить адреса и выводы | template |  | [heating.yaml:3642](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3642) |
 | RP прошивка: обновить | template |  | [heating.yaml:3649](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3649) |
 | RP прошивка: отменить обновление | template |  | [heating.yaml:3686](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3686) |
 | Счётчик энергии: сбросить | template |  | [heating.yaml:3692](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3692) |
@@ -658,7 +658,7 @@ _Сгенерировано `tools/gen_docs.py`. Ссылки ведут на с
 | Z7 Прихожая: реально греет 33 | template |  | [heating.yaml:3889](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3889) |
 | Настройки: эхо от RP2040 получено 34 | template |  | [heating.yaml:3910](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3910) |
 | Настройки: применены на ESP 35 | template |  | [heating.yaml:3913](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L3913) |
-| RP: смена адресов и выводов | template |  | [heating.yaml:4109](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L4109) |
+| HW11 RP: смена адресов и выводов | template |  | [heating.yaml:4109](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L4109) |
 | RP прошивка: версия | template |  | [heating.yaml:4126](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L4126) |
 | RP прошивка: файл в HA | template |  | [heating.yaml:4134](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L4134) |
 | RP прошивка: статус обновления | template |  | [heating.yaml:4142](https://github.com/nekrasovtn/heating_rp2040/blob/main/esphome/boilernaya/heating.yaml#L4142) |

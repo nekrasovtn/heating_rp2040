@@ -155,7 +155,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const ZONE_DEF = [["Z1","Гостиная"],["Z2","Спальня 1"],["Z3","Спальня 2"],["Z4","Кухня"],["Z5","Санузел 1"],["Z6","Санузел 2"],["Z7","Прихожая"]];
 const DEFAULTS = {notify_targets:[],notify_persistent:true,alice_speaker:"",alice_from:"08:00:00",alice_to:"22:00:00",
   notify_faults:true,notify_alerts:true,notify_water:true,notify_load:true,load_threshold:70,weather_entity:"",
-  forecast_enabled:true,weather_interval:30,wind_sensor:"",outdoor_ha_sensor:"",solar_source:"auto",solar_sensor:"",solar_lux_full:60000,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
+  forecast_enabled:true,weather_interval:30,forecast_hours:3,wind_sensor:"",outdoor_ha_sensor:"",solar_source:"auto",solar_sensor:"",solar_lux_full:60000,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
   tariff:0,alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10,zone_names:{},texts:{},water_texts:{},alice_phrases:{},alice_answers:{}};
 let S = null, draft = null, tab = "overview", step = 0, busy = false;
 
@@ -649,6 +649,7 @@ function secWeather() {
   const tile = (label, v, sub) => `<div class="stat"><b>${v == null ? "—" : esc(v)}</b><span>${esc(label)}</span>${sub ? `<small class="muted" style="display:block">${esc(sub)}</small>` : ""}</div>`;
   const rp = (re, d) => { const e = hk(re); return e ? fmtState(e, d) : null; };
   const own = (k, d) => B["wx_" + k] ? fmtState(B["wx_" + k], d) : null;
+  const num0 = v => parseFloat(String(v).replace(",", "."));
   const opt = (key, v, title, sub) => `<div class="radio ${o[key] === v ? "on" : ""}" data-wopt="${key}" data-v="${v}"><input type="radio" ${o[key] === v ? "checked" : ""}><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</span></div>`;
   const mode = (key, sensorKey) => wxMode[key] || (o[sensorKey] ? "sensor" : "weather");
   const modeRadio = (key, sensorKey, v, title, sub) => { const on = mode(key, sensorKey) === v;
@@ -659,9 +660,9 @@ function secWeather() {
   h += `<div class="ccard" style="margin-bottom:14px"><h4><span class="ico">📍</span>Сейчас</h4><div style="padding:14px"><div class="cgrid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">
     ${tile("Улица (датчик контроллера)", rp(/K1 Улица: температура/), rp(/K16/) ? "источник: " + rp(/K16/) : "")}
     ${tile("Улица по прогнозу", own("outdoor"), wst ? "погода: " + (S.ha.states[o.weather_entity]?.state || "") : "")}
-    ${tile("Изменится через 2–5 ч", own("delta"))}
+    ${tile(`Улица через ${o.forecast_hours || 3} ч`, own("outdoor_ahead"), own("delta") ? "изменение " + (num0(own("delta")) > 0 ? "+" : "") + own("delta") : "")}
     ${tile("Ветер сейчас", own("wind_now"))}
-    ${tile("Ветер через 2–5 ч", own("wind_ahead"))}
+    ${tile(`Ветер через ${o.forecast_hours || 3} ч`, own("wind_ahead"))}
     ${tile("Облачность", own("cloud", 0))}
     ${tile("Солнце сейчас", own("solar", 0), rp(/K17/) ? "контроллер берёт: " + rp(/K17/) : "")}
     ${tile("Солнце через час", own("solar_ahead", 0))}
@@ -675,8 +676,10 @@ function secWeather() {
   h += `<div class="ccard"><h4><span class="ico">🛰️</span>Прогноз погоды</h4><div class="rows" style="padding:8px 16px 14px">
     <label class="field"><span>Служба погоды</span>${select("weather_entity", o.weather_entity, c.weather, "— нет —")}</label>
     ${c.weather.length ? "" : `<div class="hint">Нет ни одной погоды. Добавьте интеграцию: Настройки → Устройства и службы → Добавить → «Met.no» или «Яндекс.Погода».</div>`}
+    <label class="field"><span>На сколько часов вперёд смотреть прогноз</span><select data-opt="forecast_hours">${[1, 2, 3, 4, 5, 6].map(h => `<option value="${h}" ${+o.forecast_hours === h ? "selected" : ""}>через ${h} ч</option>`).join("")}</select></label>
+    <div class="hint" style="margin-top:-4px">Контроллер узнаёт, какой будет улица и ветер ровно через это время, и начинает греть заранее. Для тёплого пола в стяжке обычно 3–4 ч.</div>
     <label class="field"><span>Как часто обновлять прогноз</span><select data-opt="weather_interval">${[15, 30, 60, 120].map(m => `<option value="${m}" ${+o.weather_interval === m ? "selected" : ""}>раз в ${m} мин</option>`).join("")}</select></label>
-    ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", "контроллер начнёт греть заранее, если через 2–5 ч похолодает или усилится ветер")}
+    ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", `контроллер начнёт греть заранее, если через ${o.forecast_hours || 3} ч похолодает или усилится ветер`)}
   </div></div>`;
   h += `<div class="ccard"><h4><span class="ico">🌡️</span>Запасная температура улицы</h4><div class="rows" style="padding:8px 16px 14px">
     <div class="hint">Контроллер берёт её, только если его собственный уличный датчик не работает.</div>
@@ -688,7 +691,7 @@ function secWeather() {
     ${modeRadio("wind", "wind_sensor", "weather", "Из прогноза погоды")}
     ${modeRadio("wind", "wind_sensor", "sensor", "Свой датчик ветра (анемометр)", "скорость в м/с, км/ч или миль/ч — пересчитаем сами")}
     ${mode("wind", "wind_sensor") === "sensor" ? picker("wind_sensor", [o.wind_sensor], c.wind || [], false) : ""}
-    <div class="hint" style="margin-top:8px">Ветер через 2–5 ч всегда берётся из прогноза. Насколько сильно ветер влияет на нагрев — в настройке «Ветер: поправка» ниже.</div>
+    <div class="hint" style="margin-top:8px">Ветер «через ${o.forecast_hours || 3} ч» всегда берётся из прогноза. Насколько сильно ветер влияет на нагрев — в настройке «Ветер: поправка» ниже.</div>
   </div></div>`;
   h += `<div class="ccard"><h4><span class="ico">☀️</span>Солнце</h4><div class="rows" style="padding:8px 16px 14px">
     ${opt("solar_source", "auto", "Считать по высоте солнца и облачности", "ничего ставить не нужно: координаты дома + облачность из прогноза")}
@@ -758,8 +761,8 @@ function overview() {
     const cond = raw(Object.keys(st).find(k => k === ha.options?.weather_entity));
     const COND = {sunny: "☀️ ясно", "clear-night": "🌙 ясно", partlycloudy: "⛅ облачно", cloudy: "☁️ пасмурно", rainy: "🌧️ дождь", snowy: "🌨️ снег", "snowy-rainy": "🌨️ снег с дождём", fog: "🌫️ туман", windy: "💨 ветер", pouring: "🌧️ ливень", lightning: "⛈️ гроза"};
     h += `<div class="heroes">
-      ${hero("🌡️", "на улице", fmt(out, "°C"), COND[cond] || "")}
-      ${hero("🏠", "в доме, средняя", fmt(house, "°C"), B.wx_delta && num(B.wx_delta) ? `через 2–5 ч на улице ${num(B.wx_delta) > 0 ? "+" : ""}${fmt(num(B.wx_delta), "°C")}` : "")}
+      ${hero("🌡️", "на улице", fmt(out, "°C"), [COND[cond] || "", B.wx_outdoor_ahead && num(B.wx_outdoor_ahead) != null ? `через ${ha.options?.forecast_hours || 3} ч: ${fmt(num(B.wx_outdoor_ahead), "°C")}` : ""].filter(Boolean).join(" · "))}
+      ${hero("🏠", "в доме, средняя", fmt(house, "°C"), "")}
       ${hero("🚿", "вода в бойлере", fmt(boil, "°C"), charging ? "🔥 греется" : "готова")}
       ${hero("🔥", "котёл", demand ? "греет" : "ждёт", pw != null ? `мощность отопления ${fmt(pw, "%", 0)}` : "", demand ? "warm" : "")}
       ${B.rub_day ? hero("💰", "расходы сегодня", fmt(num(B.rub_day, 0), "₽", 0), `за месяц ${fmt(num(B.rub_month, 0), "₽", 0)}`) : ""}
