@@ -443,7 +443,7 @@ function espRows() {
   return Object.entries(E).map(([k, d]) => { const role = roleOf[k]; if (!role) return "";
     const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
     const need = latest && (!cur || cur !== latest);
-    return `<div class="item-row"><span class="lbl">${esc(ROLE_TITLE[role])}: ${esc(d.name || "")}<small>${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : ""}</small></span>
+    return `<div class="item-row"><span class="lbl">${esc(ROLE_TITLE[role])}${d.name && d.name !== ROLE_TITLE[role] ? ": " + esc(d.name) : ""}<small>${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : ""}</small></span>
       <span class="ctl"><button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>${need ? `<button data-espupd="${role}" data-haname="${esc(d.orig || d.name || "")}">${cur ? "Обновить" : "Перейти на версию с GitHub"}</button>` : `<span class="ro">актуальна</span>`}</span></div>`; }).join("");
 }
 function toggleRaw(id, on, title, small) {
