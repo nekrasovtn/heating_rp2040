@@ -227,7 +227,7 @@ void IRAM_ATTR RunxinComponent::cap_isr_(bool lvl, uint32_t d) {
     uint8_t c = this->tr_cur_;
     if (this->tr_len_[c] < 90) this->tr_[c][this->tr_len_[c]++] = seg;
     if (--this->tr_after_ == 0) { this->tr_cur_ = -1; this->n_tr_++; }
-  } else if (was_high && d < 16 && this->n_tr_ < 2) {
+  } else if (was_high && d < 12 && this->n_tr_ < 2) {   // 12-15 мкс бывает и в покое (дрожание)
     uint8_t c = this->n_tr_;
     uint8_t n = 0;
     for (uint8_t i = 0; i < 40; i++) {
