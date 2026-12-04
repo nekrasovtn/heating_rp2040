@@ -205,6 +205,9 @@ void loop() {
     lastClimSync = now;
   }
 
+  // 2b2. v6.7: часы RP и устаревание данных из HA (до логики управления)
+  haLink.tick(state, now);
+
   // 2c. v6.6: шаг передачи прошивки (только во время обновления)
   fwUpdate.step(now);
 
@@ -215,6 +218,12 @@ void loop() {
     sterilCtrl.update(state, now);     // v6.3: до климата и бойлера
     // v6: уличная температура, индекс солнца, теплопотери, сохранение обучения
     climate.update(state, sensors, now);
+    { // v6.7: средняя мощность зон с датчиками (по прошлому шагу) - для зон без датчиков
+      float s = 0; uint8_t n = 0;
+      for (uint8_t i = 0; i < ZONE_COUNT; i++)
+        if (!isnan(state.zoneControlTemp[i])) { s += state.zoneDutyPct[i]; n++; }
+      state.zoneFollowDutyPct = n ? s / n : 0.0f;
+    }
     for (uint8_t i = 0; i < ZONE_COUNT; i++)
       zoneCtrl[i].update(state, sensors, i, dtSec, climate.zone(i));
     boilerCtrl.update(state, sensors, dtSec);

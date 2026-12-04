@@ -62,8 +62,9 @@ bool HaLink::pullSetpoints(SystemState& state) {
     if (zm <= ZONE_MODE_COMBO) state.zoneModeRequested[i] = (uint8_t)zm;
   }
 
+  // v6.7: минуту не пишем напрямую - её ведут часы RP (HaLink::tick), здесь только синхронизация
   uint16_t curMin = buf[REG_SET_CURRENT_MINUTE];
-  state.currentMinuteOfDay = (curMin <= 1439) ? (int16_t)curMin : -1;
+  if (curMin <= 1439) { state.timeRxMin = (int16_t)curMin; state.timeRxMs = millis(); }
 
   // НОВОЕ: ПИД зон (runtime-настраиваемый из HA)
   float kp = (int16_t)buf[REG_SET_PID_KP] / 100.0f;
@@ -234,6 +235,7 @@ bool HaLink::pullClimate(SystemState& state) {
   uint16_t buf[REG_CSET_COUNT];
   uint8_t err = _modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET_BASE, buf, REG_CSET_COUNT);
   if (err != 0) return false;               // старый ESP / помеха - молча пропускаем
+  state.haClimRxMs = millis();              // v6.7: свежесть входов из HA
 
   // Живые входы из HA - применяем всегда
   float ot = regToTemp((int16_t)buf[REG_CSET_HA_OUTDOOR - REG_CSET_BASE]);
@@ -299,6 +301,7 @@ bool HaLink::pullClimate2(SystemState& state) {
   uint16_t buf[REG_CSET2_COUNT];
   uint8_t err = _modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET2_BASE, buf, REG_CSET2_COUNT);
   if (err != 0) return false;
+  state.haClim2RxMs = millis();             // v6.7: свежесть прогноза/ветра
   uint16_t valid = 0;
   uint8_t e2 = _modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET_VALID, &valid, 1);
   if (e2 != 0 || valid == 0) return true;     // настройки применяем только после подтверждения эха
@@ -359,7 +362,9 @@ bool HaLink::pullSterilize(SystemState& state) {
   uint8_t err = _modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET3_BASE, buf, REG_CSET3_COUNT);
   if (err != 0) return false;
   uint16_t day = buf[REG_CSET3_DAYNUM - REG_CSET3_BASE];
-  state.dayNumber = (day == 0xFFFF || (day > 10000 && day < 60000)) ? day : 0xFFFF;
+  if (day > 10000 && day < 60000 && state.currentMinuteOfDay >= 0) {   // v6.7: синхронизация дня для часов RP
+    state.dayRx = day; state.dayRxMin = state.currentMinuteOfDay; state.dayRxMs = millis();
+  }
   uint16_t en = buf[REG_CSET3_STER_ENABLE - REG_CSET3_BASE];
   if (en > 1) { state.sterCmdValid = false; return true; }   // эхо ещё не подтянуто - ничего не применяем
   state.sterCmdValid = true;
@@ -385,4 +390,22 @@ bool HaLink::pushSterilize(const SystemState& s) {
       (s.sterLastDay == 0xFFFF || s.dayNumber == 0xFFFF) ? 0xFFFF : (uint16_t)(s.dayNumber - s.sterLastDay);
   buf[REG_CLIM3_HOLD_MIN - REG_CLIM3_BASE]    = s.sterHoldMin;
   return _modbus.writeMultipleHoldingRegisters(ESP32_HA_ADDR, REG_CLIM3_BASE, buf, REG_CLIM3_COUNT) == 0;
+}
+
+// v6.7: часы RP (продолжают идти без ESP/HA) и устаревание входов из HA.
+void HaLink::tick(SystemState& s, unsigned long now) {
+  if (s.timeRxMin >= 0) {
+    uint32_t m = (uint32_t)s.timeRxMin + (now - s.timeRxMs) / 60000UL;
+    s.currentMinuteOfDay = (int16_t)(m % 1440UL);
+    if (s.dayRx != 0xFFFF && s.dayRxMin >= 0) {
+      uint32_t md = (uint32_t)s.dayRxMin + (now - s.dayRxMs) / 60000UL;
+      s.dayNumber = (uint16_t)(s.dayRx + md / 1440UL);
+    }
+  }
+  if (s.haClimRxMs == 0 || now - s.haClimRxMs > HA_INPUT_STALE_MS) {
+    s.haOutdoorTemp = NAN; s.haSolarIdx = NAN; s.haSolarAheadIdx = NAN;
+  }
+  if (s.haClim2RxMs == 0 || now - s.haClim2RxMs > HA_INPUT_STALE_MS) {
+    s.haOutdoorDelta = NAN; s.haWindNowMs = NAN; s.haWindAheadMs = NAN;
+  }
 }

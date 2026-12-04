@@ -410,7 +410,15 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE             661     // 660 = v6.6
+#define FW_VERSION_CODE             670     // 670 = v6.7
+// v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
+#ifndef ZONE_NOSENSOR_FOLLOW
+#define ZONE_NOSENSOR_FOLLOW        1
+#endif
+// v6.7: данные из HA (солнце, улица из HA, прогноз, ветер), не обновлявшиеся столько, считаются отсутствующими
+#ifndef HA_INPUT_STALE_MS
+#define HA_INPUT_STALE_MS           600000UL
+#endif
 #ifndef FW_OTA_STEP_MS
 #define FW_OTA_STEP_MS              20      // не чаще одного шага передачи за столько мс
 #endif

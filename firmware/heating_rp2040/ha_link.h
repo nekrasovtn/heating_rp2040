@@ -228,6 +228,7 @@ public:
   bool pullClimate(SystemState& state);
   bool pushClimate(const SystemState& state);
   bool pullClimate2(SystemState& state);
+  void tick(SystemState& state, unsigned long nowMs);   // v6.7: часы RP + устаревание входов из HA
   bool pushClimate2(const SystemState& state);
   bool pullSterilize(SystemState& state);
   bool pushSterilize(const SystemState& state);

@@ -177,6 +177,26 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
   // ИЗМЕНЕНО: коэффициенты ПИД теперь берутся из state (runtime,
   // настраиваются из HA) вместо жёстких #define.
   // v6.4: сглаживаем вход ПИД (датчик с шагом 0.1 C "дребезжит" на границе округления)
+#if ZONE_NOSENSOR_FOLLOW
+  // v6.7: нет ни одного исправного датчика - повторяем среднюю мощность зон с датчиками
+  if (isnan(controlTemp)) {
+    float duty = floorLimitHit ? 0.0f : constrain(state.zoneFollowDutyPct, 0.0f, 100.0f);
+    _tFilt = NAN;
+    state.zoneDutyRawPct[zoneIdx] = duty;
+    state.zoneDutyPct[zoneIdx] = duty;
+    bool want = (duty > 0) && _pid.shouldBeOn(duty, millis());
+    unsigned long nowM = millis();
+    if (want != _valve && (!_switchedOnce || nowM - _lastSwitchMs >= (unsigned long)ZONE_MIN_SWITCH_SEC * 1000UL)) {
+      _valve = want; _lastSwitchMs = nowM; _switchedOnce = true;
+    }
+    state.zoneValveOn[zoneIdx] = _valve;
+    if (_valve || want)      state.zoneNextOnSec[zoneIdx] = 0;
+    else if (duty > 0)       state.zoneNextOnSec[zoneIdx] = _pid.secToWindowEnd(nowM);
+    else                     state.zoneNextOnSec[zoneIdx] = 65535;
+    zc.publish(state, zoneIdx, co);
+    return;
+  }
+#endif
   float tIn = co.predTemp;
   if (!isnan(tIn)) {
     if (isnan(_tFilt)) _tFilt = tIn;

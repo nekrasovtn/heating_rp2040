@@ -94,7 +94,13 @@ struct SystemState {
   uint16_t fcLearnN         = 0;       // сколько сравнений набрано
   float    climateTeffShift = 0;       // сдвиг "эффективной" уличной температуры (прогноз+ветер), °C
   float    totalDutyPct     = 0;       // общая мощность отопления, % (среднее по зонам)
-  uint16_t alertBits        = 0;       // v6.5: бит0 = нет горячей воды, бит1 = дом не прогревается
+  uint16_t alertBits        = 0;
+  float    zoneFollowDutyPct = 0;      // v6.7: средняя мощность зон с датчиками (для зон без датчиков)
+  // v6.7: часы RP и свежесть данных из HA. Время/день приходят от HA через ESP;
+  // между синхронизациями (и если ESP/HA пропали) RP ведёт часы сама по millis().
+  int16_t  timeRxMin  = -1;  unsigned long timeRxMs = 0;   // последняя принятая минута суток
+  uint16_t dayRx      = 0xFFFF; int16_t dayRxMin = -1; unsigned long dayRxMs = 0;
+  unsigned long haClimRxMs = 0, haClim2RxMs = 0;           // когда последний раз пришли входы из HA       // v6.5: бит0 = нет горячей воды, бит1 = дом не прогревается
   uint16_t zoneNextOnSec[ZONE_COUNT]  = {};   // v6.4: через сколько секунд реле зоны включится (0 = уже вкл., 65535 = не ожидается)
   bool     floorHeatingBlocked        = false;
 
