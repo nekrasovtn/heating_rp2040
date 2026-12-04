@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.3.1"
+    version: "1.3.2"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -92,6 +92,9 @@ runxin:
     - name: "Key scan K1"
     - name: "Key scan K2"
     - name: "Key scan K3"
+    - name: "Key scan high"
+    - name: "Key scan low"
+    - name: "Key scan odd"
  
   # основное
   remaining_volume:

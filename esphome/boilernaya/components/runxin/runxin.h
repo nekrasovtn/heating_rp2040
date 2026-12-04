@@ -55,7 +55,7 @@ class RunxinComponent : public Component {
   void set_data_ok_binary(binary_sensor::BinarySensor *s) { this->data_ok_b_ = s; }
   // сканер кнопок
   void add_key_probe(InternalGPIOPin *pin) { if (this->n_probes_ < KS_PROBES) this->probes_[this->n_probes_++].pin = pin; }
-  void set_key_capture_text(uint8_t i, text_sensor::TextSensor *s) { if (i < 5) this->kc_t_[i] = s; }
+  void set_key_capture_text(uint8_t i, text_sensor::TextSensor *s) { if (i < 8) this->kc_t_[i] = s; }
   void start_capture(const std::string &step, float seconds);
   void set_model(const std::string &m) { this->model_ = m; }
   std::string model_{"f63p3"};
@@ -82,7 +82,17 @@ class RunxinComponent : public Component {
   std::string describe_probe_(KeyProbe &p);
   KeyProbe probes_[KS_PROBES];
   uint8_t n_probes_{0};
-  text_sensor::TextSensor *kc_t_[5]{};  // 0 - статус, 1 - DATA, 2..4 - K1..K3
+  text_sensor::TextSensor *kc_t_[8]{};  // 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы
+  // «сырые» импульсы линии DATA: гистограммы длительностей и импульсы, которых не было в покое
+  void cap_isr_(bool lvl, uint32_t d);
+  std::string hist_text_(const uint16_t *h, const uint16_t *base, uint8_t nb, bool high, bool idle);
+  uint16_t hist_h_[64]{}, hist_l_[96]{}, base_h_[64]{}, base_l_[96]{};
+  bool base_hist_{false};
+  struct Anom { uint16_t d, prev; };   // d: бит 15 = это LOW; prev - предыдущий участок
+  Anom anom_[24]{};
+  volatile uint8_t n_anom_{0};
+  uint16_t last_seg_{0};
+  float cap_secs_{1}, base_secs_{1};
   volatile bool cap_on_{false};
   uint32_t cap_end_ms_{0}, cap_start_us_{0};
   std::string cap_step_;

@@ -85,6 +85,8 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
   self->last_edge_us_ = now;
   self->last_level_ = lvl;
   uint8_t d8 = d > 255 ? 255 : (uint8_t) d;
+  if (self->cap_on_)
+    self->cap_isr_(lvl, d);
 
   if (!lvl) {
     // закончился HIGH
@@ -204,6 +206,60 @@ void RunxinComponent::setup() {
 // ---------------------------------------------------------------------------
 //  Сканер кнопок
 // ---------------------------------------------------------------------------
+// lvl - новый уровень; d - сколько длился закончившийся участок (HIGH, если lvl = LOW)
+void IRAM_ATTR RunxinComponent::cap_isr_(bool lvl, uint32_t d) {
+  uint16_t d16 = d > 32767 ? 32767 : (uint16_t) d;
+  bool was_high = !lvl;
+  uint8_t b;
+  bool fresh;
+  if (was_high) {
+    b = d >= 252 ? 63 : d / 4;
+    if (this->hist_h_[b] < 65535) this->hist_h_[b]++;
+    fresh = this->base_hist_ && this->base_h_[b] == 0;
+  } else {
+    b = d < 256 ? d / 4 : (d < 4096 ? 64 + (d - 256) / 128 : 94);
+    if (this->hist_l_[b] < 65535) this->hist_l_[b]++;
+    fresh = this->base_hist_ && this->base_l_[b] == 0;
+  }
+  if (fresh && this->n_anom_ < 24) {
+    this->anom_[this->n_anom_] = Anom{(uint16_t) (d16 | (was_high ? 0 : 0x8000)), this->last_seg_};
+    this->n_anom_++;
+  }
+  this->last_seg_ = (uint16_t) (d16 | (was_high ? 0 : 0x8000));
+}
+
+static void bucket_range(uint8_t b, bool high, char *out, size_t n) {
+  if (high) { if (b >= 63) snprintf(out, n, ">=252"); else snprintf(out, n, "%u-%u", b * 4, b * 4 + 3); return; }
+  if (b < 64) snprintf(out, n, "%u-%u", b * 4, b * 4 + 3);
+  else if (b < 94) snprintf(out, n, "%u-%u", 256 + (b - 64) * 128, 256 + (b - 64) * 128 + 127);
+  else snprintf(out, n, ">=4096");
+}
+
+// покой: самые частые длительности (в секунду); шаг: где стало заметно больше/меньше, чем в покое
+std::string RunxinComponent::hist_text_(const uint16_t *h, const uint16_t *base, uint8_t nb, bool high, bool idle) {
+  char b[260], r[24];
+  int pos = 0;
+  struct It { uint8_t b; float score; } it[96];
+  uint8_t ni = 0;
+  for (uint8_t i = 0; i < nb; i++) {
+    float rc = h[i] / this->cap_secs_, rb = this->base_hist_ ? base[i] / this->base_secs_ : 0;
+    if (idle || !this->base_hist_) { if (h[i]) it[ni++] = It{i, rc}; continue; }
+    float diff = fabsf(rc - rb);
+    if ((base[i] == 0 && h[i] > 0) || diff > fmaxf(3.0f, 0.3f * rb)) it[ni++] = It{i, base[i] == 0 ? 1e6f + h[i] : diff};
+  }
+  for (uint8_t i = 0; i < ni; i++)   // по убыванию
+    for (uint8_t j = i + 1; j < ni; j++) if (it[j].score > it[i].score) { It t = it[i]; it[i] = it[j]; it[j] = t; }
+  for (uint8_t k = 0; k < ni && pos < 225; k++) {
+    uint8_t i = it[k].b;
+    bucket_range(i, high, r, sizeof(r));
+    float rc = h[i] / this->cap_secs_;
+    if (idle || !this->base_hist_) pos += snprintf(b + pos, sizeof(b) - pos, "%s:%.0f ", r, rc);
+    else if (base[i] == 0) pos += snprintf(b + pos, sizeof(b) - pos, "НОВЫЕ %s:%u ", r, h[i]);
+    else pos += snprintf(b + pos, sizeof(b) - pos, "%s:%.0f>%.0f ", r, base[i] / this->base_secs_, rc);
+  }
+  if (pos == 0) pos = snprintf(b, sizeof(b), idle ? "нет импульсов" : "как в покое");
+  return std::string(b, pos);
+}
 void RunxinComponent::start_capture(const std::string &step, float seconds) {
   if (this->cap_on_) return;
   if (seconds < 1) seconds = 1;
@@ -212,6 +268,10 @@ void RunxinComponent::start_capture(const std::string &step, float seconds) {
   memset(this->cap_nv_, 0, sizeof(this->cap_nv_));
   this->cap_n_other_ = 0;
   this->n_odd_ = 0;
+  memset(this->hist_h_, 0, sizeof(this->hist_h_));
+  memset(this->hist_l_, 0, sizeof(this->hist_l_));
+  this->n_anom_ = 0;
+  this->cap_secs_ = seconds;
   for (uint8_t i = 0; i < this->n_probes_; i++) {
     KeyProbe &p = this->probes_[i];
     p.n = 0; p.edges = 0; p.low_us = 0; p.high_us = 0;
@@ -324,6 +384,32 @@ void RunxinComponent::finish_capture_() {
   if (pos == 0) pos = snprintf(b, sizeof(b), idle ? "эталон записан" : "без изменений");
   std::string data(b, pos);
   if (this->kc_t_[1] != nullptr) this->kc_t_[1]->publish_state(this->cap_step_ + "|" + data);
+  // «сырые» импульсы
+  std::string th = this->hist_text_(this->hist_h_, this->base_h_, 64, true, idle);
+  std::string tl = this->hist_text_(this->hist_l_, this->base_l_, 95, false, idle);
+  std::string ta;
+  {
+    char a[260];
+    int p2 = 0;
+    for (uint8_t i = 0; i < this->n_anom_ && p2 < 235; i++) {
+      const Anom &x = this->anom_[i];
+      p2 += snprintf(a + p2, sizeof(a) - p2, "%s%u(после %s%u) ", (x.d & 0x8000) ? "L" : "H", x.d & 0x7FFF, (x.prev & 0x8000) ? "L" : "H", x.prev & 0x7FFF);
+    }
+    if (p2 == 0) p2 = snprintf(a, sizeof(a), idle ? "эталон импульсов записан" : "необычных импульсов нет");
+    ta.assign(a, p2);
+  }
+  if (idle) {
+    memcpy(this->base_h_, this->hist_h_, sizeof(this->base_h_));
+    memcpy(this->base_l_, this->hist_l_, sizeof(this->base_l_));
+    this->base_secs_ = this->cap_secs_;
+    this->base_hist_ = true;
+  }
+  if (this->kc_t_[5] != nullptr) this->kc_t_[5]->publish_state(this->cap_step_ + "|" + th);
+  if (this->kc_t_[6] != nullptr) this->kc_t_[6]->publish_state(this->cap_step_ + "|" + tl);
+  if (this->kc_t_[7] != nullptr) this->kc_t_[7]->publish_state(this->cap_step_ + "|" + ta);
+  ESP_LOGI(TAG, "Сканер: HIGH: %s", th.c_str());
+  ESP_LOGI(TAG, "Сканер: LOW: %s", tl.c_str());
+  ESP_LOGI(TAG, "Сканер: необычные: %s", ta.c_str());
   for (uint8_t i = 0; i < this->n_probes_; i++) {
     std::string d = this->describe_probe_(this->probes_[i]);
     if (idle) this->probes_[i].base = d;
