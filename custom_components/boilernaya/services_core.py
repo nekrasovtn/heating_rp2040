@@ -235,17 +235,29 @@ class CostTracker:
         tot = self._total()
         if tot is None:
             return
+        b = self.base
         day, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
-        reset = tot < self.base.get("last_total", tot)   # счётчик сбросили: продолжаем с накопленного
-        if self.base.get("day") != day:
-            self.base["day"], self.base["day_total"] = day, tot
-        elif reset:
-            self.base["day_total"] -= self.base["last_total"]   # счёт пошёл с нуля
-        if self.base.get("month") != month:
-            self.base["month"], self.base["month_total"] = month, tot
-        elif reset:
-            self.base["month_total"] -= self.base["last_total"]
-        self.base["last_total"] = tot
+        last = b.get("last_total")
+        if last is not None:
+            if b.get("reset_from") and tot >= 0.9 * b["reset_from"]:
+                # «сброс» оказался сбоем: счётчик вернулся к прежнему значению
+                for k in ("day_total", "month_total"):
+                    if k in b:
+                        b[k] += b["reset_from"]
+                b.pop("reset_from", None)
+            elif last > 1 and tot < 0.5 * last:
+                # счётчик обнулили (кнопка «сбросить»): счёт пошёл с нуля, накопленное сохраняем
+                for k in ("day_total", "month_total"):
+                    if k in b:
+                        b[k] -= last
+                b["reset_from"] = last
+            # небольшой откат после перезагрузки RP (не успел сохранить) - не сброс, игнорируем
+        if b.get("day") != day:
+            b["day"], b["day_total"] = day, tot
+            b.pop("reset_from", None)
+        if b.get("month") != month:
+            b["month"], b["month_total"] = month, tot
+        b["last_total"] = tot
 
     def kwh_today(self) -> float | None:
         self._roll()
@@ -267,7 +279,7 @@ class CostTracker:
 
     async def async_start(self) -> None:
         self.base = await self.store.async_load() or {}
-        if not self.base.get("hist2") and self.energy.source == ENERGY_RP:
+        if not self.base.get("hist3") and self.energy.source == ENERGY_RP:
             await self._bootstrap_from_recorder()
         self._roll()
         self.hub.unsubs.append(async_track_time_interval(self.hub.hass, self._save, timedelta(minutes=10)))
@@ -308,7 +320,7 @@ class CostTracker:
             self.base["day"], self.base["day_total"] = now.strftime("%Y-%m-%d"), cur - d
         if m is not None and 0 <= m:
             self.base["month"], self.base["month_total"] = now.strftime("%Y-%m"), cur - m
-        self.base["hist2"] = True
+        self.base["hist3"] = True
 
     async def _save(self, _now=None) -> None:
         self._roll()
