@@ -93,3 +93,47 @@ def test_answers():
 def test_plural():
     assert [L.plural(n, "день", "дня", "дней") for n in (1, 2, 5, 11, 21, 22, 25)] == \
         ["день", "дня", "дней", "дней", "день", "дня", "дней"]
+
+
+def test_multi_accumulator_phases_and_resets():
+    m = L.MultiAccumulator(split=True)
+    for k in ("a", "b", "c"):
+        m.update(k, 100.0)                     # первые замеры - база
+    m.update("a", 101.0); m.update("b", 101.5, dhw_mode=True)
+    m.update("c", None)                        # недоступен - не ломает
+    m.update("c", 100.5)
+    m.update("a", 0.2)                         # сброс счётчика фазы - пропуск
+    m.update("a", 0.7)                         # дальше считает с нового значения
+    m.update("b", 500.0)                       # выброс - пропуск
+    assert abs(m.total - (1 + 1.5 + 0.5 + 0.5)) < 1e-9
+    assert abs(m.dhw - 1.5) < 1e-9 and abs(m.heat - 2.0) < 1e-9
+    m2 = L.MultiAccumulator(split=True); m2.load(m.dump())
+    assert m2.last == m.last and m2.heat == m.heat
+
+
+def test_period_base_reset_and_glitch():
+    p = L.PeriodBase()
+    seq = [(100, 0), (110, 10), (109.7, 9.7), (112, 12), (0.1, 12.1), (3, 15), (2.5, 14.5)]
+    for tot, want in seq:
+        p.roll(tot, "d1", "m1")
+        assert abs(p.today(tot) - want) < 1e-6, (tot, p.today(tot))
+    p.roll(5, "d2", "m1")
+    assert p.today(5) == 0 and abs(p.month(5) - 17.0) < 1e-6
+    q = L.PeriodBase(); q.seed(348.0, "d", "m", 27.6, 394.0)
+    q.roll(349.0, "d", "m")
+    assert abs(q.today(349.0) - 28.6) < 1e-6 and abs(q.month(349.0) - 395.0) < 1e-6
+
+
+def test_stage_detector():
+    s = L.StageDetector()
+    assert s.sample([2.9, 2.8, 0.0], False) is None          # не греет - не смотрим
+    assert s.sample([2.9, 2.8, 0.0], True) is None           # первое подтверждение
+    assert s.sample([2.9, 2.8, 0.0], True) == 6              # 2 фазы -> 6 кВт
+    assert s.sample([0.0, 0.0, 0.0], True) == 6              # пауза термостата котла не сбивает
+    for _ in range(31):
+        r = s.sample([2.9, 0.1, 0.0], True)
+    assert r == 3
+
+
+def test_count_recent():
+    assert L.count_recent([0, 10 * 86400, 29 * 86400], 31 * 86400) == 2

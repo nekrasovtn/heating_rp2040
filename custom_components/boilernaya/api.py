@@ -1,0 +1,112 @@
+"""WebSocket-команды для приложения «Бойлерная» (боковая панель): сведения и настройка."""
+from __future__ import annotations
+
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+
+from .const import (
+    CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE, CONF_WATER_DEVICE, DEFAULT_OPTIONS, DOMAIN, VERSION,
+    ZONES,
+)
+from .hub import device_entity_map, device_name, find_device_with
+
+_REGISTERED = f"{DOMAIN}_ws"
+
+
+@callback
+def async_register(hass: HomeAssistant) -> None:
+    if hass.data.get(_REGISTERED):
+        return
+    hass.data[_REGISTERED] = True
+    websocket_api.async_register_command(hass, ws_info)
+    websocket_api.async_register_command(hass, ws_configure)
+
+
+def _entry(hass: HomeAssistant):
+    entries = hass.config_entries.async_entries(DOMAIN)
+    return entries[0] if entries else None
+
+
+def _candidates(hass: HomeAssistant) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {"energy": [], "power": [], "notify": [], "media_player": [],
+                                            "weather": []}
+    for st in hass.states.async_all("sensor"):
+        dc = st.attributes.get("device_class")
+        if dc in ("energy", "power"):
+            out[dc].append({"entity_id": st.entity_id, "name": st.attributes.get("friendly_name", st.entity_id),
+                            "state": st.state, "unit": st.attributes.get("unit_of_measurement")})
+    for st in hass.states.async_all(("media_player", "weather")):
+        out[st.domain].append({"entity_id": st.entity_id,
+                               "name": st.attributes.get("friendly_name", st.entity_id)})
+    svcs = hass.services.async_services().get("notify", {})
+    out["notify"] = [{"entity_id": s, "name": s} for s in sorted(svcs)
+                     if s not in ("notify", "persistent_notification", "send_message")]
+    return out
+
+
+@websocket_api.websocket_command({vol.Required("type"): "boilernaya/info"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_info(hass: HomeAssistant, connection, msg) -> None:
+    entry = _entry(hass)
+    found = {
+        CONF_HEATING_DEVICE: find_device_with(hass, "climate/Boiler Бойлер"),
+        CONF_WATER_DEVICE: find_device_with(hass, "sensor/Salt level"),
+        CONF_SOFTENER_DEVICE: find_device_with(hass, "binary_sensor/Oxidizer board link"),
+    }
+    data = dict(entry.data) if entry else {}
+    devs = {k: data.get(k) or v for k, v in found.items()}
+    maps = {k: device_entity_map(hass, v) for k, v in devs.items()}
+    own: dict[str, str] = {}
+    if entry:
+        prefix = entry.entry_id + "_"
+        for ent in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id):
+            if ent.unique_id.startswith(prefix):
+                own[ent.unique_id[len(prefix):]] = ent.entity_id
+    opts = {**DEFAULT_OPTIONS, **(entry.options if entry else {})}
+    inactive = {str(z) for z in opts.get("inactive_zones") or []}
+    connection.send_result(msg["id"], {
+        "version": VERSION,
+        "configured": entry is not None,
+        "entry_id": entry.entry_id if entry else None,
+        "state": entry.state.value if entry else None,
+        "data": {k: v for k, v in data.items() if k != "alice_secret"},
+        "alice_url_path": f"/api/boilernaya/alice/{data.get('alice_secret', '')}" if entry else None,
+        "external_url": hass.config.external_url,
+        "options": opts,
+        "devices": {k: {"id": v, "name": device_name(hass, v)} for k, v in devs.items()},
+        "maps": {"H": maps[CONF_HEATING_DEVICE], "W": maps[CONF_WATER_DEVICE], "S": maps[CONF_SOFTENER_DEVICE],
+                 "B": own},
+        "zones": [{"n": i + 1, "code": c, "name": n, "active": str(i + 1) not in inactive}
+                  for i, (c, n) in enumerate(ZONES)],
+        "candidates": _candidates(hass),
+    })
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "boilernaya/configure",
+    vol.Optional("data"): dict,
+    vol.Optional("options"): dict,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_configure(hass: HomeAssistant, connection, msg) -> None:
+    entry = _entry(hass)
+    if entry is None:
+        res = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "import"},
+            data={"data": msg.get("data") or {}, "options": msg.get("options") or {}})
+        if res.get("type") != "create_entry":
+            connection.send_error(msg["id"], "setup_failed", str(res.get("reason") or res))
+            return
+        connection.send_result(msg["id"], {"entry_id": res["result"].entry_id, "created": True})
+        return
+    new_data = {**entry.data, **(msg.get("data") or {})}
+    new_opts = {**entry.options, **(msg.get("options") or {})}
+    hass.config_entries.async_update_entry(entry, data=new_data, options=new_opts)
+    connection.send_result(msg["id"], {"entry_id": entry.entry_id, "created": False})

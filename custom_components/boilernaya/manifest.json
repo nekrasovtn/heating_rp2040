@@ -1,14 +1,24 @@
 {
   "domain": "boilernaya",
   "name": "Бойлерная: отопление и вода",
-  "after_dependencies": ["esphome", "weather", "yandex_station", "persistent_notification"],
-  "codeowners": ["@nekrasovtn"],
+  "after_dependencies": [
+    "esphome",
+    "persistent_notification",
+    "weather",
+    "yandex_station"
+  ],
+  "codeowners": [
+    "@nekrasovtn"
+  ],
   "config_flow": true,
-  "dependencies": ["http", "recorder"],
+  "dependencies": [
+    "http",
+    "recorder"
+  ],
   "documentation": "https://github.com/nekrasovtn/heating_rp2040",
   "integration_type": "hub",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/nekrasovtn/heating_rp2040/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

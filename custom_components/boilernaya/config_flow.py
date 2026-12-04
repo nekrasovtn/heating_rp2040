@@ -16,7 +16,8 @@ from .const import (
     CONF_LOAD_THRESHOLD, CONF_NOTIFY_ALERTS, CONF_NOTIFY_FAULTS, CONF_NOTIFY_LOAD,
     CONF_NOTIFY_PERSISTENT, CONF_NOTIFY_TARGETS, CONF_NOTIFY_WATER, CONF_SOFTENER_DEVICE,
     CONF_TARIFF, CONF_WATER_DEVICE, CONF_WEATHER, DEFAULT_OPTIONS, DOMAIN, ENERGY_HA, ENERGY_RP,
-    ENERGY_RS485,
+    ENERGY_RS485, CONF_BOILER_METERS, CONF_BOILER_POWER, CONF_AUTO_STAGE, CONF_HOUSE_METERS,
+    CONF_HOUSE_POWER, CONF_INACTIVE_ZONES, ZONES,
 )
 from .hub import find_device_with
 
@@ -54,13 +55,27 @@ def notify_schema(hass: HomeAssistant, d: dict[str, Any]) -> vol.Schema:
     })
 
 
+def _multi(key: str, d: dict[str, Any], dc: str) -> dict:
+    v = _opt(key, d) or []
+    if isinstance(v, str):
+        v = [v]
+    return {vol.Optional(key, description={"suggested_value": v} if v else None): sel.EntitySelector(
+        sel.EntitySelectorConfig(domain="sensor", device_class=dc, multiple=True))}
+
+
 def energy_schema(d: dict[str, Any]) -> vol.Schema:
+    legacy = _opt(CONF_ENERGY_ENTITY, d)
+    if legacy and not _opt(CONF_BOILER_METERS, d):
+        d = {**d, CONF_BOILER_METERS: [legacy]}
     return vol.Schema({
         vol.Required(CONF_ENERGY_SOURCE, default=_opt(CONF_ENERGY_SOURCE, d)): sel.SelectSelector(
             sel.SelectSelectorConfig(options=[ENERGY_RP, ENERGY_HA, ENERGY_RS485],
                                      translation_key="energy_source", mode=sel.SelectSelectorMode.LIST)),
-        _optional_entity(CONF_ENERGY_ENTITY, d): sel.EntitySelector(
-            sel.EntitySelectorConfig(domain="sensor", device_class="energy")),
+        **_multi(CONF_BOILER_METERS, d, "energy"),
+        **_multi(CONF_BOILER_POWER, d, "power"),
+        vol.Optional(CONF_AUTO_STAGE, default=_opt(CONF_AUTO_STAGE, d)): sel.BooleanSelector(),
+        **_multi(CONF_HOUSE_METERS, d, "energy"),
+        **_multi(CONF_HOUSE_POWER, d, "power"),
         vol.Optional(CONF_TARIFF, default=_opt(CONF_TARIFF, d)): sel.NumberSelector(
             sel.NumberSelectorConfig(min=0, max=100, step=0.01, unit_of_measurement="₽/кВт·ч",
                                      mode=sel.NumberSelectorMode.BOX)),
@@ -77,9 +92,19 @@ def extras_schema(d: dict[str, Any]) -> vol.Schema:
 
 
 def _validate_energy(d: dict[str, Any]) -> dict[str, str]:
-    if d.get(CONF_ENERGY_SOURCE) in (ENERGY_HA, ENERGY_RS485) and not d.get(CONF_ENERGY_ENTITY):
-        return {CONF_ENERGY_ENTITY: "meter_required"}
+    if d.get(CONF_ENERGY_SOURCE) in (ENERGY_HA, ENERGY_RS485) and not d.get(CONF_BOILER_METERS):
+        return {CONF_BOILER_METERS: "meter_required"}
     return {}
+
+
+def zones_schema(d: dict[str, Any]) -> vol.Schema:
+    return vol.Schema({
+        vol.Optional(CONF_INACTIVE_ZONES, default=[str(z) for z in _opt(CONF_INACTIVE_ZONES, d) or []]):
+            sel.SelectSelector(sel.SelectSelectorConfig(
+                options=[sel.SelectOptionDict(value=str(i + 1), label=f"{i + 1}. {n}")
+                         for i, (_c, n) in enumerate(ZONES)],
+                multiple=True, mode=sel.SelectSelectorMode.LIST)),
+    })
 
 
 class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -88,6 +113,17 @@ class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
         self._opts: dict[str, Any] = {}
+
+    async def async_step_import(self, import_data: dict[str, Any]):
+        """Создание из приложения «Бойлерная» (боковая панель)."""
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        data = {k: v for k, v in (import_data.get("data") or {}).items() if v}
+        if not data.get(CONF_HEATING_DEVICE) and not data.get(CONF_WATER_DEVICE):
+            return self.async_abort(reason="nothing_selected")
+        data[CONF_ALICE_SECRET] = secrets.token_urlsafe(16)
+        return self.async_create_entry(title="Бойлерная", data=data,
+                                       options={**DEFAULT_OPTIONS, **(import_data.get("options") or {})})
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
         await self.async_set_unique_id(DOMAIN)
@@ -152,7 +188,13 @@ class BoilernayaOptionsFlow(config_entries.OptionsFlow):
         return {**DEFAULT_OPTIONS, **self.config_entry.options, **self._new}
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
-        return self.async_show_menu(step_id="init", menu_options=["notify", "energy", "extras", "save"])
+        return self.async_show_menu(step_id="init", menu_options=["notify", "energy", "zones", "extras", "save"])
+
+    async def async_step_zones(self, user_input: dict[str, Any] | None = None):
+        if user_input is not None:
+            self._new.update(user_input)
+            return await self.async_step_init()
+        return self.async_show_form(step_id="zones", data_schema=zones_schema(self._cur))
 
     async def async_step_notify(self, user_input: dict[str, Any] | None = None):
         if user_input is not None:

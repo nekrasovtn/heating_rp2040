@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ALICE_FROM,
+    CONF_ALICE_VOICE,
     CONF_ALICE_SPEAKER,
     CONF_ALICE_TO,
     CONF_LOAD_THRESHOLD,
@@ -21,7 +22,6 @@ from .const import (
     CONF_NOTIFY_PERSISTENT,
     CONF_NOTIFY_TARGETS,
     CONF_NOTIFY_WATER,
-    FAULTS,
 )
 from .hub import Hub
 from .logic import in_window
@@ -55,7 +55,7 @@ class Notifier:
             await self.hass.services.async_call(
                 "persistent_notification", "create", {"title": title, "message": message})
         spk = o.get(CONF_ALICE_SPEAKER)
-        if speak and spk and self.hass.states.get(spk):
+        if speak and spk and o.get(CONF_ALICE_VOICE, True) and self.hass.states.get(spk):
             now = dt_util.now()
             if in_window((now.hour, now.minute), o.get(CONF_ALICE_FROM), o.get(CONF_ALICE_TO)):
                 try:
@@ -70,7 +70,7 @@ class Notifier:
     def start(self) -> None:
         hub = self.hub
         if hub.has_heating:
-            faults = {eid: name for key, name in FAULTS.items() if (eid := hub.heat.get(key))}
+            faults = {eid: name for key, name in hub.active_faults().items() if (eid := hub.heat.get(key))}
             if faults:
                 hub.unsubs.append(async_track_state_change_event(
                     self.hass, list(faults), lambda ev: self._on_fault(ev, faults)))

@@ -1,0 +1,156 @@
+"""Константы интеграции «Бойлерная»."""
+from __future__ import annotations
+
+DOMAIN = "boilernaya"
+PLATFORMS = ["sensor", "binary_sensor", "update", "switch", "number", "time", "button"]
+VERSION = "0.2.0"
+
+# --- данные записи (мастер) ---
+CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство контроллера отопления (termo2)
+CONF_WATER_DEVICE = "water_device"         # ESPHome-устройство «мозга» водоочистки (оксидайзер)
+CONF_SOFTENER_DEVICE = "softener_device"   # ESPHome-устройство умягчителя (необязательно)
+
+# --- опции ---
+CONF_NOTIFY_TARGETS = "notify_targets"     # список notify-сервисов (без "notify.")
+CONF_NOTIFY_PERSISTENT = "notify_persistent"
+CONF_ALICE_SPEAKER = "alice_speaker"       # media_player Яндекс.Станции (озвучка)
+CONF_ALICE_FROM = "alice_from"
+CONF_ALICE_TO = "alice_to"
+CONF_NOTIFY_FAULTS = "notify_faults"
+CONF_NOTIFY_ALERTS = "notify_alerts"
+CONF_NOTIFY_WATER = "notify_water"
+CONF_NOTIFY_LOAD = "notify_load"
+CONF_LOAD_THRESHOLD = "load_threshold"     # % загрузки котла за 24 ч
+CONF_WEATHER = "weather_entity"
+CONF_FORECAST = "forecast_enabled"
+CONF_ENERGY_SOURCE = "energy_source"       # rp | ha | rs485
+CONF_ENERGY_ENTITY = "energy_entity"       # счётчик кВт·ч из HA (для ha / rs485)
+CONF_TARIFF = "tariff"                     # ₽ за кВт·ч
+CONF_ALICE_SKILL = "alice_skill"           # включить приём запросов навыка Яндекс.Диалогов
+CONF_ALICE_SECRET = "alice_secret"
+CONF_FW_URL = "fw_url"                     # откуда брать прошивку RP (raw-адрес папки ota/)
+CONF_ALICE_VOICE = "alice_voice"           # озвучивать уведомления колонкой
+CONF_INACTIVE_ZONES = "inactive_zones"     # номера неактивных зон ("1".."7")
+CONF_BOILER_METERS = "boiler_meters"       # счётчики кВт·ч котла (по фазам), суммируются
+CONF_BOILER_POWER = "boiler_power"         # датчики мощности котла (по фазам), Вт/кВт
+CONF_AUTO_STAGE = "auto_stage"             # определять ступень котла (3/6/9 кВт) по фазам
+CONF_HOUSE_METERS = "house_meters"         # счётчики кВт·ч на вводе в дом (по фазам)
+CONF_HOUSE_POWER = "house_power"           # мощность на вводе (по фазам)
+CONF_LOCK_MINUTES = "lock_minutes"         # через сколько минут снова блокировать настройки
+
+ENERGY_RP = "rp"
+ENERGY_HA = "ha"
+ENERGY_RS485 = "rs485"
+
+DEFAULT_FW_URL = "https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/main/ota/"
+DEFAULT_OPTIONS = {
+    CONF_NOTIFY_TARGETS: [],
+    CONF_NOTIFY_PERSISTENT: True,
+    CONF_ALICE_SPEAKER: "",
+    CONF_ALICE_FROM: "08:00:00",
+    CONF_ALICE_TO: "22:00:00",
+    CONF_NOTIFY_FAULTS: True,
+    CONF_NOTIFY_ALERTS: True,
+    CONF_NOTIFY_WATER: True,
+    CONF_NOTIFY_LOAD: True,
+    CONF_LOAD_THRESHOLD: 70,
+    CONF_WEATHER: "",
+    CONF_FORECAST: True,
+    CONF_ENERGY_SOURCE: ENERGY_RP,
+    CONF_ENERGY_ENTITY: "",
+    CONF_TARIFF: 0.0,
+    CONF_ALICE_SKILL: False,
+    CONF_FW_URL: DEFAULT_FW_URL,
+    CONF_ALICE_VOICE: True,
+    CONF_INACTIVE_ZONES: [],
+    CONF_BOILER_METERS: [],
+    CONF_BOILER_POWER: [],
+    CONF_AUTO_STAGE: True,
+    CONF_HOUSE_METERS: [],
+    CONF_HOUSE_POWER: [],
+    CONF_LOCK_MINUTES: 10,
+}
+# опции, которые меняются переключателями на панелях: без перезапуска интеграции
+LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
+                CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
+                CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES}
+
+# --- сущности устройств: ключ = "<домен>/<имя на ESP>" (часть unique_id ESPHome) ---
+H = {  # отопление (termo2)
+    "boiler_climate": "climate/Boiler Бойлер",
+    "boiler_temp": "sensor/Boiler Бойлер: температура",
+    "outdoor": "sensor/K1 Улица: температура",
+    "house_avg": "sensor/K8 Дом: средняя температура",
+    "loss_now": "sensor/K4 Дом: теряет сейчас",
+    "demand": "binary_sensor/Котёл: запрос тепла 6",
+    "dhw_charging": "binary_sensor/Бойлер: идёт зарядка 5",
+    "link_rp": "binary_sensor/Связь: RP2040 8",
+    "energy_heat": "sensor/Энергия: отопление, кВт·ч 27",
+    "energy_dhw": "sensor/Энергия: ГВС, кВт·ч 28",
+    "price": "number/Счётчик энергии: цена за кВт·ч",
+    "power_level": "select/Счётчик энергии: мощность котла",
+    "fc_delta": "number/Прогноз dT улицы",
+    "wind_now": "number/Ветер 1: сейчас",
+    "wind_ahead": "number/Ветер 2: через 2–5 ч",
+    "alert_water": "binary_sensor/Тревога 1: нет горячей воды",
+    "alert_house": "binary_sensor/Тревога 2: дом не прогревается",
+    "fw_version": "text_sensor/RP прошивка: версия",
+    "fw_status": "text_sensor/RP прошивка: статус обновления",
+    "fw_progress": "sensor/RP прошивка: прогресс обновления",
+    "fw_button": "button/RP прошивка: обновить",
+    "fw_avail": "text_sensor/RP прошивка: файл в HA",
+}
+FAULTS = {  # неисправности: ключ ESP -> понятное имя
+    "binary_sensor/Связь: плата гальваноразвязки 7": "Нет связи с платой гальваноразвязки",
+    "binary_sensor/Связь: RP2040 8": "Нет связи с контроллером RP2040",
+    "binary_sensor/Бойлер: датчик неисправен 9": "Неисправен датчик температуры бойлера",
+    "binary_sensor/Датчики подача-обратка 10": "Неисправны датчики подачи/обратки",
+    "binary_sensor/Насос пола: неисправность 11": "Неисправность насоса тёплого пола",
+    "binary_sensor/Насос бойлера: неисправность 12": "Неисправность насоса бойлера",
+}
+ZONES = [
+    ("Z1", "Гостиная"), ("Z2", "Спальня 1"), ("Z3", "Спальня 2"), ("Z4", "Кухня"),
+    ("Z5", "Санузел 1"), ("Z6", "Санузел 2"), ("Z7", "Прихожая"),
+]
+ZONE_OF_FAULT: dict[str, int] = {}
+for _i, (_z, _n) in enumerate(ZONES):
+    FAULTS[f"binary_sensor/Зона {_i + 1}: неисправность {13 + _i}"] = f"{_n}: неисправность зоны"
+    ZONE_OF_FAULT[f"binary_sensor/Зона {_i + 1}: неисправность {13 + _i}"] = _i + 1
+
+W = {  # водоочистка («мозг» на плате оксидайзера)
+    "alert": "text_sensor/Alert",
+    "salt_level": "sensor/Salt level",
+    "salt_kg": "sensor/Salt in tank",
+    "salt_enough": "sensor/Salt enough for",
+    "ox_next": "text_sensor/Oxidizer next regeneration",
+    "so_next": "text_sensor/Softener next regeneration",
+    "regenerating": "binary_sensor/Regenerating",
+    "bb20_in_res": "sensor/BB20 in resource",
+    "bb20_in_days": "sensor/BB20 in days left",
+    "bb20_out_res": "sensor/BB20 out resource",
+    "bb20_out_days": "sensor/BB20 out days left",
+    "water_used": "sensor/Water used",
+    "used_24h": "sensor/Oxidizer used 24h",
+    "septic_24h": "sensor/Septic 24h",
+}
+W.update({
+    "ox_regenerating": "binary_sensor/Regenerating",
+    "septic_total": "sensor/Septic total",
+})
+WS = {  # умягчитель (отдельная плата)
+    "regenerating": "binary_sensor/Regenerating",
+    "water_used": "sensor/Water used",
+}
+
+
+def zone_entity_keys(heat_keys, n: int) -> list[str]:
+    """Ключи '<домен>/<имя>' контроллера отопления, относящиеся к зоне n."""
+    code, name = ZONES[n - 1]
+    out = []
+    for k in heat_keys:
+        nm = k.split("/", 1)[1] if "/" in k else k
+        if nm.startswith(f"{code} ") or nm.startswith(f"Зона {n}:"):
+            out.append(k)
+        elif nm.startswith("SL") and f" {name}:" in nm:
+            out.append(k)
+    return out

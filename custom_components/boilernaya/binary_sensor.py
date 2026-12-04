@@ -8,7 +8,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .alice import collect_facts
-from .const import FAULTS
 from .hub import Hub
 
 
@@ -25,7 +24,7 @@ class ProblemSensor(BinarySensorEntity):
 
     def _watched(self) -> list[str]:
         h = self.hub
-        ids = [h.heat.get(k) for k in FAULTS] + [h.h("alert_water"), h.h("alert_house"), h.h("link_rp")]
+        ids = [h.heat.get(k) for k in h.active_faults()] + [h.h("alert_water"), h.h("alert_house"), h.h("link_rp")]
         return [i for i in ids if i]
 
     async def async_added_to_hass(self) -> None:

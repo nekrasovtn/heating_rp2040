@@ -280,3 +280,142 @@ def parse_esp_datetime(value: str | None) -> datetime | None:
         d, mo, y, hh, mm = map(int, m.groups())
         return datetime(y, mo, d, hh, mm)
     return None
+
+
+# ---------------------------------------------------------------------------
+# v0.2: счётчики из нескольких источников (фазы), периоды, ступень котла
+# ---------------------------------------------------------------------------
+
+
+class MultiAccumulator:
+    """Сумма приращений нескольких счётчиков (например, три фазы котла).
+
+    Учитываются только разумные приращения: сброс/замена счётчика и выбросы
+    (больше max_step за одно обновление) пропускаются, недоступность не ломает счёт.
+    При split=True приращение относится к отоплению или ГВС по текущему режиму.
+    """
+
+    def __init__(self, split: bool = False, max_step: float = 50.0) -> None:
+        self.split = split
+        self.max_step = max_step
+        self.last: dict[str, float] = {}
+        self.total = 0.0
+        self.heat = 0.0
+        self.dhw = 0.0
+
+    def update(self, key: str, value: float | None, dhw_mode: bool = False) -> float:
+        if value is None:
+            return 0.0
+        prev = self.last.get(key)
+        self.last[key] = value
+        if prev is None:
+            return 0.0
+        d = value - prev
+        if d <= 0 or d > self.max_step:
+            return 0.0
+        self.total += d
+        if self.split:
+            if dhw_mode:
+                self.dhw += d
+            else:
+                self.heat += d
+        return d
+
+    def dump(self) -> dict:
+        return {"last": self.last, "total": self.total, "heat": self.heat, "dhw": self.dhw}
+
+    def load(self, data: dict | None) -> None:
+        if not data:
+            return
+        self.last = {k: float(v) for k, v in (data.get("last") or {}).items()}
+        self.total = float(data.get("total", 0.0))
+        self.heat = float(data.get("heat", 0.0))
+        self.dhw = float(data.get("dhw", 0.0))
+
+
+class PeriodBase:
+    """Расход за сутки и месяц по растущему счётчику, с защитой от сбросов.
+
+    Небольшой откат (перезагрузка контроллера) не считается сбросом; падение
+    более чем вдвое - сброс счётчика (накопленное сохраняется); если счётчик
+    вернулся к прежнему значению - это был сбой, всё восстанавливается.
+    """
+
+    def __init__(self) -> None:
+        self.b: dict[str, Any] = {}
+
+    def roll(self, tot: float | None, day: str, month: str) -> None:
+        if tot is None:
+            return
+        b = self.b
+        last = b.get("last_total")
+        if last is not None:
+            if b.get("reset_from") and tot >= 0.9 * b["reset_from"]:
+                for k in ("day_total", "month_total"):
+                    if k in b:
+                        b[k] += b["reset_from"]
+                b.pop("reset_from", None)
+            elif last > 1 and tot < 0.5 * last:
+                for k in ("day_total", "month_total"):
+                    if k in b:
+                        b[k] -= last
+                b["reset_from"] = last
+        if b.get("day") != day:
+            b["day"], b["day_total"] = day, tot
+            b.pop("reset_from", None)
+        if b.get("month") != month:
+            b["month"], b["month_total"] = month, tot
+        b["last_total"] = tot
+
+    def today(self, tot: float | None) -> float | None:
+        return None if tot is None or "day_total" not in self.b else round(tot - self.b["day_total"], 3)
+
+    def month(self, tot: float | None) -> float | None:
+        return None if tot is None or "month_total" not in self.b else round(tot - self.b["month_total"], 3)
+
+    def seed(self, tot: float, day: str, month: str, used_today: float | None,
+             used_month: float | None) -> None:
+        """Начальные значения по истории HA (сколько уже набежало с начала суток/месяца)."""
+        if used_today is not None and used_today >= 0:
+            self.b["day"], self.b["day_total"] = day, tot - used_today
+        if used_month is not None and used_month >= 0:
+            self.b["month"], self.b["month_total"] = month, tot - used_month
+        self.b["last_total"] = tot
+
+
+class StageDetector:
+    """Ступень котла (3/6/9 кВт) по мощности фаз: сколько фаз реально греют.
+
+    Каждая минута - замер (только пока котёл греет). Ступень = максимум числа
+    нагруженных фаз за окно; меняем, когда новое значение подтвердилось дважды.
+    """
+
+    def __init__(self, kw_per_phase: float = 3.0, on_kw: float = 1.0, window: int = 30) -> None:
+        self.kw_per_phase = kw_per_phase
+        self.on_kw = on_kw
+        self.window = window
+        self.samples: list[int] = []
+        self.candidate: int | None = None
+        self.confirm = 0
+
+    def sample(self, phase_kw: list[float | None], heating: bool) -> int | None:
+        """Возвращает новую ступень в кВт, когда её нужно выставить, иначе None."""
+        if not heating:
+            return None
+        n = sum(1 for p in phase_kw if p is not None and p >= self.on_kw)
+        self.samples.append(n)
+        if len(self.samples) > self.window:
+            self.samples.pop(0)
+        best = max(self.samples) if self.samples else 0
+        if best <= 0:
+            return None
+        if best == self.candidate:
+            self.confirm += 1
+        else:
+            self.candidate, self.confirm = best, 1
+        return int(best * self.kw_per_phase) if self.confirm >= 2 else None
+
+
+def count_recent(timestamps: list[float], now: float, days: float = 30) -> int:
+    lim = now - days * 86400
+    return sum(1 for t in timestamps if t >= lim)

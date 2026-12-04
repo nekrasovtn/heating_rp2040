@@ -79,6 +79,7 @@ class Hub:
         self.soft: dict[str, str] = {}
         self.unsubs: list[Any] = []
         self.services: dict[str, Any] = {}   # подсистемы (notifier, load, energy, ...)
+        self.live_update = False             # опции меняет переключатель на панели: без перезапуска
 
     @property
     def opts(self) -> dict[str, Any]:
@@ -100,6 +101,40 @@ class Hub:
     def w(self, key_or_esp: str) -> str | None:
         from .const import W
         return self.water.get(W.get(key_or_esp, key_or_esp))
+
+    @property
+    def signal_options(self) -> str:
+        return f"{DOMAIN}_{self.entry.entry_id}_options"
+
+    def set_option(self, key: str, value: Any) -> None:
+        """Изменить одну опцию (переключатель на панели). Перезапуска не будет - см. LIVE_OPTIONS."""
+        opts = {**self.entry.options, key: value}
+        self.hass.config_entries.async_update_entry(self.entry, options=opts)
+
+    def ws(self, key_or_esp: str) -> str | None:
+        """Сущность платы умягчителя."""
+        from .const import WS
+        return self.soft.get(WS.get(key_or_esp, key_or_esp))
+
+    @property
+    def inactive_zones(self) -> set[int]:
+        from .const import CONF_INACTIVE_ZONES
+        out = set()
+        for z in self.opts.get(CONF_INACTIVE_ZONES) or []:
+            try:
+                out.add(int(z))
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    def zone_active(self, n: int) -> bool:
+        return n not in self.inactive_zones
+
+    def active_faults(self) -> dict[str, str]:
+        """Неисправности без неактивных зон: ключ ESP -> имя."""
+        from .const import FAULTS, ZONE_OF_FAULT
+        off = self.inactive_zones
+        return {k: v for k, v in FAULTS.items() if ZONE_OF_FAULT.get(k) not in off}
 
     def state(self, entity_id: str | None) -> State | None:
         return self.hass.states.get(entity_id) if entity_id else None

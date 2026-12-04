@@ -12,15 +12,29 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_AUTO_STAGE,
+    CONF_BOILER_METERS,
+    CONF_BOILER_POWER,
     CONF_ENERGY_ENTITY,
     CONF_ENERGY_SOURCE,
     CONF_FORECAST,
+    CONF_HOUSE_METERS,
+    CONF_HOUSE_POWER,
+    CONF_TARIFF,
     CONF_WEATHER,
     DOMAIN,
     ENERGY_RP,
 )
 from .hub import Hub, fnum
-from .logic import EnergySplit, OnTimeWindow, forecast_inputs, heating_on
+from .logic import (
+    MultiAccumulator,
+    OnTimeWindow,
+    PeriodBase,
+    StageDetector,
+    count_recent,
+    forecast_inputs,
+    heating_on,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -117,59 +131,222 @@ class LoadTracker:
         await self.store.async_save({"intervals": self.win.dump()})
 
 
+def _kwh(state) -> float | None:
+    """Показание счётчика в кВт·ч (Wh переводим)."""
+    v = fnum(state)
+    if v is not None and state is not None and \
+            str(state.attributes.get("unit_of_measurement", "kWh")).lower() == "wh":
+        v /= 1000
+    return v
+
+
+def _kw(state) -> float | None:
+    """Мощность в кВт (W переводим)."""
+    v = fnum(state)
+    if v is not None and state is not None and \
+            str(state.attributes.get("unit_of_measurement", "W")).lower() == "w":
+        v /= 1000
+    return v
+
+
+def _listify(v) -> list[str]:
+    if not v:
+        return []
+    return [v] if isinstance(v, str) else [x for x in v if x]
+
+
 class EnergyCounter:
-    """Энергия отопления/ГВС: косвенная с RP или по счётчику из HA (RS485/умный счётчик)."""
+    """Энергия котла: отопление/ГВС. Косвенно с RP или по счётчикам из HA (фазы суммируются)."""
 
     def __init__(self, hub: Hub) -> None:
         self.hub = hub
         self.hass = hub.hass
-        self.split = EnergySplit()
+        self.acc = MultiAccumulator(split=True)
         self.store = Store(hub.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.energy")
         self.listeners: list[Callable[[], None]] = []
+        self.rub = {"heat": 0.0, "dhw": 0.0}      # накопленные расходы, ₽ (для графиков по дням)
+        self._prev: tuple[float, float] | None = None
 
     @property
     def source(self) -> str:
         return self.hub.opts.get(CONF_ENERGY_SOURCE) or ENERGY_RP
 
+    @property
+    def meters(self) -> list[str]:
+        o = self.hub.opts
+        return _listify(o.get(CONF_BOILER_METERS)) or _listify(o.get(CONF_ENERGY_ENTITY))
+
     def values(self) -> tuple[float | None, float | None]:
         if self.source == ENERGY_RP:
             return self.hub.num(self.hub.h("energy_heat")), self.hub.num(self.hub.h("energy_dhw"))
-        return round(self.split.heat, 3), round(self.split.dhw, 3)
+        return round(self.acc.heat, 3), round(self.acc.dhw, 3)
+
+    def stat_ids(self) -> list[str]:
+        """Сущности, по статистике которых можно восстановить расход за сутки/месяц."""
+        if self.source == ENERGY_RP:
+            return [e for e in (self.hub.h("energy_heat"), self.hub.h("energy_dhw")) if e]
+        return self.meters
 
     async def async_start(self) -> None:
         data = await self.store.async_load() or {}
-        self.split.heat = float(data.get("heat", 0.0))
-        self.split.dhw = float(data.get("dhw", 0.0))
-        self.split.last_total = data.get("last_total")
+        if "acc" in data:
+            self.acc.load(data["acc"])
+        else:   # данные 0.1: только суммы
+            self.acc.heat = float(data.get("heat", 0.0))
+            self.acc.dhw = float(data.get("dhw", 0.0))
+        self.rub = {"heat": float((data.get("rub") or {}).get("heat", 0.0)),
+                    "dhw": float((data.get("rub") or {}).get("dhw", 0.0))}
         ents = [self.hub.h("energy_heat"), self.hub.h("energy_dhw")]
-        meter = self.hub.opts.get(CONF_ENERGY_ENTITY)
-        if self.source != ENERGY_RP and meter:
-            ents.append(meter)
+        if self.source != ENERGY_RP:
+            ents += self.meters
+            for m in self.meters:            # базовые значения, чтобы не терять первое приращение
+                if m not in self.acc.last and (v := _kwh(self.hass.states.get(m))) is not None:
+                    self.acc.last[m] = v
         ents = [e for e in ents if e]
+        h, d = self.values()
+        self._prev = (h, d) if h is not None and d is not None else None
+        if ents:
+            self.hub.unsubs.append(async_track_state_change_event(self.hass, ents, self._on_change))
+        self.hub.unsubs.append(async_track_time_interval(self.hass, self._save, timedelta(minutes=10)))
+
+    def _tariff(self) -> float | None:
+        t = float(self.hub.opts.get(CONF_TARIFF) or 0)
+        if t > 0:
+            return t
+        p = self.hub.num(self.hub.h("price"))
+        return p if p and p > 0 else None
+
+    @callback
+    def _on_change(self, ev: Event) -> None:
+        eid = ev.data["entity_id"]
+        if self.source != ENERGY_RP and eid in self.meters:
+            c = self.hub.state(self.hub.h("dhw_charging"))
+            self.acc.update(eid, _kwh(ev.data.get("new_state")), bool(c and c.state == "on"))
+        h, d = self.values()
+        if h is not None and d is not None:
+            if self._prev is not None and (t := self._tariff()):
+                for k, cur, old in (("heat", h, self._prev[0]), ("dhw", d, self._prev[1])):
+                    delta = cur - old
+                    if 0 < delta < 50:
+                        self.rub[k] += delta * t
+            self._prev = (h, d)
+        for cb in self.listeners:
+            cb()
+
+    async def _save(self, _now=None) -> None:
+        await self.store.async_save({"acc": self.acc.dump(), "rub": self.rub})
+
+    async def async_stop(self) -> None:
+        await self._save()
+
+
+class HouseMeter:
+    """Счётчик на вводе в дом (фазы суммируются) и мощность сейчас."""
+
+    def __init__(self, hub: Hub) -> None:
+        self.hub = hub
+        self.hass = hub.hass
+        self.acc = MultiAccumulator()
+        self.rub = 0.0
+        self.store = Store(hub.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.house")
+        self.listeners: list[Callable[[], None]] = []
+
+    @property
+    def meters(self) -> list[str]:
+        return _listify(self.hub.opts.get(CONF_HOUSE_METERS))
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.meters)
+
+    def total(self) -> float | None:
+        return round(self.acc.total, 3) if self.configured else None
+
+    def power(self) -> float | None:
+        vals = [_kw(self.hass.states.get(e)) for e in _listify(self.hub.opts.get(CONF_HOUSE_POWER))]
+        vals = [v for v in vals if v is not None]
+        return round(sum(vals), 2) if vals else None
+
+    def stat_ids(self) -> list[str]:
+        return self.meters
+
+    async def async_start(self) -> None:
+        data = await self.store.async_load() or {}
+        self.acc.load(data.get("acc"))
+        self.rub = float(data.get("rub", 0.0))
+        for m in self.meters:
+            if m not in self.acc.last and (v := _kwh(self.hass.states.get(m))) is not None:
+                self.acc.last[m] = v
+        ents = self.meters + _listify(self.hub.opts.get(CONF_HOUSE_POWER))
         if ents:
             self.hub.unsubs.append(async_track_state_change_event(self.hass, ents, self._on_change))
         self.hub.unsubs.append(async_track_time_interval(self.hass, self._save, timedelta(minutes=10)))
 
     @callback
     def _on_change(self, ev: Event) -> None:
-        meter = self.hub.opts.get(CONF_ENERGY_ENTITY)
-        if self.source != ENERGY_RP and ev.data["entity_id"] == meter:
-            st = ev.data.get("new_state")
-            total = fnum(st)
-            if total is not None and st is not None and \
-                    str(st.attributes.get("unit_of_measurement", "kWh")).lower() == "wh":
-                total /= 1000
-            c = self.hub.state(self.hub.h("dhw_charging"))
-            self.split.update(total, bool(c and c.state == "on"))
+        eid = ev.data["entity_id"]
+        if eid in self.meters:
+            d = self.acc.update(eid, _kwh(ev.data.get("new_state")))
+            t = self.hub.services["energy"]._tariff() if "energy" in self.hub.services else None
+            if d and t:
+                self.rub += d * t
         for cb in self.listeners:
             cb()
 
     async def _save(self, _now=None) -> None:
-        await self.store.async_save({"heat": self.split.heat, "dhw": self.split.dhw,
-                                     "last_total": self.split.last_total})
+        await self.store.async_save({"acc": self.acc.dump(), "rub": self.rub})
 
     async def async_stop(self) -> None:
         await self._save()
+
+
+class BoilerPower:
+    """Мощность котла по фазам и автоматическая ступень (3/6/9 кВт) для косвенного учёта."""
+
+    def __init__(self, hub: Hub) -> None:
+        self.hub = hub
+        self.hass = hub.hass
+        self.det = StageDetector()
+        self.listeners: list[Callable[[], None]] = []
+
+    @property
+    def entities(self) -> list[str]:
+        return _listify(self.hub.opts.get(CONF_BOILER_POWER))
+
+    def phases(self) -> list[float | None]:
+        return [_kw(self.hass.states.get(e)) for e in self.entities]
+
+    def power(self) -> float | None:
+        vals = [v for v in self.phases() if v is not None]
+        return round(sum(vals), 2) if vals else None
+
+    async def async_start(self) -> None:
+        if not self.entities:
+            return
+        self.hub.unsubs.append(async_track_state_change_event(self.hass, self.entities, self._on_change))
+        self.hub.unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(minutes=1)))
+
+    @callback
+    def _on_change(self, _ev) -> None:
+        for cb in self.listeners:
+            cb()
+
+    async def _tick(self, _now=None) -> None:
+        if not self.hub.opts.get(CONF_AUTO_STAGE):
+            return
+        d = self.hub.state(self.hub.h("demand"))
+        c = self.hub.state(self.hub.h("dhw_charging"))
+        heating = bool((d and d.state == "on") or (c and c.state == "on"))
+        kw = self.det.sample(self.phases(), heating)
+        sel = self.hub.h("power_level")
+        st = self.hub.state(sel)
+        if kw is None or not st:
+            return
+        want = next((o for o in st.attributes.get("options", []) if o.split(" ")[0] == str(kw)), None)
+        if want and st.state != want:
+            _LOGGER.info("Ступень котла по счётчикам: %s (было %s)", want, st.state)
+            await self.hass.services.async_call("select", "select_option",
+                                                {"entity_id": sel, "option": want})
 
 
 class ForecastFeeder:
@@ -209,85 +386,51 @@ class ForecastFeeder:
                 await self.hass.services.async_call("number", "set_value", {"entity_id": eid, "value": val})
 
 
-class CostTracker:
-    """Расход и стоимость за сегодня и за месяц (по выбранному счётчику энергии)."""
+class PeriodTracker:
+    """Расход за сутки и за месяц по растущему счётчику (энергия котла, дом, вода)."""
 
-    def __init__(self, hub: Hub, energy: EnergyCounter) -> None:
+    def __init__(self, hub: Hub, store_key: str, total_fn: Callable[[], float | None],
+                 stat_ids_fn: Callable[[], list[str]], scale: float = 1.0, watch: bool = False) -> None:
         self.hub = hub
-        self.energy = energy
-        self.store = Store(hub.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.costs")
-        self.base: dict[str, Any] = {}
+        self.total_fn = total_fn
+        self.stat_ids_fn = stat_ids_fn
+        self.scale = scale            # множитель статистики
+        self.watch = watch            # сам следит за исходными сущностями и оповещает датчики
+        self.p = PeriodBase()
+        self.store = Store(hub.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.{store_key}")
+        self.listeners: list[Callable[[], None]] = []
 
-    def tariff(self) -> float | None:
-        from .const import CONF_TARIFF
-        t = float(self.hub.opts.get(CONF_TARIFF) or 0)
-        if t > 0:
-            return t
-        p = self.hub.num(self.hub.h("price"))
-        return p if p and p > 0 else None
-
-    def _total(self) -> float | None:
-        h, d = self.energy.values()
-        return None if h is None or d is None else h + d
-
-    def _roll(self) -> None:
+    def _keys(self) -> tuple[str, str]:
         now = dt_util.now()
-        tot = self._total()
-        if tot is None:
-            return
-        b = self.base
-        day, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
-        last = b.get("last_total")
-        if last is not None:
-            if b.get("reset_from") and tot >= 0.9 * b["reset_from"]:
-                # «сброс» оказался сбоем: счётчик вернулся к прежнему значению
-                for k in ("day_total", "month_total"):
-                    if k in b:
-                        b[k] += b["reset_from"]
-                b.pop("reset_from", None)
-            elif last > 1 and tot < 0.5 * last:
-                # счётчик обнулили (кнопка «сбросить»): счёт пошёл с нуля, накопленное сохраняем
-                for k in ("day_total", "month_total"):
-                    if k in b:
-                        b[k] -= last
-                b["reset_from"] = last
-            # небольшой откат после перезагрузки RP (не успел сохранить) - не сброс, игнорируем
-        if b.get("day") != day:
-            b["day"], b["day_total"] = day, tot
-            b.pop("reset_from", None)
-        if b.get("month") != month:
-            b["month"], b["month_total"] = month, tot
-        b["last_total"] = tot
-
-    def kwh_today(self) -> float | None:
-        self._roll()
-        tot = self._total()
-        return None if tot is None or "day_total" not in self.base else round(tot - self.base["day_total"], 2)
-
-    def kwh_month(self) -> float | None:
-        self._roll()
-        tot = self._total()
-        return None if tot is None or "month_total" not in self.base else round(tot - self.base["month_total"], 2)
+        return now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
 
     def today(self) -> float | None:
-        k, t = self.kwh_today(), self.tariff()
-        return None if k is None or t is None else round(k * t, 0)
+        tot = self.total_fn()
+        self.p.roll(tot, *self._keys())
+        return self.p.today(tot)
 
     def month(self) -> float | None:
-        k, t = self.kwh_month(), self.tariff()
-        return None if k is None or t is None else round(k * t, 0)
+        tot = self.total_fn()
+        self.p.roll(tot, *self._keys())
+        return self.p.month(tot)
 
     async def async_start(self) -> None:
-        self.base = await self.store.async_load() or {}
-        if not self.base.get("hist3") and self.energy.source == ENERGY_RP:
-            await self._bootstrap_from_recorder()
-        self._roll()
+        self.p.b = await self.store.async_load() or {}
+        if not self.p.b.get("hist3"):
+            await self._bootstrap()
+        self.p.roll(self.total_fn(), *self._keys())
         self.hub.unsubs.append(async_track_time_interval(self.hub.hass, self._save, timedelta(minutes=10)))
+        if self.watch and (ids := self.stat_ids_fn()):
+            self.hub.unsubs.append(async_track_state_change_event(self.hub.hass, ids, self._on_change))
+
+    @callback
+    def _on_change(self, _ev) -> None:
+        for cb in self.listeners:
+            cb()
 
     async def _change_since(self, start) -> float | None:
-        """Сколько кВт·ч набежало с момента start (статистика HA, сбросы счётчика учтены)."""
-        ids = [e for e in (self.hub.h("energy_heat"), self.hub.h("energy_dhw")) if e]
-        if len(ids) != 2:
+        ids = self.stat_ids_fn()
+        if not ids:
             return None
         from homeassistant.components.recorder import get_instance
         from homeassistant.components.recorder.statistics import statistic_during_period
@@ -300,31 +443,90 @@ class CostTracker:
             if ch is None:
                 return None
             tot += float(ch)
-        return tot
+        return tot * self.scale
 
-    async def _bootstrap_from_recorder(self) -> None:
-        """Первый запуск: восстановить расход с начала суток и месяца по статистике HA."""
-        now = dt_util.now()
-        cur = self._total()
-        if cur is None:
+    async def _bootstrap(self) -> None:
+        tot = self.total_fn()
+        if tot is None:
             return
+        now = dt_util.now()
         day0 = dt_util.start_of_local_day(now)
         month0 = dt_util.start_of_local_day(now.replace(day=1))
         try:
             d = await self._change_since(day0)
             m = await self._change_since(month0)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Статистика энергии недоступна: %s", err)
+            _LOGGER.debug("Статистика недоступна: %s", err)
             return
-        if d is not None and 0 <= d:
-            self.base["day"], self.base["day_total"] = now.strftime("%Y-%m-%d"), cur - d
-        if m is not None and 0 <= m:
-            self.base["month"], self.base["month_total"] = now.strftime("%Y-%m"), cur - m
-        self.base["hist3"] = True
+        self.p.seed(tot, *self._keys(), d, m)
+        self.p.b["hist3"] = True
 
     async def _save(self, _now=None) -> None:
-        self._roll()
-        await self.store.async_save(self.base)
+        self.p.roll(self.total_fn(), *self._keys())
+        await self.store.async_save(self.p.b)
+
+    async def async_stop(self) -> None:
+        await self._save()
+
+
+class RegenCounter:
+    """Сколько регенераций было за 30 дней (по включениям датчика «идёт регенерация»)."""
+
+    def __init__(self, hub: Hub, store_key: str, entity_fn: Callable[[], str | None]) -> None:
+        self.hub = hub
+        self.entity_fn = entity_fn
+        self.times: list[float] = []
+        self.store = Store(hub.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.{store_key}")
+        self.listeners: list[Callable[[], None]] = []
+
+    @property
+    def value(self) -> int:
+        return count_recent(self.times, time.time(), 30)
+
+    async def async_start(self) -> None:
+        eid = self.entity_fn()
+        if not eid:
+            return
+        data = await self.store.async_load()
+        if data is not None:
+            self.times = [float(t) for t in data.get("times", [])]
+        else:
+            await self._bootstrap(eid)
+        self.hub.unsubs.append(async_track_state_change_event(self.hub.hass, [eid], self._on_change))
+        self.hub.unsubs.append(async_track_time_interval(self.hub.hass, self._save, timedelta(hours=1)))
+
+    async def _bootstrap(self, eid: str) -> None:
+        try:
+            from homeassistant.components.recorder import get_instance, history
+            end = dt_util.utcnow()
+            start = end - timedelta(days=30)
+            states = await get_instance(self.hub.hass).async_add_executor_job(
+                lambda: history.state_changes_during_period(
+                    self.hub.hass, start, end, eid, True, False, 100000, True))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("История регенераций недоступна: %s", err)
+            return
+        prev = None
+        for s in states.get(eid, []):
+            st = s.state if hasattr(s, "state") else s.get("state")
+            lc = s.last_changed if hasattr(s, "last_changed") else s.get("last_changed")
+            ts = lc.timestamp() if hasattr(lc, "timestamp") else float(lc)
+            if st == "on" and prev == "off":
+                self.times.append(ts)
+            if st in ("on", "off"):
+                prev = st
+
+    @callback
+    def _on_change(self, ev: Event) -> None:
+        old, new = ev.data.get("old_state"), ev.data.get("new_state")
+        if new and new.state == "on" and old and old.state == "off":
+            self.times.append(time.time())
+            self.times = [t for t in self.times if t > time.time() - 31 * 86400]
+            for cb in self.listeners:
+                cb()
+
+    async def _save(self, _now=None) -> None:
+        await self.store.async_save({"times": self.times})
 
     async def async_stop(self) -> None:
         await self._save()

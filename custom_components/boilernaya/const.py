@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 DOMAIN = "boilernaya"
-PLATFORMS = ["sensor", "binary_sensor", "update"]
+PLATFORMS = ["sensor", "binary_sensor", "update", "switch", "number", "time", "button"]
+VERSION = "0.2.0"
 
 # --- данные записи (мастер) ---
 CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство контроллера отопления (termo2)
@@ -28,6 +29,14 @@ CONF_TARIFF = "tariff"                     # ₽ за кВт·ч
 CONF_ALICE_SKILL = "alice_skill"           # включить приём запросов навыка Яндекс.Диалогов
 CONF_ALICE_SECRET = "alice_secret"
 CONF_FW_URL = "fw_url"                     # откуда брать прошивку RP (raw-адрес папки ota/)
+CONF_ALICE_VOICE = "alice_voice"           # озвучивать уведомления колонкой
+CONF_INACTIVE_ZONES = "inactive_zones"     # номера неактивных зон ("1".."7")
+CONF_BOILER_METERS = "boiler_meters"       # счётчики кВт·ч котла (по фазам), суммируются
+CONF_BOILER_POWER = "boiler_power"         # датчики мощности котла (по фазам), Вт/кВт
+CONF_AUTO_STAGE = "auto_stage"             # определять ступень котла (3/6/9 кВт) по фазам
+CONF_HOUSE_METERS = "house_meters"         # счётчики кВт·ч на вводе в дом (по фазам)
+CONF_HOUSE_POWER = "house_power"           # мощность на вводе (по фазам)
+CONF_LOCK_MINUTES = "lock_minutes"         # через сколько минут снова блокировать настройки
 
 ENERGY_RP = "rp"
 ENERGY_HA = "ha"
@@ -52,7 +61,19 @@ DEFAULT_OPTIONS = {
     CONF_TARIFF: 0.0,
     CONF_ALICE_SKILL: False,
     CONF_FW_URL: DEFAULT_FW_URL,
+    CONF_ALICE_VOICE: True,
+    CONF_INACTIVE_ZONES: [],
+    CONF_BOILER_METERS: [],
+    CONF_BOILER_POWER: [],
+    CONF_AUTO_STAGE: True,
+    CONF_HOUSE_METERS: [],
+    CONF_HOUSE_POWER: [],
+    CONF_LOCK_MINUTES: 10,
 }
+# опции, которые меняются переключателями на панелях: без перезапуска интеграции
+LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
+                CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
+                CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES}
 
 # --- сущности устройств: ключ = "<домен>/<имя на ESP>" (часть unique_id ESPHome) ---
 H = {  # отопление (termo2)
@@ -91,8 +112,10 @@ ZONES = [
     ("Z1", "Гостиная"), ("Z2", "Спальня 1"), ("Z3", "Спальня 2"), ("Z4", "Кухня"),
     ("Z5", "Санузел 1"), ("Z6", "Санузел 2"), ("Z7", "Прихожая"),
 ]
+ZONE_OF_FAULT: dict[str, int] = {}
 for _i, (_z, _n) in enumerate(ZONES):
     FAULTS[f"binary_sensor/Зона {_i + 1}: неисправность {13 + _i}"] = f"{_n}: неисправность зоны"
+    ZONE_OF_FAULT[f"binary_sensor/Зона {_i + 1}: неисправность {13 + _i}"] = _i + 1
 
 W = {  # водоочистка («мозг» на плате оксидайзера)
     "alert": "text_sensor/Alert",
@@ -110,4 +133,24 @@ W = {  # водоочистка («мозг» на плате оксидайзе
     "used_24h": "sensor/Oxidizer used 24h",
     "septic_24h": "sensor/Septic 24h",
 }
-WS = {"regenerating": "binary_sensor/Regenerating"}  # умягчитель
+W.update({
+    "ox_regenerating": "binary_sensor/Regenerating",
+    "septic_total": "sensor/Septic total",
+})
+WS = {  # умягчитель (отдельная плата)
+    "regenerating": "binary_sensor/Regenerating",
+    "water_used": "sensor/Water used",
+}
+
+
+def zone_entity_keys(heat_keys, n: int) -> list[str]:
+    """Ключи '<домен>/<имя>' контроллера отопления, относящиеся к зоне n."""
+    code, name = ZONES[n - 1]
+    out = []
+    for k in heat_keys:
+        nm = k.split("/", 1)[1] if "/" in k else k
+        if nm.startswith(f"{code} ") or nm.startswith(f"Зона {n}:"):
+            out.append(k)
+        elif nm.startswith("SL") and f" {name}:" in nm:
+            out.append(k)
+    return out

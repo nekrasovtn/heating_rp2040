@@ -33,7 +33,9 @@ def collect_facts(hub: Hub) -> dict[str, Any]:
         f["outdoor"] = hub.num(hub.h("outdoor"))
         f["boiler"] = hub.num(hub.h("boiler_temp"))
         zones: dict[str, float | None] = {}
-        for code, name in ZONES:
+        for n, (code, name) in enumerate(ZONES, start=1):
+            if not hub.zone_active(n):
+                continue
             t = None
             for kind in ("воздуха", "пола"):
                 eid = hub.heat.get(f"sensor/{code} {name}: температура {kind}")
@@ -46,7 +48,7 @@ def collect_facts(hub: Hub) -> dict[str, Any]:
         load = hub.services.get("load")
         f["load"] = load.value if load else None
         alerts = []
-        for key, name in FAULTS.items():
+        for key, name in hub.active_faults().items():
             st = hub.state(hub.heat.get(key))
             if st and st.state == "on":
                 alerts.append(name)
@@ -57,9 +59,11 @@ def collect_facts(hub: Hub) -> dict[str, Any]:
         if (ln := hub.state(hub.h("link_rp"))) and ln.state == "unavailable":
             alerts.append("контроллер не на связи")
         f["alerts"] = alerts
-        costs = hub.services.get("costs")
-        if costs:
-            f["cost_today"], f["cost_month"] = costs.today(), costs.month()
+        costs, energy = hub.services.get("costs"), hub.services.get("energy")
+        if costs and energy and (t := energy._tariff()):
+            kd, km = costs.today(), costs.month()
+            f["cost_today"] = None if kd is None else round(kd * t)
+            f["cost_month"] = None if km is None else round(km * t)
     if hub.has_water:
         f["salt_level"] = hub.num(hub.w("salt_level"))
         f["salt_kg"] = hub.num(hub.w("salt_kg"))

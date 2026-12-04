@@ -1,0 +1,197 @@
+"""Датчики интеграции: загрузка котла, энергия и расходы (котёл, дом), вода и регенерации."""
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .hub import Hub
+
+E = SensorDeviceClass.ENERGY
+KWH = UnitOfEnergy.KILO_WATT_HOUR
+
+
+class ValueSensor(SensorEntity):
+    """Датчик, значение которого считает одна из подсистем интеграции."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, hub: Hub, key: str, name: str, kind: str, fn: Callable[[], Any],
+                 sources: list[list[Callable[[], None]]], *, unit: str | None = None,
+                 device_class: SensorDeviceClass | None = None,
+                 state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT,
+                 precision: int | None = None, icon: str | None = None,
+                 unit_fn: Callable[[], str | None] | None = None,
+                 attrs_fn: Callable[[], dict] | None = None) -> None:
+        self.hub = hub
+        self._fn = fn
+        self._sources = sources
+        self._unit_fn = unit_fn
+        self._attrs_fn = attrs_fn
+        self._attr_unique_id = f"{hub.entry.entry_id}_{key}"
+        self._attr_name = name
+        self._attr_device_info = hub.device_info(kind)
+        self._attr_native_unit_of_measurement = unit
+        self._attr_device_class = device_class
+        self._attr_state_class = state_class
+        if precision is not None:
+            self._attr_suggested_display_precision = precision
+        if icon:
+            self._attr_icon = icon
+
+    async def async_added_to_hass(self) -> None:
+        for lst in self._sources:
+            lst.append(self._changed)
+
+    async def async_will_remove_from_hass(self) -> None:
+        for lst in self._sources:
+            if self._changed in lst:
+                lst.remove(self._changed)
+
+    @callback
+    def _changed(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self):
+        return self._fn()
+
+    @property
+    def native_unit_of_measurement(self):
+        if self._unit_fn:
+            return self._unit_fn() or self._attr_native_unit_of_measurement
+        return self._attr_native_unit_of_measurement
+
+    @property
+    def extra_state_attributes(self):
+        return self._attrs_fn() if self._attrs_fn else None
+
+
+def _rub(kwh: float | None, tariff: float | None) -> float | None:
+    return None if kwh is None or tariff is None else round(kwh * tariff, 0)
+
+
+def _heating_sensors(hub: Hub) -> list[SensorEntity]:
+    s = hub.services
+    load, energy, costs = s["load"], s["energy"], s["costs"]
+    src_names = {"rp": "косвенный (RP2040)", "ha": "счётчики из HA", "rs485": "счётчик RS485"}
+    out: list[SensorEntity] = [
+        ValueSensor(hub, "boiler_load_24h", "Загрузка котла на отопление за 24 ч", "heating",
+                    lambda: load.value, [load.listeners], unit=PERCENTAGE, precision=0, icon="mdi:fire",
+                    attrs_fn=lambda: {"запас_мощности_%": None if load.value is None
+                                      else round(max(0.0, 100 - load.value), 1)}),
+        ValueSensor(hub, "energy_heat", "Энергия: отопление", "heating", lambda: energy.values()[0],
+                    [energy.listeners], unit=KWH, device_class=E,
+                    state_class=SensorStateClass.TOTAL_INCREASING, precision=1,
+                    attrs_fn=lambda: {"источник": src_names.get(energy.source, energy.source)}),
+        ValueSensor(hub, "energy_dhw", "Энергия: горячая вода", "heating", lambda: energy.values()[1],
+                    [energy.listeners], unit=KWH, device_class=E,
+                    state_class=SensorStateClass.TOTAL_INCREASING, precision=1,
+                    attrs_fn=lambda: {"источник": src_names.get(energy.source, energy.source)}),
+        ValueSensor(hub, "kwh_day", "Энергия за сегодня", "heating", costs.today, [energy.listeners],
+                    unit=KWH, device_class=E, state_class=SensorStateClass.TOTAL, precision=1),
+        ValueSensor(hub, "kwh_month", "Энергия за месяц", "heating", costs.month, [energy.listeners],
+                    unit=KWH, device_class=E, state_class=SensorStateClass.TOTAL, precision=1),
+        ValueSensor(hub, "rub_day", "Расходы за сегодня", "heating",
+                    lambda: _rub(costs.today(), energy._tariff()), [energy.listeners], unit="RUB",
+                    device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL,
+                    precision=0, icon="mdi:cash"),
+        ValueSensor(hub, "rub_month", "Расходы за месяц", "heating",
+                    lambda: _rub(costs.month(), energy._tariff()), [energy.listeners], unit="RUB",
+                    device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL,
+                    precision=0, icon="mdi:cash"),
+        ValueSensor(hub, "cost_heat_total", "Расходы: отопление", "heating",
+                    lambda: round(energy.rub["heat"], 2), [energy.listeners], unit="RUB",
+                    device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL_INCREASING,
+                    precision=0, icon="mdi:cash"),
+        ValueSensor(hub, "cost_dhw_total", "Расходы: горячая вода", "heating",
+                    lambda: round(energy.rub["dhw"], 2), [energy.listeners], unit="RUB",
+                    device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL_INCREASING,
+                    precision=0, icon="mdi:cash"),
+    ]
+    bp = s.get("boiler_power")
+    if bp and bp.entities:
+        out.append(ValueSensor(hub, "boiler_power", "Котёл: мощность сейчас", "heating", bp.power,
+                               [bp.listeners], unit=UnitOfPower.KILO_WATT,
+                               device_class=SensorDeviceClass.POWER, precision=1,
+                               attrs_fn=lambda: {"фазы_кВт": bp.phases()}))
+    house, hp = s.get("house"), s.get("house_period")
+    if house and house.configured:
+        t = energy._tariff
+        out += [
+            ValueSensor(hub, "house_energy", "Дом: энергия", "hub", house.total, [house.listeners],
+                        unit=KWH, device_class=E, state_class=SensorStateClass.TOTAL_INCREASING, precision=1),
+            ValueSensor(hub, "house_kwh_day", "Дом: энергия за сегодня", "hub", hp.today, [house.listeners],
+                        unit=KWH, device_class=E, state_class=SensorStateClass.TOTAL, precision=1),
+            ValueSensor(hub, "house_kwh_month", "Дом: энергия за месяц", "hub", hp.month, [house.listeners],
+                        unit=KWH, device_class=E, state_class=SensorStateClass.TOTAL, precision=1),
+            ValueSensor(hub, "house_rub_day", "Дом: расходы за сегодня", "hub",
+                        lambda: _rub(hp.today(), t()), [house.listeners], unit="RUB",
+                        device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL,
+                        precision=0, icon="mdi:cash"),
+            ValueSensor(hub, "house_rub_month", "Дом: расходы за месяц", "hub",
+                        lambda: _rub(hp.month(), t()), [house.listeners], unit="RUB",
+                        device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL,
+                        precision=0, icon="mdi:cash"),
+            ValueSensor(hub, "house_cost_total", "Дом: расходы", "hub", lambda: round(house.rub, 2),
+                        [house.listeners], unit="RUB", device_class=SensorDeviceClass.MONETARY,
+                        state_class=SensorStateClass.TOTAL_INCREASING, precision=0, icon="mdi:cash"),
+            ValueSensor(hub, "other_kwh_day", "Дом без котла: энергия за сегодня", "hub",
+                        lambda: None if hp.today() is None or costs.today() is None
+                        else round(max(0.0, hp.today() - costs.today()), 2),
+                        [house.listeners, energy.listeners], unit=KWH, device_class=E,
+                        state_class=SensorStateClass.TOTAL, precision=1),
+        ]
+        if house.power() is not None or hub.opts.get("house_power"):
+            out.append(ValueSensor(hub, "house_power", "Дом: мощность сейчас", "hub", house.power,
+                                   [house.listeners], unit=UnitOfPower.KILO_WATT,
+                                   device_class=SensorDeviceClass.POWER, precision=1))
+    return out
+
+
+def _water_sensors(hub: Hub) -> list[SensorEntity]:
+    s = hub.services
+    out: list[SensorEntity] = []
+
+    def unit_of(eid_fn):
+        return lambda: (st.attributes.get("unit_of_measurement")
+                        if (st := hub.state(eid_fn())) else None)
+
+    for key, name, tracker, src in (
+        ("water_ox", "Вода через оксидайзер", "water_ox", lambda: hub.w("water_used")),
+        ("water_so", "Вода через умягчитель", "water_so", lambda: hub.ws("water_used")),
+        ("septic", "Септик: сброс", "septic", lambda: hub.w("septic_total")),
+    ):
+        tr = s.get(tracker)
+        if not tr or not src():
+            continue
+        out += [
+            ValueSensor(hub, f"{key}_day", f"{name} за сегодня", "water", tr.today, [tr.listeners],
+                        unit="m³", unit_fn=unit_of(src), device_class=SensorDeviceClass.WATER,
+                        state_class=SensorStateClass.TOTAL, precision=2),
+            ValueSensor(hub, f"{key}_month", f"{name} за месяц", "water", tr.month, [tr.listeners],
+                        unit="m³", unit_fn=unit_of(src), device_class=SensorDeviceClass.WATER,
+                        state_class=SensorStateClass.TOTAL, precision=2),
+        ]
+    for key, name, svc in (("regen_ox_30d", "Оксидайзер: регенераций за 30 дней", "regen_ox"),
+                           ("regen_so_30d", "Умягчитель: регенераций за 30 дней", "regen_so")):
+        rc = s.get(svc)
+        if rc and rc.entity_fn():
+            out.append(ValueSensor(hub, key, name, "water", lambda rc=rc: rc.value, [rc.listeners],
+                                   unit="раз", precision=0, icon="mdi:autorenew"))
+    return out
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
+    hub: Hub = entry.runtime_data
+    ents: list[SensorEntity] = []
+    if hub.has_heating:
+        ents += _heating_sensors(hub)
+    if hub.has_water:
+        ents += _water_sensors(hub)
+    add(ents)

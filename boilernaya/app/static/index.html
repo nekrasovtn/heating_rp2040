@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Бойлерная</title>
+<style>
+:root{
+  --bg:#f4f6f9;--card:#fff;--ink:#17212b;--muted:#64707d;--line:#e3e8ee;--accent:#0b7bd6;--accent-ink:#fff;
+  --ok:#1f9d55;--warn:#d98a00;--bad:#d64545;--chip:#eef3f8;--radius:14px;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08)
+}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1b2026;--ink:#e8edf2;--muted:#9aa6b2;--line:#2a313a;--chip:#232a32;--shadow:none}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;align-items:center;gap:14px;padding:18px 24px 8px;max-width:1100px;margin:0 auto}
+header .logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#0b7bd6,#18b3a6);display:grid;place-items:center;color:#fff;font-size:22px}
+header h1{font-size:20px;margin:0}
+header .sub{color:var(--muted);font-size:13px}
+main{max-width:1100px;margin:0 auto;padding:8px 24px 48px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px}
+.chip{background:var(--chip);border-radius:999px;padding:4px 12px;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px;margin:0 0 16px;border:1px solid var(--line)}
+.card h2{font-size:17px;margin:0 0 4px}.card h3{font-size:15px;margin:18px 0 6px}
+.hint{color:var(--muted);font-size:13px;margin:4px 0 12px}
+.banner{display:flex;gap:16px;align-items:center;justify-content:space-between;border-left:4px solid var(--warn)}
+.banner.bad{border-left-color:var(--bad)}.banner.info{border-left-color:var(--accent)}
+button{font:inherit;border:0;border-radius:10px;padding:9px 16px;cursor:pointer;background:var(--accent);color:var(--accent-ink);font-weight:600}
+button.secondary{background:var(--chip);color:var(--ink)}button.ghost{background:transparent;color:var(--accent);padding:9px 8px}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.spread{justify-content:space-between}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+label.field{display:block;margin:10px 0}label.field>span{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}
+select,input[type=text],input[type=number],input[type=time],input[type=search]{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:100%}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.switch:last-child{border-bottom:0}.switch small{display:block;color:var(--muted)}
+.toggle{position:relative;width:44px;height:26px;flex:none}.toggle input{opacity:0;width:0;height:0}
+.toggle i{position:absolute;inset:0;background:#c8d0d9;border-radius:999px;transition:.2s}.toggle i:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.toggle input:checked+i{background:var(--accent)}.toggle input:checked+i:before{transform:translateX(18px)}
+.picker{border:1px solid var(--line);border-radius:10px;overflow:hidden}.picker input[type=search]{border:0;border-bottom:1px solid var(--line);border-radius:0}
+.picker .list{max-height:220px;overflow:auto}.picker .item{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.picker .item:last-child{border-bottom:0}.picker .item small{color:var(--muted)}.picker .item .val{margin-left:auto;color:var(--muted);font-size:13px;white-space:nowrap}
+.picker .empty{padding:10px;color:var(--muted)}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 14px;border-bottom:1px solid var(--line)}
+.tab{background:none;color:var(--muted);border-radius:8px 8px 0 0;padding:10px 14px;font-weight:600}.tab.on{color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+.steps{display:flex;gap:6px;margin:0 0 16px;flex-wrap:wrap}.step{font-size:13px;padding:5px 10px;border-radius:999px;background:var(--chip);color:var(--muted)}
+.step.on{background:var(--accent);color:#fff}.step.done{color:var(--ok)}
+.zone{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
+.stat{background:var(--chip);border-radius:12px;padding:12px 14px}.stat b{display:block;font-size:20px}.stat span{color:var(--muted);font-size:13px}
+.radio{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0;cursor:pointer}
+.radio.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.radio small{display:block;color:var(--muted)}
+code{background:var(--chip);padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#17212b;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw}
+.toast.show{opacity:1}.toast.bad{background:var(--bad)}
+.footer{display:flex;justify-content:space-between;gap:12px;margin-top:16px}
+a{color:var(--accent)}
+.spinner{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;margin:40px auto}
+@keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">♨</div>
+  <div><h1>Бойлерная</h1><div class="sub" id="sub">отопление и водоочистка</div></div>
+</header>
+<main id="app"><div class="spinner"></div></main>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ZONE_DEF = [["Z1","Гостиная"],["Z2","Спальня 1"],["Z3","Спальня 2"],["Z4","Кухня"],["Z5","Санузел 1"],["Z6","Санузел 2"],["Z7","Прихожая"]];
+const DEFAULTS = {notify_targets:[],notify_persistent:true,alice_speaker:"",alice_from:"08:00:00",alice_to:"22:00:00",
+  notify_faults:true,notify_alerts:true,notify_water:true,notify_load:true,load_threshold:70,weather_entity:"",
+  forecast_enabled:true,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
+  tariff:0,alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10};
+let S = null, draft = null, tab = "overview", step = 0, busy = false;
+
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (bad ? " bad" : ""); clearTimeout(t._h); t._h = setTimeout(() => t.className = "toast", 3500); }
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const j = await r.json().catch(() => ({ok:false, error:"Нет ответа от приложения"}));
+  if (!j.ok) throw new Error(j.error || "Ошибка");
+  return j.data;
+}
+async function refresh() {
+  try { S = await api("api/state"); } catch (e) { $("#app").innerHTML = `<div class="card banner bad"><div>${esc(e.message)}</div></div>`; return; }
+  if (!draft) initDraft();
+  render();
+}
+function initDraft() {
+  const ha = S.ha || {};
+  const o = Object.assign({}, DEFAULTS, ha.options || {});
+  if (!o.boiler_meters.length && o.energy_entity) o.boiler_meters = [o.energy_entity];
+  const dev = {};
+  for (const k of ["heating_device","water_device","softener_device"]) dev[k] = ha.devices?.[k]?.id || "";
+  if (!o.weather_entity && ha.candidates?.weather?.length) o.weather_entity = ha.candidates.weather[0].entity_id;
+  const old = (S.dashboards || []).filter(d => !d.url_path.startsWith("boilernaya-") && d.show_in_sidebar && /^(Отопление|Вода)$/i.test(d.title || "")).map(d => d.url_path);
+  draft = {devices: dev, options: o, hide_old: S.settings?.hide_old ?? old, make_dashboards: true};
+}
+
+// ---------- компоненты ----------
+function toggle(id, on, title, small) {
+  return `<label class="switch"><span>${esc(title)}${small ? `<small>${esc(small)}</small>` : ""}</span><span class="toggle"><input type="checkbox" data-opt="${id}" ${on ? "checked" : ""}><i></i></span></label>`;
+}
+function select(id, value, items, empty, attr = "data-opt") {
+  return `<select ${attr}="${id}">${empty !== undefined ? `<option value="">${esc(empty)}</option>` : ""}${items.map(i => `<option value="${esc(i.entity_id ?? i.id)}" ${String(i.entity_id ?? i.id) === String(value) ? "selected" : ""}>${esc(i.name)}</option>`).join("")}</select>`;
+}
+function picker(id, selected, items, multi = true) {
+  const sel = new Set(selected || []);
+  const rows = items.map(i => `<label class="item" data-name="${esc((i.name + " " + i.entity_id).toLowerCase())}"><input type="${multi ? "checkbox" : "radio"}" name="${id}" data-pick="${id}" value="${esc(i.entity_id)}" ${sel.has(i.entity_id) ? "checked" : ""}><span>${esc(i.name)}<br><small>${esc(i.entity_id)}</small></span><span class="val">${esc(i.state ?? "")} ${esc(i.unit ?? "")}</span></label>`).join("");
+  return `<div class="picker"><input type="search" placeholder="Поиск…" data-filter="${id}"><div class="list">${rows || `<div class="empty">Подходящих датчиков нет</div>`}</div></div>`;
+}
+function bindInputs(root) {
+  root.querySelectorAll("[data-opt]").forEach(el => el.addEventListener("change", () => {
+    const k = el.dataset.opt; let v = el.type === "checkbox" ? el.checked : el.value;
+    if (el.type === "number" || el.type === "range") v = parseFloat(v || 0);
+    if (el.type === "time") v = (v || "00:00") + ":00";
+    draft.options[k] = v; if (el.dataset.rerender !== undefined) render();
+  }));
+  root.querySelectorAll("[data-dev]").forEach(el => el.addEventListener("change", () => { draft.devices[el.dataset.dev] = el.value; }));
+  root.querySelectorAll("[data-pick]").forEach(el => el.addEventListener("change", () => {
+    const k = el.dataset.pick; const all = [...root.querySelectorAll(`[data-pick="${k}"]:checked`)].map(x => x.value);
+    draft.options[k] = el.type === "radio" ? (all[0] || "") : all;
+  }));
+  root.querySelectorAll("[data-filter]").forEach(el => el.addEventListener("input", () => {
+    const q = el.value.toLowerCase(); el.nextElementSibling.querySelectorAll(".item").forEach(it => it.style.display = it.dataset.name.includes(q) ? "" : "none");
+  }));
+  root.querySelectorAll("[data-zone]").forEach(el => el.addEventListener("change", () => {
+    const n = el.dataset.zone; let z = new Set((draft.options.inactive_zones || []).map(String));
+    if (el.checked) z.delete(n); else z.add(n); draft.options.inactive_zones = [...z].sort();
+  }));
+  root.querySelectorAll("[data-hide]").forEach(el => el.addEventListener("change", () => {
+    const u = el.dataset.hide; const s = new Set(draft.hide_old); el.checked ? s.add(u) : s.delete(u); draft.hide_old = [...s];
+  }));
+  root.querySelectorAll("[data-source]").forEach(el => el.addEventListener("click", () => { draft.options.energy_source = el.dataset.source; render(); }));
+}
+
+// ---------- разделы настроек ----------
+const C = () => S.ha?.candidates || {energy:[],power:[],notify:[],media_player:[],weather:[]};
+function secDevices() {
+  const devs = S.ha?.esphome_devices || [];
+  return `<h2>Устройства</h2><div class="hint">Контроллеры ESPHome, с которыми работает приложение. Обычно находятся сами. Можно подключить только отопление или только водоочистку.</div>
+  <div class="grid2">
+   <label class="field"><span>Контроллер отопления (RP2040 + ESP32)</span>${select("heating_device", draft.devices.heating_device, devs, "— нет —", "data-dev")}</label>
+   <label class="field"><span>Водоочистка: плата оксидайзера</span>${select("water_device", draft.devices.water_device, devs, "— нет —", "data-dev")}</label>
+   <label class="field"><span>Водоочистка: плата умягчителя</span>${select("softener_device", draft.devices.softener_device, devs, "— нет —", "data-dev")}</label>
+  </div>`;
+}
+function secZones() {
+  const off = new Set((draft.options.inactive_zones || []).map(String));
+  return `<h2>Зоны отопления</h2><div class="hint">Неактивная зона не греется, не участвует в тревогах и средних значениях и не показывается на панелях. Для полного отключения нужна прошивка RP 6.8 или новее.</div>
+  ${ZONE_DEF.map(([c, n], i) => `<label class="zone"><span><b>${i + 1}.</b> ${esc(n)}</span><span class="toggle"><input type="checkbox" data-zone="${i + 1}" ${off.has(String(i + 1)) ? "" : "checked"}><i></i></span></label>`).join("")}`;
+}
+function secNotify() {
+  const o = draft.options, c = C();
+  const targets = c.notify.length ? c.notify.map(t => `<label class="switch"><span>${esc(t.name)}</span><span class="toggle"><input type="checkbox" data-pick="notify_targets" value="${esc(t.entity_id)}" ${o.notify_targets.includes(t.entity_id) ? "checked" : ""}><i></i></span></label>`).join("")
+    : `<div class="hint">Нет приложений-получателей. Установите приложение Home Assistant на телефон и войдите в него.</div>`;
+  return `<h2>Уведомления</h2><div class="hint">Куда и о чём сообщать. Логика тревог работает в контроллерах; здесь — только доставка.</div>
+  <h3>Получатели</h3>${targets}${toggle("notify_persistent", o.notify_persistent, "Показывать в уведомлениях Home Assistant")}
+  <h3>О чём сообщать</h3>
+  ${toggle("notify_faults", o.notify_faults, "Неисправности и потеря связи", "датчики, насосы, связь с RP2040 и ESP")}
+  ${toggle("notify_alerts", o.notify_alerts, "Тревоги", "нет горячей воды, дом не прогревается")}
+  ${toggle("notify_water", o.notify_water, "Водоочистка", "соль, картриджи, регенерации, септик")}
+  ${toggle("notify_load", o.notify_load, "Высокая загрузка котла", "пора переключить котёл на большую мощность")}
+  <label class="field"><span>Порог загрузки котла за 24 ч: <b id="thr">${o.load_threshold}</b> %</span><input type="range" min="30" max="100" step="5" value="${o.load_threshold}" data-opt="load_threshold" oninput="$('#thr').textContent=this.value"></label>
+  <h3>Алиса</h3>
+  <label class="field"><span>Колонка для озвучки</span>${select("alice_speaker", o.alice_speaker, c.media_player, "— не озвучивать —")}</label>
+  ${toggle("alice_voice", o.alice_voice, "Озвучивать уведомления")}
+  <div class="grid2"><label class="field"><span>Озвучивать с</span><input type="time" data-opt="alice_from" value="${esc(String(o.alice_from).slice(0,5))}"></label>
+  <label class="field"><span>до</span><input type="time" data-opt="alice_to" value="${esc(String(o.alice_to).slice(0,5))}"></label></div>`;
+}
+function secEnergy() {
+  const o = draft.options, c = C(), src = o.energy_source;
+  const radio = (v, t, s) => `<div class="radio ${src === v ? "on" : ""}" data-source="${v}"><input type="radio" ${src === v ? "checked" : ""}><span><b>${t}</b><small>${s}</small></span></div>`;
+  let meters = "";
+  if (src !== "rp") meters = `<h3>Счётчики котла (кВт·ч)</h3><div class="hint">Отметьте счётчики всех фаз котла — показания суммируются. Расход делится на отопление и ГВС по положению 3-ходового клапана.</div>${picker("boiler_meters", o.boiler_meters, c.energy)}`;
+  return `<h2>Учёт энергии</h2><div class="hint">Откуда брать расход электроэнергии котла.</div>
+  ${radio("rp", "Косвенный (по контроллеру)", "RP2040 считает по времени работы котла и выбранной ступени 3/6/9 кВт. Работает без счётчиков.")}
+  ${radio("ha", "Умные счётчики из Home Assistant", "Например, автоматы Tuya со счётчиком на каждой фазе. Сначала добавьте интеграцию Tuya: Настройки → Устройства и службы → Добавить интеграцию → Tuya.")}
+  ${radio("rs485", "Счётчик RS485 через контроллер", "Проводной счётчик Modbus, подключённый к ESP котельной.")}
+  ${meters}
+  <h3>Мощность котла по фазам (необязательно)</h3><div class="hint">Если отметить датчики мощности фаз, приложение само будет выставлять ступень котла 3/6/9 кВт для косвенного учёта и уведомлений.</div>
+  ${picker("boiler_power", o.boiler_power, c.power)}
+  ${toggle("auto_stage", o.auto_stage, "Определять ступень котла автоматически")}
+  <h3>Вводной счётчик дома (необязательно)</h3><div class="hint">Счётчики всех фаз на вводе — покажем расход всего дома и «дом без котла».</div>
+  ${picker("house_meters", o.house_meters, c.energy)}
+  <h3>Мощность на вводе (необязательно)</h3>${picker("house_power", o.house_power, c.power)}
+  <label class="field"><span>Тариф, ₽ за кВт·ч (0 — брать цену из настроек контроллера)</span><input type="number" min="0" step="0.01" data-opt="tariff" value="${o.tariff}"></label>`;
+}
+function secExtras() {
+  const o = draft.options, c = C(), ha = S.ha || {};
+  const ext = ha.info?.external_url, path = ha.info?.alice_url_path;
+  const url = path ? (ext ? ext + path : "https://&lt;внешний адрес HA&gt;" + esc(path)) : "";
+  return `<h2>Прогноз погоды и Алиса</h2>
+  <label class="field"><span>Прогноз погоды</span>${select("weather_entity", o.weather_entity, c.weather, "— нет —")}</label>
+  ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", "контроллер начинает греть заранее, если холодает")}
+  <h3>Вопросы Алисе</h3>
+  <div class="hint">Сценарии «Дома с Алисой» работают сразу: создайте сценарий с фразой, например «Когда промывка», «Сколько соли», «Как фильтры», «Как вода», «Как отопление», «Температура в доме», «Запас мощности», «Сколько потратили», «Есть проблемы»; действие — колонка «Ничего не делай». Ответит Алиса голосом.</div>
+  ${toggle("alice_skill", o.alice_skill, "Собственный навык Яндекс.Диалогов", "можно спрашивать своими словами: «Алиса, спроси у Бойлерной, сколько соли»")}
+  ${o.alice_skill && url ? `<div class="hint">Адрес для навыка (Webhook URL на dialogs.yandex.ru):</div><code>${url}</code>` : ""}`;
+}
+function secDashboards() {
+  const own = (S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-"));
+  const other = (S.dashboards || []).filter(d => !d.url_path.startsWith("boilernaya-"));
+  const hide = new Set(draft.hide_old);
+  return `<h2>Панели</h2><div class="hint">Приложение собирает панели «Отопление» и «Вода» под ваши устройства: без неактивных зон и без того, чего нет в вашей прошивке. Старые панели можно убрать с боковой панели (они не удаляются).</div>
+  ${own.length ? `<div class="row">${own.map(d => `<a class="chip" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}</div>` : ""}
+  ${other.length ? `<h3>Убрать с боковой панели</h3>${other.map(d => `<label class="switch"><span>${esc(d.title || d.url_path)}<small>/${esc(d.url_path)}</small></span><span class="toggle"><input type="checkbox" data-hide="${esc(d.url_path)}" ${hide.has(d.url_path) ? "checked" : ""}><i></i></span></label>`).join("")}` : ""}`;
+}
+
+// ---------- обзор ----------
+function overview() {
+  const ha = S.ha, B = ha.maps.B, st = k => ha.states[B[k]]?.state;
+  const fw = B.rp_firmware ? (ha.states[B.rp_firmware] || {}) : null;
+  const stat = (v, t) => `<div class="stat"><b>${esc(v ?? "—")}</b><span>${esc(t)}</span></div>`;
+  const num = (k, u) => { const v = parseFloat(st(k)); return isNaN(v) ? "—" : (Math.round(v * 10) / 10).toLocaleString("ru") + (u ? " " + u : ""); };
+  return `<div class="card"><h2>Сейчас</h2><div class="grid2" style="margin-top:10px">
+    ${stat(num("boiler_load_24h", "%"), "загрузка котла на отопление за 24 ч")}
+    ${stat(num("kwh_day", "кВт·ч"), "котёл за сегодня")}
+    ${stat(num("rub_month", "₽"), "расходы за месяц")}
+    ${stat(st("problem") === "on" ? "есть" : st("problem") === "off" ? "нет" : "—", "проблемы")}
+  </div>
+  <div class="row" style="margin-top:14px">${B.test_notify ? `<button class="secondary" data-press="${B.test_notify}">Проверить уведомления</button>` : ""}
+  ${(S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-")).map(d => `<a class="chip" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}</div></div>
+  ${fw ? `<div class="card"><h2>Прошивка RP2040</h2><div class="hint">Обновление по воздуху: файл берётся из репозитория, проверяется по MD5; при ошибке остаётся текущая прошивка.</div>
+  <div class="row spread"><span>Состояние: <b>${fw.state === "on" ? "есть обновление" : fw.state === "off" ? "последняя версия" : esc(fw.state || "—")}</b></span>
+  ${fw.state === "on" ? `<button data-press="${B.rp_firmware}">Обновить</button>` : ""}</div></div>` : ""}
+  <div class="card"><h2>Устройства</h2>${["heating_device","water_device","softener_device"].map(k => `<div class="switch"><span>${{heating_device:"Отопление",water_device:"Водоочистка (оксидайзер)",softener_device:"Умягчитель"}[k]}</span><span>${ha.devices[k] ? `<span class="chip"><span class="dot ok"></span>${esc(ha.devices[k].name)}</span>` : `<span class="chip"><span class="dot"></span>не подключено</span>`}</span></div>`).join("")}</div>`;
+}
+
+// ---------- мастер ----------
+const STEPS = [["Устройства", secDevices], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Прогноз и Алиса", secExtras], ["Панели", secDashboards]];
+function wizard() {
+  const s = STEPS[step];
+  return `<div class="card"><div class="steps">${STEPS.map((x, i) => `<span class="step ${i === step ? "on" : i < step ? "done" : ""}">${i < step ? "✓ " : ""}${x[0]}</span>`).join("")}</div>
+  <div id="sec">${s[1]()}</div>
+  <div class="footer"><button class="secondary" id="back" ${step === 0 ? "disabled" : ""}>Назад</button>
+  ${step < STEPS.length - 1 ? `<button id="next">Далее</button>` : `<button id="finish">Готово — применить</button>`}</div></div>`;
+}
+
+async function saveAll(withDash) {
+  if (busy) return; busy = true; render();
+  try {
+    await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old});
+    if (withDash) await api("api/dashboards", {hide_old: draft.hide_old});
+    toast(withDash ? "Готово: настройки применены, панели созданы" : "Сохранено");
+    draft = null; await new Promise(r => setTimeout(r, 1500));
+  } catch (e) { toast(e.message, true); }
+  busy = false; await refresh();
+}
+
+function render() {
+  const app = $("#app"), ha = S.ha, f = S.files;
+  $("#sub").textContent = `версия ${f.bundled || "?"} · отопление и водоочистка`;
+  let h = "";
+  if (S.error) h += `<div class="card banner bad"><div><b>Нет связи с Home Assistant</b><div class="hint">${esc(S.error)}</div></div><button class="secondary" id="retry">Повторить</button></div>`;
+  if (!f.installed) h += `<div class="card banner info"><div><b>Шаг 0. Установить компонент «Бойлерная» в Home Assistant</b><div class="hint">Приложение скопирует его в custom_components и попросит перезапустить HA.</div></div><button id="install" ${busy ? "disabled" : ""}>Установить</button></div>`;
+  else if (S.settings.restart_needed) h += `<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Компонент «Бойлерная» установлен или обновлён до ${esc(f.installed)}.</div></div><button id="restart" ${busy ? "disabled" : ""}>Перезапустить</button></div>`;
+  if (busy) h += `<div class="spinner"></div>`;
+  else if (ha && f.installed && !S.settings.restart_needed) {
+    if (!ha.entry) h += wizard();
+    else {
+      const T = [["overview","Обзор"],["zones","Зоны"],["notify","Уведомления"],["energy","Энергия"],["extras","Прогноз и Алиса"],["dash","Панели"],["devices","Устройства"]];
+      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, extras: secExtras, dash: secDashboards, devices: secDevices}[tab];
+      h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
+      h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${t}</button>`).join("")}</div>`;
+      h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div><div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div></div>`;
+    }
+  }
+  app.innerHTML = h;
+  bindInputs(app);
+  app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+  app.querySelectorAll("[data-press]").forEach(b => b.onclick = async () => { try { await api("api/press", {entity_id: b.dataset.press}); toast("Отправлено"); } catch (e) { toast(e.message, true); } });
+  const on = (id, fn) => { const el = $("#" + id); if (el) el.onclick = fn; };
+  on("retry", refresh);
+  on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
+  on("restart", async () => { busy = true; render(); try { await api("api/restart", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
+    const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
+  on("back", () => { step = Math.max(0, step - 1); render(); });
+  on("next", () => { if (step === 0 && !draft.devices.heating_device && !draft.devices.water_device) return toast("Выберите хотя бы одно устройство", true);
+    if (step === 3 && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true);
+    step++; if (step === 1 && !draft.devices.heating_device) step++; render(); window.scrollTo(0, 0); });
+  on("finish", () => saveAll(true));
+  on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(tab === "zones"); });
+  on("dash", async () => { busy = true; render(); try { await api("api/dashboards", {hide_old: draft.hide_old}); toast("Панели пересобраны"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
+}
+refresh();
+setInterval(() => { if (!busy && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state").then(s => { S = s; render(); }).catch(() => {}); }, 30000);
+</script>
+</body>
+</html>
