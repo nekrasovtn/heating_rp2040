@@ -809,6 +809,11 @@ async def api_state(_req):
         dashes = await ha.call({"type": "lovelace/dashboards/list"})
         res["dashboards"] = [{"id": d["id"], "url_path": d["url_path"], "title": d.get("title"),
                               "show_in_sidebar": d.get("show_in_sidebar")} for d in dashes]
+        st = res["settings"]
+        loaded = ((res["ha"] or {}).get("info") or {}).get("version")
+        if st.get("restart_needed") and loaded and loaded == files.get("installed"):
+            st["restart_needed"] = False     # HA уже перезапущен (например, не из приложения)
+            save_settings(st)
         if res["ha"].get("entry") and not _req.query.get("light"):
             res["plan"] = await dashboards_plan(res["ha"])
     except Exception as err:  # noqa: BLE001
