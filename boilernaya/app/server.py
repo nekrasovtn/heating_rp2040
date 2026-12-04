@@ -557,6 +557,24 @@ def add_secrets(values: dict[str, str]) -> None:
             fh.write(f"{k}: {json.dumps(v, ensure_ascii=False)}\n")
 
 
+def set_secret(key: str, value: str) -> None:
+    """Записать секрет, заменив старое значение (нужно при переносе ключа API из старого файла)."""
+    import re
+    path = ESP_DIR + "/secrets.yaml"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            txt = fh.read()
+    except OSError:
+        txt = ""
+    line = f"{key}: {json.dumps(value, ensure_ascii=False)}"
+    if re.search(rf"(?m)^{re.escape(key)}:", txt):
+        txt = re.sub(rf"(?m)^{re.escape(key)}:.*$", lambda _m: line, txt)
+    else:
+        txt += f"\n{line}\n"
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(txt)
+
+
 def _gen_key() -> str:
     import base64
     return base64.b64encode(os.urandom(32)).decode()
@@ -673,8 +691,8 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
     if old and not is_wrapper:
         # переход на пакет: ключ API и имя берём из старого файла - устройство останется тем же
         k = _old_value(old, r"encryption:\s*\n\s*key:\s*\"?([A-Za-z0-9+/=]{40,})")
-        if k:
-            secrets_new[ROLE_KEYS[role]] = k
+        if k:   # ключ, с которым устройство уже работает в HA, важнее любого другого
+            set_secret(ROLE_KEYS[role], k)
         device_name = _old_value(old, r"\n\s*name:\s*\"?([a-z0-9-]+)") or device_name
         friendly_name = _old_value(old, r"friendly_name:\s*\"?([^\"\n]+)") or friendly_name
         rp_url = _old_value(old, r"initial_value:\s*\"(http[^\"]+/rp2040/)\"")
@@ -878,6 +896,33 @@ async def api_esp(_req):
     return ok({"versions": await esp_versions(), "addon": await esphome_addon(),
                "wifi_ok": bool(read_secrets().get("wifi_ssid")),
                "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2"})
+
+
+TEST_PREFIX = "zz-boilernaya-test-"
+
+
+@routes.post("/api/esp/selftest")
+async def api_esp_selftest(req):
+    """Служебное: файл устройства для проверки сборки на другой плате (без прошивки)."""
+    b = await req.json()
+    ver = await esp_versions()
+    role, board = b.get("role"), b.get("board")
+    if not ver or role not in ROLE_KEYS or board not in role_boards(ver, role)[0]:
+        return fail("неизвестная роль или плата")
+    name = f"{TEST_PREFIX}{role}-{board}".replace("_", "-")
+    with open(os.path.join(ESP_DIR, name + ".yaml"), "w", encoding="utf-8") as fh:
+        fh.write(wrapper_text(role, ver, name, "Тест " + role, board, "http://homeassistant.local:8123/local/rp2040/"))
+    return ok({"config": name + ".yaml"})
+
+
+@routes.post("/api/esp/selftest_cleanup")
+async def api_esp_selftest_cleanup(req):
+    gone = []
+    for f in os.listdir(ESP_DIR):
+        if f.startswith(TEST_PREFIX) and f.endswith(".yaml"):
+            os.remove(os.path.join(ESP_DIR, f))
+            gone.append(f)
+    return ok(gone)
 
 
 @routes.post("/api/esp/prepare")
