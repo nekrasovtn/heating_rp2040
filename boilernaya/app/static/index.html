@@ -99,6 +99,7 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .ghint{color:var(--muted);font-size:13px;padding:10px 16px 0}
 .okpill{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);border-radius:8px;padding:3px 10px;font-weight:600;font-size:13px}
 .badpill{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);border-radius:8px;padding:3px 10px;font-weight:600;font-size:13px}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:10px}
 .heroes{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:0 0 16px}
 .hero{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:14px;display:flex;gap:12px;align-items:center}
 .hero .hico{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:var(--chip);flex:none}
@@ -863,7 +864,26 @@ function overview() {
       ${B.kwh_day ? `<span class="stat2">сегодня <b>${fmt(num(B.kwh_day), "кВт·ч")}</b></span>` : ""}${B.kwh_month ? `<span class="stat2">за месяц <b>${fmt(num(B.kwh_month, 0), "кВт·ч", 0)}</b></span>` : ""}
     </div></div>`;
   }
+  if (hasW() && !hasH()) {
+    const flow = (num(E("W", "sensor/Flow rate"), 2) || 0), used = num(E("W", "sensor/Oxidizer used 24h"), 2);
+    const nx = [["оксидайзер", raw(E("W", "text_sensor/Oxidizer next regeneration"))], ["умягчитель", raw(E("W", "text_sensor/Softener next regeneration"))]].filter(x => x[1] && /^\d{4}-/.test(x[1])).sort((a, b) => a[1] < b[1] ? -1 : 1)[0];
+    const sl = num(E("W", "sensor/Salt level"), 0), bbi = num(E("W", "sensor/BB20 in resource"), 0), bbo = num(E("W", "sensor/BB20 out resource"), 0);
+    const bbMin = bbi == null ? bbo : bbo == null ? bbi : Math.min(bbi, bbo);
+    const lost = [["water_device", "оксидайзер"], ["softener_device", "умягчитель"]].filter(([k]) => S.ha.devices[k] && raw(E(k === "water_device" ? "W" : "S", "binary_sensor/Valve link")) === "off").map(x => "нет связи: " + x[1]);
+    const wp = [...lost, ...(sl != null && sl < 20 ? ["мало соли"] : []), ...(bbMin != null && bbMin < 10 ? ["заменить BB20"] : []), ...(wAlert && !/^(OK|ok|—|unknown|)$/.test(wAlert) ? [wAlert] : [])];
+    const regenNow = on(E("W", "binary_sensor/Regenerating")) || on(E("S", "binary_sensor/Regenerating"));
+    h += `<div class="heroes" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
+      ${hero("💧", "расход сейчас", flow > 0 ? fmt(flow, "м³/ч", 2) : "нет", flow > 0 ? "вода идёт" : "вода не расходуется")}
+      ${hero("🚰", "воды за 24 часа", fmt(used, "м³", 2), B.water_ox_day ? `сегодня ${fmt(num(B.water_ox_day, 2), "м³", 2)}` : "")}
+      ${hero("🔄", regenNow ? "промывка" : "следующая промывка", regenNow ? "идёт" : nx ? esc(fmtWhen(nx[1])) : "—", regenNow ? "" : nx ? nx[0] : "", regenNow ? "warm" : "")}
+      ${E("W", "sensor/Salt level") ? hero("🧂", "соль", fmt(sl, "%", 0), `${fmt(num(E("W", "sensor/Salt in tank")), "кг")} · хватит на ${fmt(num(E("W", "sensor/Salt enough for"), 0), "", 0)} пром.`, sl != null && sl < 20 ? "bad" : "") : ""}
+      ${bbMin != null ? hero("🧴", "картриджи BB20", fmt(bbMin, "%", 0), `меньший из двух · ${fmt(Math.min(num(E("W", "sensor/BB20 in days left"), 0) ?? 1e9, num(E("W", "sensor/BB20 out days left"), 0) ?? 1e9), "дн.", 0)}`, bbMin < 10 ? "bad" : "") : ""}
+      ${hero(wp.length ? "⚠️" : "✅", wp.length ? "требует внимания" : "всё в порядке", wp.length ? wp.length + " " + (wp.length === 1 ? "проблема" : "проблемы") : "норма", wp.slice(0, 2).map(esc).join(", "), wp.length ? "bad" : "good")}
+    </div>`;
+  }
   if (hasW()) {
+    if (!CARDS) api("api/cards").then(c => { CARDS = c; render(); }).catch(() => {});
+    if (CARDS?.url) h += `<div class="card"><h2>Клапаны</h2><div class="vgrid" data-cprev="thermostat"></div></div>`;
     const salt = num(E("W", "sensor/Salt level"), 0), kg = num(E("W", "sensor/Salt in tank")), enough = num(E("W", "sensor/Salt enough for"), 0);
     const bar = (label, pct, sub) => `<div class="wbar"><div class="row spread"><span>${label}</span><b>${pct == null ? "—" : pct + " %"}</b></div><div class="zbar big"><i class="${pct != null && pct < 20 ? "low" : ""}" style="width:${pct ?? 0}%"></i></div>${sub ? `<div class="zsub">${sub}</div>` : ""}</div>`;
     const bbIn = num(E("W", "sensor/BB20 in resource"), 0), bbOut = num(E("W", "sensor/BB20 out resource"), 0);
@@ -888,7 +908,7 @@ function overview() {
     <div class="ccard"><h4><span class="ico">🧭</span>Быстрые действия</h4><div class="rows" style="padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px">
       ${(S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-")).map(d => `<a class="pill" style="text-decoration:none" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}
       ${B.test_notify ? `<button class="pill" data-press="${B.test_notify}">🔔 Проверить уведомления</button>` : ""}
-      <button class="pill" data-tab="upd">⬆️ Обновления</button><button class="pill" data-tab="weather">🌤️ Погода</button></div></div></div>`;
+      <button class="pill" data-tab="upd">⬆️ Обновления</button>${hasH() ? `<button class="pill" data-tab="weather">🌤️ Погода</button>` : ""}</div></div></div>`;
   return h;
 }
 // ---------- прошивка ESP через ESPHome Device Builder ----------

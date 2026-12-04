@@ -21,7 +21,7 @@
  * Стиль для всех карточек хранится в /local/boilernaya/cards.json ({"style": "ring"}),
  * его меняет приложение (вкладка «Панели» -> «Карточки водоочистки»).
  */
-const BN_VERSION = "1.2.1";
+const BN_VERSION = "1.2.2";
 const BN_STYLES = ["ring", "tile", "thermostat"];
 let bnGlobal = {}, bnLoaded = false;
 const bnStyleReady = fetch(`/local/boilernaya/cards.json?t=${Date.now()}`)
@@ -185,12 +185,17 @@ class BoilernayaValveCard extends HTMLElement {
       <path d="${arc(a0, a0 + span)}" stroke="${C.track}" stroke-width="20" fill="none" stroke-linecap="round"/>
       ${p > 0.5 ? `<path d="${arc(a0, end)}" stroke="${col}" stroke-width="20" fill="none" stroke-linecap="round"/>` : ""}
       <circle cx="${hx}" cy="${hy}" r="13" fill="var(--card-background-color, #fff)" stroke="${col}" stroke-width="3"/>${centre}</svg>`;
-    const feats = [];
-    if (!d.regenerating) feats.push(["Промывка", d.next]);
-    if (d.flow != null) feats.push(["Сейчас", d.flow > 0 ? `${f1(d.flow)} м³/ч` : "нет расхода"]);
-    if (d.used24 != null) feats.push(["За сутки", `${f1(d.used24)} м³`]);
-    if (d.kind === "softener" && d.salt != null) feats.push(["Соль", `${f0(d.salt)}%${d.saltEnough != null ? ` · ${f0(d.saltEnough)} пром.` : ""}`, d.salt < 20]);
-    if (d.kind === "oxidizer" && d.bbIn != null) feats.push(["BB20", `${f0(d.bbIn)}% / ${f0(d.bbOut)}%`, Math.min(d.bbIn, d.bbOut ?? 100) < 10]);
+    const v = (x, f) => x == null ? "—" : f(x);
+    const feats = [
+      ["Промывка", d.regenerating ? "идёт сейчас" : d.next || "—"],
+      ["Через", v(d.days, x => `${f0(x)} дн.`)],
+      ["Сейчас", v(d.flow, x => x > 0 ? `${f1(x)} м³/ч` : "нет расхода")],
+      ["За сутки", v(d.used24, x => `${f1(x)} м³`)],
+      ...(d.kind === "softener" ? [
+        ["Соль", v(d.salt, x => `${f0(x)}%${d.saltKg != null ? ` · ${f0(d.saltKg)} кг` : ""}`), d.salt != null && d.salt < 20],
+        ["Соли хватит", v(d.saltEnough, x => `на ${f0(x)} пром.`), d.saltEnough != null && d.saltEnough < 2]] : [
+        ["BB20 вход", v(d.bbIn, x => `${f0(x)}%${d.bbInDays != null ? ` · ${f0(d.bbInDays)} дн.` : ""}`), d.bbIn != null && d.bbIn < 10],
+        ["BB20 выход", v(d.bbOut, x => `${f0(x)}%${d.bbOutDays != null ? ` · ${f0(d.bbOutDays)} дн.` : ""}`), d.bbOut != null && d.bbOut < 10]])];
     return `<div class="th">
       <div class="thtop"><span class="chipwrap">${d.regenerating ? `<span class="chip regen">${ICON_SYNC}промывка</span>` : d.link === false ? `<span class="chip off">нет связи</span>` : ""}</span>
         <span class="more" data-more="${esc(this._config.entity)}">${ICON_DOTS}</span></div>
@@ -241,7 +246,8 @@ ha-card, .hcf { padding:16px; color:var(--primary-text-color, #1f2933); font-siz
 .stats div { display:flex; flex-direction:column; padding:8px 10px; border-radius:10px; background:var(--secondary-background-color, rgba(127,127,127,.08)) }
 .stats b { font-weight:500 } .stats span { font-size:12px; color:var(--secondary-text-color, #6b7785) }
 /* термостат */
-.th { position:relative }
+.th { position:relative; container-type:inline-size }
+@container (max-width: 380px) { .feats { gap:6px } .feat { padding:7px 4px } .feat b { font-size:12.5px } .feat span { font-size:10.5px } }
 .thtop { display:flex; justify-content:space-between; align-items:center; min-height:28px }
 .more { color:var(--secondary-text-color, #6b7785); cursor:pointer; display:inline-flex }
 .dialwrap { position:relative; width:100%; max-width:300px; margin:-8px auto 0; cursor:pointer }
@@ -253,8 +259,8 @@ ha-card, .hcf { padding:16px; color:var(--primary-text-color, #1f2933); font-siz
 .dval span { font-size:20px; margin-left:3px; vertical-align:top; position:relative; top:8px; color:var(--secondary-text-color, #6b7785) }
 .dsub { font-size:12.5px; color:var(--secondary-text-color, #6b7785); margin-top:2px; max-width:62%; line-height:1.3 }
 .thname { text-align:center; font-size:16px; font-weight:500; margin:-6px 0 12px }
-.feats { display:grid; grid-template-columns:repeat(auto-fit, minmax(92px, 1fr)); gap:8px }
-.feat { display:flex; flex-direction:column; align-items:center; padding:8px 6px; border-radius:12px; background:var(--secondary-background-color, rgba(127,127,127,.08)); text-align:center }
+.feats { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px }
+.feat { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; min-height:46px; padding:8px 6px; border-radius:12px; background:var(--secondary-background-color, rgba(127,127,127,.08)); text-align:center }
 .feat span { font-size:11.5px; color:var(--secondary-text-color, #6b7785) } .feat b { font-weight:500; font-size:13.5px }
 .feat.bad b { color:${C.warn} }
 .hcf0 { padding:16px; color:var(--secondary-text-color, #6b7785) }
