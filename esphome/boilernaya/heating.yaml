@@ -2215,31 +2215,31 @@ modbus_server:
 sensor:
   # v3.12: текущие адреса и выводы RP2040 (эхо от RP)
   - platform: template
-    name: "RP: адрес платы гальваноразвязки"
+    name: "HW6 RP: адрес платы гальваноразвязки"
     accuracy_decimals: 0
     entity_category: diagnostic
     update_interval: 10s
     lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[1] : NAN;'
   - platform: template
-    name: "RP: адрес ESP на шине"
+    name: "HW7 RP: адрес ESP на шине"
     accuracy_decimals: 0
     entity_category: diagnostic
     update_interval: 10s
     lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[2] : NAN;'
   - platform: template
-    name: "RP: вывод RS-485 TX"
+    name: "HW8 RP: вывод RS-485 TX"
     accuracy_decimals: 0
     entity_category: diagnostic
     update_interval: 10s
     lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[3] : NAN;'
   - platform: template
-    name: "RP: вывод RS-485 RX"
+    name: "HW9 RP: вывод RS-485 RX"
     accuracy_decimals: 0
     entity_category: diagnostic
     update_interval: 10s
     lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[4] : NAN;'
   - platform: template
-    name: "RP: вывод датчиков DS18B20"
+    name: "HW10 RP: вывод датчиков DS18B20"
     accuracy_decimals: 0
     entity_category: diagnostic
     update_interval: 10s
@@ -3193,14 +3193,14 @@ climate:
 select:
   # v3.12: выводы RS-485 на RP2040 (UART1)
   - platform: template
-    name: "RP: новый вывод RS-485 TX"
+    name: "HW3 RP: новый вывод RS-485 TX"
     id: hw_new_tx
     optimistic: true
     entity_category: config
     options: ["GP4", "GP8", "GP20", "GP24"]
     initial_option: "GP8"
   - platform: template
-    name: "RP: новый вывод RS-485 RX"
+    name: "HW4 RP: новый вывод RS-485 RX"
     id: hw_new_rx
     optimistic: true
     entity_category: config
@@ -3307,7 +3307,7 @@ select:
 number:
   # v3.12: новые адреса/выводы RP2040 - применяются кнопкой «RP: применить адреса и выводы»
   - platform: template
-    name: "RP: новый адрес платы гальваноразвязки"
+    name: "HW1 RP: новый адрес платы гальваноразвязки"
     id: hw_new_io_addr
     min_value: 1
     max_value: 247
@@ -3316,7 +3316,7 @@ number:
     entity_category: config
     mode: box
   - platform: template
-    name: "RP: новый вывод датчиков DS18B20"
+    name: "HW2 RP: новый вывод датчиков DS18B20"
     id: hw_new_ow
     min_value: 0
     max_value: 28
@@ -3639,7 +3639,7 @@ switch:
 button:
   # v3.12: применить адреса/выводы на RP2040 (RP перезагрузится и проверит связь; нет связи 2 мин - вернёт старые)
   - platform: template
-    name: "RP: применить адреса и выводы"
+    name: "HW5 RP: применить адреса и выводы"
     icon: "mdi:swap-horizontal"
     entity_category: config
     on_press:
@@ -4106,7 +4106,7 @@ interval:
 text_sensor:
   # v3.12: что происходит со сменой адресов/выводов
   - platform: template
-    name: "RP: смена адресов и выводов"
+    name: "HW11 RP: смена адресов и выводов"
     entity_category: diagnostic
     update_interval: 5s
     lambda: |-

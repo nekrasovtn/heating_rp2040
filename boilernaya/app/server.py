@@ -261,7 +261,7 @@ async def collect() -> dict:
                and (e.get("device_id") in our_devs or e.get("platform") == DOMAIN)]
     want |= set(updates)
     import re as _re
-    want |= {e for k, e in maps["H"].items() if _re.search(r"/(K\d+ |Ветер|Прогноз|HA \d|RP: )", k)}
+    want |= {e for k, e in maps["H"].items() if _re.search(r"/(K\d+ |Ветер|Прогноз|HA \d|HW\d+ )", k)}
     want |= {s["entity_id"] for s in states if s["entity_id"].startswith("weather.") or s["entity_id"] == "sun.sun"}
     for mk in ("H", "W", "S"):   # для «Обзора»: все показания контроллеров
         want |= {e for k, e in maps[mk].items() if k.split("/", 1)[0] in ("sensor", "binary_sensor", "text_sensor", "climate")}
