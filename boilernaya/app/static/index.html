@@ -310,7 +310,7 @@ function secZones() {
   const off = new Set((draft.options.inactive_zones || []).map(String));
   return `<h2>Зоны отопления</h2><div class="hint">Неактивная зона не греется, не участвует в тревогах и средних значениях и не показывается на панелях. Для полного отключения нужна прошивка RP 6.8 или новее.</div>
   <div class="hint">Название можно поменять — оно появится на панелях, в уведомлениях и ответах Алисы.</div>
-  ${ZONE_DEF.map(([c, n], i) => `<div class="zone"><span style="flex:1;display:flex;gap:10px;align-items:center"><b>${i + 1}.</b><input type="text" data-zname="${i + 1}" placeholder="${esc(n)}" value="${esc(draft.options.zone_names[String(i + 1)] || "")}" style="max-width:260px"></span><span class="toggle" title="Активна"><input type="checkbox" data-zone="${i + 1}" ${off.has(String(i + 1)) ? "" : "checked"}><i></i></span></div>`).join("")}`;
+  ${ZONE_DEF.map(([c, n], i) => `<div class="zone"><span style="flex:1;display:flex;gap:10px;align-items:center"><b>${i + 1}.</b><input type="text" data-zname="${i + 1}" placeholder="${esc(n)}" value="${esc(draft.options.zone_names[String(i + 1)] || "")}" style="max-width:260px"></span><label class="toggle" title="Активна"><input type="checkbox" data-zone="${i + 1}" ${off.has(String(i + 1)) ? "" : "checked"}><i></i></label></div>`).join("")}`;
 }
 function secNotify() {
   const o = draft.options, c = C();
@@ -457,7 +457,7 @@ function ctl(eid, label) {
   if (v === "unavailable" || v === undefined) c = `<span class="ro">недоступно</span>`;
   else if (dom === "number") c = `<input type="number" data-set="${eid}" value="${esc(v)}" min="${a.min ?? ""}" max="${a.max ?? ""}" step="${a.step ?? "any"}"><span class="ro">${esc(a.unit_of_measurement || "")}</span>`;
   else if (dom === "select") c = `<select data-set="${eid}">${(a.options || []).map(x => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
-  else if (dom === "switch" || dom === "input_boolean") c = `<span class="toggle"><input type="checkbox" data-set="${eid}" ${v === "on" ? "checked" : ""}><i></i></span>`;
+  else if (dom === "switch" || dom === "input_boolean") c = `<label class="toggle"><input type="checkbox" data-set="${eid}" ${v === "on" ? "checked" : ""}><i></i></label>`;
   else if (dom === "time") c = `<input type="time" data-set="${eid}" value="${esc(String(v).slice(0,5))}">`;
   else if (dom === "text") c = `<input type="text" data-set="${eid}" value="${esc(v)}">`;
   else if (dom === "button") c = `<button class="secondary" data-set="${eid}">Нажать</button>`;
@@ -537,7 +537,7 @@ function ctl2(eid, label) {
     return row("", `<div class="opts">${opts.map(o => `<div class="radio ${o === v ? "on" : ""}" data-pick2="${eid}" data-v="${esc(o)}"><input type="radio" ${o === v ? "checked" : ""}><span><b>${esc(o)}</b>${OPT_HINT[o] ? `<small>${esc(OPT_HINT[o])}</small>` : ""}</span></div>`).join("")}</div>`);
   }
   if (dom === "number") return row(`<span class="stepper"><button type="button" data-step="${eid}" data-d="-1">−</button><input type="number" data-set2="${eid}" value="${esc(v)}" min="${a.min ?? ""}" max="${a.max ?? ""}" step="${a.step ?? "any"}">${u ? `<span>${esc(u)}</span>` : ""}<button type="button" data-step="${eid}" data-d="1">+</button></span>`);
-  if (dom === "switch" || dom === "input_boolean") return row(`<span class="toggle"><input type="checkbox" data-set2="${eid}" ${v === "on" ? "checked" : ""}><i></i></span>`);
+  if (dom === "switch" || dom === "input_boolean") return row(`<label class="toggle"><input type="checkbox" data-set2="${eid}" ${v === "on" ? "checked" : ""}><i></i></label>`);
   if (dom === "time") return row(`<input type="time" data-set2="${eid}" value="${esc(String(v).slice(0, 5))}" style="width:130px">`);
   if (dom === "text") return row(`<input type="text" data-set2="${eid}" value="${esc(v)}" style="max-width:260px">`);
   if (dom === "button") return row(`<button type="button" class="secondary" data-press2="${eid}">${/Сброс|Отмен/.test(label) ? "↺ " : "▶ "}${esc(/Сбросить|Отменить|Запустить|Обновить|Назначить|Освободить/.test(label) ? label.split(" ")[0] : "Нажать")}</button>`);
