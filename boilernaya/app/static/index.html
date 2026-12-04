@@ -120,6 +120,8 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .cl{margin-top:10px;background:var(--bg);border-radius:10px;padding:8px 12px;font-size:13px}.cl.new{background:color-mix(in srgb,var(--accent) 7%,var(--bg))}
 .cl summary{font-weight:600;color:var(--muted);margin:0}.clh{font-weight:700;margin-bottom:4px}
 .clv ul{margin:4px 0 6px;padding-left:20px}.clv li{margin:2px 0}
+.cstyle{border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0;background:var(--card)}.cstyle.on{border-color:var(--accent)}
+.cprev{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:10px}
 .secthead{display:flex;align-items:center;gap:12px;margin:4px 0 14px}.secthead .ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:linear-gradient(135deg,#0b7bd6,#18b3a6);color:#fff}
 .secthead h2{margin:0}.secthead .hint{margin:2px 0 0}
 .ed{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
@@ -241,6 +243,8 @@ function bindInputs(root) {
   }));
   const on2 = (id, fn) => { const el = root.querySelector("#" + id); if (el) el.onclick = fn; };
   bindEditors(root);
+  root.querySelectorAll("[data-cstyle]").forEach(b => b.onclick = async () => { try { await api("api/cards", {style: b.dataset.cstyle}); CARDS.style = b.dataset.cstyle; toast("Стиль карточек сохранён — откройте панель «Водоочистка» заново"); render(); } catch (e) { toast(e.message, true); } });
+  mountCardPreviews(root);
   root.querySelectorAll("[data-pick2]").forEach(b => b.onclick = async () => { await setEntity(b.dataset.pick2, b.dataset.v); render(); });
   root.querySelectorAll("[data-set2]").forEach(el => el.addEventListener("change", async () => {
     let v = el.type === "checkbox" ? el.checked : el.value; if (el.type === "number") v = parseFloat(v); await setEntity(el.dataset.set2, v); }));
@@ -752,6 +756,40 @@ function dashBanner() {
     <div class="hint">Если обновить, ваша текущая панель сохранится в резервную копию — вернуть её можно в любой момент на вкладке «Панели».${d.modified ? " Вы меняли эту панель вручную — ваши изменения тоже будут в копии." : ""}</div></div>
     <div class="row"><button class="secondary" data-ddecline="${n}">Не сейчас</button><button data-dapply="${n}">Обновить панель</button></div></div>`).join("");
 }
+// ---------- карточки водоочистки: стиль и живой предпросмотр ----------
+let CARDS = null;
+const CARD_STYLES = [["ring", "Кольцо", "круговая шкала остатка, рядом главное"], ["tile", "Плитка", "крупная цифра и полоса, показатели блоками"], ["list", "Список", "строгий список строк, ничего лишнего"]];
+function valveConfigs() {
+  const M = S.ha.maps || {}, W = M.W || {}, Sm = M.S || {};
+  const pick = (mp, o) => Object.fromEntries(Object.entries(o).map(([k, [m, key]]) => [k, (m === "W" ? W : Sm)[key]]).filter(([, v]) => v));
+  const out = [];
+  if (W["sensor/Remaining volume"]) out.push({type: "custom:boilernaya-valve-card", kind: "oxidizer", title: "Обезжелезивание", entity: W["sensor/Remaining volume"], optional: pick(0, {
+    resource: ["W", "sensor/Oxidizer resource"], capacity: ["W", "sensor/Oxidizer capacity"], days: ["W", "sensor/Oxidizer days to regeneration"], next: ["W", "text_sensor/Oxidizer next regeneration"],
+    flow: ["W", "sensor/Flow rate"], used24: ["W", "sensor/Oxidizer used 24h"], regenerating: ["W", "binary_sensor/Regenerating"], stage: ["W", "text_sensor/Regeneration stage"],
+    stage_left: ["W", "sensor/Stage remaining"], regen_progress: ["W", "sensor/Oxidizer regeneration progress"], regen_left: ["W", "sensor/Oxidizer regeneration left"], link: ["W", "binary_sensor/Valve link"],
+    bb_in: ["W", "sensor/BB20 in resource"], bb_in_days: ["W", "sensor/BB20 in days left"], bb_out: ["W", "sensor/BB20 out resource"], bb_out_days: ["W", "sensor/BB20 out days left"]})});
+  if (Sm["sensor/Remaining volume"]) out.push({type: "custom:boilernaya-valve-card", kind: "softener", title: "Умягчитель", entity: Sm["sensor/Remaining volume"], optional: pick(0, {
+    resource: ["W", "sensor/Softener resource"], capacity: ["W", "sensor/Softener capacity"], days: ["W", "sensor/Softener days to regeneration"], next: ["W", "text_sensor/Softener next regeneration"],
+    flow: ["S", "sensor/Flow rate"], used24: ["W", "sensor/Softener used 24h"], regenerating: ["S", "binary_sensor/Regenerating"], stage: ["S", "text_sensor/Regeneration stage"],
+    stage_left: ["S", "sensor/Stage remaining"], regen_progress: ["W", "sensor/Softener regeneration progress"], regen_left: ["W", "sensor/Softener regeneration left"], link: ["S", "binary_sensor/Valve link"],
+    salt: ["W", "sensor/Salt level"], salt_kg: ["W", "sensor/Salt in tank"], salt_enough: ["W", "sensor/Salt enough for"]})});
+  return out;
+}
+function secCards() {
+  if (!hasW()) return "";
+  if (!CARDS) { api("api/cards").then(c => { CARDS = c; render(); }).catch(() => { CARDS = {style: "ring", url: null}; render(); }); return ""; }
+  return `<h3 style="margin-top:22px">Карточки водоочистки</h3><div class="hint">Карточки оксидайзера и умягчителя ставятся вместе с приложением и стоят на панели «Водоочистка» (раздел «Клапаны»). Выберите стиль — он применится ко всем карточкам; откройте панель заново, чтобы увидеть.</div>
+    ${CARD_STYLES.map(([k, t, d]) => `<div class="cstyle ${CARDS.style === k ? "on" : ""}"><div class="radio ${CARDS.style === k ? "on" : ""}" data-cstyle="${k}"><input type="radio" ${CARDS.style === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>
+      <div class="cprev" data-cprev="${k}"></div></div>`).join("")}`;
+}
+async function mountCardPreviews(root) {
+  const boxes = root.querySelectorAll("[data-cprev]"); if (!boxes.length || !CARDS?.url) return;
+  try { await import(CARDS.url); } catch (e) { boxes.forEach(b => b.innerHTML = `<div class="hint">Предпросмотр недоступен: карточки ещё не установлены (перезапустите приложение).</div>`); return; }
+  const hass = {states: Object.fromEntries(Object.entries(S.ha.states || {}).map(([k, v]) => [k, {entity_id: k, state: String(v.state), attributes: v.attr || {}}]))};
+  for (const b of boxes) for (const cfg of valveConfigs()) {
+    const el = document.createElement("boilernaya-valve-card"); el.setConfig({...cfg, style: b.dataset.cprev}); el.hass = hass; b.appendChild(el);
+  }
+}
 function secDashboards() {
   const P = S.plan || {};
   const other = (S.dashboards || []).filter(d => !d.url_path.startsWith("boilernaya-"));
@@ -766,6 +804,13 @@ function secDashboards() {
 }
 
 // ---------- обзор ----------
+function fmtWhen(v) {   // ISO-время -> «сегодня в 03:00» / «завтра в …» / «12 декабря в …»
+  if (!v || !/^\d{4}-\d\d-\d\dT/.test(v)) return v || "—";
+  const d = new Date(v); if (isNaN(d)) return v;
+  const now = new Date(), d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.floor((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - d0) / 86400000), t = d.toLocaleTimeString("ru", {hour: "2-digit", minute: "2-digit"});
+  return diff === 0 ? `сегодня в ${t}` : diff === 1 ? `завтра в ${t}` : diff > 1 && diff < 7 ? `${d.toLocaleDateString("ru", {weekday: "long"})} в ${t}` : `${d.toLocaleDateString("ru", {day: "numeric", month: "long"})} в ${t}`;
+}
 function overview() {
   const ha = S.ha, M = ha.maps || {}, B = M.B || {}, st = ha.states;
   const E = (map, key) => (M[map] || {})[key];
@@ -828,8 +873,8 @@ function overview() {
       ${bar("🧴 Картридж BB20 на входе", bbIn, `осталось ${fmt(num(E("W", "sensor/BB20 in days left"), 0), "дн.", 0)}`)}
       ${bar("🧴 Картридж BB20 на выходе", bbOut, `осталось ${fmt(num(E("W", "sensor/BB20 out days left"), 0), "дн.", 0)}`)}</div>
       <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:12px">
-        <span class="stat2">промывка оксидайзера: <b>${esc(raw(E("W", "text_sensor/Oxidizer next regeneration")) || "—")}</b></span>
-        <span class="stat2">промывка умягчителя: <b>${esc(raw(E("W", "text_sensor/Softener next regeneration")) || "—")}</b></span>
+        <span class="stat2">промывка оксидайзера: <b>${esc(fmtWhen(raw(E("W", "text_sensor/Oxidizer next regeneration"))))}</b></span>
+        <span class="stat2">промывка умягчителя: <b>${esc(fmtWhen(raw(E("W", "text_sensor/Softener next regeneration"))))}</b></span>
         ${B.water_ox_day ? `<span class="stat2">воды сегодня <b>${fmt(num(B.water_ox_day, 2), "м³", 2)}</b></span>` : ""}
         <span class="stat2">за 24 ч <b>${fmt(num(E("W", "sensor/Oxidizer used 24h"), 2), "м³", 2)}</b></span>
       </div>${wAlert && !/^(OK|ok|—|unknown|)$/.test(wAlert) ? `<div class="hint" style="margin-top:8px">Последнее событие: ${esc(wAlert)}</div>` : ""}</div>`;
@@ -1157,7 +1202,7 @@ function render() {
     else {
       const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (!T.some(t => t[0] === tab)) tab = "overview";
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevices, ctrlH: secCtrlH, ctrlW: secCtrlW, upd: secUpdates}[tab];
+      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: () => secDashboards() + secCards(), devices: secDevices, ctrlH: secCtrlH, ctrlW: secCtrlW, upd: secUpdates}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${t}</button>`).join("")}</div>`;

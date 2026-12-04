@@ -100,6 +100,8 @@ def clean(node: Any, r: Resolver, key: str | None = None):
         for k, v in node.items():
             c = clean(v, r, k)
             if c is GONE:
+                if key == "optional":   # необязательные сущности карточки: нет - просто без неё
+                    continue
                 return GONE
             out[k] = c
         if _empty_card(out):

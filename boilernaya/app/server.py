@@ -1174,8 +1174,74 @@ async def api_press(req):
     return ok()
 
 
+# ---------- карточки водоочистки (custom:boilernaya-valve-card) ----------
+CARDS_DIR = "/homeassistant/www/boilernaya"
+CARDS_JS = "boilernaya-cards.js"
+CARD_STYLES = ("ring", "tile", "list")
+
+
+def cards_version() -> str:
+    import hashlib
+    with open(os.path.join(HERE, "www", CARDS_JS), "rb") as fh:
+        return hashlib.md5(fh.read()).hexdigest()[:8]
+
+
+def cards_style() -> str:
+    try:
+        with open(os.path.join(CARDS_DIR, "cards.json"), encoding="utf-8") as fh:
+            st = json.load(fh).get("style")
+        return st if st in CARD_STYLES else "ring"
+    except (OSError, ValueError):
+        return "ring"
+
+
+def set_cards_style(style: str) -> None:
+    os.makedirs(CARDS_DIR, exist_ok=True)
+    with open(os.path.join(CARDS_DIR, "cards.json"), "w", encoding="utf-8") as fh:
+        json.dump({"style": style}, fh)
+
+
+async def install_cards() -> str:
+    """Скопировать JS карточек в /config/www/boilernaya и зарегистрировать как ресурс панелей."""
+    ver = cards_version()
+    os.makedirs(CARDS_DIR, exist_ok=True)
+    shutil.copy2(os.path.join(HERE, "www", CARDS_JS), os.path.join(CARDS_DIR, CARDS_JS))
+    if not os.path.exists(os.path.join(CARDS_DIR, "cards.json")):
+        set_cards_style("ring")
+    url = f"/local/boilernaya/{CARDS_JS}?v={ver}"
+    try:
+        res = await ha.call({"type": "lovelace/resources"})
+        mine = [r for r in res if f"/boilernaya/{CARDS_JS}" in r.get("url", "")]
+        if not mine:
+            await ha.call({"type": "lovelace/resources/create", "res_type": "module", "url": url})
+        elif mine[0]["url"] != url:
+            await ha.call({"type": "lovelace/resources/update", "resource_id": mine[0]["id"],
+                           "res_type": "module", "url": url})
+    except HAError as err:
+        LOG.warning("Не удалось зарегистрировать карточки: %s", err.message)
+    return url
+
+
+@routes.get("/api/cards")
+async def api_cards_get(_req):
+    return ok({"style": cards_style(), "url": f"/local/boilernaya/{CARDS_JS}?v={cards_version()}"})
+
+
+@routes.post("/api/cards")
+async def api_cards_set(req):
+    b = await req.json()
+    if b.get("style") not in CARD_STYLES:
+        return fail("Неизвестный стиль")
+    set_cards_style(b["style"])
+    return ok({"style": b["style"]})
+
+
 async def on_startup(_app) -> None:
     await ha.start()
+    try:
+        await install_cards()
+    except Exception:  # noqa: BLE001
+        LOG.exception("Карточки водоочистки не установлены")
     files = integration_files_state()
     if files["installed"] and not files["up_to_date"]:
         # уже установлена, но устарела: обновляем файлы, перезапуск - кнопкой в интерфейсе

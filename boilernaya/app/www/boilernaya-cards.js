@@ -1,0 +1,208 @@
+/*
+ * Карточки водоочистки «Бойлерной»: оксидайзер (обезжелезивание) и умягчитель.
+ * Ставятся приложением «Бойлерная» в /config/www/boilernaya/ и регистрируются как ресурс панелей.
+ *
+ *   type: custom:boilernaya-valve-card
+ *   kind: oxidizer | softener
+ *   title: Обезжелезивание          (необязательно)
+ *   style: ring | tile | list       (необязательно; по умолчанию - стиль, выбранный в приложении)
+ *   entity: sensor....remaining     (остаток объёма до промывки, м³ - обязательно)
+ *   optional: {resource, capacity, days, next, flow, used24, regenerating, stage, stage_left,
+ *              regen_progress, regen_left, link, salt, salt_kg, salt_enough,
+ *              bb_in, bb_in_days, bb_out, bb_out_days}
+ *
+ * Стиль для всех карточек хранится в /local/boilernaya/cards.json ({"style": "ring"}),
+ * его меняет приложение (вкладка «Панели» -> «Карточки водоочистки»).
+ */
+const BN_VERSION = "1.0.0";
+const BN_STYLES = ["ring", "tile", "list"];
+let bnGlobalStyle = null;
+const bnStyleReady = fetch(`/local/boilernaya/cards.json?t=${Date.now()}`)
+  .then(r => (r.ok ? r.json() : {})).then(j => { bnGlobalStyle = j.style; }).catch(() => {});
+
+const C = {
+  accent: "#5f8a8b",      // спокойный сине-зелёный
+  regen: "#b08d57",       // приглушённый янтарь - идёт промывка
+  warn: "#b86b6b",        // приглушённый красный - мало
+  track: "var(--divider-color, rgba(127,127,127,.25))",
+};
+
+function num(hass, eid) {
+  const s = eid && hass.states[eid];
+  if (!s) return null;
+  const v = parseFloat(s.state);
+  return Number.isFinite(v) ? v : null;
+}
+function str(hass, eid) {
+  const s = eid && hass.states[eid];
+  return s && !["unknown", "unavailable", ""].includes(s.state) ? s.state : null;
+}
+const f1 = v => (v == null ? "—" : v.toLocaleString("ru", {maximumFractionDigits: v < 10 ? 2 : 1}));
+const f0 = v => (v == null ? "—" : Math.round(v).toLocaleString("ru"));
+function when(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  const now = new Date(), day = 86400000;
+  const d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.floor((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - d0) / day);
+  const t = d.toLocaleTimeString("ru", {hour: "2-digit", minute: "2-digit"});
+  if (diff === 0) return `сегодня в ${t}`;
+  if (diff === 1) return `завтра в ${t}`;
+  if (diff > 1 && diff < 7) return `${d.toLocaleDateString("ru", {weekday: "long"})} в ${t}`;
+  return d.toLocaleDateString("ru", {day: "numeric", month: "long"}) + ` в ${t}`;
+}
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+class BoilernayaValveCard extends HTMLElement {
+  static getStubConfig() { return {kind: "softener", entity: ""}; }
+  setConfig(config) {
+    if (!config.entity) throw new Error("Нужен entity: остаток объёма до промывки");
+    this._config = {kind: "softener", ...config, optional: {...(config.optional || {})}};
+    if (!this.shadowRoot) this.attachShadow({mode: "open"});
+    bnStyleReady.then(() => this._render());
+  }
+  set hass(h) { this._hass = h; this._render(); }
+  getCardSize() { return 4; }
+  getGridOptions() { return {columns: 6, min_columns: 6, rows: "auto"}; }
+
+  _data() {
+    const h = this._hass, c = this._config, o = c.optional;
+    const regenerating = str(h, o.regenerating) === "on";
+    const capacity = num(h, o.capacity), remaining = num(h, c.entity);
+    let pct = num(h, o.resource);
+    if (pct == null && capacity) pct = Math.max(0, Math.min(100, remaining / capacity * 100));
+    return {
+      kind: c.kind, title: c.title || (c.kind === "oxidizer" ? "Обезжелезивание" : "Умягчитель"),
+      remaining, capacity, pct, regenerating,
+      days: num(h, o.days), next: when(str(h, o.next)), flow: num(h, o.flow), used24: num(h, o.used24),
+      stage: str(h, o.stage), stageLeft: num(h, o.stage_left), progress: num(h, o.regen_progress), left: num(h, o.regen_left),
+      link: o.link ? str(h, o.link) === "on" : null,
+      salt: num(h, o.salt), saltKg: num(h, o.salt_kg), saltEnough: num(h, o.salt_enough),
+      bbIn: num(h, o.bb_in), bbInDays: num(h, o.bb_in_days), bbOut: num(h, o.bb_out), bbOutDays: num(h, o.bb_out_days),
+    };
+  }
+
+  _render() {
+    if (!this._hass || !this._config || !this.shadowRoot) return;
+    const d = this._data();
+    let style = this._config.style || bnGlobalStyle || "ring";
+    if (!BN_STYLES.includes(style)) style = "ring";
+    const body = style === "tile" ? this._tile(d) : style === "list" ? this._list(d) : this._ring(d);
+    // вне Home Assistant (предпросмотр в приложении) ha-card/ha-icon нет - рисуем простую замену
+    const inHA = !!customElements.get("ha-card");
+    this.shadowRoot.innerHTML = `<style>${CSS}</style>` + (inHA ? `<ha-card class="st-${style}">${body}</ha-card>` : `<div class="hcf st-${style}">${body}</div>`);
+    this.shadowRoot.querySelectorAll("[data-more]").forEach(el =>
+      el.addEventListener("click", () => this.dispatchEvent(new CustomEvent("hass-more-info",
+        {detail: {entityId: el.dataset.more}, bubbles: true, composed: true}))));
+  }
+
+  // ---------- общие кусочки
+  _head(d) {
+    const icon = d.kind === "oxidizer" ? ICON_FILTER : ICON_DROP;
+    const chip = d.regenerating ? `<span class="chip regen">${ICON_SYNC}промывка</span>`
+      : d.link === false ? `<span class="chip off">нет связи</span>` : `<span class="chip">в работе</span>`;
+    return `<div class="head" data-more="${esc(this._config.entity)}"><span class="hico">${icon}</span><span class="ttl">${esc(d.title)}</span>${chip}</div>`;
+  }
+  _regen(d) {
+    if (!d.regenerating) return "";
+    const p = d.progress ?? 0;
+    return `<div class="regenbox"><div class="row"><span>${esc(d.stage || "Промывка")}</span><span class="muted">${d.left != null ? `ещё ${f0(d.left)} мин` : d.stageLeft != null ? `этап: ${f0(d.stageLeft)} мин` : ""}</span></div>
+      <div class="bar"><i style="width:${p}%;background:${C.regen}"></i></div></div>`;
+  }
+  _extra(d) {
+    const bar = (label, pct, sub, eid) => pct == null ? "" : `<div class="xb" ${eid ? `data-more="${esc(eid)}"` : ""}><div class="row"><span>${label}</span><span><b>${f0(pct)}%</b>${sub ? ` <span class="muted">${sub}</span>` : ""}</span></div>
+      <div class="bar"><i style="width:${Math.max(0, Math.min(100, pct))}%;background:${pct < 20 ? C.warn : C.accent}"></i></div></div>`;
+    const o = this._config.optional;
+    if (d.kind === "softener")
+      return bar("Соль", d.salt, d.saltKg != null ? `${f1(d.saltKg)} кг${d.saltEnough != null ? ` · на ${f0(d.saltEnough)} пром.` : ""}` : "", o.salt);
+    return bar("BB20 вход", d.bbIn, d.bbInDays != null ? `${f0(d.bbInDays)} дн.` : "", o.bb_in) +
+           bar("BB20 выход", d.bbOut, d.bbOutDays != null ? `${f0(d.bbOutDays)} дн.` : "", o.bb_out);
+  }
+  _stats(d) {
+    const s = [];
+    if (!d.regenerating) s.push(["Промывка", d.next]);
+    if (d.flow != null) s.push(["Расход сейчас", d.flow > 0 ? `${f1(d.flow)} м³/ч` : "нет"]);
+    if (d.used24 != null) s.push(["За сутки", `${f1(d.used24)} м³`]);
+    return s;
+  }
+
+  // ---------- стиль 1: кольцо
+  _ring(d) {
+    const p = d.pct ?? 0, r = 46, L = 2 * Math.PI * r;
+    const col = d.regenerating ? C.regen : p < 15 ? C.warn : C.accent;
+    const ring = `<svg viewBox="0 0 120 120" class="ringsvg"><circle cx="60" cy="60" r="${r}" fill="none" stroke="${C.track}" stroke-width="9"/>
+      <circle cx="60" cy="60" r="${r}" fill="none" stroke="${col}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(d.regenerating ? (d.progress ?? 0) : p) / 100 * L} ${L}" transform="rotate(-90 60 60)"/></svg>
+      <div class="ringc">${d.regenerating ? `<b>${f0(d.progress ?? 0)}%</b><span>промывка</span>` : `<b>${f1(d.remaining)}</b><span>м³ до промывки</span>`}</div>`;
+    return `${this._head(d)}<div class="ringwrap"><div class="ring" data-more="${esc(this._config.entity)}">${ring}</div>
+      <div class="side">${this._stats(d).map(([k, v]) => `<div><span class="muted">${k}</span><b>${esc(v)}</b></div>`).join("")}
+      ${d.capacity != null ? `<div><span class="muted">Ёмкость</span><b>${f1(d.capacity)} м³</b></div>` : ""}</div></div>
+      ${this._regen(d)}<div class="extra">${this._extra(d)}</div>`;
+  }
+  // ---------- стиль 2: плитка
+  _tile(d) {
+    const p = d.pct ?? 0;
+    return `${this._head(d)}<div class="big" data-more="${esc(this._config.entity)}"><b>${f1(d.remaining)}</b> <span>м³${d.capacity != null ? ` из ${f1(d.capacity)}` : ""} до промывки</span></div>
+      <div class="bar lg"><i style="width:${p}%;background:${p < 15 ? C.warn : C.accent}"></i></div>
+      ${this._regen(d)}<div class="stats">${this._stats(d).map(([k, v]) => `<div><b>${esc(v)}</b><span>${k}</span></div>`).join("")}</div>
+      <div class="extra">${this._extra(d)}</div>`;
+  }
+  // ---------- стиль 3: список
+  _list(d) {
+    const rows = [["До промывки", `${f1(d.remaining)} м³${d.pct != null ? ` · ${f0(d.pct)}%` : ""}`], ...this._stats(d)];
+    if (d.days != null && !d.regenerating) rows.splice(2, 0, ["Дней до промывки", f1(d.days)]);
+    return `${this._head(d)}<div class="lst">${rows.map(([k, v]) => `<div class="li"><span class="muted">${k}</span><span>${esc(v)}</span></div>`).join("")}</div>
+      ${this._regen(d)}<div class="extra">${this._extra(d)}</div>`;
+  }
+}
+
+// значки - свои SVG (одинаково и в HA, и в приложении)
+const svg = (d, sz = 18) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON_DROP = svg('<path d="M12 3.5c3 3.6 6 7.1 6 10.4a6 6 0 0 1-12 0c0-3.3 3-6.8 6-10.4z"/><path d="M9.5 14.5a2.6 2.6 0 0 0 2.5 2.4"/>');
+const ICON_FILTER = svg('<path d="M4 5h16l-6 7.5V19l-4 1.5v-8L4 5z"/>');
+const ICON_SYNC = svg('<path d="M20 11a8 8 0 0 0-14.6-4.4M4 4v3.6h3.6"/><path d="M4 13a8 8 0 0 0 14.6 4.4M20 20v-3.6h-3.6"/>', 13);
+
+const CSS = `
+:host { display:block }
+ha-card, .hcf { padding:16px; color:var(--primary-text-color, #1f2933); font-size:14px }
+.hcf { background:var(--card-background-color, #fff); border-radius:12px; border:1px solid var(--divider-color, #e3e7ec); font-family:inherit }
+.muted { color:var(--secondary-text-color, #6b7785) }
+.row { display:flex; justify-content:space-between; align-items:center; gap:8px }
+.head { display:flex; align-items:center; gap:10px; cursor:pointer; margin-bottom:12px }
+.hico { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; background:color-mix(in srgb, ${C.accent} 14%, transparent); color:${C.accent}; --mdc-icon-size:20px }
+.ttl { font-weight:600; font-size:15px; flex:1 }
+.chip { white-space:nowrap; font-size:12px; padding:3px 10px; border-radius:999px; background:var(--secondary-background-color, rgba(127,127,127,.12)); color:var(--secondary-text-color, #6b7785); display:inline-flex; gap:4px; align-items:center; --mdc-icon-size:14px }
+.chip.regen { color:${C.regen}; background:color-mix(in srgb, ${C.regen} 14%, transparent) }
+.chip.off { color:${C.warn}; background:color-mix(in srgb, ${C.warn} 12%, transparent) }
+.bar { height:6px; border-radius:6px; background:${C.track}; overflow:hidden; margin-top:6px }
+.bar.lg { height:8px; margin:8px 0 4px }
+.bar i { display:block; height:100%; border-radius:6px; transition:width .6s }
+.regenbox { margin-top:12px; padding:10px 12px; border-radius:12px; background:color-mix(in srgb, ${C.regen} 8%, transparent) }
+.extra { display:flex; flex-direction:column; gap:10px; margin-top:12px }
+.extra:empty { display:none }
+.xb { cursor:pointer } .xb b { font-weight:600 }
+/* кольцо */
+.ringwrap { display:flex; gap:18px; align-items:center }
+.ring { position:relative; width:120px; height:120px; flex:none; cursor:pointer }
+.ringsvg { width:120px; height:120px }
+.ringc { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center }
+.ringc b { font-size:24px; font-weight:600; line-height:1 } .ringc span { font-size:11px; color:var(--secondary-text-color, #6b7785); margin-top:4px; max-width:80px }
+.side { display:flex; flex-direction:column; gap:8px; flex:1; min-width:0 }
+.side div { display:flex; flex-direction:column } .side span { font-size:12px } .side b { font-weight:500 }
+/* плитка */
+.big { cursor:pointer } .big b { font-size:30px; font-weight:600 } .big span { color:var(--secondary-text-color, #6b7785) }
+.stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(90px, 1fr)); gap:8px; margin-top:12px }
+.stats div { display:flex; flex-direction:column; padding:8px 10px; border-radius:10px; background:var(--secondary-background-color, rgba(127,127,127,.08)) }
+.stats b { font-weight:500 } .stats span { font-size:12px; color:var(--secondary-text-color, #6b7785) }
+/* список */
+.lst { display:flex; flex-direction:column }
+.li { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid ${C.track} }
+.li:last-child { border-bottom:0 }
+`;
+
+if (!customElements.get("boilernaya-valve-card")) customElements.define("boilernaya-valve-card", BoilernayaValveCard);
+window.customCards = window.customCards || [];
+if (!window.customCards.find(c => c.type === "boilernaya-valve-card"))
+  window.customCards.push({type: "boilernaya-valve-card", name: "Бойлерная: клапан водоочистки",
+    description: "Оксидайзер или умягчитель: остаток до промывки, промывка, соль и картриджи", preview: false});
+console.info(`%c BOILERNAYA-CARDS %c ${BN_VERSION} `, "background:#5f8a8b;color:#fff", "");
