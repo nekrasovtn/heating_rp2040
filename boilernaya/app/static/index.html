@@ -115,6 +115,11 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .wgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:10px}
 .stat2{background:var(--chip);border-radius:999px;padding:5px 12px;font-size:13px}.stat2.onp{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);font-weight:600}
 .devrow{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}.devrow:last-child{border-bottom:0}
+.ucard{border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;background:var(--card)}
+.ucard .muted{font-size:12.5px;margin-top:2px}
+.cl{margin-top:10px;background:var(--bg);border-radius:10px;padding:8px 12px;font-size:13px}.cl.new{background:color-mix(in srgb,var(--accent) 7%,var(--bg))}
+.cl summary{font-weight:600;color:var(--muted);margin:0}.clh{font-weight:700;margin-bottom:4px}
+.clv ul{margin:4px 0 6px;padding-left:20px}.clv li{margin:2px 0}
 .secthead{display:flex;align-items:center;gap:12px;margin:4px 0 14px}.secthead .ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:linear-gradient(135deg,#0b7bd6,#18b3a6);color:#fff}
 .secthead h2{margin:0}.secthead .hint{margin:2px 0 0}
 .ed{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
@@ -592,18 +597,38 @@ function secControllers(only) {
   if (!gs.length) return head + `<div class="hint">Контроллеры не найдены.</div>`;
   return head + `<div class="cgrid">${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() : ""}${espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>`;
 }
+let CL = null;
+async function loadChangelog() { try { CL = await api("api/changelog"); } catch (e) { CL = {}; } return CL; }
+function vcmp(a, b) { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
+// что нового между установленной и последней версией
+function whatsNew(kind, installed, latest) {
+  if (!CL) { loadChangelog().then(() => tab === "upd" && render()); return ""; }
+  const list = CL[kind] || []; if (!list.length) return "";
+  const cur = installed && /^\d/.test(installed) ? installed : null;
+  let fresh = list.filter(e => (!cur || vcmp(e.version, cur) > 0) && (!latest || vcmp(e.version, latest) <= 0));
+  if (!cur) fresh = fresh.slice(0, 1);
+  const block = (e, open) => `<div class="clv"><b>${esc(e.version)}</b> <span class="muted">${esc(e.date || "")}</span>${e.important ? ` <span class="badge">рекомендуется</span>` : ""}<ul>${e.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`;
+  if (fresh.length) return `<div class="cl new"><div class="clh">Что нового${cur ? "" : " в последней версии"}:</div>${fresh.slice(0, 4).map(e => block(e)).join("")}${fresh.length > 4 ? `<div class="muted">и ещё ${fresh.length - 4} верс.</div>` : ""}</div>`;
+  const last = list.find(e => !cur || vcmp(e.version, cur) <= 0);
+  if (!last) return "";
+  return `<details class="cl"><summary>Что было в версии ${esc(last.version)}</summary>${block(last)}</details>`;
+}
+function updRow(title, sub, btn, cl) {
+  return `<div class="ucard"><div class="row spread" style="flex-wrap:nowrap"><div><b>${title}</b><div class="muted">${sub}</div></div><div>${btn}</div></div>${cl || ""}</div>`;
+}
 function secUpdates() {
   const ha = S.ha, app = S.app, f = S.files;
-  const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {};
-    return `<div class="item-row"><span class="lbl">${esc(a.title || a.friendly_name || st.name || e)}<small>${esc(a.installed_version || "—")}${a.latest_version && a.latest_version !== a.installed_version ? " → доступна " + esc(a.latest_version) : ""}</small></span>
-    <span class="ctl">${st.state === "on" ? `<button data-press="${e}">Обновить</button>` : `<span class="ro">актуальна</span>`}</span></div>`; }).join("");
-  return `<h2>Обновления</h2><div class="hint">Прошивки контроллеров, компонент и само приложение. Обновление прошивки RP2040 идёт по воздуху около 12 минут; при ошибке контроллер остаётся на текущей версии.</div>
+  const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {}, rp = /RP2040/.test(a.title || "");
+    return updRow(esc(a.title || a.friendly_name || st.name || e), `${esc(a.installed_version || "—")}${a.latest_version && a.latest_version !== a.installed_version ? " → доступна " + esc(a.latest_version) : ""}`,
+      st.state === "on" ? `<button data-press="${e}">Обновить</button>` : `<span class="okpill">актуальна</span>`, rp ? whatsNew("rp2040", a.installed_version, a.latest_version) : ""); }).join("");
+  return `<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>
   <div class="row" style="margin:8px 0 14px"><button id="chk">Проверить обновления</button></div>
   ${ups || ""}
   ${espRows()}
-  <div class="item-row"><span class="lbl">Компонент «Бойлерная» для HA<small>установлен ${esc(f.installed || "—")}, в приложении ${esc(f.bundled || "—")}</small></span><span class="ctl"><span class="ro">${f.up_to_date ? "актуален" : "обновится при перезапуске приложения"}</span></span></div>
-  ${app ? `<div class="item-row"><span class="lbl">Приложение «Бойлерная»<small>${esc(app.version)}${app.update ? " → доступна " + esc(app.latest) : ""}</small></span><span class="ctl">${app.update ? `<button id="appupd">Обновить</button>` : `<span class="ro">актуально</span>`}</span></div>
-  ${toggleRaw("appauto", app.auto_update, "Обновлять приложение автоматически", "новые версии ставятся сами; компонент HA обновится и попросит перезапуск")}` : `<div class="hint">Нет доступа к Supervisor — проверьте версию приложения в магазине приложений.</div>`}`;
+  ${updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}, в приложении ${esc(f.bundled || "—")}`, `<span class="${f.up_to_date ? "okpill" : "ro val"}">${f.up_to_date ? "актуален" : "обновится при перезапуске приложения"}</span>`, whatsNew("integration", f.installed, f.bundled))}
+  ${app ? updRow("Приложение «Бойлерная»", `${esc(app.version)}${app.update ? " → доступна " + esc(app.latest) : ""}`, app.update ? `<button id="appupd">Обновить</button>` : `<span class="okpill">актуально</span>`, whatsNew("app", app.version, app.update ? app.latest : app.version))
+  + toggleRaw("appauto", app.auto_update, "Обновлять приложение автоматически", "новые версии ставятся сами; компонент HA обновится и попросит перезапуск") : `<div class="hint">Нет доступа к Supervisor — проверьте версию приложения в магазине приложений.</div>`}`;
 }
 function espRows() {
   if (!ESP) { loadEsp().then(() => tab === "upd" && render()); return ""; }
@@ -612,8 +637,10 @@ function espRows() {
   return Object.entries(E).map(([k, d]) => { const role = roleOf[k]; if (!role) return "";
     const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
     const need = latest && (!cur || cur !== latest);
-    return `<div class="item-row"><span class="lbl">${esc(ROLE_TITLE[role])}${d.name && d.name !== ROLE_TITLE[role] ? ": " + esc(d.name) : ""}<small>${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : ""}</small></span>
-      <span class="ctl"><button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>${need ? `<button data-espupd="${role}" data-haname="${esc(d.orig || d.name || "")}">${cur ? "Обновить" : "Перейти на версию с GitHub"}</button>` : `<span class="ro">актуальна</span>`}</span></div>`; }).join("");
+    return updRow(`${esc(ROLE_TITLE[role])}${d.name && d.name !== ROLE_TITLE[role] ? ": " + esc(d.name) : ""}`,
+      `${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : ""}`,
+      `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>${need ? `<button data-espupd="${role}" data-haname="${esc(d.orig || d.name || "")}">${cur ? "Обновить" : "Перейти на версию с GitHub"}</button>` : `<span class="okpill">актуальна</span>`}`,
+      whatsNew(role, cur, latest)); }).join("");
 }
 function toggleRaw(id, on, title, small) {
   return `<label class="switch"><span>${esc(title)}${small ? `<small>${esc(small)}</small>` : ""}</span><span class="toggle"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></span></label>`;
@@ -1154,7 +1181,7 @@ function render() {
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
   on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(false); });
-  on("chk", async () => { busy = true; ESP = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
+  on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
   const au = $("#appauto"); if (au) au.onchange = async () => { try { await api("api/app", {auto_update: au.checked}); toast(au.checked ? "Автообновление включено" : "Автообновление выключено"); } catch (e) { toast(e.message, true); } };
 

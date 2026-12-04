@@ -967,6 +967,29 @@ async def api_dashboards(req):
         return fail(getattr(err, "message", str(err)))
 
 
+_changelog_cache: dict = {"t": 0, "data": None}
+
+
+async def changelog(force: bool = False) -> dict:
+    """changelog.json из корня репозитория: что нового в каждой версии (для вкладки «Обновления»)."""
+    import time as _t
+    if not force and _changelog_cache["data"] is not None and _t.time() - _changelog_cache["t"] < 3600:
+        return _changelog_cache["data"]
+    try:
+        base = (await esp_repo_base()).replace("esphome/boilernaya/", "")
+        async with ha.session.get(base + "changelog.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
+            if r.status == 200:
+                _changelog_cache.update(t=_t.time(), data=json.loads(await r.text()))
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("changelog: %s", err)
+    return _changelog_cache["data"] or {}
+
+
+@routes.get("/api/changelog")
+async def api_changelog(_req):
+    return ok(await changelog())
+
+
 @routes.get("/api/esp")
 async def api_esp(_req):
     ver = await esp_versions()
@@ -1111,6 +1134,7 @@ async def api_check_updates(_req):
         except HAError:
             pass
     await esp_versions(force=True)
+    await changelog(force=True)
     try:
         await supervisor("POST", "/store/reload")
     except Exception as err:  # noqa: BLE001
