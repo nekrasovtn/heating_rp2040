@@ -107,11 +107,11 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
                     precision=0, icon="mdi:cash"),
         ValueSensor(hub, "cost_heat_total", "Расходы: отопление", "heating",
                     lambda: round(energy.rub["heat"], 2), [energy.listeners], unit="RUB",
-                    device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL_INCREASING,
+                    device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL,
                     precision=0, icon="mdi:cash"),
         ValueSensor(hub, "cost_dhw_total", "Расходы: горячая вода", "heating",
                     lambda: round(energy.rub["dhw"], 2), [energy.listeners], unit="RUB",
-                    device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL_INCREASING,
+                    device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL,
                     precision=0, icon="mdi:cash"),
     ]
     wf = s.get("forecast")
@@ -159,7 +159,7 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
                         precision=0, icon="mdi:cash"),
             ValueSensor(hub, "house_cost_total", "Дом: расходы", "hub", lambda: round(house.rub, 2),
                         [house.listeners], unit="RUB", device_class=SensorDeviceClass.MONETARY,
-                        state_class=SensorStateClass.TOTAL_INCREASING, precision=0, icon="mdi:cash"),
+                        state_class=SensorStateClass.TOTAL, precision=0, icon="mdi:cash"),
             ValueSensor(hub, "other_kwh_day", "Дом без котла: энергия за сегодня", "hub",
                         lambda: None if hp.today() is None or costs.today() is None
                         else round(max(0.0, hp.today() - costs.today()), 2),

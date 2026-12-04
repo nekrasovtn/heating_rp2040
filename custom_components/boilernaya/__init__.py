@@ -92,6 +92,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[_VIEW_KEY] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # после обновления прошивки ESP появляются новые сущности - сразу находим их (без перезапуска)
+    from homeassistant.core import callback as _cb
+    from homeassistant.helpers import entity_registry as _er
+
+    @_cb
+    def _entity_created(event) -> None:
+        if event.data.get("action") == "create":
+            hub.refresh_maps()
+    entry.async_on_unload(hass.bus.async_listen(_er.EVENT_ENTITY_REGISTRY_UPDATED, _entity_created))
     entry.async_on_unload(entry.add_update_listener(_updated))
     if hub.has_heating:
         async def _import(_now=None) -> None:
