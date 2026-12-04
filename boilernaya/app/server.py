@@ -641,7 +641,7 @@ def role_boards(ver: dict, role: str) -> tuple[list[str], str]:
     return allowed, r.get("board_default") or ROLE_BOARD[role]
 
 
-PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3")
+PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model")
 
 
 def parse_wrapper(txt: str) -> dict:
@@ -694,7 +694,7 @@ def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, boa
             f"  device_name: {device_name}\n"
             f"  friendly_name: {json.dumps(friendly_name, ensure_ascii=False)}\n"
             + (f"  rp_fw_url: {json.dumps(rp_url)}\n" if role == "heating" and rp_url else "")
-            + "".join(f"  {k}: {v}   # свой вывод (вместо вывода платы по умолчанию)\n"
+            + "".join(f"  {k}: {v}   # " + ("модель клапана" if k == "valve_model" else "свой вывод (вместо вывода платы по умолчанию)") + "\n"
                       for k, v in (pins or {}).items() if k in PIN_KEYS and v)
             + "packages:\n"
             f"  board: !include boilernaya/boards/{board}.yaml\n"
@@ -728,7 +728,8 @@ def upgrade_wrappers(ver: dict) -> list[str]:
 
 
 async def esp_prepare(role: str, config: str | None, device_name: str | None,
-                      friendly_name: str | None, wifi: dict | None, board: str | None = None) -> dict:
+                      friendly_name: str | None, wifi: dict | None, board: str | None = None,
+                      valve_model: str | None = None) -> dict:
     """Скачать пакет с GitHub, подготовить секреты и файл устройства. Компиляцию запускает интерфейс."""
     import re
     import time as _t
@@ -817,7 +818,11 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         rp_url = base.rstrip("/") + "/local/rp2040/"
     pins = parse_wrapper(old)["pins"] if is_wrapper else {}
     if board != (_old_value(old, r"boilernaya/boards/([\w-]+)\.yaml") or board):
-        pins = {}   # другая плата - свои выводы старой платы не подходят
+        pins = {k: v for k, v in pins.items() if k == "valve_model"}   # другая плата - свои выводы старой платы не подходят
+    if valve_model and role != "heating":
+        if valve_model not in [x.get("id") for x in ver.get("valves", [])]:
+            raise HAError("valve", "Неизвестная модель клапана")
+        pins["valve_model"] = valve_model
     wrapper = wrapper_text(role, ver, device_name, friendly_name, board, rp_url, pins)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(wrapper)
@@ -1075,6 +1080,7 @@ async def _ks_device(dev: str):
     mk = {"water_device": "W", "softener_device": "S"}.get(dev)
     m = (info["maps"].get(mk) or {}) if mk else {}
     ents = {k: m.get(f"text_sensor/Key scan {k}") for k in KS_KEYS}
+    ents["display"] = m.get("text_sensor/Display")
     return info, ents
 
 
@@ -1269,7 +1275,7 @@ async def api_esp_prepare(req):
     b = await req.json()
     try:
         return ok(await esp_prepare(b.get("role"), b.get("config"), b.get("device_name"),
-                                    b.get("friendly_name"), b.get("wifi"), b.get("board")))
+                                    b.get("friendly_name"), b.get("wifi"), b.get("board"), b.get("valve_model")))
     except HAError as err:
         return fail(err.message)
     except OSError as err:

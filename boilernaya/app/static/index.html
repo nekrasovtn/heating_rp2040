@@ -326,12 +326,18 @@ function bindInputs(root) {
     k.busy = false; render(); });
   root.querySelectorAll("[data-rewiz]").forEach(b => b.onclick = () => { rewiz = true; step = 0; draft.use = null; window.scrollTo(0, 0); render(); });
   root.querySelectorAll("[data-ksstart]").forEach(b => b.onclick = () => keyscanWizard(b.dataset.ksstart));
+  root.querySelectorAll("[data-vsel]").forEach(el => el.addEventListener("change", () => { valveSel[el.dataset.vsel] = el.value; render(); }));
+  root.querySelectorAll("[data-vapply]").forEach(b => b.onclick = async () => { const role = b.dataset.vapply, w = (ESP.wrappers || []).find(x => x.role === role);
+    if (!confirm("Перепрошить контроллер по воздуху с новой моделью клапана? Займёт 3–10 минут.")) return;
+    if (await flashEsp(role, {port: "OTA", config: w?.file, board: w?.board, valve_model: valveSel[role]})) { delete valveSel[role]; ESP = null; refresh(); } });
   root.querySelectorAll("[data-fm]").forEach(b => b.onclick = () => { flashSel[b.dataset.fm] = b.dataset.k; render(); });
+  root.querySelectorAll("[data-vm]").forEach(b => b.onclick = () => { valveSel[b.dataset.vm] = b.dataset.id; render(); });
   root.querySelectorAll("[data-flash]").forEach(b => b.onclick = async () => {
     const role = b.dataset.flash, method = flashSel[role] || "ha", port = method === "ha" ? root.querySelector(`[data-port="${role}"]`)?.value : null;
     if (method === "ha" && !port) return toast("Сначала найдите плату на USB", true);
     if (!ESP?.wifi_ok) return toast("Сначала укажите Wi-Fi и нажмите «Сохранить» — без него плата не подключится к сети", true);
-    if (await flashEsp(role, {port, board: boardSel[role], method})) { ESP = null; await new Promise(r => setTimeout(r, 3000)); const prev = {...draft.devices}; await refresh(); draft.devices = {...prev, ...Object.fromEntries(Object.entries(S.ha.devices).filter(([k, v]) => v && prev[k] === "__new__").map(([k, v]) => [k, v.id]))}; render(); }
+    const vm = valveSel[role] && valveSel[role] !== "other" ? valveSel[role] : null;
+    if (await flashEsp(role, {port, board: boardSel[role], method, ...(vm ? {valve_model: vm} : {})})) { ESP = null; await new Promise(r => setTimeout(r, 3000)); const prev = {...draft.devices}; await refresh(); draft.devices = {...prev, ...Object.fromEntries(Object.entries(S.ha.devices).filter(([k, v]) => v && prev[k] === "__new__").map(([k, v]) => [k, v.id]))}; render(); }
   });
   root.querySelectorAll("[data-espupd]").forEach(b => b.onclick = async () => { if (!confirm("Обновить прошивку контроллера по воздуху? Займёт 3–10 минут, контроллер один раз перезагрузится.")) return; await flashEsp(b.dataset.espupd, {port: "OTA", haName: b.dataset.haname}); refresh(); });
   root.querySelectorAll("[data-cardreset]").forEach(b => b.onclick = () => { for (const sfx of ["_t", "_m"]) { const id = b.dataset.cardreset + sfx, e = ED[id]; const box = document.querySelector(`[data-edbox="${id}"]`); if (e && box) { box.innerHTML = chipsHTML(e.def, e.vars); edChanged(id); } } toast("Возвращён заводской текст — не забудьте «Сохранить»"); });
@@ -693,65 +699,101 @@ function secControllers(only) {
 // ---------- мастер обучения кнопок клапана ----------
 const KEY_PINS = {esp32dev: ["GPIO25", "GPIO26", "GPIO33"], esp32s3_supermini: ["GPIO7", "GPIO8", "GPIO9"], esp32c3_supermini: ["GPIO5", "GPIO6", "GPIO7"], d1_mini: ["D6 (GPIO12)", "D7 (GPIO13)", "D2 (GPIO4)"]};
 const KEY_STEPS = [
-  ["idle", "Ничего не нажимайте", "Записываю, как выглядят линии, когда кнопки отпущены.", 5],
+  ["idle", "Ничего не нажимайте", "Записываю линию, когда кнопки отпущены (эталон для сравнения).", 5],
   ["up", "Нажмите и отпустите ▲ (вверх) 2–3 раза", "Нажимайте спокойно, примерно раз в секунду.", 6],
   ["down", "Нажмите и отпустите ▼ (вниз) 2–3 раза", "", 6],
   ["menu", "Нажмите «Меню» один раз", "Если меню открылось — ничего не меняйте, оно закроется само (или нажмите «Меню» ещё раз).", 6],
   ["ok", "Коротко нажмите ✓ (подтвердить) 2 раза", "Кнопки сейчас заблокированы (на экране замок), поэтому промывка не запустится. Если замка нет — подождите минуту, пока клапан заблокируется сам.", 6],
   ["hold_ok", "Нажмите и держите ✓ (подтвердить)", "Держите до конца отсчёта. Пока кнопки заблокированы — это безопасно.", 6],
   ["unlock", "Зажмите ▲ и ▼ одновременно и держите", "Держите до конца отсчёта — так клапан разблокируется. После этого ничего не нажимайте: блокировка включится сама.", 7]];
+const SCR_STEPS = [
+  ["scr_main", "Основной экран", "Не нажимайте кнопки — на экране обычный режим.", 3],
+  ["scr_vol", "Остаток до промывки", "Кнопками ▲/▼ выведите на экран остаток воды до промывки (м³). Если не листается — разблокируйте (▲+▼).", 3],
+  ["scr_flow", "Расход сейчас", "Выведите на экран текущий расход (м³/ч).", 3],
+  ["scr_time", "Время клапана", "Выведите на экран часы клапана.", 3]];
+const VALVES = () => ESP?.versions?.valves || [{id: "f63p3", title: "Runxin F63P3 / F63P30", tested: true}];
+const valveSel = {};
+function valveOf(role) { const w = (ESP?.wrappers || []).find(x => x.role === role); return w?.pins?.valve_model || "f63p3"; }
 function keyscanCard() {
-  const devs = [["water_device", isSalt() ? "Умягчитель" : "Оксидайзер"], ["softener_device", "Умягчитель"]].filter(([k]) => S.ha.devices?.[k]);
+  const devs = [["water_device", isSalt() ? "Умягчитель" : "Оксидайзер", "water-filter"], ["softener_device", "Умягчитель", "water-softener"]].filter(([k]) => S.ha.devices?.[k]);
   if (!devs.length) return "";
+  if (!ESP) { loadEsp().then(render); return ""; }
   const saved = S.settings?.keyscan || {};
-  return `<div class="ccard" style="margin-top:14px"><h4><span class="ico">⌨️</span>Обучение кнопок клапана</h4><div style="padding:12px 16px">
-    <div class="hint">Подготовка к управлению меню клапана из Home Assistant (промывка по команде, настройки). Мастер по шагам говорит, какую кнопку нажать на клапане, а плата записывает сигналы. Подойдёт и для клапанов других моделей.</div>
-    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">${devs.map(([k, t]) => `<button data-ksstart="${k}">Начать для: ${esc(t)}</button>${saved[k] ? `<span class="okpill">записано ${esc(saved[k].time || "")}</span>` : ""}`).join("")}</div></div></div>`;
+  return `<div class="ccard" style="margin-top:14px"><h4><span class="ico">🎓</span>Модель клапана и обучение</h4><div style="padding:12px 16px">
+    <div class="hint">Прошивка знает, как читать экран и кнопки клапана <b>${esc(VALVES().map(v => v.title).join(", "))}</b>. Для другой модели пройдите обучение: мастер по шагам скажет, что вывести на экран и какую кнопку нажать, а плата запишет сигналы. Результат можно отправить на GitHub — после проверки модель появится в списке для всех. Экран и кнопки идут по одному проводу DATA — дополнительно ничего подключать не нужно.</div>
+    ${devs.map(([k, t, role]) => { const cur = valveOf(role), sel = valveSel[role] || cur;
+      return `<div class="dash"><div class="row spread"><b>${esc(t)}</b>${saved[k] ? `<span class="okpill">обучение записано ${esc(saved[k].time || "")}</span>` : ""}</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px"><label class="field" style="margin:0;min-width:220px"><span>Модель клапана</span><select data-vsel="${role}">${VALVES().map(v => `<option value="${esc(v.id)}" ${v.id === sel ? "selected" : ""}>${esc(v.title)}</option>`).join("")}</select></label>
+        ${sel !== cur ? `<button data-vapply="${role}">Сохранить и перепрошить</button>` : ""}<button class="secondary" data-ksstart="${k}">🎓 Обучение: экран и кнопки</button></div></div>`; }).join("")}</div></div>`;
 }
 async function keyscanWizard(dev) {
   if (!ESP) await loadEsp();
   const role = dev === "water_device" ? "water-filter" : "water-softener";
-  const w = (ESP?.wrappers || []).find(x => x.role === role), pins = KEY_PINS[w?.board] || ["K1", "K2", "K3"];
+  const cur = VALVES().find(v => v.id === valveOf(role));
   const m = document.createElement("div"); m.className = "modal";
-  m.innerHTML = `<div class="box"><div class="row spread"><h2 style="margin:0">Обучение кнопок клапана</h2><button class="secondary" data-x>Закрыть</button></div><div data-body></div></div>`;
+  m.innerHTML = `<div class="box"><div class="row spread"><h2 style="margin:0">Обучение клапана</h2><button class="secondary" data-x>Закрыть</button></div><div data-body style="overflow:auto"></div></div>`;
   document.body.appendChild(m);
   const body = m.querySelector("[data-body]"); m.querySelector("[data-x]").onclick = () => m.remove();
-  const results = [];
-  const prep = () => { body.innerHTML = `<ol class="fsteps"><li class="cur"><span class="n">1</span><div><b>Подключите свободные провода шлейфа</b><div class="hint">Провода <b>DATA</b>, <b>+5V</b> и <b>GND</b> уже подключены. Остальные провода шлейфа между платой клапана и дисплеем (обычно 1–3) подключите каждый <b>через такой же делитель</b> (47 кОм к выводу, 100 кОм от вывода на GND) к выводам: <b>K1 → ${esc(pins[0])}</b>, <b>K2 → ${esc(pins[1])}</b>, <b>K3 → ${esc(pins[2])}</b>. Сначала проверьте мультиметром, что на проводе не больше 5 В. Если проводов меньше — лишние выводы оставьте свободными.</div></div></li>
-      <li><span class="n">2</span><div><b>Встаньте у клапана</b><div class="hint">Мастер покажет, что нажать, и сам запишет сигналы — ${KEY_STEPS.length} шагов по 5–7 секунд.</div><button style="margin-top:8px" data-go>Начать</button></div></li></ol>`;
-    body.querySelector("[data-go]").onclick = () => run(0); };
+  const results = []; let model = cur?.title || "", probes = false, steps = [];
+  const prep = () => { body.innerHTML = `<div class="hint">Мастер по шагам скажет, что вывести на экран клапана и какие кнопки нажать, а плата запишет, что идёт по проводу DATA. Встаньте у клапана — каждый шаг занимает несколько секунд.</div>
+      <label class="field" style="margin-top:10px"><span>Модель клапана (как написано на нём)</span><input type="text" data-model value="${esc(model)}"></label>
+      <div class="lbl2" style="margin-top:8px">Что записать</div>
+      <div class="opts"><div class="radio on" data-what="all"><input type="radio" checked><span><b>Экран и кнопки</b><small>${SCR_STEPS.length + KEY_STEPS.length} шагов</small></span></div>
+        <div class="radio" data-what="scr"><input type="radio"><span><b>Только экран</b><small>${SCR_STEPS.length} шага</small></span></div>
+        <div class="radio" data-what="keys"><input type="radio"><span><b>Только кнопки</b><small>${KEY_STEPS.length} шагов</small></span></div></div>
+      <label class="switch" style="margin-top:8px"><span>Кнопки на отдельных проводах<small>только для клапанов, где кнопки не на проводе DATA: подключите их к K1–K3 через делители 47к/100к</small></span><span class="toggle"><input type="checkbox" data-probes><i></i></span></label>
+      <div class="row" style="margin-top:12px"><button data-go>Начать</button></div>`;
+    let what = "all";
+    body.querySelectorAll("[data-what]").forEach(r => r.onclick = () => { what = r.dataset.what; body.querySelectorAll("[data-what]").forEach(x => { x.classList.toggle("on", x === r); x.querySelector("input").checked = x === r; }); });
+    body.querySelector("[data-go]").onclick = () => { model = body.querySelector("[data-model]").value.trim() || "неизвестная модель"; probes = body.querySelector("[data-probes]").checked;
+      steps = [...(what !== "keys" ? SCR_STEPS.map(x => [...x, true]) : []), ...(what !== "scr" ? KEY_STEPS.map(x => [...x, false]) : [])]; run(0); }; };
   const poll = async (step, ms) => { const t0 = Date.now();
     while (Date.now() - t0 < ms + 15000) { await new Promise(r => setTimeout(r, 1000));
       try { const r = await api("api/keyscan?dev=" + dev); if (r.status === "done:" + step) return r; } catch (e) {} }
-    throw new Error("плата не ответила — проверьте, что она на связи"); };
+    throw new Error("плата не ответила — проверьте, что она на связи и прошивка обновлена"); };
+  const norm = t => String(t || "").toLowerCase().replace(/[\s:]/g, "").replace(/,/g, ".").replace(/м³\/ч|m³\/h|м3\/ч|м³|m³|м3/g, "");
+  const lines = r => ["DATA", ...(probes ? ["K1", "K2", "K3"] : [])].map(k => `${k}: ${String(r[k] || "—").replace(/^[^|]*\|/, "")}`).join("\n");
   const run = async i => {
-    if (i >= KEY_STEPS.length) return finish();
-    const [step, title, hint, sec] = KEY_STEPS[i];
-    body.innerHTML = `<div class="hint">Шаг ${i + 1} из ${KEY_STEPS.length}</div><h2 style="margin:6px 0">${esc(title)}</h2><div class="hint">${esc(hint)}</div>
-      <div class="mstat" style="margin-top:12px" data-st><span class="sp"></span><span data-t>Приготовьтесь… запись начнётся через 3</span></div>`;
-    const st = body.querySelector("[data-t]");
-    for (let c = 3; c > 0; c--) { st.textContent = `Приготовьтесь… запись начнётся через ${c}`; await new Promise(r => setTimeout(r, 1000)); }
-    try {
-      await api("api/keyscan", {dev, step, seconds: sec});
-      const t0 = Date.now(), tick = setInterval(() => { const left = Math.max(0, sec - Math.floor((Date.now() - t0) / 1000)); st.textContent = left ? `ЗАПИСЬ — ${title.toLowerCase()} · ещё ${left} с` : "Обрабатываю…"; }, 250);
-      const r = await poll(step, sec * 1000); clearInterval(tick);
-      results.push({step, title, ...r});
-      body.querySelector("[data-st]").className = "mstat ok"; st.textContent = "✓ Записано";
-      const base = results[0] || {};
-      body.insertAdjacentHTML("beforeend", `<pre style="min-height:0;max-height:180px">${esc(["DATA", "K1", "K2", "K3"].map(k => `${k}: ${String(r[k] || "—").replace(/^[^|]*\|/, "")}${step !== "idle" && k !== "DATA" && r[k] && base[k] && r[k].split("|")[1] !== base[k].split("|")[1] ? "   ← изменилось" : ""}`).join("\n"))}</pre>
-        <div class="row" style="margin-top:10px"><button class="secondary" data-again>Повторить шаг</button><button data-next>${i + 1 < KEY_STEPS.length ? "Дальше" : "Готово"}</button></div>`);
-      body.querySelector("[data-again]").onclick = () => { results.pop(); run(i); };
-      body.querySelector("[data-next]").onclick = () => run(i + 1);
-    } catch (e) { body.querySelector("[data-st]").className = "mstat bad"; st.textContent = "Ошибка: " + e.message;
-      body.insertAdjacentHTML("beforeend", `<div class="row" style="margin-top:10px"><button data-again>Попробовать ещё раз</button></div>`); body.querySelector("[data-again]").onclick = () => run(i); }
+    if (i >= steps.length) return finish();
+    const [step, title, hint, sec, scr] = steps[i];
+    body.innerHTML = `<div class="hint">Шаг ${i + 1} из ${steps.length} · ${scr ? "экран" : "кнопки"}</div><h2 style="margin:6px 0">${esc(title)}</h2><div class="hint">${esc(hint)}</div>
+      ${scr ? `<label class="field" style="margin-top:10px"><span>Что сейчас на экране клапана? (например 2.35 или 14:52)</span><input type="text" data-typed></label><div class="row" style="margin-top:8px"><button data-rec>Записать</button></div>` : ""}
+      <div class="mstat" style="margin-top:12px;${scr ? "display:none" : ""}" data-st><span class="sp"></span><span data-t>Приготовьтесь… запись начнётся через 3</span></div><div data-res></div>`;
+    const st = body.querySelector("[data-t]"), stw = body.querySelector("[data-st]");
+    const go = async () => {
+      const typed = scr ? body.querySelector("[data-typed]").value.trim() : "";
+      if (scr && !typed) return toast("Впишите, что показывает экран", true);
+      if (scr) { body.querySelector("[data-rec]").disabled = true; stw.style.display = ""; }
+      if (!scr) for (let c = 3; c > 0; c--) { st.textContent = `Приготовьтесь… запись начнётся через ${c}`; await new Promise(r => setTimeout(r, 1000)); }
+      try {
+        await api("api/keyscan", {dev, step, seconds: sec});
+        const t0 = Date.now(), tick = setInterval(() => { const left = Math.max(0, sec - Math.floor((Date.now() - t0) / 1000)); st.textContent = left ? `ЗАПИСЬ — ${title.toLowerCase()} · ещё ${left} с` : "Обрабатываю…"; }, 250);
+        const r = await poll(step, sec * 1000); clearInterval(tick);
+        const res = {step, title, kind: scr ? "screen" : "key", typed, display: r.display, DATA: r.DATA, ...(probes ? {K1: r.K1, K2: r.K2, K3: r.K3} : {})};
+        results.push(res);
+        const okScr = scr && norm(r.display) === norm(typed);
+        stw.className = "mstat ok"; st.textContent = scr ? (okScr ? `✓ Записано. Прошивка видит то же: «${r.display}» — экран распознаётся верно` : `✓ Записано. Прошивка видит «${r.display || "—"}» — это пойдёт в обучение`) : "✓ Записано";
+        body.querySelector("[data-res]").innerHTML = `<pre style="min-height:0;max-height:160px">${esc(lines(r))}</pre>
+          <div class="row" style="margin-top:10px"><button class="secondary" data-again>Повторить шаг</button><button data-next>${i + 1 < steps.length ? "Дальше" : "Готово"}</button></div>`;
+        body.querySelector("[data-again]").onclick = () => { results.pop(); run(i); };
+        body.querySelector("[data-next]").onclick = () => run(i + 1);
+      } catch (e) { stw.className = "mstat bad"; st.textContent = "Ошибка: " + e.message;
+        body.querySelector("[data-res]").innerHTML = `<div class="row" style="margin-top:10px"><button data-again>Попробовать ещё раз</button></div>`; body.querySelector("[data-again]").onclick = () => run(i); }
+    };
+    if (scr) body.querySelector("[data-rec]").onclick = go; else go();
   };
   const finish = async () => {
-    const txt = results.map(r => `${r.step} (${r.title}):\n` + ["DATA", "K1", "K2", "K3"].map(k => `  ${k}: ${String(r[k] || "—").replace(/^[^|]*\|/, "")}`).join("\n")).join("\n");
+    const fw = S.ha?.esp?.[dev]?.sw || "";
+    const report = {model, valve_profile: valveOf(role), firmware: fw, board: (ESP?.wrappers || []).find(x => x.role === role)?.board, date: new Date().toISOString().slice(0, 10), steps: results};
+    const txt = JSON.stringify(report, null, 1);
     const time = new Date().toLocaleString("ru");
-    try { await api("api/keyscan/save", {dev, time, results}); } catch (e) {}
+    try { await api("api/keyscan/save", {dev, time, results: report}); } catch (e) {}
+    const issue = "https://github.com/nekrasovtn/heating_rp2040/issues/new?labels=valve-profile&title=" + encodeURIComponent("Обучение клапана: " + model) +
+      "&body=" + encodeURIComponent(`Модель клапана: ${model}\nСобрано мастером обучения приложения «Бойлерная».\n\n\`\`\`json\n${txt.slice(0, 6000)}\n\`\`\``);
     body.innerHTML = `<div class="mstat ok"><span class="sp"></span>✓ Все шаги записаны и сохранены в приложении</div>
-      <div class="hint" style="margin-top:8px">Скопируйте результат и пришлите разработчику — по нему будет сделано управление кнопками (промывка по команде, переход к следующему этапу).</div>
-      <pre style="min-height:0;max-height:300px">${esc(txt)}</pre><div class="row" style="margin-top:10px"><button data-copy>Скопировать результат</button></div>`;
+      <div class="hint" style="margin-top:8px">Чтобы обучением могли пользоваться другие контроллеры с этой моделью клапана, отправьте его на GitHub: откроется готовая заявка, останется нажать «Submit» (нужен аккаунт GitHub). После проверки по ней будет сделан профиль модели, и она появится в списке «Модель клапана» при настройке.</div>
+      <pre style="min-height:0;max-height:260px">${esc(txt)}</pre>
+      <div class="row" style="margin-top:10px;gap:8px"><a class="btn" href="${esc(issue)}" target="_blank">Отправить на GitHub ↗</a><button class="secondary" data-copy>Скопировать</button></div>`;
     body.querySelector("[data-copy]").onclick = async () => { try { await navigator.clipboard.writeText(txt); toast("Скопировано"); } catch (e) { const r = document.createRange(); r.selectNodeContents(body.querySelector("pre")); getSelection().removeAllRanges(); getSelection().addRange(r); toast("Выделено — нажмите Ctrl+C"); } };
     S.settings.keyscan = {...(S.settings.keyscan || {}), [dev]: {time}};
   };
@@ -1270,7 +1312,7 @@ async function buildEsp(role, opts, m) {
     opts.config = hit.configuration;
   }
   const names = !opts.config && role === "water-filter" && isSalt() ? {device_name: "water-softener", friendly_name: "Умягчитель"} : {};
-  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board, ...names});
+  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board, ...names, ...(opts.valve_model ? {valve_model: opts.valve_model} : {})});
   m.status(`Собираю прошивку ${p.version} в ESPHome Device Builder — это 3–10 минут…`);
   if (!await esphomeCmd("compile", {configuration: p.config}, m)) throw new Error("сборка не удалась, посмотрите журнал выше");
   return p;
@@ -1377,6 +1419,9 @@ function secFlash() {
     <div class="lbl2">Какая у вас плата</div>
     <div class="boards">${B.list.map(b => `<label class="radio ${boardSel[role] === b.id ? "on" : ""}" data-board="${role}" data-id="${b.id}"><input type="radio" ${boardSel[role] === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b><small>${esc(BOARD_PIC[b.id] || "")}${b.tested ? " · проверена" : " · не проверялась, но должна подойти"}</small></span></label>`).join("")}</div>
     <div class="row" style="margin:6px 0 2px"><button type="button" class="ghost" data-wiring="${role}">ⓘ Как подключить плату (схема)</button></div>
+    ${role !== "heating" ? `<div class="lbl2">Модель клапана</div><div class="opts">${VALVES().map(v => `<div class="radio ${(valveSel[role] || "f63p3") === v.id ? "on" : ""}" data-vm="${role}" data-id="${esc(v.id)}"><input type="radio" ${(valveSel[role] || "f63p3") === v.id ? "checked" : ""}><span><b>${esc(v.title)}</b><small>${v.tested ? "проверена" : "профиль из обучения"}</small></span></div>`).join("")}
+      <div class="radio ${valveSel[role] === "other" ? "on" : ""}" data-vm="${role}" data-id="other"><input type="radio" ${valveSel[role] === "other" ? "checked" : ""}><span><b>Другая модель</b><small>прошить и пройти обучение</small></span></div></div>
+      ${valveSel[role] === "other" ? `<div class="hint">Плата прошьётся с профилем ${esc(VALVES()[0].title)}. После прошивки откройте «Настройки водоочистки» → «Обучение: экран и кнопки» и отправьте результат — по нему будет сделан профиль вашей модели.</div>` : ""}` : ""}
     ${role === "heating" ? `<div class="hint">Для котельной нужны две платы. <b>RP2040</b> прошивается один раз с обычного компьютера: зажмите кнопку BOOT, подключите плату к компьютеру — появится диск RPI-RP2; скопируйте на него файл <a href="${esc(ESP.uf2)}" target="_blank">firmware.uf2</a>. Дальше RP2040 обновляется по воздуху. <b>ESP</b> прошейте здесь:</div>` : ""}
     <div class="lbl2">Как прошить</div>
     <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
