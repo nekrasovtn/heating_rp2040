@@ -6,6 +6,9 @@ substitutions:
   rs485_tx: GPIO4      # -> DI/TXD модуля RS-485 (к RP2040)
   rs485_rx: GPIO5      # <- RO/RXD модуля RS-485
   runxin_pin: GPIO6    # <- линия данных дисплея клапана Runxin (через делитель 47k/100k)
+  key_probe1: GPIO7   # <- провод шлейфа K1 (сканер кнопок, через делитель 47k/100k)
+  key_probe2: GPIO8   # <- K2
+  key_probe3: GPIO9   # <- K3
 
 esp32:
   variant: esp32s3

@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.2.1"
+    version: "1.3.0"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -31,6 +31,12 @@ api:
   encryption:
     key: !secret boilernaya_filter_api_key
   actions:
+    - action: key_scan       # сканер кнопок: записать, что происходит на линиях, пока нажата кнопка
+      variables:
+        step: string
+        seconds: float
+      then:
+        - lambda: 'id(runxin_valve).start_capture(step, seconds);'
     - action: set_water_total
       variables:
         value: float
@@ -76,6 +82,14 @@ external_components:
 runxin:
   id: runxin_valve
   pin: ${runxin_pin}
+  # сканер кнопок (мастер обучения в приложении): свободные провода шлейфа -> K1..K3
+  key_probes: ["${key_probe1}", "${key_probe2}", "${key_probe3}"]
+  key_capture:
+    - name: "Key scan status"
+    - name: "Key scan DATA"
+    - name: "Key scan K1"
+    - name: "Key scan K2"
+    - name: "Key scan K3"
  
   # основное
   remaining_volume:

@@ -145,6 +145,22 @@ void IRAM_ATTR RunxinComponent::finish_frame_() {
   }
   this->bad_frames_++;
   this->pending_addr_ = -1;
+  if (this->cap_on_) {   // сканер кнопок: запоминаем необычные кадры
+    uint32_t bits = 0;
+    uint8_t nn = this->n_ < MAX_LOWS ? this->n_ : MAX_LOWS;
+    for (uint8_t i = 0; i < nn && i < 24; i++)
+      if (this->lows_[i] > BIT_THR) bits |= (1u << i);
+    uint8_t fh = this->first_high_ / 10;
+    for (uint8_t i = 0; i < this->n_odd_; i++)
+      if (this->odd_[i].fh == fh && this->odd_[i].n == this->n_ && this->odd_[i].bits == bits) {
+        if (this->odd_[i].count < 65535) this->odd_[i].count++;
+        return;
+      }
+    if (this->n_odd_ < 12) {
+      this->odd_[this->n_odd_] = OddFrame{fh, this->n_, bits, 1};
+      this->n_odd_++;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +193,143 @@ void RunxinComponent::setup() {
     this->total_s_->publish_state(this->total_);
 
   this->pin_->attach_interrupt(RunxinComponent::gpio_intr, this, gpio::INTERRUPT_ANY_EDGE);
+  for (uint8_t i = 0; i < this->n_probes_; i++) {
+    this->probes_[i].pin->setup();
+    this->probes_[i].isr = this->probes_[i].pin->to_isr();
+  }
+  if (this->kc_t_[0] != nullptr)
+    this->kc_t_[0]->publish_state("ready");
+}
+
+// ---------------------------------------------------------------------------
+//  Сканер кнопок
+// ---------------------------------------------------------------------------
+void RunxinComponent::start_capture(const std::string &step, float seconds) {
+  if (this->cap_on_) return;
+  if (seconds < 1) seconds = 1;
+  if (seconds > 15) seconds = 15;
+  this->cap_step_ = step;
+  memset(this->cap_nv_, 0, sizeof(this->cap_nv_));
+  this->cap_n_other_ = 0;
+  this->n_odd_ = 0;
+  for (uint8_t i = 0; i < this->n_probes_; i++) {
+    KeyProbe &p = this->probes_[i];
+    p.n = 0; p.edges = 0; p.low_us = 0; p.high_us = 0;
+    p.lvl = p.isr.digital_read();
+    p.last_us = micros();
+    p.pin->attach_interrupt(KeyProbe::intr, &p, gpio::INTERRUPT_ANY_EDGE);
+    p.attached = true;
+  }
+  this->cap_start_us_ = micros();
+  this->cap_end_ms_ = millis() + (uint32_t) (seconds * 1000);
+  this->cap_on_ = true;
+  if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("capturing:" + step);
+  ESP_LOGI(TAG, "Сканер кнопок: шаг «%s», %.0f с", step.c_str(), seconds);
+}
+
+void RunxinComponent::capture_pair_(uint8_t addr, uint8_t val) {
+  uint8_t idx;
+  if (addr < NADDR) idx = addr;
+  else {
+    uint16_t k = ((uint16_t) addr << 8) | val;
+    if (addr >= 64 && addr < 64 + NADDR) return;
+    for (uint8_t i = 0; i < this->cap_n_other_; i++) if (this->cap_other_addr_[i] == k) return;
+    if (this->cap_n_other_ < 8) this->cap_other_addr_[this->cap_n_other_++] = k;
+    return;
+  }
+  for (uint8_t i = 0; i < this->cap_nv_[idx]; i++) if (this->cap_vals_[idx][i] == val) return;
+  if (this->cap_nv_[idx] < 4) this->cap_vals_[idx][this->cap_nv_[idx]++] = val;
+}
+
+std::string RunxinComponent::describe_probe_(KeyProbe &p) {
+  char b[260];
+  int pos = 0;
+  uint32_t tot = p.low_us + p.high_us + (micros() - p.last_us);
+  uint32_t low = p.low_us + (p.lvl ? 0 : micros() - p.last_us);
+  if (p.edges == 0)
+    return std::string("нет сигнала, всё время ") + (p.lvl ? "HIGH" : "LOW");
+  pos += snprintf(b + pos, sizeof(b) - pos, "e=%u L=%u%%", (unsigned) p.edges, (unsigned) (tot ? low * 100ULL / tot : 0));
+  uint16_t hmin = 65535, hmax = 0, lmin = 65535, lmax = 0;
+  for (uint16_t i = 0; i < p.n; i++) {
+    uint16_t v = p.d[i] & 0x7FFF;
+    if (v >= 2000) continue;
+    if (p.d[i] & 0x8000) { if (v < hmin) hmin = v; if (v > hmax) hmax = v; }
+    else { if (v < lmin) lmin = v; if (v > lmax) lmax = v; }
+  }
+  if (hmax) pos += snprintf(b + pos, sizeof(b) - pos, " H%u-%u", hmin, hmax);
+  if (lmax) pos += snprintf(b + pos, sizeof(b) - pos, " L%u-%u", lmin, lmax);
+  // кадры: границы - паузы > GAP_US; биты - длительность LOW (как у дисплея)
+  struct Sig { uint8_t n; uint32_t bits; uint16_t c; } sig[6]{};
+  uint8_t ns = 0, nl = 0;
+  uint32_t bits = 0;
+  auto flush = [&]() {
+    if (nl == 0) return;
+    for (uint8_t i = 0; i < ns; i++) if (sig[i].n == nl && sig[i].bits == bits) { sig[i].c++; nl = 0; bits = 0; return; }
+    if (ns < 6) sig[ns++] = Sig{nl, bits, 1};
+    nl = 0; bits = 0;
+  };
+  for (uint16_t i = 0; i < p.n; i++) {
+    uint16_t v = p.d[i] & 0x7FFF;
+    bool hi = p.d[i] & 0x8000;
+    if (v > GAP_US) { flush(); continue; }
+    if (!hi) { if (nl < 32 && v > BIT_THR) bits |= (1u << nl); if (nl < 255) nl++; }
+  }
+  flush();
+  for (uint8_t i = 0; i < ns && pos < 230; i++)
+    pos += snprintf(b + pos, sizeof(b) - pos, " [%u:%X x%u]", sig[i].n, (unsigned) sig[i].bits, sig[i].c);
+  if (p.n >= KS_BUF) pos += snprintf(b + pos, sizeof(b) - pos, " +");
+  return std::string(b, pos > 0 ? pos : 0);
+}
+
+void RunxinComponent::finish_capture_() {
+  this->cap_on_ = false;
+  for (uint8_t i = 0; i < this->n_probes_; i++)
+    if (this->probes_[i].attached) { this->probes_[i].pin->detach_interrupt(); this->probes_[i].attached = false; }
+  bool idle = this->cap_step_ == "idle";
+  // --- DATA: адреса, где значения отличаются от эталона
+  char b[260];
+  int pos = 0;
+  if (idle) {
+    memcpy(this->base_vals_, this->cap_vals_, sizeof(this->base_vals_));
+    memcpy(this->base_nv_, this->cap_nv_, sizeof(this->base_nv_));
+    this->n_base_odd_ = this->n_odd_;
+    memcpy(this->base_odd_, this->odd_, sizeof(this->odd_));
+    this->has_base_ = true;
+  }
+  for (uint8_t a = 0; a < NADDR && pos < 200; a++) {
+    bool diff = idle || !this->has_base_;
+    if (!diff)
+      for (uint8_t i = 0; i < this->cap_nv_[a] && !diff; i++) {
+        bool found = false;
+        for (uint8_t j = 0; j < this->base_nv_[a]; j++) if (this->base_vals_[a][j] == this->cap_vals_[a][i]) found = true;
+        if (!found) diff = true;
+      }
+    if (!diff || this->cap_nv_[a] == 0) continue;
+    if (idle && this->cap_nv_[a] == 1) continue;   // в эталоне показываем только мигающие адреса
+    pos += snprintf(b + pos, sizeof(b) - pos, "%u=", a);
+    for (uint8_t i = 0; i < this->cap_nv_[a]; i++) pos += snprintf(b + pos, sizeof(b) - pos, "%s%02X", i ? "/" : "", this->cap_vals_[a][i]);
+    pos += snprintf(b + pos, sizeof(b) - pos, " ");
+  }
+  for (uint8_t i = 0; i < this->cap_n_other_ && pos < 220; i++)
+    pos += snprintf(b + pos, sizeof(b) - pos, "A%u=%02X ", this->cap_other_addr_[i] >> 8, this->cap_other_addr_[i] & 0xFF);
+  for (uint8_t i = 0; i < this->n_odd_ && pos < 225; i++) {
+    bool in_base = false;
+    if (!idle) for (uint8_t j = 0; j < this->n_base_odd_; j++)
+      if (this->base_odd_[j].fh == this->odd_[i].fh && this->base_odd_[j].n == this->odd_[i].n && this->base_odd_[j].bits == this->odd_[i].bits) in_base = true;
+    if (in_base) continue;
+    pos += snprintf(b + pos, sizeof(b) - pos, "?h%u0n%u:%X x%u ", this->odd_[i].fh, this->odd_[i].n, (unsigned) this->odd_[i].bits, this->odd_[i].count);
+  }
+  if (pos == 0) pos = snprintf(b, sizeof(b), idle ? "эталон записан" : "без изменений");
+  std::string data(b, pos);
+  if (this->kc_t_[1] != nullptr) this->kc_t_[1]->publish_state(this->cap_step_ + "|" + data);
+  for (uint8_t i = 0; i < this->n_probes_; i++) {
+    std::string d = this->describe_probe_(this->probes_[i]);
+    if (idle) this->probes_[i].base = d;
+    if (this->kc_t_[2 + i] != nullptr) this->kc_t_[2 + i]->publish_state(this->cap_step_ + "|" + d);
+    ESP_LOGI(TAG, "Сканер: K%u: %s", i + 1, d.c_str());
+  }
+  ESP_LOGI(TAG, "Сканер: DATA: %s", data.c_str());
+  if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("done:" + this->cap_step_);
 }
 
 void RunxinComponent::dump_config() {
@@ -191,6 +344,8 @@ void RunxinComponent::loop() {
     uint16_t p = this->rb_[this->rb_tail_];
     this->rb_tail_ = (this->rb_tail_ + 1) % RB_SIZE;
     uint8_t addr = p >> 8, val = p & 0xFF;
+    if (this->cap_on_)
+      this->capture_pair_(addr, val);
 
     if (addr < NADDR) {
       this->mem_[addr] = val;
@@ -223,6 +378,8 @@ void RunxinComponent::loop() {
   }
 
   uint32_t now = millis();
+  if (this->cap_on_ && (int32_t) (now - this->cap_end_ms_) >= 0)
+    this->finish_capture_();
   if (this->snap_valid_ && now - this->cand_ms_ >= STABLE_MS &&
       (this->first_snap_ || memcmp(this->cand_, this->last_snap_, NADDR) != 0)) {
     memcpy(this->snap_, this->cand_, NADDR);

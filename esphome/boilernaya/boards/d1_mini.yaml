@@ -2,6 +2,9 @@
 # прошивке отопления не хватает памяти ESP8266.
 substitutions:
   runxin_pin: GPIO14   # D5 <- линия данных дисплея клапана Runxin (через делитель 47k/100k)
+  key_probe1: GPIO12   # D6 <- провод шлейфа K1 (сканер кнопок, через делитель 47k/100k)
+  key_probe2: GPIO13   # D7 <- K2
+  key_probe3: GPIO4   # D2 <- K3
 
 esp8266:
   board: d1_mini

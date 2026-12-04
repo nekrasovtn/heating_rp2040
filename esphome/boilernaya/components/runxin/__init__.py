@@ -34,6 +34,9 @@ CONF_REGENERATING = "regenerating"
 CONF_KEYPAD_LOCKED = "keypad_locked"
 CONF_MENU_ACTIVE = "menu_active"
 CONF_DATA_OK = "data_ok"
+# сканер кнопок
+CONF_KEY_PROBES = "key_probes"
+CONF_KEY_CAPTURE = "key_capture"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -89,6 +92,12 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_DATA_OK): binary_sensor.binary_sensor_schema(
             device_class="connectivity", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ),
+        cv.Optional(CONF_KEY_PROBES): cv.All(cv.ensure_list(pins.internal_gpio_input_pin_schema), cv.Length(max=3)),
+        # 0 - статус, 1 - DATA, 2..4 - K1..K3
+        cv.Optional(CONF_KEY_CAPTURE): cv.All(
+            cv.ensure_list(text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:keyboard")),
+            cv.Length(max=5),
+        ),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -130,3 +139,7 @@ async def to_code(config):
         if key in config:
             s = await binary_sensor.new_binary_sensor(config[key])
             cg.add(getattr(var, f"set_{key}_binary")(s))
+    for p in config.get(CONF_KEY_PROBES, []):
+        cg.add(var.add_key_probe(await cg.gpio_pin_expression(p)))
+    for i, conf in enumerate(config.get(CONF_KEY_CAPTURE, [])):
+        cg.add(var.set_key_capture_text(i, await text_sensor.new_text_sensor(conf)))

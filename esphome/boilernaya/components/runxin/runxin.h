@@ -9,6 +9,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "keyscan.h"
 
 namespace esphome {
 namespace runxin {
@@ -52,6 +53,10 @@ class RunxinComponent : public Component {
   void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
   void set_menu_active_binary(binary_sensor::BinarySensor *s) { this->menu_b_ = s; }
   void set_data_ok_binary(binary_sensor::BinarySensor *s) { this->data_ok_b_ = s; }
+  // сканер кнопок
+  void add_key_probe(InternalGPIOPin *pin) { if (this->n_probes_ < KS_PROBES) this->probes_[this->n_probes_++].pin = pin; }
+  void set_key_capture_text(uint8_t i, text_sensor::TextSensor *s) { if (i < 5) this->kc_t_[i] = s; }
+  void start_capture(const std::string &step, float seconds);
 
   void setup() override;
   void loop() override;
@@ -68,6 +73,28 @@ class RunxinComponent : public Component {
   void finish_frame_();
   bool decode_byte_(uint8_t start, uint8_t &val);
   void push_pair_(uint8_t addr, uint8_t val);
+
+  // ---- сканер кнопок ----
+  void capture_pair_(uint8_t addr, uint8_t val);
+  void finish_capture_();
+  std::string describe_probe_(KeyProbe &p);
+  KeyProbe probes_[KS_PROBES];
+  uint8_t n_probes_{0};
+  text_sensor::TextSensor *kc_t_[5]{};  // 0 - статус, 1 - DATA, 2..4 - K1..K3
+  volatile bool cap_on_{false};
+  uint32_t cap_end_ms_{0}, cap_start_us_{0};
+  std::string cap_step_;
+  uint8_t cap_vals_[NADDR][4]{};   // до 4 разных значений на адрес за захват
+  uint8_t cap_nv_[NADDR]{};
+  uint8_t base_vals_[NADDR][4]{};
+  uint8_t base_nv_[NADDR]{};
+  bool has_base_{false};
+  uint16_t cap_other_addr_[8]{};   // адреса вне 0..12 и 64..76: (адрес<<8)|значение
+  uint8_t cap_n_other_{0};
+  OddFrame odd_[12]{};
+  volatile uint8_t n_odd_{0};
+  OddFrame base_odd_[12]{};
+  uint8_t n_base_odd_{0};
 
   // ---- обработка ----
   void process_snapshot_();

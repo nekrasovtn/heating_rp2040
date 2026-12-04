@@ -23,7 +23,7 @@
     ]
   },
   "water-filter": {
-    "version": "1.2.1",
+    "version": "1.3.0",
     "file": "water-filter.yaml",
     "title": "Обезжелезивание (Оксидайзер)",
     "board_default": "esp32dev",
@@ -51,7 +51,7 @@
     ]
   },
   "water-softener": {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "file": "water-softener.yaml",
     "title": "Умягчитель",
     "board_default": "d1_mini",
@@ -86,6 +86,7 @@
     "components/runxin/__init__.py",
     "components/runxin/runxin.cpp",
     "components/runxin/runxin.h",
+    "components/runxin/keyscan.h",
     "heating.yaml",
     "versions.json",
     "voda/oksidaizer.yaml",
