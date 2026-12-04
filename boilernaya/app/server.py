@@ -868,7 +868,9 @@ def fail(msg: str, status: int = 400):
 
 @routes.get("/")
 async def index(_req):
-    return web.FileResponse(os.path.join(HERE, "static", "index.html"))
+    # без кеша: после обновления приложения браузер сразу берёт новый интерфейс
+    return web.FileResponse(os.path.join(HERE, "static", "index.html"),
+                            headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
 
 @routes.get("/api/state")
