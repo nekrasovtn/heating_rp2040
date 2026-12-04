@@ -221,11 +221,54 @@ void IRAM_ATTR RunxinComponent::cap_isr_(bool lvl, uint32_t d) {
     if (this->hist_l_[b] < 65535) this->hist_l_[b]++;
     fresh = this->base_hist_ && this->base_l_[b] == 0;
   }
+  // осциллограмма: 40 участков до укороченного HIGH и 45 после
+  uint16_t seg = (uint16_t) (d16 | (was_high ? 0 : 0x8000));
+  if (this->tr_cur_ >= 0) {
+    uint8_t c = this->tr_cur_;
+    if (this->tr_len_[c] < 90) this->tr_[c][this->tr_len_[c]++] = seg;
+    if (--this->tr_after_ == 0) { this->tr_cur_ = -1; this->n_tr_++; }
+  } else if (was_high && d < 16 && this->n_tr_ < 2) {
+    uint8_t c = this->n_tr_;
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < 40; i++) {
+      uint16_t v = this->tr_ring_[(this->tr_ring_pos_ + 48 - 40 + i) % 48];
+      if (v) this->tr_[c][n++] = v;
+    }
+    this->tr_[c][n++] = seg | 0x4000;   // метка: вот он
+    this->tr_len_[c] = n;
+    this->tr_cur_ = c;
+    this->tr_after_ = 45;
+  }
+  this->tr_ring_[this->tr_ring_pos_] = seg;
+  this->tr_ring_pos_ = (this->tr_ring_pos_ + 1) % 48;
   if (fresh && this->n_anom_ < 24) {
     this->anom_[this->n_anom_] = Anom{(uint16_t) (d16 | (was_high ? 0 : 0x8000)), this->last_seg_};
     this->n_anom_++;
   }
   this->last_seg_ = (uint16_t) (d16 | (was_high ? 0 : 0x8000));
+}
+
+// h - обычный HIGH (~22), H - адресный (~127), 0/1 - бит (LOW ~22 / ~47), | - пауза, *s9 - укороченный HIGH 9 мкс
+std::string RunxinComponent::trace_text_(uint8_t i) {
+  std::string o;
+  char t[12];
+  for (uint8_t k = 0; k < this->tr_len_[i] && o.size() < 240; k++) {
+    uint16_t v = this->tr_[i][k];
+    bool low = v & 0x8000, mark = v & 0x4000;
+    uint16_t d = v & 0x3FFF;
+    if (mark) o += '*';
+    if (!low) {
+      if (d >= 17 && d <= 28) o += 'h';
+      else if (d >= 110 && d <= 145) o += 'H';
+      else { snprintf(t, sizeof(t), "(H%u)", d); o += t; }
+    } else {
+      if (d >= 16 && d <= 30) o += '0';
+      else if (d >= 40 && d <= 54) o += '1';
+      else if (d > 400) { snprintf(t, sizeof(t), "|%u|", d); o += t; }
+      else { snprintf(t, sizeof(t), "(L%u)", d); o += t; }
+    }
+  }
+  return o;
 }
 
 static void bucket_range(uint8_t b, bool high, char *out, size_t n) {
@@ -274,6 +317,8 @@ void RunxinComponent::start_capture(const std::string &step, float seconds) {
   this->a_n_ = 0; this->a_min_ = 1e9f; this->a_max_ = -1e9f; this->a_sum_ = 0;
   this->n_anom_ = 0;
   this->cap_secs_ = seconds;
+  this->n_tr_ = 0; this->tr_cur_ = -1; this->tr_len_[0] = this->tr_len_[1] = 0;
+  memset(this->tr_ring_, 0, sizeof(this->tr_ring_));
   for (uint8_t i = 0; i < this->n_probes_; i++) {
     KeyProbe &p = this->probes_[i];
     p.n = 0; p.edges = 0; p.low_us = 0; p.high_us = 0;
@@ -422,6 +467,12 @@ void RunxinComponent::finish_capture_() {
     tad = "аналоговый вход не подключён";
   }
   if (this->kc_t_[8] != nullptr) this->kc_t_[8]->publish_state(this->cap_step_ + "|" + tad);
+  if (this->tr_cur_ >= 0) { this->tr_cur_ = -1; this->n_tr_++; }   // запись оборвалась концом захвата
+  for (uint8_t i = 0; i < 2; i++) {
+    std::string tt = i < this->n_tr_ ? this->trace_text_(i) : std::string("нет");
+    if (this->kc_t_[9 + i] != nullptr) this->kc_t_[9 + i]->publish_state(this->cap_step_ + "|" + tt);
+    ESP_LOGI(TAG, "Сканер: осциллограмма %u: %s", i + 1, tt.c_str());
+  }
   ESP_LOGI(TAG, "Сканер: аналог: %s", tad.c_str());
   if (idle) {
     memcpy(this->base_h_, this->hist_h_, sizeof(this->base_h_));

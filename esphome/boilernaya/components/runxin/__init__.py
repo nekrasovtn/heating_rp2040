@@ -111,7 +111,7 @@ CONFIG_SCHEMA = cv.Schema(
         # 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы, 8 - аналог
         cv.Optional(CONF_KEY_CAPTURE): cv.All(
             cv.ensure_list(text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:keyboard")),
-            cv.Length(max=9),
+            cv.Length(max=11),
         ),
     }
 ).extend(cv.COMPONENT_SCHEMA)

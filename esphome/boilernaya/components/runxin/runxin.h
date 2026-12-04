@@ -56,7 +56,7 @@ class RunxinComponent : public Component {
   void set_data_ok_binary(binary_sensor::BinarySensor *s) { this->data_ok_b_ = s; }
   // сканер кнопок
   void add_key_probe(InternalGPIOPin *pin) { if (this->n_probes_ < KS_PROBES) this->probes_[this->n_probes_++].pin = pin; }
-  void set_key_capture_text(uint8_t i, text_sensor::TextSensor *s) { if (i < 9) this->kc_t_[i] = s; }
+  void set_key_capture_text(uint8_t i, text_sensor::TextSensor *s) { if (i < 11) this->kc_t_[i] = s; }
   // аналоговый вход, соединённый с линией DATA (после делителя); scale - полная шкала функции
   void set_adc(std::function<float()> f, float scale) { this->adc_ = std::move(f); this->adc_scale_ = scale; }
   void start_capture(const std::string &step, float seconds);
@@ -85,7 +85,16 @@ class RunxinComponent : public Component {
   std::string describe_probe_(KeyProbe &p);
   KeyProbe probes_[KS_PROBES];
   uint8_t n_probes_{0};
-  text_sensor::TextSensor *kc_t_[9]{};  // 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы
+  text_sensor::TextSensor *kc_t_[11]{};
+  // «осциллограмма» вокруг укороченного импульса HIGH (так плата дисплея отвечает основной плате)
+  uint16_t tr_ring_[48]{};
+  uint8_t tr_ring_pos_{0};
+  uint16_t tr_[2][90]{};
+  uint8_t tr_len_[2]{};
+  volatile uint8_t n_tr_{0};
+  int8_t tr_cur_{-1};
+  uint8_t tr_after_{0};
+  std::string trace_text_(uint8_t i);  // 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы
   // «сырые» импульсы линии DATA: гистограммы длительностей и импульсы, которых не было в покое
   void cap_isr_(bool lvl, uint32_t d);
   std::string hist_text_(const uint16_t *h, const uint16_t *base, uint8_t nb, bool high, bool idle);
