@@ -86,6 +86,10 @@ class RpFirmwareUpdate(UpdateEntity):
             _LOGGER.debug("manifest.txt недоступен: %s", err)
         self.async_write_ha_state()
 
+    async def async_update(self) -> None:
+        """«Проверить обновления»: перечитать manifest.txt (service homeassistant.update_entity)."""
+        await self._check()
+
     @property
     def installed_version(self) -> str | None:
         st = self.hub.state(self.hub.h("fw_version"))

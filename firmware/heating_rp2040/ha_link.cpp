@@ -400,7 +400,9 @@ void HaLink::tick(SystemState& s, unsigned long now) {
     s.currentMinuteOfDay = (int16_t)(m % 1440UL);
     if (s.dayRx != 0xFFFF && s.dayRxMin >= 0) {
       uint32_t md = (uint32_t)s.dayRxMin + (now - s.dayRxMs) / 60000UL;
-      s.dayNumber = (uint16_t)(s.dayRx + md / 1440UL);
+      // v6.8.1: свежий номер дня от ESP берём как есть (на стыке суток минуты отстают),
+      // досчитываем по своим часам только если ESP давно молчит
+      s.dayNumber = (now - s.dayRxMs < 300000UL) ? s.dayRx : (uint16_t)(s.dayRx + md / 1440UL);
     }
   }
   if (s.haClimRxMs == 0 || now - s.haClimRxMs > HA_INPUT_STALE_MS) {

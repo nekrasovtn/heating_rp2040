@@ -39,6 +39,12 @@ async def async_apply_zones(hub: Hub) -> None:
             elif not inactive and ent.hidden_by == er.RegistryEntryHider.INTEGRATION:
                 reg.async_update_entity(ent.entity_id, hidden_by=None)
         clim = hub.heat.get(f"climate/{ZONES[n - 1][0]} {ZONES[n - 1][1]}")
+        if clim and (ent := reg.async_get(clim)):
+            own = hub.zone_name(n)
+            want_name = None if own == ZONES[n - 1][1] else own
+            if ent.name != want_name and (ent.name is None or ent.name in (data.get("names") or {}).values()
+                                          or want_name is not None):
+                reg.async_update_entity(clim, name=want_name)
         st = hass.states.get(clim) if clim else None
         if not st:
             continue
@@ -51,4 +57,5 @@ async def async_apply_zones(hub: Hub) -> None:
                                                {"entity_id": clim, "hvac_mode": "heat"}, blocking=True)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Не удалось переключить зону %s: %s", n, err)
-    await store.async_save({"inactive": sorted(want)})
+    await store.async_save({"inactive": sorted(want),
+                            "names": {str(n): hub.zone_name(n) for n in range(1, len(ZONES) + 1)}})

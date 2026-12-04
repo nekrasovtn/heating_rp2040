@@ -10,8 +10,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
-    CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE, CONF_WATER_DEVICE, DEFAULT_OPTIONS, DOMAIN, VERSION,
-    ZONES,
+    ALICE_INTENTS, ALICE_VARS, CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE, CONF_WATER_DEVICE,
+    DEFAULT_OPTIONS, DOMAIN, NOTIFY_TEXTS, VERSION, ZONES,
 )
 from .hub import device_entity_map, device_name, find_device_with
 
@@ -82,8 +82,15 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
         "devices": {k: {"id": v, "name": device_name(hass, v)} for k, v in devs.items()},
         "maps": {"H": maps[CONF_HEATING_DEVICE], "W": maps[CONF_WATER_DEVICE], "S": maps[CONF_SOFTENER_DEVICE],
                  "B": own},
-        "zones": [{"n": i + 1, "code": c, "name": n, "active": str(i + 1) not in inactive}
+        "zones": [{"n": i + 1, "code": c, "name": n,
+                   "title": ((opts.get("zone_names") or {}).get(str(i + 1)) or n),
+                   "active": str(i + 1) not in inactive}
                   for i, (c, n) in enumerate(ZONES)],
+        "texts_default": NOTIFY_TEXTS,
+        "water_titles": list((entry.runtime_data.services.get("_water_titles", [])
+                              if entry and getattr(entry, "runtime_data", None) else [])),
+        "alice_intents": [{"intent": i, "label": l, "scenario": sc} for i, l, sc in ALICE_INTENTS],
+        "alice_vars": ALICE_VARS,
         "candidates": _candidates(hass),
     })
 

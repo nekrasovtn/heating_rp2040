@@ -240,6 +240,26 @@ async def collect() -> dict:
             if e.get("platform") == DOMAIN and str(e.get("unique_id", "")).startswith(pre):
                 own[e["unique_id"][len(pre):]] = e["entity_id"]
     st = {s["entity_id"]: s for s in states}
+    maps = {"H": by_dev.get(devices.get("heating_device") or "", {}),
+            "W": by_dev.get(devices.get("water_device") or "", {}),
+            "S": by_dev.get(devices.get("softener_device") or "", {}), "B": own}
+    inactive = {int(z) for z in (opts.get("inactive_zones") or []) if str(z).isdigit()}
+    znames = {int(k): v for k, v in (opts.get("zone_names") or {}).items() if str(k).isdigit() and v}
+    groups = {}
+    for name, key in (("heating", "H"), ("water", "W")):
+        if maps[key]:
+            try:
+                groups[name] = generator.build_all(name, maps, inactive, znames)[1]
+            except Exception:  # noqa: BLE001
+                LOG.exception("settings groups %s", name)
+    want = set(own.values()) | {i["entity_id"] for g in groups.values() for gr in g for i in gr["items"]}
+    our_devs = {d for d in devices.values() if d}
+    updates = [e["entity_id"] for e in ents if e["entity_id"].startswith("update.")
+               and (e.get("device_id") in our_devs or e.get("platform") == DOMAIN)]
+    want |= set(updates)
+    ATTRS = ("friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
+             "installed_version", "latest_version", "in_progress", "update_percentage", "title",
+             "device_class", "release_url")
     cand = {"energy": [], "power": [], "media_player": [], "weather": []}
     for s in states:
         a = s.get("attributes", {})
@@ -259,11 +279,12 @@ async def collect() -> dict:
         "entry": entry, "info": info, "options": opts, "data": data,
         "devices": {r: ({"id": d, "name": esphome_devs.get(d, d)} if d else None) for r, d in devices.items()},
         "esphome_devices": [{"id": k, "name": v} for k, v in sorted(esphome_devs.items(), key=lambda x: x[1])],
-        "maps": {"H": by_dev.get(devices.get("heating_device") or "", {}),
-                 "W": by_dev.get(devices.get("water_device") or "", {}),
-                 "S": by_dev.get(devices.get("softener_device") or "", {}), "B": own},
-        "states": {k: {"state": v["state"], "name": v["attributes"].get("friendly_name")}
-                   for k, v in st.items() if k in own.values()},
+        "maps": maps,
+        "groups": groups,
+        "updates": updates,
+        "states": {k: {"state": v["state"], "name": v["attributes"].get("friendly_name"),
+                       "attr": {a: v["attributes"][a] for a in ATTRS if a in v["attributes"]}}
+                   for k, v in st.items() if k in want},
         "candidates": cand,
     }
 
@@ -319,7 +340,9 @@ async def build_dashboards(hide_old: list[str]) -> dict:
             continue
         if name == "water" and not maps["W"]:
             continue
-        cfg, missing = generator.build(name, maps, inactive)
+        znames = {int(k): v for k, v in (info["options"].get("zone_names") or {}).items()
+                  if str(k).isdigit() and v}
+        cfg, missing = generator.build(name, maps, inactive, znames)
         if meta["url_path"] not in existing:
             await ha.call({"type": "lovelace/dashboards/create", "url_path": meta["url_path"],
                            "title": meta["title"], "icon": meta["icon"], "mode": "storage",
@@ -332,6 +355,27 @@ async def build_dashboards(hide_old: list[str]) -> dict:
             await ha.call({"type": "lovelace/dashboards/update", "dashboard_id": d["id"],
                            "show_in_sidebar": False})
     return report
+
+
+# ------------------------------------------------------------------ supervisor
+async def supervisor(method: str, path: str, payload: dict | None = None):
+    assert ha.session
+    async with ha.session.request(method, "http://supervisor" + path, json=payload,
+                                  headers={"Authorization": f"Bearer {TOKEN}"}) as r:
+        data = await r.json(content_type=None)
+        if r.status >= 400 or (isinstance(data, dict) and data.get("result") == "error"):
+            raise HAError(str(r.status), str((data or {}).get("message", data)))
+        return (data or {}).get("data", data)
+
+
+async def app_info() -> dict | None:
+    try:
+        i = await supervisor("GET", "/addons/self/info")
+        return {"slug": i.get("slug"), "version": i.get("version"), "latest": i.get("version_latest"),
+                "update": bool(i.get("update_available")), "auto_update": bool(i.get("auto_update"))}
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("supervisor info: %s", err)
+        return None
 
 
 # ------------------------------------------------------------------ web
@@ -355,7 +399,7 @@ async def index(_req):
 @routes.get("/api/state")
 async def api_state(_req):
     files = integration_files_state()
-    res = {"files": files, "settings": load_settings(), "ha": None, "error": None}
+    res = {"files": files, "settings": load_settings(), "ha": None, "error": None, "app": await app_info()}
     try:
         res["ha"] = await collect()
         dashes = await ha.call({"type": "lovelace/dashboards/list"})
@@ -418,6 +462,72 @@ async def api_dashboards(req):
         return ok(await build_dashboards(s["hide_old"]))
     except HAError as err:
         return fail(err.message)
+
+
+SET_SERVICES = {"number": ("set_value", "value"), "select": ("select_option", "option"),
+                "time": ("set_value", "time"), "text": ("set_value", "value")}
+
+
+@routes.post("/api/set")
+async def api_set(req):
+    """Изменить настройку контроллера (только сущности наших устройств)."""
+    body = await req.json()
+    eid, value = body.get("entity_id", ""), body.get("value")
+    info = await collect()
+    allowed = {e for m in info["maps"].values() for e in m.values()}
+    if eid not in allowed:
+        return fail("Эта сущность не относится к устройствам Бойлерной")
+    dom = eid.split(".")[0]
+    try:
+        if dom in ("switch", "input_boolean"):
+            await ha.call({"type": "call_service", "domain": dom, "service": "turn_on" if value else "turn_off",
+                           "target": {"entity_id": eid}})
+        elif dom == "button":
+            await ha.call({"type": "call_service", "domain": "button", "service": "press",
+                           "target": {"entity_id": eid}})
+        elif dom in SET_SERVICES:
+            svc, field = SET_SERVICES[dom]
+            if dom == "time" and value and len(str(value)) == 5:
+                value = f"{value}:00"
+            await ha.call({"type": "call_service", "domain": dom, "service": svc,
+                           "target": {"entity_id": eid}, "service_data": {field: value}})
+        else:
+            return fail("Эту сущность нельзя менять")
+    except HAError as err:
+        return fail(err.message)
+    return ok()
+
+
+@routes.post("/api/check_updates")
+async def api_check_updates(_req):
+    info = await collect()
+    for eid in info["updates"]:
+        try:
+            await ha.call({"type": "call_service", "domain": "homeassistant", "service": "update_entity",
+                           "target": {"entity_id": eid}}, timeout=60)
+        except HAError:
+            pass
+    try:
+        await supervisor("POST", "/store/reload")
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("store reload: %s", err)
+    return ok(await app_info())
+
+
+@routes.post("/api/app")
+async def api_app(req):
+    body = await req.json()
+    info = await app_info()
+    if not info:
+        return fail("Нет доступа к Supervisor")
+    try:
+        if "auto_update" in body:
+            await supervisor("POST", "/addons/self/options", {"auto_update": bool(body["auto_update"])})
+        if body.get("update"):
+            asyncio.get_running_loop().create_task(supervisor("POST", f"/store/addons/{info['slug']}/update"))
+    except HAError as err:
+        return fail(err.message)
+    return ok(await app_info())
 
 
 @routes.post("/api/press")

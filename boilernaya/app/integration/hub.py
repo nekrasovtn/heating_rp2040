@@ -58,6 +58,19 @@ def device_name(hass: HomeAssistant, device_id: str | None) -> str:
     return (dev.name_by_user or dev.name) if dev else ""
 
 
+class _Safe(dict):
+    def __missing__(self, key):
+        return "{" + key + "}"
+
+
+def fill(template: str, vals: dict) -> str:
+    """Подставить значения в шаблон; неизвестные {ключи} остаются как есть."""
+    try:
+        return template.format_map(_Safe(vals))
+    except (ValueError, IndexError):
+        return template
+
+
 def fnum(state: State | None) -> float | None:
     """Число из состояния или None."""
     if state is None or state.state in ("unknown", "unavailable", ""):
@@ -130,11 +143,38 @@ class Hub:
     def zone_active(self, n: int) -> bool:
         return n not in self.inactive_zones
 
+    def zone_name(self, n: int) -> str:
+        from .const import ZONES
+        names = self.opts.get("zone_names") or {}
+        return (names.get(str(n)) or "").strip() or ZONES[n - 1][1]
+
     def active_faults(self) -> dict[str, str]:
-        """Неисправности без неактивных зон: ключ ESP -> имя."""
+        """Неисправности без неактивных зон: ключ ESP -> имя (с учётом своих названий зон)."""
         from .const import FAULTS, ZONE_OF_FAULT
         off = self.inactive_zones
-        return {k: v for k, v in FAULTS.items() if ZONE_OF_FAULT.get(k) not in off}
+        out = {}
+        for k, v in FAULTS.items():
+            z = ZONE_OF_FAULT.get(k)
+            if z in off:
+                continue
+            out[k] = f"{self.zone_name(z)}: неисправность зоны" if z else v
+        return out
+
+    def text(self, key: str, **vals) -> tuple[str, str]:
+        """Заголовок и текст уведомления: свой шаблон из настроек или стандартный."""
+        from .const import NOTIFY_TEXTS
+        base = NOTIFY_TEXTS[key]
+        own = (self.opts.get("texts") or {}).get(key) or {}
+        title = (own.get("title") or "").strip() or base["title"]
+        message = (own.get("message") or "").strip() or base["message"]
+        return fill(title, vals), fill(message, vals)
+
+    def water_text(self, title: str, message: str) -> tuple[str, str]:
+        """Сообщение платы водоочистки: замена по заголовку, затем общий шаблон «water»."""
+        own = (self.opts.get("water_texts") or {}).get(title) or {}
+        t = fill((own.get("title") or "").strip() or title, {"title": title, "message": message})
+        m = fill((own.get("message") or "").strip() or message, {"title": title, "message": message})
+        return self.text("water", title=t, message=m)
 
     def state(self, entity_id: str | None) -> State | None:
         return self.hass.states.get(entity_id) if entity_id else None

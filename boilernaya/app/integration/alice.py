@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import CONF_ALICE_SECRET, CONF_ALICE_SKILL, CONF_ALICE_SPEAKER, CONF_TARIFF, DOMAIN, FAULTS, ZONES
 from .hub import Hub, fnum
-from .logic import answer, match_intent
+from .logic import custom_answer, match_intent
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +36,7 @@ def collect_facts(hub: Hub) -> dict[str, Any]:
         for n, (code, name) in enumerate(ZONES, start=1):
             if not hub.zone_active(n):
                 continue
+            label = hub.zone_name(n)
             t = None
             for kind in ("воздуха", "пола"):
                 eid = hub.heat.get(f"sensor/{code} {name}: температура {kind}")
@@ -43,7 +44,7 @@ def collect_facts(hub: Hub) -> dict[str, Any]:
                 if t is not None:
                     break
             if t is not None:
-                zones[name] = t
+                zones[label] = t
         f["zones"] = zones
         load = hub.services.get("load")
         f["load"] = load.value if load else None
@@ -81,9 +82,14 @@ def collect_facts(hub: Hub) -> dict[str, Any]:
     return f
 
 
+def _phrases(hub: Hub) -> dict[str, list[str]]:
+    return {k: [p for p in v if p] for k, v in (hub.opts.get("alice_phrases") or {}).items()}
+
+
 def reply(hub: Hub, text: str, intent: str | None = None) -> str:
-    intent = intent or match_intent(text)
-    return answer(intent, collect_facts(hub), dt_util.now().replace(tzinfo=None))
+    intent = intent or match_intent(text, _phrases(hub))
+    return custom_answer(intent, collect_facts(hub), dt_util.now().replace(tzinfo=None),
+                         hub.opts.get("alice_answers") or {})
 
 
 class AliceScenarios:
@@ -100,9 +106,11 @@ class AliceScenarios:
     @callback
     def _on_event(self, ev: Event) -> None:
         name = str(ev.data.get("scenario_name") or ev.data.get("value") or "").strip().lower()
-        intent = SCENARIOS.get(name)
+        own = _phrases(self.hub)
+        intent = next((k for k, v in own.items() if name in [p.lower().strip() for p in v]), None)
+        intent = intent or SCENARIOS.get(name)
         if not intent and ev.event_type == "yandex_scenario" and name:
-            intent = match_intent(name)   # своё название сценария: ищем по ключевым словам
+            intent = match_intent(name, own)   # своё название сценария: ищем по ключевым словам
         speaker = ev.data.get("entity_id") or self.hub.opts.get(CONF_ALICE_SPEAKER)
         if not intent or not speaker:
             return

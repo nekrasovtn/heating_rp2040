@@ -53,6 +53,14 @@ select,input[type=text],input[type=number],input[type=time],input[type=search]{f
 code{background:var(--chip);padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#17212b;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw}
 .toast.show{opacity:1}.toast.bad{background:var(--bad)}
+textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:100%;min-height:62px;resize:vertical}
+.item-row{display:grid;grid-template-columns:1fr minmax(140px,260px);gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.item-row:last-child{border-bottom:0}.item-row .lbl small{display:block;color:var(--muted);font-size:12px}
+.item-row .ctl{display:flex;justify-content:flex-end;gap:6px;align-items:center}.item-row .ctl input,.item-row .ctl select{max-width:200px}
+.ro{color:var(--muted);text-align:right}
+.tpl{border-top:1px solid var(--line);padding:12px 0}.tpl:first-of-type{border-top:0}
+.tpl b{display:block;margin-bottom:6px}
+details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .footer{display:flex;justify-content:space-between;gap:12px;margin-top:16px}
 a{color:var(--accent)}
 .spinner{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;margin:40px auto}
@@ -74,7 +82,7 @@ const ZONE_DEF = [["Z1","Гостиная"],["Z2","Спальня 1"],["Z3","С�
 const DEFAULTS = {notify_targets:[],notify_persistent:true,alice_speaker:"",alice_from:"08:00:00",alice_to:"22:00:00",
   notify_faults:true,notify_alerts:true,notify_water:true,notify_load:true,load_threshold:70,weather_entity:"",
   forecast_enabled:true,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
-  tariff:0,alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10};
+  tariff:0,alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10,zone_names:{},texts:{},water_texts:{},alice_phrases:{},alice_answers:{}};
 let S = null, draft = null, tab = "overview", step = 0, busy = false;
 
 function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (bad ? " bad" : ""); clearTimeout(t._h); t._h = setTimeout(() => t.className = "toast", 3500); }
@@ -93,6 +101,7 @@ function initDraft() {
   const ha = S.ha || {};
   const o = Object.assign({}, DEFAULTS, ha.options || {});
   if (!o.boiler_meters.length && o.energy_entity) o.boiler_meters = [o.energy_entity];
+  for (const k of ["zone_names","texts","water_texts","alice_phrases","alice_answers"]) o[k] = JSON.parse(JSON.stringify(o[k] || {}));
   const dev = {};
   for (const k of ["heating_device","water_device","softener_device"]) dev[k] = ha.devices?.[k]?.id || "";
   if (!o.weather_entity && ha.candidates?.weather?.length) o.weather_entity = ha.candidates.weather[0].entity_id;
@@ -134,6 +143,20 @@ function bindInputs(root) {
   root.querySelectorAll("[data-hide]").forEach(el => el.addEventListener("change", () => {
     const u = el.dataset.hide; const s = new Set(draft.hide_old); el.checked ? s.add(u) : s.delete(u); draft.hide_old = [...s];
   }));
+  root.querySelectorAll("[data-zname]").forEach(el => el.addEventListener("input", () => { draft.options.zone_names[el.dataset.zname] = el.value.trim(); }));
+  root.querySelectorAll("[data-text]").forEach(el => el.addEventListener("input", () => {
+    const [key, part] = el.dataset.text.split("|"); const t = draft.options.texts[key] = draft.options.texts[key] || {}; t[part] = el.value; }));
+  root.querySelectorAll("[data-wtext]").forEach(el => el.addEventListener("input", () => {
+    const [key, part] = el.dataset.wtext.split("\u0001"); const t = draft.options.water_texts[key] = draft.options.water_texts[key] || {}; t[part] = el.value; }));
+  root.querySelectorAll("[data-aphr]").forEach(el => el.addEventListener("input", () => {
+    draft.options.alice_phrases[el.dataset.aphr] = el.value.split(/[,;\n]/).map(x => x.trim()).filter(Boolean); }));
+  root.querySelectorAll("[data-aans]").forEach(el => el.addEventListener("input", () => { draft.options.alice_answers[el.dataset.aans] = el.value; }));
+  root.querySelectorAll("[data-set]").forEach(el => el.addEventListener(el.tagName === "BUTTON" ? "click" : "change", async () => {
+    if (el.tagName === "BUTTON" && !confirm("Выполнить «" + (el.closest(".item-row")?.querySelector(".lbl")?.textContent || "") + "»?")) return;
+    let v = el.type === "checkbox" ? el.checked : el.value;
+    if (el.type === "number") v = parseFloat(v);
+    try { await api("api/set", {entity_id: el.dataset.set, value: v}); toast("Применено"); } catch (e) { toast(e.message, true); }
+  }));
   root.querySelectorAll("[data-source]").forEach(el => el.addEventListener("click", () => { draft.options.energy_source = el.dataset.source; render(); }));
 }
 
@@ -151,7 +174,8 @@ function secDevices() {
 function secZones() {
   const off = new Set((draft.options.inactive_zones || []).map(String));
   return `<h2>Зоны отопления</h2><div class="hint">Неактивная зона не греется, не участвует в тревогах и средних значениях и не показывается на панелях. Для полного отключения нужна прошивка RP 6.8 или новее.</div>
-  ${ZONE_DEF.map(([c, n], i) => `<label class="zone"><span><b>${i + 1}.</b> ${esc(n)}</span><span class="toggle"><input type="checkbox" data-zone="${i + 1}" ${off.has(String(i + 1)) ? "" : "checked"}><i></i></span></label>`).join("")}`;
+  <div class="hint">Название можно поменять — оно появится на панелях, в уведомлениях и ответах Алисы.</div>
+  ${ZONE_DEF.map(([c, n], i) => `<div class="zone"><span style="flex:1;display:flex;gap:10px;align-items:center"><b>${i + 1}.</b><input type="text" data-zname="${i + 1}" placeholder="${esc(n)}" value="${esc(draft.options.zone_names[String(i + 1)] || "")}" style="max-width:260px"></span><span class="toggle" title="Активна"><input type="checkbox" data-zone="${i + 1}" ${off.has(String(i + 1)) ? "" : "checked"}><i></i></span></div>`).join("")}`;
 }
 function secNotify() {
   const o = draft.options, c = C();
@@ -160,16 +184,82 @@ function secNotify() {
   return `<h2>Уведомления</h2><div class="hint">Куда и о чём сообщать. Логика тревог работает в контроллерах; здесь — только доставка.</div>
   <h3>Получатели</h3>${targets}${toggle("notify_persistent", o.notify_persistent, "Показывать в уведомлениях Home Assistant")}
   <h3>О чём сообщать</h3>
-  ${toggle("notify_faults", o.notify_faults, "Неисправности и потеря связи", "датчики, насосы, связь с RP2040 и ESP")}
-  ${toggle("notify_alerts", o.notify_alerts, "Тревоги", "нет горячей воды, дом не прогревается")}
-  ${toggle("notify_water", o.notify_water, "Водоочистка", "соль, картриджи, регенерации, септик")}
-  ${toggle("notify_load", o.notify_load, "Высокая загрузка котла", "пора переключить котёл на большую мощность")}
-  <label class="field"><span>Порог загрузки котла за 24 ч: <b id="thr">${o.load_threshold}</b> %</span><input type="range" min="30" max="100" step="5" value="${o.load_threshold}" data-opt="load_threshold" oninput="$('#thr').textContent=this.value"></label>
+  ${hasH() ? toggle("notify_faults", o.notify_faults, "Неисправности и потеря связи", "датчики, насосы, связь с RP2040 и ESP") : ""}
+  ${hasH() ? toggle("notify_alerts", o.notify_alerts, "Тревоги", "нет горячей воды, дом не прогревается") : ""}
+  ${hasW() ? toggle("notify_water", o.notify_water, "Водоочистка", "соль, картриджи, регенерации, септик") : ""}
+  ${hasH() ? toggle("notify_load", o.notify_load, "Высокая загрузка котла", "пора переключить котёл на большую мощность") : ""}
+  ${hasH() ? `<label class="field"><span>Порог загрузки котла за 24 ч: <b id="thr">${o.load_threshold}</b> %</span><input type="range" min="30" max="100" step="5" value="${o.load_threshold}" data-opt="load_threshold" oninput="$('#thr').textContent=this.value"></label>` : ""}
   <h3>Алиса</h3>
   <label class="field"><span>Колонка для озвучки</span>${select("alice_speaker", o.alice_speaker, c.media_player, "— не озвучивать —")}</label>
   ${toggle("alice_voice", o.alice_voice, "Озвучивать уведомления")}
   <div class="grid2"><label class="field"><span>Озвучивать с</span><input type="time" data-opt="alice_from" value="${esc(String(o.alice_from).slice(0,5))}"></label>
-  <label class="field"><span>до</span><input type="time" data-opt="alice_to" value="${esc(String(o.alice_to).slice(0,5))}"></label></div>`;
+  <label class="field"><span>до</span><input type="time" data-opt="alice_to" value="${esc(String(o.alice_to).slice(0,5))}"></label></div>
+  ${S.ha?.info ? secTexts() : ""}`;
+}
+function hasH() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.H || {}).length : draft.devices.heating_device); }
+function hasW() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.W || {}).length : draft.devices.water_device); }
+function secTexts() {
+  const info = S.ha.info, T = info.texts_default || {}, o = draft.options;
+  const heatKeys = ["fault","offline","no_hot_water","house_cold","load_high"], waterKeys = ["water"];
+  const keys = Object.keys(T).filter(k => (hasH() || !heatKeys.includes(k)) && (hasW() || !waterKeys.includes(k)));
+  const row = k => { const d = T[k], own = o.texts[k] || {};
+    return `<div class="tpl"><b>${esc(d.label)}</b>
+      <input type="text" data-text="${k}|title" placeholder="${esc(d.title)}" value="${esc(own.title || "")}">
+      <textarea data-text="${k}|message" placeholder="${esc(d.message)}" style="margin-top:6px">${esc(own.message || "")}</textarea>
+      ${d.vars ? `<div class="hint">Подстановки: ${esc(d.vars)}</div>` : ""}</div>`; };
+  const wt = (info.water_titles || []);
+  return `<h3>Тексты уведомлений</h3><div class="hint">Пустое поле — стандартный текст (он показан серым). В {фигурных скобках} — значения, которые подставятся сами.</div>
+  ${keys.map(row).join("")}
+  ${hasW() && wt.length ? `<details><summary>Сообщения платы водоочистки (${wt.length})</summary><div class="hint">Можно заменить заголовок и текст отдельного сообщения. {message} — исходный текст платы.</div>
+   ${wt.map(t => { const own = o.water_texts[t] || {}; return `<div class="tpl"><b>${esc(t)}</b>
+     <input type="text" data-wtext="${esc(t)}\u0001title" placeholder="${esc(t)}" value="${esc(own.title || "")}">
+     <textarea data-wtext="${esc(t)}\u0001message" placeholder="{message}" style="margin-top:6px">${esc(own.message || "")}</textarea></div>`; }).join("")}</details>` : ""}`;
+}
+function secAlice() {
+  const info = S.ha?.info; if (!info) return "";
+  const o = draft.options, ints = (info.alice_intents || []).filter(i => (hasH() || !["temps","outdoor","boiler","heating","load","costs"].includes(i.intent)) && (hasW() || !["water_regen","salt","filters","water_all"].includes(i.intent)));
+  return `<h3>Вопросы и ответы</h3><div class="hint">Фразы — через запятую: так называются сценарии в «Доме с Алисой» и так можно спрашивать навык. Ответ — свой шаблон; пусто — стандартный ответ. Подстановки: ${esc(info.alice_vars)}.</div>
+  ${ints.map(i => `<div class="tpl"><b>${esc(i.label)}</b>
+    <input type="text" data-aphr="${i.intent}" placeholder="${esc(i.scenario)}" value="${esc((o.alice_phrases[i.intent] || []).join(", "))}">
+    <textarea data-aans="${i.intent}" placeholder="{answer}" style="margin-top:6px">${esc(o.alice_answers[i.intent] || "")}</textarea></div>`).join("")}`;
+}
+function ctl(eid, label) {
+  const st = S.ha.states[eid] || {}, a = st.attr || {}, dom = eid.split(".")[0], v = st.state;
+  const unit = a.unit_of_measurement ? " " + a.unit_of_measurement : "";
+  let c;
+  if (v === "unavailable" || v === undefined) c = `<span class="ro">недоступно</span>`;
+  else if (dom === "number") c = `<input type="number" data-set="${eid}" value="${esc(v)}" min="${a.min ?? ""}" max="${a.max ?? ""}" step="${a.step ?? "any"}"><span class="ro">${esc(a.unit_of_measurement || "")}</span>`;
+  else if (dom === "select") c = `<select data-set="${eid}">${(a.options || []).map(x => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
+  else if (dom === "switch" || dom === "input_boolean") c = `<span class="toggle"><input type="checkbox" data-set="${eid}" ${v === "on" ? "checked" : ""}><i></i></span>`;
+  else if (dom === "time") c = `<input type="time" data-set="${eid}" value="${esc(String(v).slice(0,5))}">`;
+  else if (dom === "text") c = `<input type="text" data-set="${eid}" value="${esc(v)}">`;
+  else if (dom === "button") c = `<button class="secondary" data-set="${eid}">Нажать</button>`;
+  else if (dom === "update") c = `<span class="ro">${esc(a.installed_version || "")}${a.latest_version && a.latest_version !== a.installed_version ? " → " + esc(a.latest_version) : ""}</span>`;
+  else { const n = parseFloat(v), isNum = unit && !isNaN(n) && /^-?[0-9.]+$/.test(v); c = `<span class="ro">${esc(isNum ? (Math.round(n * 10) / 10).toLocaleString("ru") + unit : (v === "on" ? "да" : v === "off" ? "нет" : v === "unknown" ? "—" : v))}</span>`; }
+  return `<div class="item-row"><span class="lbl">${esc(label || st.name || eid)}</span><span class="ctl">${c}</span></div>`;
+}
+function secControllers() {
+  const G = S.ha.groups || {}, parts = [];
+  for (const [k, title] of [["heating", "Отопление"], ["water", "Водоочистка"]]) {
+    const gs = G[k] || []; if (!gs.length) continue;
+    parts.push(`<h2 style="margin-top:6px">${title}</h2>` + gs.map((g, i) => `<details ${i === 0 ? "open" : ""}><summary>${esc(g.title)}</summary>${g.items.map(it => ctl(it.entity_id, it.label)).join("")}</details>`).join(""));
+  }
+  return `<div class="hint">Настройки самих контроллеров. Применяются сразу и хранятся в контроллере — работают и без Home Assistant.</div>${parts.join("") || `<div class="hint">Контроллеры не найдены.</div>`}`;
+}
+function secUpdates() {
+  const ha = S.ha, app = S.app, f = S.files;
+  const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {};
+    return `<div class="item-row"><span class="lbl">${esc(a.title || a.friendly_name || st.name || e)}<small>${esc(a.installed_version || "—")}${a.latest_version && a.latest_version !== a.installed_version ? " → доступна " + esc(a.latest_version) : ""}</small></span>
+    <span class="ctl">${st.state === "on" ? `<button data-press="${e}">Обновить</button>` : `<span class="ro">актуальна</span>`}</span></div>`; }).join("");
+  return `<h2>Обновления</h2><div class="hint">Прошивки контроллеров, компонент и само приложение. Обновление прошивки RP2040 идёт по воздуху около 12 минут; при ошибке контроллер остаётся на текущей версии.</div>
+  <div class="row" style="margin:8px 0 14px"><button id="chk">Проверить обновления</button></div>
+  ${ups || `<div class="hint">Нет сведений об обновлениях контроллеров.</div>`}
+  <div class="item-row"><span class="lbl">Компонент «Бойлерная» для HA<small>установлен ${esc(f.installed || "—")}, в приложении ${esc(f.bundled || "—")}</small></span><span class="ctl"><span class="ro">${f.up_to_date ? "актуален" : "обновится при перезапуске приложения"}</span></span></div>
+  ${app ? `<div class="item-row"><span class="lbl">Приложение «Бойлерная»<small>${esc(app.version)}${app.update ? " → доступна " + esc(app.latest) : ""}</small></span><span class="ctl">${app.update ? `<button id="appupd">Обновить</button>` : `<span class="ro">актуально</span>`}</span></div>
+  ${toggleRaw("appauto", app.auto_update, "Обновлять приложение автоматически", "новые версии ставятся сами; компонент HA обновится и попросит перезапуск")}` : `<div class="hint">Нет доступа к Supervisor — проверьте версию приложения в магазине приложений.</div>`}`;
+}
+function toggleRaw(id, on, title, small) {
+  return `<label class="switch"><span>${esc(title)}${small ? `<small>${esc(small)}</small>` : ""}</span><span class="toggle"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></span></label>`;
 }
 function secEnergy() {
   const o = draft.options, c = C(), src = o.energy_source;
@@ -193,13 +283,14 @@ function secExtras() {
   const o = draft.options, c = C(), ha = S.ha || {};
   const ext = ha.info?.external_url, path = ha.info?.alice_url_path;
   const url = path ? (ext ? ext + path : "https://&lt;внешний адрес HA&gt;" + esc(path)) : "";
-  return `<h2>Прогноз погоды и Алиса</h2>
-  <label class="field"><span>Прогноз погоды</span>${select("weather_entity", o.weather_entity, c.weather, "— нет —")}</label>
-  ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", "контроллер начинает греть заранее, если холодает")}
+  return `<h2>${hasH() ? "Прогноз погоды и Алиса" : "Алиса"}</h2>
+  ${hasH() ? `<label class="field"><span>Прогноз погоды</span>${select("weather_entity", o.weather_entity, c.weather, "— нет —")}</label>
+  ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", "контроллер начинает греть заранее, если холодает")}` : ""}
   <h3>Вопросы Алисе</h3>
   <div class="hint">Сценарии «Дома с Алисой» работают сразу: создайте сценарий с фразой, например «Когда промывка», «Сколько соли», «Как фильтры», «Как вода», «Как отопление», «Температура в доме», «Запас мощности», «Сколько потратили», «Есть проблемы»; действие — колонка «Ничего не делай». Ответит Алиса голосом.</div>
   ${toggle("alice_skill", o.alice_skill, "Собственный навык Яндекс.Диалогов", "можно спрашивать своими словами: «Алиса, спроси у Бойлерной, сколько соли»")}
-  ${o.alice_skill && url ? `<div class="hint">Адрес для навыка (Webhook URL на dialogs.yandex.ru):</div><code>${url}</code>` : ""}`;
+  ${o.alice_skill && url ? `<div class="hint">Адрес для навыка (Webhook URL на dialogs.yandex.ru):</div><code>${url}</code>` : ""}
+  ${secAlice()}`;
 }
 function secDashboards() {
   const own = (S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-"));
@@ -216,11 +307,13 @@ function overview() {
   const fw = B.rp_firmware ? (ha.states[B.rp_firmware] || {}) : null;
   const stat = (v, t) => `<div class="stat"><b>${esc(v ?? "—")}</b><span>${esc(t)}</span></div>`;
   const num = (k, u) => { const v = parseFloat(st(k)); return isNaN(v) ? "—" : (Math.round(v * 10) / 10).toLocaleString("ru") + (u ? " " + u : ""); };
+  const has = k => !!B[k];
   return `<div class="card"><h2>Сейчас</h2><div class="grid2" style="margin-top:10px">
-    ${stat(num("boiler_load_24h", "%"), "загрузка котла на отопление за 24 ч")}
-    ${stat(num("kwh_day", "кВт·ч"), "котёл за сегодня")}
-    ${stat(num("rub_month", "₽"), "расходы за месяц")}
-    ${stat(st("problem") === "on" ? "есть" : st("problem") === "off" ? "нет" : "—", "проблемы")}
+    ${has("boiler_load_24h") ? stat(num("boiler_load_24h", "%"), "загрузка котла на отопление за 24 ч") : ""}
+    ${has("kwh_day") ? stat(num("kwh_day", "кВт·ч"), "котёл за сегодня") : ""}
+    ${has("rub_month") ? stat(num("rub_month", "₽"), "расходы за месяц") : ""}
+    ${has("water_ox_day") ? stat(num("water_ox_day", "м³"), "воды за сегодня") : ""}
+    ${has("problem") ? stat(st("problem") === "on" ? "есть" : st("problem") === "off" ? "нет" : "—", "проблемы") : ""}
   </div>
   <div class="row" style="margin-top:14px">${B.test_notify ? `<button class="secondary" data-press="${B.test_notify}">Проверить уведомления</button>` : ""}
   ${(S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-")).map(d => `<a class="chip" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}</div></div>
@@ -253,7 +346,7 @@ async function saveAll(withDash) {
 
 function render() {
   const app = $("#app"), ha = S.ha, f = S.files;
-  $("#sub").textContent = `версия ${f.bundled || "?"} · отопление и водоочистка`;
+  $("#sub").textContent = `версия ${S.app?.version || f.bundled || "?"} · отопление и водоочистка`;
   let h = "";
   if (S.error) h += `<div class="card banner bad"><div><b>Нет связи с Home Assistant</b><div class="hint">${esc(S.error)}</div></div><button class="secondary" id="retry">Повторить</button></div>`;
   if (!f.installed) h += `<div class="card banner info"><div><b>Шаг 0. Установить компонент «Бойлерная» в Home Assistant</b><div class="hint">Приложение скопирует его в custom_components и попросит перезапустить HA.</div></div><button id="install" ${busy ? "disabled" : ""}>Установить</button></div>`;
@@ -262,11 +355,13 @@ function render() {
   else if (ha && f.installed && !S.settings.restart_needed) {
     if (!ha.entry) h += wizard();
     else {
-      const T = [["overview","Обзор"],["zones","Зоны"],["notify","Уведомления"],["energy","Энергия"],["extras","Прогноз и Алиса"],["dash","Панели"],["devices","Устройства"]];
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, extras: secExtras, dash: secDashboards, devices: secDevices}[tab];
+      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ["extras", hasH() ? "Прогноз и Алиса" : "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ["ctrl","Контроллеры"], ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
+      if (!T.some(t => t[0] === tab)) tab = "overview";
+      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, extras: secExtras, dash: secDashboards, devices: secDevices, ctrl: secControllers, upd: secUpdates}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${t}</button>`).join("")}</div>`;
-      h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div><div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div></div>`;
+      const noSave = tab === "ctrl" || tab === "upd";
+      h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
   }
   app.innerHTML = h;
@@ -278,12 +373,15 @@ function render() {
   on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("restart", async () => { busy = true; render(); try { await api("api/restart", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
-  on("back", () => { step = Math.max(0, step - 1); render(); });
+  on("back", () => { step = Math.max(0, step - 1); while ((step === 1 || step === 3) && !draft.devices.heating_device) step--; render(); });
   on("next", () => { if (step === 0 && !draft.devices.heating_device && !draft.devices.water_device) return toast("Выберите хотя бы одно устройство", true);
     if (step === 3 && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true);
-    step++; if (step === 1 && !draft.devices.heating_device) step++; render(); window.scrollTo(0, 0); });
+    step++; while ((step === 1 || step === 3) && !draft.devices.heating_device) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
   on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(tab === "zones"); });
+  on("chk", async () => { busy = true; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
+  on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
+  const au = $("#appauto"); if (au) au.onchange = async () => { try { await api("api/app", {auto_update: au.checked}); toast(au.checked ? "Автообновление включено" : "Автообновление выключено"); } catch (e) { toast(e.message, true); } };
   on("dash", async () => { busy = true; render(); try { await api("api/dashboards", {hide_old: draft.hide_old}); toast("Панели пересобраны"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
 }
 refresh();

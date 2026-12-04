@@ -104,11 +104,15 @@ void SterilizationController::update(SystemState& st, unsigned long nowMs) {
     _lastDueCheckMs = nowMs;
     uint16_t today = st.dayNumber;
     uint8_t dow = (uint8_t)((today + 3) % 7);                // 1970-01-01 - четверг; 0=Пн ... 6=Вс
-    bool timeOk = st.currentMinuteOfDay >= (int)st.sterMinute;
+    // v6.8.1: запуск только в окне 3 ч после заданного времени (после перезагрузки днём
+    // или при сбое часов стерилизация не стартует внезапно посреди дня)
+    int since = st.currentMinuteOfDay - (int)st.sterMinute;
+    bool timeOk = since >= 0 && since < STERIL_START_WINDOW_MIN && nowMs >= STERIL_BOOT_GRACE_MS;
     // нет записи о прошлой стерилизации (первая прошивка / пустая ФС): отсчёт просрочки начинаем с сегодня,
     // иначе после каждой прошивки стерилизация стартовала бы сразу
     if (st.sterLastDay == 0xFFFF) { st.sterLastDay = (uint16_t)(today - 1); _dirty = true; }
-    bool overdue = (uint16_t)(today - st.sterLastDay) >= 8;
+    uint16_t ago = (uint16_t)(today - st.sterLastDay);
+    bool overdue = ago >= 8 && ago < 400;                    // мусор/переполнение - не "просрочка"
     bool doneToday = st.sterLastDay == today || _attemptDay == today;
     if (timeOk && !doneToday && (dow == st.sterDow || overdue)) start(st, nowMs);
   }

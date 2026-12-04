@@ -111,8 +111,213 @@ def clean(node: Any, r: Resolver, key: str | None = None):
     return node
 
 
-def build(name: str, maps: dict[str, dict[str, str]], inactive_zones: set[int]) -> tuple[dict, list[str]]:
+CONFIG_DOMAINS = {"number", "select", "switch", "time", "text", "text_info"}
+HEATING_SETTINGS_VIEWS = ("Настройки", "Датчики")
+WATER_SETTINGS_HEADINGS = {"Пороги уведомлений", "Оксидайзер: длительность этапов",
+                           "Умягчитель: длительность этапов", "Настройки", "Уведомления"}
+ZONE_ICONS = ["mdi:sofa", "mdi:bed", "mdi:bed-outline", "mdi:stove", "mdi:shower", "mdi:shower-head",
+              "mdi:door"]
+NAME_KEYS = ("name", "heading", "title", "content", "text", "primary", "secondary")
+
+
+def _refs(node, skip=("conditions", "visibility")) -> list[str]:
+    """Все метки ⟦..⟧ в узле, кроме условий показа."""
+    out: list[str] = []
+    if isinstance(node, str):
+        out += [f"{k}:{v}" for k, v in MARK.findall(node)]
+    elif isinstance(node, list):
+        for x in node:
+            out += _refs(x, skip)
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            if k not in skip:
+                out += _refs(v, skip)
+    return out
+
+
+# числа, которые заполняет сама интеграция (прогноз, ветер) - это показания, а не настройки
+NOT_SETTINGS = {"number/Ветер 1: сейчас", "number/Ветер 2: через 2–5 ч", "number/Прогноз dT улицы",
+                "number/Ветер 3: поправка температуры"}
+
+
+def _is_config_ref(ref: str) -> bool:
+    kind, _, key = ref.partition(":")
+    return kind in ("H", "W", "S") and key.split("/", 1)[0] in CONFIG_DOMAINS and key not in NOT_SETTINGS
+
+
+def _labels(node, acc: list[tuple[str, str]]) -> None:
+    """(метка, подпись) для строк entities и плиток - для экрана настроек в приложении."""
+    if isinstance(node, dict):
+        ent = node.get("entity")
+        if isinstance(ent, str) and ent.startswith("⟦") and ent.endswith("⟧"):
+            ref = ent[1:-1]
+            if not ref.startswith("B:settings_lock"):
+                acc.append((ref, node.get("name") or ""))
+        for k, v in node.items():
+            if k not in ("conditions", "visibility", "entity"):
+                _labels(v, acc)
+    elif isinstance(node, list):
+        for x in node:
+            if isinstance(x, str) and x.startswith("⟦"):
+                acc.append((x[1:-1], ""))
+            else:
+                _labels(x, acc)
+
+
+def _heading(cards) -> str:
+    for c in cards or []:
+        if isinstance(c, dict) and c.get("type") == "heading":
+            return c.get("heading", "")
+    return ""
+
+
+def _section_cards(section) -> list:
+    if section.get("type") == "grid":
+        return section.get("cards", [])
+    return section.get("cards", [])
+
+
+def split_settings(name: str, tpl: dict) -> tuple[dict, list[dict]]:
+    """Убрать из панели настройки; вернуть (панель, группы настроек для приложения)."""
+    groups: list[dict] = []
+
+    def add_group(title: str, node) -> None:
+        acc: list[tuple[str, str]] = []
+        _labels(node, acc)
+        seen, items = set(), []
+        for ref, label in acc:
+            if ref in seen or ref.startswith("B:settings_lock") or ref.startswith("DROP"):
+                continue
+            seen.add(ref)
+            items.append({"ref": ref, "label": label})
+        if items:
+            for g in groups:
+                if g["title"] == title:
+                    g["items"] += [i for i in items if i["ref"] not in {x["ref"] for x in g["items"]}]
+                    return
+            groups.append({"title": title, "items": items})
+
+    views = []
+    for view in tpl.get("views", []):
+        if name == "heating" and view.get("title") in HEATING_SETTINGS_VIEWS:
+            for sec in view.get("sections", []):
+                add_group(_heading(_section_cards(sec)) or view["title"], sec)
+            continue
+        if "sections" in view:
+            secs = []
+            for sec in view["sections"]:
+                cards = _section_cards(sec)
+                heads = {c.get("heading") for c in cards if isinstance(c, dict) and c.get("type") == "heading"}
+                refs = _refs(sec)
+                if (name == "water" and heads & WATER_SETTINGS_HEADINGS) or \
+                        (refs and all(_is_config_ref(r) for r in refs)):
+                    add_group(f"{view['title']}: {_heading(cards) or ''}".rstrip(": "), sec)
+                    continue
+                keep = []
+                for c in cards:
+                    r = _refs(c)
+                    if r and all(_is_config_ref(x) for x in r):
+                        add_group(f"{view['title']}: {_heading(cards)}".rstrip(": "), c)
+                        continue
+                    keep.append(c)
+                sec = dict(sec)
+                sec["cards"] = keep
+                secs.append(sec)
+            view = dict(view)
+            view["sections"] = secs
+        views.append(view)
+    out = dict(tpl)
+    out["views"] = views
+    return out, groups
+
+
+def _visible_when_valid(card: dict, ent_mark: str) -> dict:
+    card = dict(card)
+    card["visibility"] = [{"condition": "state", "entity": ent_mark, "state_not": "unavailable"},
+                          {"condition": "state", "entity": ent_mark, "state_not": "unknown"}]
+    return card
+
+
+def normalize_heating(tpl: dict) -> dict:
+    """Температуры зон: воздух и пол для всех зон; плитка видна, только когда датчик даёт значение."""
+    for view in tpl.get("views", []):
+        for sec in view.get("sections", []):
+            cards = sec.get("cards", [])
+            if not any(isinstance(c, dict) and c.get("heading") == "Температуры зон" for c in cards):
+                continue
+            proto_air = next((c for c in cards if "температура воздуха" in str(c.get("entity", ""))), None)
+            proto_floor = next((c for c in cards if "температура пола" in str(c.get("entity", ""))), None)
+            if not proto_air or not proto_floor:
+                continue
+            new = [c for c in cards if c.get("type") == "heading"]
+            for n, (code, zname) in enumerate(ZONES, start=1):
+                for kind, proto, label in (("воздуха", proto_air, "воздух"), ("пола", proto_floor, "пол")):
+                    c = json.loads(json.dumps(proto, ensure_ascii=False))
+                    mark = f"⟦H:sensor/{code} {zname}: температура {kind}⟧"
+                    c["entity"] = mark
+                    c["name"] = f"{zname}: {label}"
+                    if kind == "воздуха":
+                        c["icon"] = ZONE_ICONS[n - 1]
+                    new.append(_visible_when_valid(c, mark))
+            sec["cards"] = new
+    return tpl
+
+
+def hide_empty_graphs(tpl: dict) -> dict:
+    """Плитки с графиком датчика показываются, только когда у датчика есть значение."""
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("type") == "tile" and "visibility" not in o and \
+                    any(isinstance(f, dict) and f.get("type") == "trend-graph" for f in o.get("features", [])):
+                ent = o.get("entity", "")
+                if isinstance(ent, str) and (ent.startswith("⟦H:sensor/") or ent.startswith("⟦W:sensor/")
+                                             or ent.startswith("⟦S:sensor/")):
+                    o["visibility"] = _visible_when_valid({}, ent)["visibility"]
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(tpl)
+    return tpl
+
+
+def rename_zones(node, names: dict[int, str]):
+    """Свои названия зон в подписях панели (сущности не трогаем)."""
+    pairs = [(ZONES[n - 1][1], v) for n, v in names.items() if v and v != ZONES[n - 1][1]]
+    if not pairs:
+        return node
+    rx = re.compile("|".join(re.escape(a) for a, _ in pairs))
+    m = dict(pairs)
+
+    def walk(o, key=None):
+        if isinstance(o, str):
+            if key in NAME_KEYS and "⟦" not in o and not o.startswith("data:"):
+                return rx.sub(lambda x: m[x.group(0)], o)
+            return o
+        if isinstance(o, list):
+            return [walk(x, key) for x in o]
+        if isinstance(o, dict):
+            return {k: walk(v, k) for k, v in o.items()}
+        return o
+    return walk(node)
+
+
+def build(name: str, maps: dict[str, dict[str, str]], inactive_zones: set[int],
+          zone_names: dict[int, str] | None = None) -> tuple[dict, list[str]]:
+    cfg, _groups, missing = build_all(name, maps, inactive_zones, zone_names)
+    return cfg, missing
+
+
+def build_all(name: str, maps: dict[str, dict[str, str]], inactive_zones: set[int],
+              zone_names: dict[int, str] | None = None):
+    """Панель + группы настроек (для приложения) + список ненайденных сущностей."""
     tpl = load_template(name)
+    if name == "heating":
+        tpl = normalize_heating(tpl)
+    tpl = hide_empty_graphs(tpl)
+    tpl, groups = split_settings(name, tpl)
+    tpl = rename_zones(tpl, zone_names or {})
     r = Resolver(maps, inactive_zones)
     views = []
     for view in tpl.get("views", []):
@@ -132,4 +337,14 @@ def build(name: str, maps: dict[str, dict[str, str]], inactive_zones: set[int]) 
         views.append(v)
     cfg = {k: v for k, v in tpl.items() if k != "views"}
     cfg["views"] = views
-    return cfg, sorted(r.missing)
+    out_groups = []
+    for g in groups:
+        items = []
+        for it in g["items"]:
+            kind, _, key = it["ref"].partition(":")
+            eid = r.entity(kind, key)
+            if eid:
+                items.append({"entity_id": eid, "label": rename_zones({"name": it["label"]}, zone_names or {})["name"]})
+        if items:
+            out_groups.append({"title": g["title"], "items": items})
+    return cfg, out_groups, sorted(r.missing)

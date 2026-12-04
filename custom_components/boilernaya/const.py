@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "boilernaya"
 PLATFORMS = ["sensor", "binary_sensor", "update", "switch", "number", "time", "button"]
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 # --- данные записи (мастер) ---
 CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство контроллера отопления (termo2)
@@ -69,11 +69,17 @@ DEFAULT_OPTIONS = {
     CONF_HOUSE_METERS: [],
     CONF_HOUSE_POWER: [],
     CONF_LOCK_MINUTES: 10,
+    "zone_names": {},
+    "texts": {},
+    "water_texts": {},
+    "alice_phrases": {},
+    "alice_answers": {},
 }
 # опции, которые меняются переключателями на панелях: без перезапуска интеграции
 LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
                 CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
-                CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES}
+                CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES,
+                "texts", "water_texts", "alice_phrases", "alice_answers"}
 
 # --- сущности устройств: ключ = "<домен>/<имя на ESP>" (часть unique_id ESPHome) ---
 H = {  # отопление (termo2)
@@ -154,3 +160,64 @@ def zone_entity_keys(heat_keys, n: int) -> list[str]:
         elif nm.startswith("SL") and f" {name}:" in nm:
             out.append(k)
     return out
+
+
+# --- v0.3: тексты уведомлений, имена зон, вопросы Алисе ---
+CONF_ZONE_NAMES = "zone_names"             # {"1": "Гостиная", ...} - свои названия зон
+CONF_TEXTS = "texts"                       # {ключ: {"title": ..., "message": ...}}
+CONF_WATER_TEXTS = "water_texts"           # {заголовок с платы: {"title": ..., "message": ...}}
+CONF_ALICE_PHRASES = "alice_phrases"       # {намерение: ["фраза", ...]}
+CONF_ALICE_ANSWERS = "alice_answers"       # {намерение: "шаблон ответа"}
+
+# Тексты уведомлений по умолчанию. В {фигурных скобках} - подстановки.
+NOTIFY_TEXTS: dict[str, dict[str, str]] = {
+    "fault": {"label": "Неисправность (держится дольше 2 мин)",
+              "title": "Отопление: неисправность",
+              "message": "{name} — держится уже {minutes} мин.",
+              "vars": "{name} — что неисправно, {minutes} — сколько минут"},
+    "offline": {"label": "Контроллер отопления не на связи",
+                "title": "Отопление: контроллер не на связи",
+                "message": "ESP недоступен в Home Assistant более 10 минут. "
+                           "Отопление на RP2040 продолжает работать по своим настройкам.",
+                "vars": ""},
+    "no_hot_water": {"label": "Тревога: нет горячей воды",
+                     "title": "Отопление: нет горячей воды",
+                     "message": "Бойлер долго не нагревается (сейчас {temp} °C). Проверьте бойлер, насос и котёл.",
+                     "vars": "{temp} — температура бойлера"},
+    "house_cold": {"label": "Тревога: дом не прогревается",
+                   "title": "Отопление: дом не прогревается",
+                   "message": "Одна из зон давно холоднее уставки при включённом отоплении "
+                              "(средняя по дому {avg} °C). Возможно, не хватает мощности котла или есть неисправность.",
+                   "vars": "{avg} — средняя температура дома"},
+    "load_high": {"label": "Высокая загрузка котла",
+                  "title": "Отопление: пора увеличить мощность котла",
+                  "message": "За последние 24 часа котёл отработал на отопление {load} % времени "
+                             "(порог {threshold} %), запас мощности {reserve} %. {advice}",
+                  "vars": "{load}, {threshold}, {reserve} — проценты, {advice} — совет по ступени котла"},
+    "test": {"label": "Проверка уведомлений",
+             "title": "Бойлерная: проверка",
+             "message": "Уведомления работают. Это тестовое сообщение.",
+             "vars": ""},
+    "water": {"label": "Водоочистка (все сообщения платы)",
+              "title": "{title}",
+              "message": "{message}",
+              "vars": "{title}, {message} — текст, который прислала плата водоочистки"},
+}
+
+# Вопросы Алисе: намерение -> (что спрашивают, название сценария по умолчанию)
+ALICE_INTENTS: list[tuple[str, str, str]] = [
+    ("temps", "Температура в доме", "Температура в доме"),
+    ("outdoor", "Температура на улице", "На улице"),
+    ("boiler", "Горячая вода в бойлере", "Как бойлер"),
+    ("heating", "Сводка по отоплению", "Как отопление"),
+    ("load", "Загрузка и запас мощности котла", "Запас мощности"),
+    ("costs", "Сколько потратили", "Сколько потратили"),
+    ("alerts", "Есть ли проблемы", "Есть проблемы"),
+    ("water_regen", "Когда промывка", "Когда промывка"),
+    ("salt", "Сколько соли", "Сколько соли"),
+    ("filters", "Как фильтры", "Как фильтры"),
+    ("water_all", "Сводка по воде", "Как вода"),
+]
+ALICE_VARS = ("{answer} — стандартный ответ; {outdoor}, {boiler}, {zones}, {load}, {reserve}, "
+              "{cost_today}, {cost_month}, {alerts}, {salt_level}, {salt_kg}, {salt_enough}, "
+              "{ox_next}, {so_next}, {bb20_in_res}, {bb20_out_res}")

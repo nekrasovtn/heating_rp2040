@@ -22,8 +22,7 @@ class TestNotifyButton(ButtonEntity):
         self._attr_device_info = hub.device_info("hub")
 
     async def async_press(self) -> None:
-        await self.hub.services["notifier"].send(
-            "Бойлерная: проверка", "Уведомления работают. Это тестовое сообщение.")
+        await self.hub.services["notifier"].send(*self.hub.text("test"))
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:

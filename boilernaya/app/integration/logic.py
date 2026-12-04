@@ -151,8 +151,14 @@ INTENTS: list[tuple[str, list[str]]] = [
 ]
 
 
-def match_intent(text: str) -> str | None:
-    t = (text or "").lower().replace("ё", "е")
+def match_intent(text: str, extra: dict[str, list[str]] | None = None) -> str | None:
+    """Намерение по тексту. extra - свои фразы пользователя (проверяются первыми)."""
+    t = (text or "").lower().replace("ё", "е").strip()
+    for name, phrases in (extra or {}).items():
+        for ph in phrases or []:
+            p = str(ph).lower().replace("ё", "е").strip()
+            if p and (p == t or p in t):
+                return name
     for name, keys in INTENTS:
         for k in keys:
             if k.replace("ё", "е") in t:
@@ -264,6 +270,41 @@ def answer(intent: str | None, f: dict[str, Any], now: datetime) -> str:
         return ("Спросите: какая температура в доме, сколько на улице, как бойлер, когда промывка, "
                 "сколько соли, как фильтры, какой запас мощности котла, сколько потратили, есть ли проблемы.")
     return "Не поняла вопрос. Скажите «помощь», чтобы узнать, что можно спросить."
+
+
+def facts_vars(f: dict[str, Any], now: datetime) -> dict[str, str]:
+    """Факты в виде строк для шаблонов ответов Алисы."""
+    zones = f.get("zones") or {}
+    load = f.get("load")
+    return {
+        "outdoor": _r(f.get("outdoor"), 1), "boiler": _r(f.get("boiler")),
+        "zones": ", ".join(f"{n} {_r(t, 1)}" for n, t in zones.items() if t is not None) or "нет данных",
+        "load": _r(load), "reserve": _r(None if load is None else max(0, 100 - load)),
+        "cost_today": _r(f.get("cost_today")), "cost_month": _r(f.get("cost_month")),
+        "alerts": "; ".join(f.get("alerts") or []) or "нет",
+        "salt_level": _r(f.get("salt_level")), "salt_kg": _r(f.get("salt_kg")),
+        "salt_enough": _r(f.get("salt_enough")),
+        "ox_next": "идёт сейчас" if f.get("ox_regen_now") else when_phrase(f.get("ox_next"), now),
+        "so_next": "идёт сейчас" if f.get("so_regen_now") else when_phrase(f.get("so_next"), now),
+        "bb20_in_res": _r(f.get("bb20_in_res")), "bb20_out_res": _r(f.get("bb20_out_res")),
+    }
+
+
+def custom_answer(intent: str | None, f: dict[str, Any], now: datetime,
+                  templates: dict[str, str] | None = None) -> str:
+    """Ответ с учётом своего шаблона пользователя (если задан)."""
+    base = answer(intent, f, now)
+    tpl = (templates or {}).get(intent or "", "")
+    if not tpl or not str(tpl).strip():
+        return base
+
+    class _Safe(dict):
+        def __missing__(self, key):
+            return "{" + key + "}"
+    try:
+        return str(tpl).format_map(_Safe({**facts_vars(f, now), "answer": base}))
+    except (ValueError, IndexError):
+        return base
 
 
 def parse_esp_datetime(value: str | None) -> datetime | None:

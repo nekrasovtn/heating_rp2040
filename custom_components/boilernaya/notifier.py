@@ -85,6 +85,36 @@ class Notifier:
             self._last_water_seq = (st.state.split("|", 1)[0] if st else None)
             hub.unsubs.append(async_track_state_change_event(self.hass, [alert], self._on_water))
 
+    async def _save_titles(self) -> None:
+        from homeassistant.helpers.storage import Store
+        from .const import DOMAIN
+        await Store(self.hass, 1, f"{DOMAIN}.{self.hub.entry.entry_id}.water_titles").async_save(
+            {"titles": self.hub.services.get("_water_titles", [])})
+
+    async def async_load_titles(self) -> None:
+        from homeassistant.helpers.storage import Store
+        from .const import DOMAIN
+        data = await Store(self.hass, 1, f"{DOMAIN}.{self.hub.entry.entry_id}.water_titles").async_load()
+        self.hub.services["_water_titles"] = list((data or {}).get("titles", []))
+        eid = self.hub.w("alert") if self.hub.has_water else None
+        if data is None and eid:   # первый запуск: заголовки из истории за 30 дней
+            try:
+                from datetime import timedelta as _td
+                from homeassistant.components.recorder import get_instance, history
+                end = dt_util.utcnow()
+                states = await get_instance(self.hass).async_add_executor_job(
+                    lambda: history.state_changes_during_period(
+                        self.hass, end - _td(days=30), end, eid, True, False, 5000, False))
+                seen = self.hub.services["_water_titles"]
+                for st in states.get(eid, []):
+                    v = st.state if hasattr(st, "state") else st.get("state", "")
+                    parts = str(v).split("|", 2)
+                    if len(parts) == 3 and parts[1] not in seen:
+                        seen.append(parts[1])
+                await self._save_titles()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("История сообщений водоочистки недоступна: %s", err)
+
     def stop(self) -> None:
         for t in self._timers.values():
             t()
@@ -114,8 +144,7 @@ class Notifier:
                 self._timers.pop(key, None)
                 st = self.hass.states.get(eid)
                 if st and st.state == "on":
-                    await self.send("Отопление: неисправность",
-                                    f"{names[eid]} — держится уже {delay // 60} мин.")
+                    await self.send(*self.hub.text("fault", name=names[eid], minutes=delay // 60))
             self._arm(key, delay, fire)
         else:
             self._cancel(key)
@@ -128,9 +157,7 @@ class Notifier:
         if new and new.state == "unavailable":
             async def fire(_now):
                 self._timers.pop("offline", None)
-                await self.send("Отопление: контроллер не на связи",
-                                "ESP недоступен в Home Assistant более 10 минут. "
-                                "Отопление на RP2040 продолжает работать по своим настройкам.")
+                await self.send(*self.hub.text("offline"))
             self._arm("offline", OFFLINE_DELAY, fire)
         else:
             self._cancel("offline")
@@ -143,17 +170,12 @@ class Notifier:
         if not new or new.state != "on" or (old and old.state == "on"):
             return
         hub = self.hub
+        def r1(v):
+            return "—" if v is None else f"{v:.1f}".replace(".", ",")
         if ev.data["entity_id"] == hub.h("alert_water"):
-            t = hub.num(hub.h("boiler_temp"))
-            msg = "Бойлер долго не нагревается" + (f" (сейчас {t:.1f} °C)" if t is not None else "") + \
-                  ". Проверьте бойлер, насос и котёл."
-            self.hass.async_create_task(self.send("Отопление: нет горячей воды", msg))
+            self.hass.async_create_task(self.send(*hub.text("no_hot_water", temp=r1(hub.num(hub.h("boiler_temp"))))))
         else:
-            avg = hub.num(hub.h("house_avg"))
-            msg = "Одна из зон давно холоднее уставки при включённом отоплении" + \
-                  (f" (средняя по дому {avg:.1f} °C)" if avg is not None else "") + \
-                  ". Возможно, не хватает мощности котла или есть неисправность."
-            self.hass.async_create_task(self.send("Отопление: дом не прогревается", msg))
+            self.hass.async_create_task(self.send(*hub.text("house_cold", avg=r1(hub.num(hub.h("house_avg"))))))
 
     @callback
     def _on_water(self, ev: Event) -> None:
@@ -164,8 +186,13 @@ class Notifier:
         if len(parts) < 3 or parts[0] == self._last_water_seq:
             return
         self._last_water_seq = parts[0]
+        seen = self.hub.services.setdefault("_water_titles", [])
+        if parts[1] not in seen:
+            seen.append(parts[1])
+            del seen[:-40]
+            self.hass.async_create_task(self._save_titles())
         if self.hub.opts.get(CONF_NOTIFY_WATER):
-            self.hass.async_create_task(self.send(parts[1], parts[2]))
+            self.hass.async_create_task(self.send(*self.hub.water_text(parts[1], parts[2])))
 
     async def check_load(self, load_pct: float | None) -> None:
         """Вызывается датчиком загрузки котла при каждом пересчёте."""
@@ -183,8 +210,7 @@ class Notifier:
         if lvl and lvl.state.split(" ")[0].isdigit():
             p = int(lvl.state.split(" ")[0])
         nxt = {3: 6, 6: 9}.get(p)
-        tail = (f" Сейчас {p} кВт — стоит переключить котёл на {nxt} кВт и выбрать новую мощность "
-                f"в настройках.") if nxt else (f" Котёл уже на максимальной мощности ({p} кВт)." if p else "")
-        await self.send("Отопление: пора увеличить мощность котла",
-                        f"За последние 24 часа котёл отработал на отопление {load_pct:.0f} % времени "
-                        f"(порог {thr:.0f} %), запас мощности {max(0, 100 - load_pct):.0f} %.{tail}")
+        tail = (f"Сейчас {p} кВт — стоит переключить котёл на {nxt} кВт.") if nxt \
+            else (f"Котёл уже на максимальной мощности ({p} кВт)." if p else "")
+        await self.send(*hub.text("load_high", load=f"{load_pct:.0f}", threshold=f"{thr:.0f}",
+                                  reserve=f"{max(0, 100 - load_pct):.0f}", advice=tail))
