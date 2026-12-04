@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
-    ALICE_INTENTS, ALICE_VARS, CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE, CONF_WATER_DEVICE,
+    ALICE_INTENTS, ALICE_VAR_LIST, ALICE_VARS, NOTIFY_VARS, WATER_ITEM_VARS, CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE, CONF_WATER_DEVICE,
     DEFAULT_OPTIONS, DOMAIN, NOTIFY_TEXTS, VERSION, ZONES,
 )
 from .hub import device_entity_map, device_name, find_device_with
@@ -25,6 +25,7 @@ def async_register(hass: HomeAssistant) -> None:
     hass.data[_REGISTERED] = True
     websocket_api.async_register_command(hass, ws_info)
     websocket_api.async_register_command(hass, ws_configure)
+    websocket_api.async_register_command(hass, ws_alice_preview)
 
 
 def _entry(hass: HomeAssistant):
@@ -91,6 +92,9 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
                               if entry and getattr(entry, "runtime_data", None) else [])),
         "alice_intents": [{"intent": i, "label": l, "scenario": sc} for i, l, sc in ALICE_INTENTS],
         "alice_vars": ALICE_VARS,
+        "notify_vars": {k: [{"key": a, "label": b, "example": c} for a, b, c in v] for k, v in NOTIFY_VARS.items()},
+        "water_item_vars": [{"key": a, "label": b, "example": c} for a, b, c in WATER_ITEM_VARS],
+        "alice_var_list": [{"key": a, "label": b, "example": c, "group": d} for a, b, c, d in ALICE_VAR_LIST],
         "candidates": _candidates(hass),
     })
 
@@ -117,3 +121,27 @@ async def ws_configure(hass: HomeAssistant, connection, msg) -> None:
     new_opts = {**entry.options, **(msg.get("options") or {})}
     hass.config_entries.async_update_entry(entry, data=new_data, options=new_opts)
     connection.send_result(msg["id"], {"entry_id": entry.entry_id, "created": False})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "boilernaya/alice_preview",
+    vol.Required("intent"): str,
+    vol.Optional("template", default=""): str,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_alice_preview(hass: HomeAssistant, connection, msg) -> None:
+    """Что ответит Алиса сейчас - со своим шаблоном и стандартно."""
+    from homeassistant.util import dt as dt_util
+    from .alice import collect_facts
+    from .logic import answer, custom_answer
+    entry = _entry(hass)
+    if not entry or not getattr(entry, "runtime_data", None):
+        connection.send_error(msg["id"], "not_loaded", "Интеграция не запущена")
+        return
+    facts = collect_facts(entry.runtime_data)
+    now = dt_util.now().replace(tzinfo=None)
+    connection.send_result(msg["id"], {
+        "standard": answer(msg["intent"], facts, now),
+        "custom": custom_answer(msg["intent"], facts, now, {msg["intent"]: msg["template"]}),
+    })

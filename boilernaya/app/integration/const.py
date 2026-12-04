@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "boilernaya"
 PLATFORMS = ["sensor", "binary_sensor", "update", "switch", "number", "time", "button"]
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 # --- данные записи (мастер) ---
 CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство контроллера отопления (termo2)
@@ -221,3 +221,42 @@ ALICE_INTENTS: list[tuple[str, str, str]] = [
 ALICE_VARS = ("{answer} — стандартный ответ; {outdoor}, {boiler}, {zones}, {load}, {reserve}, "
               "{cost_today}, {cost_month}, {alerts}, {salt_level}, {salt_kg}, {salt_enough}, "
               "{ox_next}, {so_next}, {bb20_in_res}, {bb20_out_res}")
+
+
+# Подстановки для редактора текстов в приложении: (ключ, понятное название, пример)
+NOTIFY_VARS: dict[str, list[tuple[str, str, str]]] = {
+    "fault": [("name", "Что неисправно", "Насос тёплого пола: неисправность"),
+              ("minutes", "Сколько минут", "2")],
+    "offline": [],
+    "no_hot_water": [("temp", "Температура бойлера, °C", "38,5")],
+    "house_cold": [("avg", "Средняя температура дома, °C", "19,8")],
+    "load_high": [("load", "Загрузка котла, %", "74"), ("threshold", "Порог, %", "70"),
+                  ("reserve", "Запас мощности, %", "26"),
+                  ("advice", "Совет по ступени котла", "Сейчас 6 кВт — стоит переключить котёл на 9 кВт.")],
+    "test": [],
+    "water": [("title", "Заголовок от платы", "🧂 Мало соли (20%)"),
+              ("message", "Текст от платы", "Соли осталось примерно на 2 регенерации.")],
+}
+WATER_ITEM_VARS: list[tuple[str, str, str]] = [
+    ("title", "Заголовок от платы", "🧂 Мало соли (20%)"),
+    ("message", "Текст от платы", "Соли осталось примерно на 2 регенерации."),
+]
+ALICE_VAR_LIST: list[tuple[str, str, str, str]] = [
+    # (ключ, название, пример, раздел: all/heat/water)
+    ("answer", "Стандартный ответ", "…стандартный ответ…", "all"),
+    ("zones", "Температуры зон", "Гостиная 22,6, Спальня 1 24,4", "heat"),
+    ("outdoor", "Температура на улице", "-4,8", "heat"),
+    ("boiler", "Температура бойлера", "57", "heat"),
+    ("load", "Загрузка котла, %", "40", "heat"),
+    ("reserve", "Запас мощности, %", "60", "heat"),
+    ("cost_today", "Расходы за сегодня, ₽", "305", "heat"),
+    ("cost_month", "Расходы за месяц, ₽", "4335", "heat"),
+    ("alerts", "Проблемы", "нет", "all"),
+    ("salt_level", "Соль в баке, %", "75", "water"),
+    ("salt_kg", "Соль в баке, кг", "38", "water"),
+    ("salt_enough", "Соли хватит на регенераций", "3", "water"),
+    ("ox_next", "Промывка оксидайзера", "завтра в 3:00", "water"),
+    ("so_next", "Промывка умягчителя", "сегодня в 5:40", "water"),
+    ("bb20_in_res", "Ресурс картриджа на входе, %", "64", "water"),
+    ("bb20_out_res", "Ресурс картриджа на выходе, %", "71", "water"),
+]

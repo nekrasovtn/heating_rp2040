@@ -329,33 +329,165 @@ async def apply_settings(body: dict) -> dict:
     raise HAError("not_loaded", "интеграция не загрузилась")
 
 
-async def build_dashboards(hide_old: list[str]) -> dict:
-    await asyncio.sleep(1)
-    info = await collect()
+BACKUP_DIR = "/data/backups"
+KEEP_BACKUPS = 10
+
+
+def _hash(cfg) -> str:
+    import hashlib
+    return hashlib.sha1(json.dumps(cfg, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _backup_path(name: str) -> str:
+    return os.path.join(BACKUP_DIR, name)
+
+
+def list_backups(name: str) -> list[dict]:
+    out = []
+    d = _backup_path(name)
+    if not os.path.isdir(d):
+        return out
+    for f in sorted(os.listdir(d), reverse=True):
+        if not f.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                meta = json.load(fh).get("meta", {})
+        except (OSError, ValueError):
+            continue
+        out.append({"id": f[:-5], **meta})
+    return out
+
+
+def save_backup(name: str, cfg: dict, reason: str) -> None:
+    import time as _t
+    d = _backup_path(name)
+    os.makedirs(d, exist_ok=True)
+    ts = _t.strftime("%Y%m%d-%H%M%S")
+    with open(os.path.join(d, ts + ".json"), "w", encoding="utf-8") as fh:
+        json.dump({"meta": {"time": _t.strftime("%d.%m.%Y %H:%M"), "reason": reason}, "config": cfg},
+                  fh, ensure_ascii=False)
+    for old in list_backups(name)[KEEP_BACKUPS:]:
+        try:
+            os.remove(os.path.join(d, old["id"] + ".json"))
+        except OSError:
+            pass
+
+
+async def current_config(url: str) -> dict | None:
+    try:
+        return await ha.call({"type": "lovelace/config", "url_path": url, "force": True})
+    except HAError:
+        return None
+
+
+async def generate_all(info: dict | None = None) -> dict[str, dict]:
+    info = info or await collect()
     maps = info["maps"]
     inactive = {int(z) for z in (info["options"].get("inactive_zones") or []) if str(z).isdigit()}
+    znames = {int(k): v for k, v in (info["options"].get("zone_names") or {}).items()
+              if str(k).isdigit() and v}
+    out = {}
+    for name in DASHBOARDS:
+        if (name == "heating" and not maps["H"]) or (name == "water" and not maps["W"]):
+            continue
+        out[name] = generator.build(name, maps, inactive, znames)[0]
+    return out
+
+
+async def dashboards_plan(info: dict | None = None) -> dict:
+    """Состояние панелей: есть ли новая версия, меняли ли её вручную, резервные копии."""
+    gen = await generate_all(info)
     existing = {d["url_path"]: d for d in await ha.call({"type": "lovelace/dashboards/list"})}
+    st = load_settings()
+    recs = st.setdefault("dash", {})
+    changed = False
+    plan = {}
+    for name, cfg in gen.items():
+        meta = DASHBOARDS[name]
+        g = _hash(cfg)
+        exists = meta["url_path"] in existing
+        cur = await current_config(meta["url_path"]) if exists else None
+        ch = _hash(cur) if cur else None
+        rec = recs.get(name)
+        if exists and not rec:                      # панель была до этой версии приложения
+            rec = recs[name] = {"applied": g, "cur": ch}
+            changed = True
+        rec = rec or {}
+        plan[name] = {
+            "url_path": meta["url_path"], "title": meta["title"], "exists": exists,
+            "update": exists and g != rec.get("applied") and g != rec.get("declined"),
+            "modified": exists and ch is not None and ch != rec.get("cur"),
+            "backups": list_backups(name),
+        }
+    if changed:
+        save_settings(st)
+    return plan
+
+
+async def _save_dash(name: str, cfg: dict) -> str:
+    meta = DASHBOARDS[name]
+    await ha.call({"type": "lovelace/config/save", "url_path": meta["url_path"], "config": cfg})
+    back = await current_config(meta["url_path"])
+    return _hash(back) if back else _hash(cfg)
+
+
+async def apply_dashboards(names: list[str] | None, hide_old: list[str]) -> dict:
+    """Собрать панели. Текущую панель перед заменой сохраняем в резервную копию."""
+    await asyncio.sleep(1)
+    gen = await generate_all()
+    existing = {d["url_path"]: d for d in await ha.call({"type": "lovelace/dashboards/list"})}
+    st = load_settings()
+    recs = st.setdefault("dash", {})
     report = {}
-    for name, meta in DASHBOARDS.items():
-        if name == "heating" and not maps["H"]:
+    for name, cfg in gen.items():
+        if names is not None and name not in names:
             continue
-        if name == "water" and not maps["W"]:
-            continue
-        znames = {int(k): v for k, v in (info["options"].get("zone_names") or {}).items()
-                  if str(k).isdigit() and v}
-        cfg, missing = generator.build(name, maps, inactive, znames)
+        meta = DASHBOARDS[name]
         if meta["url_path"] not in existing:
             await ha.call({"type": "lovelace/dashboards/create", "url_path": meta["url_path"],
                            "title": meta["title"], "icon": meta["icon"], "mode": "storage",
                            "show_in_sidebar": True, "require_admin": False})
-        await ha.call({"type": "lovelace/config/save", "url_path": meta["url_path"], "config": cfg})
-        report[name] = {"url_path": meta["url_path"], "views": len(cfg["views"]), "missing": len(missing)}
+        else:
+            cur = await current_config(meta["url_path"])
+            if cur:
+                save_backup(name, cur, "перед обновлением панели")
+        ch = await _save_dash(name, cfg)
+        recs[name] = {"applied": _hash(cfg), "cur": ch}
+        report[name] = {"url_path": meta["url_path"], "views": len(cfg["views"])}
+    save_settings(st)
     for url in hide_old or []:
         d = existing.get(url)
         if d and d.get("show_in_sidebar") and url not in [m["url_path"] for m in DASHBOARDS.values()]:
             await ha.call({"type": "lovelace/dashboards/update", "dashboard_id": d["id"],
                            "show_in_sidebar": False})
     return report
+
+
+async def decline_dashboard(name: str) -> None:
+    gen = await generate_all()
+    if name in gen:
+        st = load_settings()
+        st.setdefault("dash", {}).setdefault(name, {})["declined"] = _hash(gen[name])
+        save_settings(st)
+
+
+async def restore_dashboard(name: str, backup_id: str) -> None:
+    path = os.path.join(_backup_path(name), os.path.basename(backup_id) + ".json")
+    with open(path, encoding="utf-8") as fh:
+        cfg = json.load(fh)["config"]
+    meta = DASHBOARDS[name]
+    cur = await current_config(meta["url_path"])
+    if cur:
+        save_backup(name, cur, "перед возвратом старой панели")
+    ch = await _save_dash(name, cfg)
+    gen = await generate_all()
+    st = load_settings()
+    rec = st.setdefault("dash", {}).setdefault(name, {})
+    rec["cur"] = ch
+    if name in gen:
+        rec["declined"] = _hash(gen[name])     # не предлагать снова ту же версию
+    save_settings(st)
 
 
 # ------------------------------------------------------------------ supervisor
@@ -406,6 +538,8 @@ async def api_state(_req):
         dashes = await ha.call({"type": "lovelace/dashboards/list"})
         res["dashboards"] = [{"id": d["id"], "url_path": d["url_path"], "title": d.get("title"),
                               "show_in_sidebar": d.get("show_in_sidebar")} for d in dashes]
+        if res["ha"].get("entry") and not _req.query.get("light"):
+            res["plan"] = await dashboards_plan(res["ha"])
     except Exception as err:  # noqa: BLE001
         LOG.exception("collect")
         res["error"] = str(err)
@@ -455,12 +589,43 @@ async def api_settings(req):
 
 @routes.post("/api/dashboards")
 async def api_dashboards(req):
+    """action: apply (names) / decline (name) / restore (name, backup) / hide (hide_old)."""
     body = await req.json()
     s = load_settings()
-    s["hide_old"] = body.get("hide_old", s.get("hide_old", []))
-    save_settings(s)
+    if "hide_old" in body:
+        s["hide_old"] = body["hide_old"]
+        save_settings(s)
+    action = body.get("action", "apply")
     try:
-        return ok(await build_dashboards(s["hide_old"]))
+        if action == "apply":
+            res = await apply_dashboards(body.get("names"), s.get("hide_old", []))
+        elif action == "decline":
+            res = await decline_dashboard(body["name"])
+        elif action == "restore":
+            res = await restore_dashboard(body["name"], body["backup"])
+        elif action == "sidebar":
+            dashes = {d["url_path"]: d for d in await ha.call({"type": "lovelace/dashboards/list"})}
+            d = dashes[body["url"]]
+            await ha.call({"type": "lovelace/dashboards/update", "dashboard_id": d["id"],
+                           "show_in_sidebar": bool(body.get("show"))})
+            hide = set(s.get("hide_old", []))
+            (hide.discard if body.get("show") else hide.add)(body["url"])
+            s["hide_old"] = sorted(hide)
+            save_settings(s)
+            res = None
+        else:
+            res = await apply_dashboards([], s.get("hide_old", []))
+        return ok(res)
+    except (HAError, OSError, KeyError) as err:
+        return fail(getattr(err, "message", str(err)))
+
+
+@routes.post("/api/alice_preview")
+async def api_alice_preview(req):
+    body = await req.json()
+    try:
+        return ok(await ha.call({"type": "boilernaya/alice_preview", "intent": body.get("intent", ""),
+                                 "template": body.get("template", "")}))
     except HAError as err:
         return fail(err.message)
 

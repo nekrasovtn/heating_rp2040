@@ -61,6 +61,20 @@ textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid v
 .tpl{border-top:1px solid var(--line);padding:12px 0}.tpl:first-of-type{border-top:0}
 .tpl b{display:block;margin-bottom:6px}
 details summary{cursor:pointer;font-weight:600;margin:6px 0}
+.ed{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.edbox{padding:9px 11px;min-height:56px;outline:none;line-height:1.9}.ed.small .edbox{min-height:0}
+.edbox:focus{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
+.var{display:inline-block;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);border-radius:7px;padding:0 7px;margin:0 1px;font-size:13px;line-height:1.6;white-space:nowrap;user-select:all}
+.edbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:7px 9px;border-top:1px solid var(--line);background:var(--chip)}
+.vbtn{background:var(--card);color:var(--accent);border:1px solid var(--line);padding:3px 9px;font-size:12px;font-weight:600;border-radius:999px}
+.muted{color:var(--muted);font-size:12px}.reset{margin-left:auto;font-size:13px}
+.prev{padding:8px 11px;border-top:1px dashed var(--line);font-size:14px}
+.lbl2{font-size:12px;color:var(--muted);margin:10px 0 4px;text-transform:uppercase;letter-spacing:.03em}
+.phone{background:var(--chip);border-radius:14px;padding:10px 14px;max-width:420px}.phone b{display:block}.phone span{color:var(--ink);font-size:14px}
+.badge{font-size:12px;background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn);border-radius:999px;padding:2px 8px}
+.tags{display:flex;flex-wrap:wrap;gap:6px}.tag{background:var(--chip);border-radius:999px;padding:4px 6px 4px 12px;display:inline-flex;align-items:center;gap:4px}
+.tag.fixed{padding-right:12px;color:var(--muted)}.tag button{background:none;color:var(--muted);padding:0 6px;font-size:16px;line-height:1}
+.dash{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
 .footer{display:flex;justify-content:space-between;gap:12px;margin-top:16px}
 a{color:var(--accent)}
 .spinner{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;margin:40px auto}
@@ -140,8 +154,11 @@ function bindInputs(root) {
     const n = el.dataset.zone; let z = new Set((draft.options.inactive_zones || []).map(String));
     if (el.checked) z.delete(n); else z.add(n); draft.options.inactive_zones = [...z].sort();
   }));
+  root.querySelectorAll("[data-side]").forEach(el => el.addEventListener("change", async () => {
+    try { await api("api/dashboards", {action: "sidebar", url: el.dataset.side, show: el.checked}); toast(el.checked ? "Панель снова на боковой панели" : "Панель убрана с боковой панели"); } catch (e) { toast(e.message, true); el.checked = !el.checked; }
+  }));
   root.querySelectorAll("[data-hide]").forEach(el => el.addEventListener("change", () => {
-    const u = el.dataset.hide; const s = new Set(draft.hide_old); el.checked ? s.add(u) : s.delete(u); draft.hide_old = [...s];
+    const u = el.dataset.hide; const s = new Set(draft.hide_old); el.checked ? s.delete(u) : s.add(u); draft.hide_old = [...s];
   }));
   root.querySelectorAll("[data-zname]").forEach(el => el.addEventListener("input", () => { draft.options.zone_names[el.dataset.zname] = el.value.trim(); }));
   root.querySelectorAll("[data-text]").forEach(el => el.addEventListener("input", () => {
@@ -157,6 +174,17 @@ function bindInputs(root) {
     if (el.type === "number") v = parseFloat(v);
     try { await api("api/set", {entity_id: el.dataset.set, value: v}); toast("Применено"); } catch (e) { toast(e.message, true); }
   }));
+  bindEditors(root);
+  const addTag = intent => { const inp = root.querySelector(`[data-newtag="${intent}"]`); const v = (inp.value || "").replace(/[{}]/g, "").trim();
+    if (!v) return; const L = draft.options.alice_phrases[intent] = draft.options.alice_phrases[intent] || [];
+    if (!L.some(x => x.toLowerCase() === v.toLowerCase())) L.push(v); render(); };
+  root.querySelectorAll("[data-addtag]").forEach(b => b.onclick = () => addTag(b.dataset.addtag));
+  root.querySelectorAll("[data-newtag]").forEach(i => i.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); addTag(i.dataset.newtag); } });
+  root.querySelectorAll("[data-deltag]").forEach(b => b.onclick = () => { draft.options.alice_phrases[b.dataset.deltag].splice(+b.dataset.n, 1); render(); });
+  const dash = async (body, msg) => { busy = true; render(); try { await api("api/dashboards", body); toast(msg); } catch (e) { toast(e.message, true); } busy = false; refresh(); };
+  root.querySelectorAll("[data-dapply]").forEach(b => b.onclick = () => dash({action: "apply", names: [b.dataset.dapply]}, "Панель обновлена, прежняя — в резервной копии"));
+  root.querySelectorAll("[data-ddecline]").forEach(b => b.onclick = () => dash({action: "decline", name: b.dataset.ddecline}, "Оставили текущую панель"));
+  root.querySelectorAll("[data-drestore]").forEach(b => b.onclick = () => { if (confirm("Вернуть эту версию панели? Текущая тоже сохранится в резервную копию.")) dash({action: "restore", name: b.dataset.drestore, backup: b.dataset.bid}, "Панель возвращена"); });
   root.querySelectorAll("[data-source]").forEach(el => el.addEventListener("click", () => { draft.options.energy_source = el.dataset.source; render(); }));
 }
 
@@ -198,30 +226,123 @@ function secNotify() {
 }
 function hasH() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.H || {}).length : draft.devices.heating_device); }
 function hasW() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.W || {}).length : draft.devices.water_device); }
-function secTexts() {
-  const info = S.ha.info, T = info.texts_default || {}, o = draft.options;
-  const heatKeys = ["fault","offline","no_hot_water","house_cold","load_high"], waterKeys = ["water"];
-  const keys = Object.keys(T).filter(k => (hasH() || !heatKeys.includes(k)) && (hasW() || !waterKeys.includes(k)));
-  const row = k => { const d = T[k], own = o.texts[k] || {};
-    return `<div class="tpl"><b>${esc(d.label)}</b>
-      <input type="text" data-text="${k}|title" placeholder="${esc(d.title)}" value="${esc(own.title || "")}">
-      <textarea data-text="${k}|message" placeholder="${esc(d.message)}" style="margin-top:6px">${esc(own.message || "")}</textarea>
-      ${d.vars ? `<div class="hint">Подстановки: ${esc(d.vars)}</div>` : ""}</div>`; };
-  const wt = (info.water_titles || []);
-  return `<h3>Тексты уведомлений</h3><div class="hint">Пустое поле — стандартный текст (он показан серым). В {фигурных скобках} — значения, которые подставятся сами.</div>
-  ${keys.map(row).join("")}
-  ${hasW() && wt.length ? `<details><summary>Сообщения платы водоочистки (${wt.length})</summary><div class="hint">Можно заменить заголовок и текст отдельного сообщения. {message} — исходный текст платы.</div>
-   ${wt.map(t => { const own = o.water_texts[t] || {}; return `<div class="tpl"><b>${esc(t)}</b>
-     <input type="text" data-wtext="${esc(t)}\u0001title" placeholder="${esc(t)}" value="${esc(own.title || "")}">
-     <textarea data-wtext="${esc(t)}\u0001message" placeholder="{message}" style="margin-top:6px">${esc(own.message || "")}</textarea></div>`; }).join("")}</details>` : ""}`;
+// ---------- редактор текстов: обычный текст + «плашки» со значениями, без скобок ----------
+const ED = {};
+function chipsHTML(tpl, vars) {
+  const L = Object.fromEntries(vars.map(v => [v.key, v.label]));
+  return String(tpl || "").split(/\{([a-z_0-9]+)\}/).map((part, i) => i % 2
+    ? (L[part] ? `<span class="var" contenteditable="false" data-var="${part}">${esc(L[part])}</span>` : "")
+    : esc(part.replace(/[{}]/g, ""))).join("");
 }
+function editor(id, value, def, vars, opt = {}) {
+  ED[id] = {vars, def, set: opt.set, preview: opt.preview, small: !!opt.small};
+  const custom = value && value !== def;
+  return `<div class="ed ${opt.small ? "small" : ""}">
+    <div class="edbox" contenteditable="true" spellcheck="true" data-edbox="${id}">${chipsHTML(custom ? value : def, vars)}</div>
+    <div class="edbar">${vars.length ? `<span class="muted">Вставить:</span>` : ""}${vars.map(v => `<button type="button" class="vbtn" data-ins="${id}" data-var="${v.key}">+ ${esc(v.label)}</button>`).join("")}
+      <button type="button" class="ghost reset" data-reset="${id}" ${custom ? "" : "hidden"}>↺ Вернуть как было</button></div>
+    ${opt.preview ? `<div class="prev" data-prev="${id}"></div>` : ""}</div>`;
+}
+function edSerialize(box) {
+  let out = "";
+  const walk = n => n.childNodes.forEach(c => {
+    if (c.nodeType === 3) out += c.textContent.replace(/[{}]/g, "");
+    else if (c.dataset && c.dataset.var) out += `{${c.dataset.var}}`;
+    else if (c.nodeName === "BR") out += " ";
+    else { if (c.nodeName === "DIV" || c.nodeName === "P") out += " "; walk(c); }
+  });
+  walk(box);
+  return out.replace(/ /g, " ").replace(/\s+/g, " ").trim();
+}
+function edChanged(id) {
+  const e = ED[id], box = document.querySelector(`[data-edbox="${id}"]`); if (!box) return;
+  let v = edSerialize(box); const isDef = !v || v === e.def;
+  e.set(isDef ? "" : v);
+  const r = document.querySelector(`[data-reset="${id}"]`); if (r) r.hidden = isDef;
+  if (e.preview) e.preview(isDef ? e.def : v, document.querySelector(`[data-prev="${id}"]`));
+}
+function edInsert(id, key) {
+  const e = ED[id], box = document.querySelector(`[data-edbox="${id}"]`), v = e.vars.find(x => x.key === key);
+  const chip = document.createElement("span"); chip.className = "var"; chip.contentEditable = "false"; chip.dataset.var = key; chip.textContent = v.label;
+  const sel = window.getSelection(); let r = e.range;
+  if (!r || !box.contains(r.startContainer)) { r = document.createRange(); r.selectNodeContents(box); r.collapse(false); }
+  r.deleteContents(); const sp = document.createTextNode(" "); r.insertNode(sp); r.insertNode(chip);
+  const prev = chip.previousSibling, pt = prev && prev.nodeType === 3 ? prev.textContent : (prev ? "x" : "");
+  if (pt && !/\s$/.test(pt)) chip.parentNode.insertBefore(document.createTextNode(" "), chip);
+  r.setStartAfter(sp); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); e.range = r.cloneRange();
+  edChanged(id); box.focus();
+}
+function bindEditors(root) {
+  root.querySelectorAll("[data-edbox]").forEach(box => {
+    const id = box.dataset.edbox, keep = () => { const s = window.getSelection(); if (s.rangeCount && box.contains(s.anchorNode)) ED[id].range = s.getRangeAt(0).cloneRange(); };
+    box.addEventListener("keydown", ev => { if (ev.key === "Enter") ev.preventDefault(); });
+    box.addEventListener("paste", ev => { ev.preventDefault(); document.execCommand("insertText", false, (ev.clipboardData.getData("text/plain") || "").replace(/[{}\n\r]/g, " ")); });
+    box.addEventListener("beforeinput", ev => { if (ev.data && /[{}]/.test(ev.data)) ev.preventDefault(); });
+    box.addEventListener("input", () => {
+      const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let n;
+      while ((n = w.nextNode())) if (/[{}]/.test(n.textContent)) n.textContent = n.textContent.replace(/[{}]/g, "");
+      keep(); edChanged(id); });
+    box.addEventListener("keyup", keep); box.addEventListener("mouseup", keep); box.addEventListener("blur", keep);
+    edChanged(id);
+  });
+  root.querySelectorAll("[data-ins]").forEach(b => b.addEventListener("mousedown", ev => ev.preventDefault()));
+  root.querySelectorAll("[data-ins]").forEach(b => b.addEventListener("click", () => edInsert(b.dataset.ins, b.dataset.var)));
+  root.querySelectorAll("[data-reset]").forEach(b => b.addEventListener("click", () => {
+    const id = b.dataset.reset, e = ED[id]; document.querySelector(`[data-edbox="${id}"]`).innerHTML = chipsHTML(e.def, e.vars); edChanged(id); }));
+}
+function fillExample(tpl, vars) {
+  const ex = Object.fromEntries(vars.map(v => [v.key, v.example]));
+  return String(tpl || "").replace(/\{([a-z_0-9]+)\}/g, (_, k) => ex[k] ?? "").replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+}
+
+function secTexts() {
+  const info = S.ha.info, T = info.texts_default || {}, V = info.notify_vars || {}, o = draft.options;
+  const heatKeys = ["fault","offline","no_hot_water","house_cold","load_high"];
+  const keys = Object.keys(T).filter(k => (hasH() || !heatKeys.includes(k)) && (hasW() || k !== "water"));
+  const card = (id, label, title, msg, defT, defM, vars, setT, setM, note) => {
+    const cur = {t: title || defT, m: msg || defM};
+    const pv = () => { const el = document.querySelector(`[data-phone="${id}"]`); if (el) el.innerHTML = `<b>${esc(fillExample(cur.t, vars))}</b><span>${esc(fillExample(cur.m, vars))}</span>`; };
+    return `<div class="tpl"><div class="row spread"><b>${esc(label)}</b>${title || msg ? `<span class="badge">изменено</span>` : ""}</div>
+      ${note ? `<div class="hint">${esc(note)}</div>` : ""}
+      <div class="lbl2">Заголовок</div>${editor(id + "_t", title, defT, vars, {small: true, set: v => { setT(v); cur.t = v || defT; pv(); }})}
+      <div class="lbl2">Текст</div>${editor(id + "_m", msg, defM, vars, {set: v => { setM(v); cur.m = v || defM; pv(); }})}
+      <div class="lbl2">Так придёт на телефон (пример)</div><div class="phone" data-phone="${id}"></div></div>`;
+  };
+  let h = `<h3>Тексты уведомлений</h3><div class="hint">Пишите как обычный текст. Чтобы вставить значение (например, температуру), нажмите кнопку «+ …» под полем — появится серая плашка, вместо неё в уведомлении будет настоящее значение. Плашку можно удалить, как обычное слово. Кнопка «↺ Вернуть как было» восстановит стандартный текст.</div>`;
+  for (const k of keys) {
+    const own = o.texts[k] = o.texts[k] || {};
+    h += card("tx_" + k, T[k].label, own.title, own.message, T[k].title, T[k].message, V[k] || [],
+      v => own.title = v, v => own.message = v);
+  }
+  const wt = info.water_titles || [];
+  if (hasW() && wt.length) {
+    h += `<details><summary>Отдельные сообщения водоочистки (${wt.length})</summary><div class="hint">Текст этих сообщений присылает плата водоочистки. Здесь можно заменить его своим для каждого сообщения отдельно.</div>`;
+    wt.forEach((t, i) => { const own = o.water_texts[t] = o.water_texts[t] || {};
+      h += card("wt_" + i, t, own.title, own.message, "{title}", "{message}", info.water_item_vars || [], v => own.title = v, v => own.message = v); });
+    h += `</details>`;
+  }
+  return h;
+}
+let alicePrevTimer = {};
 function secAlice() {
   const info = S.ha?.info; if (!info) return "";
-  const o = draft.options, ints = (info.alice_intents || []).filter(i => (hasH() || !["temps","outdoor","boiler","heating","load","costs"].includes(i.intent)) && (hasW() || !["water_regen","salt","filters","water_all"].includes(i.intent)));
-  return `<h3>Вопросы и ответы</h3><div class="hint">Фразы — через запятую: так называются сценарии в «Доме с Алисой» и так можно спрашивать навык. Ответ — свой шаблон; пусто — стандартный ответ. Подстановки: ${esc(info.alice_vars)}.</div>
-  ${ints.map(i => `<div class="tpl"><b>${esc(i.label)}</b>
-    <input type="text" data-aphr="${i.intent}" placeholder="${esc(i.scenario)}" value="${esc((o.alice_phrases[i.intent] || []).join(", "))}">
-    <textarea data-aans="${i.intent}" placeholder="{answer}" style="margin-top:6px">${esc(o.alice_answers[i.intent] || "")}</textarea></div>`).join("")}`;
+  const o = draft.options;
+  const ints = (info.alice_intents || []).filter(i => (hasH() || !["temps","outdoor","boiler","heating","load","costs"].includes(i.intent)) && (hasW() || !["water_regen","salt","filters","water_all"].includes(i.intent)));
+  const vars = (info.alice_var_list || []).filter(v => v.group === "all" || (v.group === "heat" && hasH()) || (v.group === "water" && hasW()));
+  let h = `<h3>Вопросы и ответы</h3><div class="hint">Для каждого вопроса: какими словами спрашивать и что ответит Алиса. Чтобы Алиса отвечала на фразу через колонку, в приложении «Дом с Алисой» создайте сценарий: «Если» — эта фраза, «Тогда» — колонка → «Ничего не делай». Под ответом видно, что Алиса скажет прямо сейчас.</div>`;
+  for (const i of ints) {
+    const ph = o.alice_phrases[i.intent] = o.alice_phrases[i.intent] || [];
+    h += `<div class="tpl"><b>${esc(i.label)}</b>
+      <div class="lbl2">Как спросить</div>
+      <div class="tags" data-tags="${i.intent}"><span class="tag fixed" title="Работает всегда">${esc(i.scenario)}</span>${ph.map((p, n) => `<span class="tag">${esc(p)}<button type="button" data-deltag="${i.intent}" data-n="${n}" title="Убрать">×</button></span>`).join("")}</div>
+      <div class="row" style="margin-top:6px"><input type="text" data-newtag="${i.intent}" placeholder="Добавить свою фразу, например: как там соль" style="flex:1;min-width:200px"><button type="button" class="secondary" data-addtag="${i.intent}">Добавить</button></div>
+      <div class="lbl2">Что ответит Алиса</div>
+      ${editor("al_" + i.intent, o.alice_answers[i.intent], "{answer}", vars, {set: v => o.alice_answers[i.intent] = v,
+        preview: (tpl, el) => { if (!el) return; clearTimeout(alicePrevTimer[i.intent]); el.textContent = "…";
+          alicePrevTimer[i.intent] = setTimeout(async () => { try { const r = await api("api/alice_preview", {intent: i.intent, template: tpl}); el.innerHTML = `<span class="muted">Сейчас Алиса скажет:</span> «${esc(r.custom)}»`; } catch (e) { el.textContent = ""; } }, 500); }})}
+    </div>`;
+  }
+  return h;
 }
 function ctl(eid, label) {
   const st = S.ha.states[eid] || {}, a = st.attr || {}, dom = eid.split(".")[0], v = st.state;
@@ -292,13 +413,23 @@ function secExtras() {
   ${o.alice_skill && url ? `<div class="hint">Адрес для навыка (Webhook URL на dialogs.yandex.ru):</div><code>${url}</code>` : ""}
   ${secAlice()}`;
 }
+function dashBanner() {
+  const P = S.plan || {}, ups = Object.entries(P).filter(([, d]) => d.update);
+  return ups.map(([n, d]) => `<div class="card banner info"><div><b>Есть новая версия панели «${esc(d.title)}»</b>
+    <div class="hint">Если обновить, ваша текущая панель сохранится в резервную копию — вернуть её можно в любой момент на вкладке «Панели».${d.modified ? " Вы меняли эту панель вручную — ваши изменения тоже будут в копии." : ""}</div></div>
+    <div class="row"><button class="secondary" data-ddecline="${n}">Не сейчас</button><button data-dapply="${n}">Обновить панель</button></div></div>`).join("");
+}
 function secDashboards() {
-  const own = (S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-"));
+  const P = S.plan || {};
   const other = (S.dashboards || []).filter(d => !d.url_path.startsWith("boilernaya-"));
   const hide = new Set(draft.hide_old);
-  return `<h2>Панели</h2><div class="hint">Приложение собирает панели «Отопление» и «Вода» под ваши устройства: без неактивных зон и без того, чего нет в вашей прошивке. Старые панели можно убрать с боковой панели (они не удаляются).</div>
-  ${own.length ? `<div class="row">${own.map(d => `<a class="chip" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}</div>` : ""}
-  ${other.length ? `<h3>Убрать с боковой панели</h3>${other.map(d => `<label class="switch"><span>${esc(d.title || d.url_path)}<small>/${esc(d.url_path)}</small></span><span class="toggle"><input type="checkbox" data-hide="${esc(d.url_path)}" ${hide.has(d.url_path) ? "checked" : ""}><i></i></span></label>`).join("")}` : ""}`;
+  const rows = Object.entries(P).map(([n, d]) => `<div class="dash"><div class="row spread"><span><b>${esc(d.title)}</b> ${d.exists ? `<a target="_top" href="/${esc(d.url_path)}">открыть ↗</a>` : `<span class="muted">ещё не создана</span>`}</span>
+      <span>${d.update ? `<span class="badge">есть новая версия</span>` : d.exists ? `<span class="muted">актуальная</span>` : ""}</span></div>
+      <div class="row" style="margin-top:10px">${d.update || !d.exists ? `<button data-dapply="${n}">${d.exists ? "Обновить панель" : "Создать панель"}</button>` : `<button class="secondary" data-dapply="${n}">Пересобрать заново</button>`}</div>
+      ${d.backups.length ? `<details style="margin-top:10px"><summary>Резервные копии (${d.backups.length})</summary>${d.backups.map(b => `<div class="item-row"><span class="lbl">${esc(b.time || b.id)}<small>${esc(b.reason || "")}</small></span><span class="ctl"><button class="secondary" data-drestore="${n}" data-bid="${esc(b.id)}">Вернуть эту</button></span></div>`).join("")}</details>` : ""}</div>`).join("");
+  return `<h2>Панели</h2><div class="hint">Панели «Отопление» и «Вода» приложение собирает само. Сами они никогда не меняются: когда выходит новая версия, здесь и сверху появится предложение обновить. Перед любым обновлением текущая панель сохраняется в резервную копию, её можно вернуть одной кнопкой.</div>
+  ${rows}
+  ${other.length && S.ha?.entry ? `<h3>Другие панели на боковой панели</h3><div class="hint">Выключенная панель просто пропадает с боковой панели, она не удаляется — её можно включить обратно.</div>${other.map(d => `<label class="switch"><span>${esc(d.title || d.url_path)}<small>/${esc(d.url_path)}</small></span><span class="toggle"><input type="checkbox" data-side="${esc(d.url_path)}" ${d.show_in_sidebar ? "checked" : ""}><i></i></span></label>`).join("")}` : ""}`;
 }
 
 // ---------- обзор ----------
@@ -337,7 +468,7 @@ async function saveAll(withDash) {
   if (busy) return; busy = true; render();
   try {
     await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old});
-    if (withDash) await api("api/dashboards", {hide_old: draft.hide_old});
+    if (withDash) await api("api/dashboards", {action: "apply", names: null, hide_old: draft.hide_old});
     toast(withDash ? "Готово: настройки применены, панели созданы" : "Сохранено");
     draft = null; await new Promise(r => setTimeout(r, 1500));
   } catch (e) { toast(e.message, true); }
@@ -359,8 +490,9 @@ function render() {
       if (!T.some(t => t[0] === tab)) tab = "overview";
       const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, extras: secExtras, dash: secDashboards, devices: secDevices, ctrl: secControllers, upd: secUpdates}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
+      h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${t}</button>`).join("")}</div>`;
-      const noSave = tab === "ctrl" || tab === "upd";
+      const noSave = tab === "ctrl" || tab === "upd" || tab === "dash";
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
   }
@@ -378,14 +510,14 @@ function render() {
     if (step === 3 && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true);
     step++; while ((step === 1 || step === 3) && !draft.devices.heating_device) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
-  on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(tab === "zones"); });
+  on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(false); });
   on("chk", async () => { busy = true; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
   const au = $("#appauto"); if (au) au.onchange = async () => { try { await api("api/app", {auto_update: au.checked}); toast(au.checked ? "Автообновление включено" : "Автообновление выключено"); } catch (e) { toast(e.message, true); } };
-  on("dash", async () => { busy = true; render(); try { await api("api/dashboards", {hide_old: draft.hide_old}); toast("Панели пересобраны"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
+
 }
 refresh();
-setInterval(() => { if (!busy && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state").then(s => { S = s; render(); }).catch(() => {}); }, 30000);
+setInterval(() => { if (!busy && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state?light=1").then(s => { s.plan = S.plan; S = s; render(); }).catch(() => {}); }, 30000);
 </script>
 </body>
 </html>

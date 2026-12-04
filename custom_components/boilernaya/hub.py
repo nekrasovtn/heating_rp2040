@@ -63,12 +63,15 @@ class _Safe(dict):
         return "{" + key + "}"
 
 
+_VAR_RE = __import__("re").compile(r"\{([a-z_0-9]+)\}")
+
+
 def fill(template: str, vals: dict) -> str:
-    """Подставить значения в шаблон; неизвестные {ключи} остаются как есть."""
-    try:
-        return template.format_map(_Safe(vals))
-    except (ValueError, IndexError):
-        return template
+    """Подставить значения в шаблон. Сломать нельзя: неизвестные подстановки
+    и одиночные скобки просто убираются."""
+    out = _VAR_RE.sub(lambda m: str(vals.get(m.group(1), "")), str(template or ""))
+    out = out.replace("{", "").replace("}", "")
+    return " ".join(out.split()) if "\n" not in out else out.strip()
 
 
 def fnum(state: State | None) -> float | None:

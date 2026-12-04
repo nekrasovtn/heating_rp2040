@@ -298,13 +298,10 @@ def custom_answer(intent: str | None, f: dict[str, Any], now: datetime,
     if not tpl or not str(tpl).strip():
         return base
 
-    class _Safe(dict):
-        def __missing__(self, key):
-            return "{" + key + "}"
-    try:
-        return str(tpl).format_map(_Safe({**facts_vars(f, now), "answer": base}))
-    except (ValueError, IndexError):
-        return base
+    vals = {**facts_vars(f, now), "answer": base}
+    out = re.sub(r"\{([a-z_0-9]+)\}", lambda m: str(vals.get(m.group(1), "")), str(tpl))
+    out = " ".join(out.replace("{", "").replace("}", "").split())
+    return out or base
 
 
 def parse_esp_datetime(value: str | None) -> datetime | None:
