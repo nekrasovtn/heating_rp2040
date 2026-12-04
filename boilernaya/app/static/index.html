@@ -500,13 +500,24 @@ function modal(title) {
   return {add: t => { log.textContent = (log.textContent + t).split("\n").slice(-300).join("\n"); log.scrollTop = log.scrollHeight; },
           status: t => st.textContent = t, done: () => { cl.disabled = false; }};
 }
-function runEsphome(config, port, m) {
+// ESPHome Device Builder: сначала сборка (compile), потом загрузка (upload).
+// Команда "run" в ESPHome через ingress молчит, поэтому два шага.
+function esphomeCmd(cmd, msg, m) {
   return new Promise(res => {
-    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + ESP.addon.ingress_url + "run");
-    ws.onopen = () => ws.send(JSON.stringify({type: "spawn", configuration: config, port}));
-    ws.onmessage = e => { const d = JSON.parse(e.data); if (d.event === "line") m.add(d.data.replace(/\u001b\[[0-9;]*m|\\033\[[0-9;]*m/g, "")); if (d.event === "exit") { res(d.code === 0); ws.close(); } };
-    ws.onerror = () => res(false);
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + ESP.addon.ingress_url + cmd);
+    let done = false;
+    ws.onopen = () => ws.send(JSON.stringify({type: "spawn", ...msg}));
+    ws.onmessage = e => { const d = JSON.parse(e.data);
+      if (d.event === "line") { const t = d.data.replace(/\u001b\[[0-9;]*m|\\033\[[0-9;]*m/g, "").split("\r").filter(x => x.trim()).pop() || ""; m.add(t.endsWith("\n") ? t : t + "\n"); }
+      if (d.event === "exit") { done = true; res(d.code === 0); ws.close(); } };
+    ws.onerror = () => { if (!done) res(false); };
+    ws.onclose = () => { if (!done) res(false); };
   });
+}
+async function runEsphome(config, port, m) {
+  if (!await esphomeCmd("compile", {configuration: config}, m)) return false;
+  m.status("Собрано. Загружаю прошивку в контроллер…");
+  return esphomeCmd("upload", {configuration: config, port}, m);
 }
 async function flashEsp(role, opts = {}) {
   if (!ESP) await loadEsp();

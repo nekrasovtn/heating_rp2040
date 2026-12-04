@@ -48,5 +48,5 @@
   «↺ Сбросить к заводскому».
 * **Алиса**: фразы-теги (заводская фраза всегда есть), ответ с плашками, пример ответа считается на сервере по текущим данным.
 * **Обновления**: RP2040, ESP (`espRows`), компонент, приложение. **Прошивка ESP** (`flashEsp`): `api/esp/prepare` →
-  websocket ESPHome Device Builder `…/run` (`{type:"spawn", configuration, port}`) с живым журналом →
+  websocket ESPHome Device Builder: `…/compile` (`{type:"spawn", configuration}`), затем `…/upload` (`{…, port}`) с живым журналом (команда `run` через ingress молчит) →
   для новой платы `api/esp/adopt`. Порт `OTA` — по воздуху, иначе USB-порт из `…/serial-ports`.
