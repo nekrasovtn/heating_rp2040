@@ -57,6 +57,8 @@ class RunxinComponent : public Component {
   void add_key_probe(InternalGPIOPin *pin) { if (this->n_probes_ < KS_PROBES) this->probes_[this->n_probes_++].pin = pin; }
   void set_key_capture_text(uint8_t i, text_sensor::TextSensor *s) { if (i < 5) this->kc_t_[i] = s; }
   void start_capture(const std::string &step, float seconds);
+  void set_model(const std::string &m) { this->model_ = m; }
+  std::string model_{"f63p3"};
 
   void setup() override;
   void loop() override;
@@ -84,10 +86,11 @@ class RunxinComponent : public Component {
   volatile bool cap_on_{false};
   uint32_t cap_end_ms_{0}, cap_start_us_{0};
   std::string cap_step_;
-  uint8_t cap_vals_[NADDR][4]{};   // до 4 разных значений на адрес за захват
-  uint8_t cap_nv_[NADDR]{};
-  uint8_t base_vals_[NADDR][4]{};
-  uint8_t base_nv_[NADDR]{};
+  // адреса 0..12 и 64..76 (вторая таблица) - до 4 разных значений на адрес за захват
+  uint8_t cap_vals_[2 * NADDR][4]{};
+  uint8_t cap_nv_[2 * NADDR]{};
+  uint8_t base_vals_[2 * NADDR][4]{};
+  uint8_t base_nv_[2 * NADDR]{};
   bool has_base_{false};
   uint16_t cap_other_addr_[8]{};   // адреса вне 0..12 и 64..76: (адрес<<8)|значение
   uint8_t cap_n_other_{0};

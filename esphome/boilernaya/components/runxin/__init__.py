@@ -37,6 +37,19 @@ CONF_DATA_OK = "data_ok"
 # сканер кнопок
 CONF_KEY_PROBES = "key_probes"
 CONF_KEY_CAPTURE = "key_capture"
+CONF_MODEL = "model"
+
+import json as _json
+import os as _os
+
+_PROFILES = _os.path.join(_os.path.dirname(__file__), "profiles")
+
+
+def _models():
+    try:
+        return sorted(f[:-5] for f in _os.listdir(_PROFILES) if f.endswith(".json"))
+    except OSError:
+        return ["f63p3"]
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -92,6 +105,8 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_DATA_OK): binary_sensor.binary_sensor_schema(
             device_class="connectivity", entity_category=ENTITY_CATEGORY_DIAGNOSTIC
         ),
+        # модель клапана: профиль components/runxin/profiles/<модель>.json (экран и кнопки)
+        cv.Optional(CONF_MODEL, default="f63p3"): cv.All(cv.string_strict, cv.one_of(*_models(), lower=True)),
         cv.Optional(CONF_KEY_PROBES): cv.All(cv.ensure_list(pins.internal_gpio_input_pin_schema), cv.Length(max=3)),
         # 0 - статус, 1 - DATA, 2..4 - K1..K3
         cv.Optional(CONF_KEY_CAPTURE): cv.All(
@@ -124,6 +139,7 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 
+    cg.add(var.set_model(config[CONF_MODEL]))
     pin = await cg.gpio_pin_expression(config[CONF_PIN])
     cg.add(var.set_pin(pin))
 

@@ -230,9 +230,9 @@ void RunxinComponent::start_capture(const std::string &step, float seconds) {
 void RunxinComponent::capture_pair_(uint8_t addr, uint8_t val) {
   uint8_t idx;
   if (addr < NADDR) idx = addr;
+  else if (addr >= 64 && addr < 64 + NADDR) idx = NADDR + addr - 64;
   else {
     uint16_t k = ((uint16_t) addr << 8) | val;
-    if (addr >= 64 && addr < 64 + NADDR) return;
     for (uint8_t i = 0; i < this->cap_n_other_; i++) if (this->cap_other_addr_[i] == k) return;
     if (this->cap_n_other_ < 8) this->cap_other_addr_[this->cap_n_other_++] = k;
     return;
@@ -286,6 +286,7 @@ void RunxinComponent::finish_capture_() {
   for (uint8_t i = 0; i < this->n_probes_; i++)
     if (this->probes_[i].attached) { this->probes_[i].pin->detach_interrupt(); this->probes_[i].attached = false; }
   bool idle = this->cap_step_ == "idle";
+  bool full = this->cap_step_.rfind("scr", 0) == 0;   // шаги обучения экрана: весь экран целиком
   // --- DATA: адреса, где значения отличаются от эталона
   char b[260];
   int pos = 0;
@@ -296,8 +297,8 @@ void RunxinComponent::finish_capture_() {
     memcpy(this->base_odd_, this->odd_, sizeof(this->odd_));
     this->has_base_ = true;
   }
-  for (uint8_t a = 0; a < NADDR && pos < 200; a++) {
-    bool diff = idle || !this->has_base_;
+  for (uint8_t a = 0; a < 2 * NADDR && pos < 215; a++) {
+    bool diff = idle || full || !this->has_base_;
     if (!diff)
       for (uint8_t i = 0; i < this->cap_nv_[a] && !diff; i++) {
         bool found = false;
@@ -306,7 +307,8 @@ void RunxinComponent::finish_capture_() {
       }
     if (!diff || this->cap_nv_[a] == 0) continue;
     if (idle && this->cap_nv_[a] == 1) continue;   // в эталоне показываем только мигающие адреса
-    pos += snprintf(b + pos, sizeof(b) - pos, "%u=", a);
+    if (a < NADDR) pos += snprintf(b + pos, sizeof(b) - pos, "%u=", a);
+    else pos += snprintf(b + pos, sizeof(b) - pos, "%u=", 64 + a - NADDR);
     for (uint8_t i = 0; i < this->cap_nv_[a]; i++) pos += snprintf(b + pos, sizeof(b) - pos, "%s%02X", i ? "/" : "", this->cap_vals_[a][i]);
     pos += snprintf(b + pos, sizeof(b) - pos, " ");
   }
@@ -333,7 +335,7 @@ void RunxinComponent::finish_capture_() {
 }
 
 void RunxinComponent::dump_config() {
-  ESP_LOGCONFIG(TAG, "Runxin F63P3 display sniffer:");
+  ESP_LOGCONFIG(TAG, "Runxin display sniffer, модель клапана: %s", this->model_.c_str());
   LOG_PIN("  Pin: ", this->pin_);
   ESP_LOGCONFIG(TAG, "  Water used total (restored): %.2f m3", this->total_);
 }

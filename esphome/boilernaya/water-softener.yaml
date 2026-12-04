@@ -20,10 +20,11 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_softener
-    version: "1.2.0"
+    version: "1.2.1"
 
 substitutions:
   esp_framework: esp-idf   # для плат ESP32; чип и выводы - в boards/<плата>.yaml
+  valve_model: f63p3       # модель клапана (профиль components/runxin/profiles/<модель>.json)
 
 api:
   reboot_timeout: 0s   # не перезагружаться, если HA недоступен: логика работает без HA
@@ -79,6 +80,7 @@ external_components:
 runxin:
   id: runxin_valve
   pin: ${runxin_pin}
+  model: ${valve_model}
   # сканер кнопок (мастер обучения в приложении): свободные провода шлейфа -> K1..K3
   key_probes: ["${key_probe1}", "${key_probe2}", "${key_probe3}"]
   key_capture:
