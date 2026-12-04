@@ -233,6 +233,17 @@ number:
   - { platform: template, id: sep_w24, name: "Septic 24h warning", min_value: 0, max_value: 5000, step: 10, initial_value: 800, unit_of_measurement: "L", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:alert-outline" }
   - { platform: template, id: sep_m24, name: "Septic 24h maximum", min_value: 0, max_value: 5000, step: 10, initial_value: 950, unit_of_measurement: "L", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:alert-octagon" }
 
+select:
+  - platform: template
+    id: voda_scheme
+    name: "Water scheme"
+    icon: "mdi:water-pump"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options: ["Два клапана", "Один клапан с солью", "Один клапан без соли"]
+    initial_option: "Два клапана"
+
 switch:
   - { platform: template, id: septic_on, name: "Septic present", optimistic: true, restore_mode: RESTORE_DEFAULT_OFF, icon: "mdi:home-flood" }
   # какие уведомления отправлять (септик включается переключателем "Septic present")
@@ -276,11 +287,16 @@ interval:
           in.ox_total = id(ox_total).state;
           in.so_total = id(so_total).state;
           in.ox_rem = id(ox_rem).state;
-          in.so_rem = id(so_rem).state;
+          {
+            auto sc = id(voda_scheme).active_index();   // 0 два клапана, 1 один с солью, 2 один без соли
+            in.has_so = !sc.has_value() || *sc == 0;
+            in.single_salt = sc.has_value() && *sc == 1;
+          }
+          in.so_rem = in.has_so ? id(so_rem).state : NAN;
           in.ox_regen = id(ox_regen).state;
-          in.so_regen = id(so_regen).state;
+          in.so_regen = in.has_so && id(so_regen).state;
           in.ox_link = id(ox_link).state;
-          in.so_link = id(so_peer).state && id(so_link_remote).state;
+          in.so_link = !in.has_so || (id(so_peer).state && id(so_link_remote).state);
           in.ox_stage = std::isnan(id(ox_stage_num).state) ? 0 : (int) id(ox_stage_num).state;
           in.so_stage = std::isnan(id(so_stage_num).state) ? 0 : (int) id(so_stage_num).state;
           in.ox_stage_rem = id(ox_stage_rem).state;

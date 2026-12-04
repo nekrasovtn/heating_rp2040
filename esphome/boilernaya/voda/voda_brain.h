@@ -54,6 +54,8 @@ struct In {
   float bypass_set{8};
   float ox_drain_lpm{7};  // расход на дренаж при промывке оксидайзера, л/мин (для ресурса BB20 вход)
   bool septic_on{false};
+  bool has_so{true};       // есть второй клапан (умягчитель)
+  bool single_salt{false}; // один клапан, но с солью (комбинированный фильтр / умягчитель)
   float sep_w1{380}, sep_m1{420}, sep_w24{800}, sep_m24{950};
   // время
   bool tvalid{false};
@@ -212,13 +214,14 @@ class Brain {
     this->regen_events_(in, ms);
     this->learn_capacity_(in, ms);
 
-    // ---- соль
+    // ---- соль (только если есть клапан с солью)
+    bool salt_on = in.has_so || in.single_salt;
     float full = in.salt_full > 0 ? in.salt_full : 50;
     float kg = p.salt_mark_kg - p.regen_count * in.salt_per;
     if (kg < 0) kg = 0;
-    o.salt_pct = roundf(clamp_(kg / full * 100.0f, 0, 100));
-    o.salt_kg = roundf(kg * 10) / 10;
-    o.salt_regens = in.salt_per > 0 ? floorf(kg / in.salt_per) : 0;
+    o.salt_pct = salt_on ? roundf(clamp_(kg / full * 100.0f, 0, 100)) : NAN;
+    o.salt_kg = salt_on ? roundf(kg * 10) / 10 : NAN;
+    o.salt_regens = !salt_on ? NAN : in.salt_per > 0 ? floorf(kg / in.salt_per) : 0;
     o.regen_count = p.regen_count;
     o.salt_mark = p.salt_mark_kg;
     o.bb_in_date = date_(p.bb_in_date);
@@ -403,7 +406,7 @@ class Brain {
     }
   }
   void regen_events_(const In &in, uint32_t ms) {
-    this->regen_one_(in.ox_regen, ox_reg_on_, ox_reg_raw_, ox_reg_change_, ox_reg_start_, ox_reg_end_ms_, ms, "оксидайзера", false);
+    this->regen_one_(in.ox_regen, ox_reg_on_, ox_reg_raw_, ox_reg_change_, ox_reg_start_, ox_reg_end_ms_, ms, in.has_so ? "оксидайзера" : "фильтра", !in.has_so && in.single_salt);
     this->regen_one_(in.so_regen, so_reg_on_, so_reg_raw_, so_reg_change_, so_reg_start_, so_reg_end_ms_, ms, "умягчителя", true);
   }
   // ресурс между регенерациями: остаток через минуту после регенерации, либо наибольший остаток
@@ -449,7 +452,7 @@ class Brain {
     };
     bool daily19 = in.tvalid && in.hour == 19 && in.minute == 0 && last_daily_19_ != (int) (in.now / 86400);
     bb(o.bb_in_pct, prev_bbi_, "BB20 вход (перед оксидайзером)", daily19);
-    bb(o.bb_out_pct, prev_bbo_, "BB20 выход (после умягчителя)", daily19);
+    bb(o.bb_out_pct, prev_bbo_, in.has_so ? "BB20 выход (после умягчителя)" : "BB20 выход (после фильтра)", daily19);
     if (daily19) last_daily_19_ = in.now / 86400;
     // --- прогноз регенерации на ночь (20:00)
     if (in.tvalid && in.hour == 20 && in.minute == 0 && last_daily_20_ != (int) (in.now / 86400)) {
@@ -476,7 +479,7 @@ class Brain {
         this->alert_('z', std::string("Вода: ") + n + " — ресурс исчерпан", b);
       }
     };
-    zero(in.ox_rem, in.ox_regen, in.ox_link, ox_zero_since_, ox_zero_sent_, "Оксидайзер", ox_next, pos_(in.so_rem));
+    zero(in.ox_rem, in.ox_regen, in.ox_link, ox_zero_since_, ox_zero_sent_, in.has_so ? "Оксидайзер" : "Фильтр", ox_next, pos_(in.so_rem));
     zero(in.so_rem, in.so_regen, in.so_link, so_zero_since_, so_zero_sent_, "Умягчитель", so_next, pos_(in.ox_rem));
     // --- нет связи 15 минут
     auto nolink = [&](bool link, uint32_t &since, bool &sent, const char *n) {
@@ -484,8 +487,8 @@ class Brain {
       if (since == 0) since = ms;
       if (!sent && ms - since > 900000) { sent = true; this->alert_('l', "⚠️ Нет связи с клапаном", std::string(n) + ": данные с клапана не приходят 15 минут."); }
     };
-    nolink(in.ox_link, ox_nolink_since_, ox_nolink_sent_, "Оксидайзер");
-    nolink(in.so_link, so_nolink_since_, so_nolink_sent_, "Умягчитель");
+    nolink(in.ox_link, ox_nolink_since_, ox_nolink_sent_, in.has_so ? "Оксидайзер" : "Фильтр");
+    if (in.has_so) nolink(in.so_link, so_nolink_since_, so_nolink_sent_, "Умягчитель");
     // --- септик
     if (in.septic_on) {
       auto sep = [&](float v, float &prev, float warn, float max, bool hour) {
