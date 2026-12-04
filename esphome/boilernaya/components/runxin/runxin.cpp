@@ -217,7 +217,7 @@ void IRAM_ATTR RunxinComponent::cap_isr_(bool lvl, uint32_t d) {
     if (this->hist_h_[b] < 65535) this->hist_h_[b]++;
     fresh = this->base_hist_ && this->base_h_[b] == 0;
   } else {
-    b = d < 256 ? d / 4 : (d < 4096 ? 64 + (d - 256) / 128 : 94);
+    b = d < 256 ? d / 4 : (d < 2304 ? 64 + (d - 256) / 32 : 128);
     if (this->hist_l_[b] < 65535) this->hist_l_[b]++;
     fresh = this->base_hist_ && this->base_l_[b] == 0;
   }
@@ -231,15 +231,15 @@ void IRAM_ATTR RunxinComponent::cap_isr_(bool lvl, uint32_t d) {
 static void bucket_range(uint8_t b, bool high, char *out, size_t n) {
   if (high) { if (b >= 63) snprintf(out, n, ">=252"); else snprintf(out, n, "%u-%u", b * 4, b * 4 + 3); return; }
   if (b < 64) snprintf(out, n, "%u-%u", b * 4, b * 4 + 3);
-  else if (b < 94) snprintf(out, n, "%u-%u", 256 + (b - 64) * 128, 256 + (b - 64) * 128 + 127);
-  else snprintf(out, n, ">=4096");
+  else if (b < 128) snprintf(out, n, "%u-%u", 256 + (b - 64) * 32, 256 + (b - 64) * 32 + 31);
+  else snprintf(out, n, ">=2304");
 }
 
 // покой: самые частые длительности (в секунду); шаг: где стало заметно больше/меньше, чем в покое
 std::string RunxinComponent::hist_text_(const uint16_t *h, const uint16_t *base, uint8_t nb, bool high, bool idle) {
   char b[260], r[24];
   int pos = 0;
-  struct It { uint8_t b; float score; } it[96];
+  struct It { uint8_t b; float score; } it[130];
   uint8_t ni = 0;
   for (uint8_t i = 0; i < nb; i++) {
     float rc = h[i] / this->cap_secs_, rb = this->base_hist_ ? base[i] / this->base_secs_ : 0;
@@ -270,6 +270,8 @@ void RunxinComponent::start_capture(const std::string &step, float seconds) {
   this->n_odd_ = 0;
   memset(this->hist_h_, 0, sizeof(this->hist_h_));
   memset(this->hist_l_, 0, sizeof(this->hist_l_));
+  memset(this->ahist_, 0, sizeof(this->ahist_));
+  this->a_n_ = 0; this->a_min_ = 1e9f; this->a_max_ = -1e9f; this->a_sum_ = 0;
   this->n_anom_ = 0;
   this->cap_secs_ = seconds;
   for (uint8_t i = 0; i < this->n_probes_; i++) {
@@ -386,7 +388,7 @@ void RunxinComponent::finish_capture_() {
   if (this->kc_t_[1] != nullptr) this->kc_t_[1]->publish_state(this->cap_step_ + "|" + data);
   // «сырые» импульсы
   std::string th = this->hist_text_(this->hist_h_, this->base_h_, 64, true, idle);
-  std::string tl = this->hist_text_(this->hist_l_, this->base_l_, 95, false, idle);
+  std::string tl = this->hist_text_(this->hist_l_, this->base_l_, 129, false, idle);
   std::string ta;
   {
     char a[260];
@@ -398,6 +400,29 @@ void RunxinComponent::finish_capture_() {
     if (p2 == 0) p2 = snprintf(a, sizeof(a), idle ? "эталон импульсов записан" : "необычных импульсов нет");
     ta.assign(a, p2);
   }
+  // аналог
+  std::string tad;
+  if (this->adc_) {
+    char a[260];
+    int p3 = 0;
+    if (this->a_n_ == 0) p3 = snprintf(a, sizeof(a), "нет замеров");
+    else {
+      p3 += snprintf(a + p3, sizeof(a) - p3, "n=%u ср=%.1f%% мин=%.1f макс=%.1f |", (unsigned) this->a_n_, this->a_sum_ / this->a_n_, this->a_min_, this->a_max_);
+      for (uint8_t i = 0; i < 50 && p3 < 235; i++) {
+        float sh = this->ahist_[i] * 100.0f / this->a_n_;
+        float bs = (!idle && this->a_base_n_) ? this->abase_[i] * 100.0f / this->a_base_n_ : -1;
+        if (sh < 0.5f && bs < 0.5f) continue;
+        if (bs < 0) p3 += snprintf(a + p3, sizeof(a) - p3, " %u-%u%%:%.0f", i * 2, i * 2 + 2, sh);
+        else p3 += snprintf(a + p3, sizeof(a) - p3, " %u-%u%%:%.0f>%.0f", i * 2, i * 2 + 2, bs, sh);
+      }
+    }
+    tad.assign(a, p3);
+    if (idle) { memcpy(this->abase_, this->ahist_, sizeof(this->abase_)); this->a_base_n_ = this->a_n_; }
+  } else {
+    tad = "аналоговый вход не подключён";
+  }
+  if (this->kc_t_[8] != nullptr) this->kc_t_[8]->publish_state(this->cap_step_ + "|" + tad);
+  ESP_LOGI(TAG, "Сканер: аналог: %s", tad.c_str());
   if (idle) {
     memcpy(this->base_h_, this->hist_h_, sizeof(this->base_h_));
     memcpy(this->base_l_, this->hist_l_, sizeof(this->base_l_));
@@ -466,6 +491,25 @@ void RunxinComponent::loop() {
   }
 
   uint32_t now = millis();
+  if (this->cap_on_ && this->adc_) {
+    // аналог: короткая серия замеров, только в паузе между кадрами (LOW дольше 150 мкс)
+    uint32_t t0 = micros();
+    while (micros() - t0 < 1500) {
+      uint32_t e = this->last_edge_us_;
+      if (this->last_level_ || micros() - e < 150) continue;
+      float v = this->adc_();
+      if (this->last_edge_us_ != e || this->last_level_) continue;   // во время замера пришёл импульс
+      float pc = this->adc_scale_ > 0 ? v / this->adc_scale_ * 100.0f : v;
+      int b = (int) (pc / 2.0f);
+      if (b < 0) b = 0;
+      if (b > 49) b = 49;
+      if (this->ahist_[b] < 65535) this->ahist_[b]++;
+      this->a_n_++; this->a_sum_ += pc;
+      if (pc < this->a_min_) this->a_min_ = pc;
+      if (pc > this->a_max_) this->a_max_ = pc;
+      delayMicroseconds(200);
+    }
+  }
   if (this->cap_on_ && (int32_t) (now - this->cap_end_ms_) >= 0)
     this->finish_capture_();
   if (this->snap_valid_ && now - this->cand_ms_ >= STABLE_MS &&

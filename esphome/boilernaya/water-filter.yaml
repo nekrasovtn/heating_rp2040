@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.3.2"
+    version: "1.3.3"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -95,6 +95,7 @@ runxin:
     - name: "Key scan high"
     - name: "Key scan low"
     - name: "Key scan odd"
+    - name: "Key scan analog"
  
   # основное
   remaining_volume:
@@ -148,3 +149,9 @@ captive_portal:
 # логика водоподготовки (соль, BB20, прогноз, байпас, септик, уведомления)
 packages:
   voda: !include voda/oksidaizer.yaml
+
+# сканер кнопок: аналоговый замер линии DATA (вход key_adc из файла платы)
+interval:
+  - interval: 10s
+    then:
+      - lambda: 'id(runxin_valve).set_adc([]() { return id(key_adc).sample(); }, ${adc_full});'

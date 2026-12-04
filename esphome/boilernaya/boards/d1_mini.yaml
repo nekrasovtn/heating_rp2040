@@ -5,6 +5,16 @@ substitutions:
   key_probe1: GPIO12   # D6 <- провод шлейфа K1 (сканер кнопок, через делитель 47k/100k)
   key_probe2: GPIO13   # D7 <- K2
   key_probe3: GPIO4   # D2 <- K3
+  key_adc_pin: A0   # аналоговый вход: перемычка с выводом линии DATA (сканер кнопок)
+  adc_full: "1.0"     # полная шкала замера
 
 esp8266:
   board: d1_mini
+
+# аналоговый вход для сканера кнопок клапана (в прошивке отопления не используется)
+sensor:
+  - platform: adc
+    id: key_adc
+    pin: ${key_adc_pin}
+    internal: true
+    update_interval: never

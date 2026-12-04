@@ -108,10 +108,10 @@ CONFIG_SCHEMA = cv.Schema(
         # модель клапана: профиль components/runxin/profiles/<модель>.json (экран и кнопки)
         cv.Optional(CONF_MODEL, default="f63p3"): cv.All(cv.string_strict, cv.one_of(*_models(), lower=True)),
         cv.Optional(CONF_KEY_PROBES): cv.All(cv.ensure_list(pins.internal_gpio_input_pin_schema), cv.Length(max=3)),
-        # 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы
+        # 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы, 8 - аналог
         cv.Optional(CONF_KEY_CAPTURE): cv.All(
             cv.ensure_list(text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:keyboard")),
-            cv.Length(max=8),
+            cv.Length(max=9),
         ),
     }
 ).extend(cv.COMPONENT_SCHEMA)

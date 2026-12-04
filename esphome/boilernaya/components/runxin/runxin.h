@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <string>
+#include <functional>
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -55,7 +56,9 @@ class RunxinComponent : public Component {
   void set_data_ok_binary(binary_sensor::BinarySensor *s) { this->data_ok_b_ = s; }
   // сканер кнопок
   void add_key_probe(InternalGPIOPin *pin) { if (this->n_probes_ < KS_PROBES) this->probes_[this->n_probes_++].pin = pin; }
-  void set_key_capture_text(uint8_t i, text_sensor::TextSensor *s) { if (i < 8) this->kc_t_[i] = s; }
+  void set_key_capture_text(uint8_t i, text_sensor::TextSensor *s) { if (i < 9) this->kc_t_[i] = s; }
+  // аналоговый вход, соединённый с линией DATA (после делителя); scale - полная шкала функции
+  void set_adc(std::function<float()> f, float scale) { this->adc_ = std::move(f); this->adc_scale_ = scale; }
   void start_capture(const std::string &step, float seconds);
   void set_model(const std::string &m) { this->model_ = m; }
   std::string model_{"f63p3"};
@@ -82,11 +85,18 @@ class RunxinComponent : public Component {
   std::string describe_probe_(KeyProbe &p);
   KeyProbe probes_[KS_PROBES];
   uint8_t n_probes_{0};
-  text_sensor::TextSensor *kc_t_[8]{};  // 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы
+  text_sensor::TextSensor *kc_t_[9]{};  // 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы
   // «сырые» импульсы линии DATA: гистограммы длительностей и импульсы, которых не было в покое
   void cap_isr_(bool lvl, uint32_t d);
   std::string hist_text_(const uint16_t *h, const uint16_t *base, uint8_t nb, bool high, bool idle);
-  uint16_t hist_h_[64]{}, hist_l_[96]{}, base_h_[64]{}, base_l_[96]{};
+  // LOW: 0..255 мкс по 4, 256..2303 по 32 (паузы между кадрами), 2304+ одной ячейкой
+  uint16_t hist_h_[64]{}, hist_l_[129]{}, base_h_[64]{}, base_l_[129]{};
+  // аналог: уровень линии в паузах (кнопки могут менять напряжение, а не цифру)
+  std::function<float()> adc_;
+  float adc_scale_{1};
+  uint16_t ahist_[50]{}, abase_[50]{};
+  uint32_t a_n_{0}, a_base_n_{0};
+  float a_min_{0}, a_max_{0}, a_sum_{0};
   bool base_hist_{false};
   struct Anom { uint16_t d, prev; };   // d: бит 15 = это LOW; prev - предыдущий участок
   Anom anom_[24]{};
