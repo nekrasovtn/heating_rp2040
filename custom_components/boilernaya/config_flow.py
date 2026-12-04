@@ -1,0 +1,183 @@
+"""Мастер первичной настройки и окно «Настроить»."""
+from __future__ import annotations
+
+import secrets
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant import config_entries
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import selector as sel
+
+from .const import (
+    CONF_ALICE_FROM, CONF_ALICE_SECRET, CONF_ALICE_SKILL, CONF_ALICE_SPEAKER, CONF_ALICE_TO,
+    CONF_ENERGY_ENTITY, CONF_ENERGY_SOURCE, CONF_FORECAST, CONF_FW_URL, CONF_HEATING_DEVICE,
+    CONF_LOAD_THRESHOLD, CONF_NOTIFY_ALERTS, CONF_NOTIFY_FAULTS, CONF_NOTIFY_LOAD,
+    CONF_NOTIFY_PERSISTENT, CONF_NOTIFY_TARGETS, CONF_NOTIFY_WATER, CONF_SOFTENER_DEVICE,
+    CONF_TARIFF, CONF_WATER_DEVICE, CONF_WEATHER, DEFAULT_OPTIONS, DOMAIN, ENERGY_HA, ENERGY_RP,
+    ENERGY_RS485,
+)
+from .hub import find_device_with
+
+
+def _notify_targets(hass: HomeAssistant) -> list[str]:
+    svcs = hass.services.async_services().get("notify", {})
+    return sorted(s for s in svcs if s not in ("notify", "persistent_notification", "send_message"))
+
+
+def _opt(key: str, d: dict[str, Any]) -> Any:
+    return d.get(key, DEFAULT_OPTIONS.get(key))
+
+
+def _optional_entity(key: str, d: dict[str, Any]) -> vol.Optional:
+    v = _opt(key, d)
+    return vol.Optional(key, description={"suggested_value": v}) if v else vol.Optional(key)
+
+
+def notify_schema(hass: HomeAssistant, d: dict[str, Any]) -> vol.Schema:
+    return vol.Schema({
+        vol.Optional(CONF_NOTIFY_TARGETS, default=_opt(CONF_NOTIFY_TARGETS, d)): sel.SelectSelector(
+            sel.SelectSelectorConfig(options=_notify_targets(hass), multiple=True,
+                                     mode=sel.SelectSelectorMode.LIST)),
+        vol.Optional(CONF_NOTIFY_PERSISTENT, default=_opt(CONF_NOTIFY_PERSISTENT, d)): sel.BooleanSelector(),
+        _optional_entity(CONF_ALICE_SPEAKER, d): sel.EntitySelector(sel.EntitySelectorConfig(domain="media_player")),
+        vol.Optional(CONF_ALICE_FROM, default=_opt(CONF_ALICE_FROM, d)): sel.TimeSelector(),
+        vol.Optional(CONF_ALICE_TO, default=_opt(CONF_ALICE_TO, d)): sel.TimeSelector(),
+        vol.Optional(CONF_NOTIFY_FAULTS, default=_opt(CONF_NOTIFY_FAULTS, d)): sel.BooleanSelector(),
+        vol.Optional(CONF_NOTIFY_ALERTS, default=_opt(CONF_NOTIFY_ALERTS, d)): sel.BooleanSelector(),
+        vol.Optional(CONF_NOTIFY_WATER, default=_opt(CONF_NOTIFY_WATER, d)): sel.BooleanSelector(),
+        vol.Optional(CONF_NOTIFY_LOAD, default=_opt(CONF_NOTIFY_LOAD, d)): sel.BooleanSelector(),
+        vol.Optional(CONF_LOAD_THRESHOLD, default=_opt(CONF_LOAD_THRESHOLD, d)): sel.NumberSelector(
+            sel.NumberSelectorConfig(min=30, max=100, step=5, unit_of_measurement="%",
+                                     mode=sel.NumberSelectorMode.SLIDER)),
+    })
+
+
+def energy_schema(d: dict[str, Any]) -> vol.Schema:
+    return vol.Schema({
+        vol.Required(CONF_ENERGY_SOURCE, default=_opt(CONF_ENERGY_SOURCE, d)): sel.SelectSelector(
+            sel.SelectSelectorConfig(options=[ENERGY_RP, ENERGY_HA, ENERGY_RS485],
+                                     translation_key="energy_source", mode=sel.SelectSelectorMode.LIST)),
+        _optional_entity(CONF_ENERGY_ENTITY, d): sel.EntitySelector(
+            sel.EntitySelectorConfig(domain="sensor", device_class="energy")),
+        vol.Optional(CONF_TARIFF, default=_opt(CONF_TARIFF, d)): sel.NumberSelector(
+            sel.NumberSelectorConfig(min=0, max=100, step=0.01, unit_of_measurement="₽/кВт·ч",
+                                     mode=sel.NumberSelectorMode.BOX)),
+    })
+
+
+def extras_schema(d: dict[str, Any]) -> vol.Schema:
+    return vol.Schema({
+        _optional_entity(CONF_WEATHER, d): sel.EntitySelector(sel.EntitySelectorConfig(domain="weather")),
+        vol.Optional(CONF_FORECAST, default=_opt(CONF_FORECAST, d)): sel.BooleanSelector(),
+        vol.Optional(CONF_ALICE_SKILL, default=_opt(CONF_ALICE_SKILL, d)): sel.BooleanSelector(),
+        vol.Optional(CONF_FW_URL, default=_opt(CONF_FW_URL, d)): sel.TextSelector(),
+    })
+
+
+def _validate_energy(d: dict[str, Any]) -> dict[str, str]:
+    if d.get(CONF_ENERGY_SOURCE) in (ENERGY_HA, ENERGY_RS485) and not d.get(CONF_ENERGY_ENTITY):
+        return {CONF_ENERGY_ENTITY: "meter_required"}
+    return {}
+
+
+class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
+        self._opts: dict[str, Any] = {}
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None):
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not user_input.get(CONF_HEATING_DEVICE) and not user_input.get(CONF_WATER_DEVICE):
+                errors["base"] = "nothing_selected"
+            else:
+                self._data = {k: v for k, v in user_input.items() if v}
+                self._data[CONF_ALICE_SECRET] = secrets.token_urlsafe(16)
+                return await self.async_step_notify()
+        heat = find_device_with(self.hass, "climate/Boiler Бойлер")
+        water = find_device_with(self.hass, "sensor/Salt level")
+        soft = find_device_with(self.hass, "binary_sensor/Oxidizer board link")
+        dev = lambda: sel.DeviceSelector(sel.DeviceSelectorConfig(integration="esphome"))  # noqa: E731
+        sch = {}
+        for key, found in ((CONF_HEATING_DEVICE, heat), (CONF_WATER_DEVICE, water), (CONF_SOFTENER_DEVICE, soft)):
+            sch[vol.Optional(key, description={"suggested_value": found}) if found else vol.Optional(key)] = dev()
+        return self.async_show_form(step_id="user", data_schema=vol.Schema(sch), errors=errors)
+
+    async def async_step_notify(self, user_input: dict[str, Any] | None = None):
+        if user_input is not None:
+            self._opts.update(user_input)
+            return await self.async_step_energy()
+        return self.async_show_form(step_id="notify", data_schema=notify_schema(self.hass, {}))
+
+    async def async_step_energy(self, user_input: dict[str, Any] | None = None):
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate_energy(user_input)
+            if not errors:
+                self._opts.update(user_input)
+                return await self.async_step_extras()
+        if not self._data.get(CONF_HEATING_DEVICE):
+            return await self.async_step_extras()
+        return self.async_show_form(step_id="energy", data_schema=energy_schema(user_input or {}), errors=errors)
+
+    async def async_step_extras(self, user_input: dict[str, Any] | None = None):
+        if user_input is not None:
+            self._opts.update(user_input)
+            return self.async_create_entry(title="Бойлерная", data=self._data,
+                                           options={**DEFAULT_OPTIONS, **self._opts})
+        weather = next(iter(sorted(self.hass.states.async_entity_ids("weather"))), "")
+        return self.async_show_form(step_id="extras", data_schema=extras_schema({CONF_WEATHER: weather}),
+                                    description_placeholders={"secret": self._data.get(CONF_ALICE_SECRET, "")})
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry):
+        return BoilernayaOptionsFlow()
+
+
+class BoilernayaOptionsFlow(config_entries.OptionsFlow):
+    """«Настроить»: меню разделов."""
+
+    def __init__(self) -> None:
+        self._new: dict[str, Any] = {}
+
+    @property
+    def _cur(self) -> dict[str, Any]:
+        return {**DEFAULT_OPTIONS, **self.config_entry.options, **self._new}
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None):
+        return self.async_show_menu(step_id="init", menu_options=["notify", "energy", "extras", "save"])
+
+    async def async_step_notify(self, user_input: dict[str, Any] | None = None):
+        if user_input is not None:
+            self._new.update(user_input)
+            return await self.async_step_init()
+        return self.async_show_form(step_id="notify", data_schema=notify_schema(self.hass, self._cur))
+
+    async def async_step_energy(self, user_input: dict[str, Any] | None = None):
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate_energy(user_input)
+            if not errors:
+                self._new.update(user_input)
+                return await self.async_step_init()
+        return self.async_show_form(step_id="energy", data_schema=energy_schema(user_input or self._cur),
+                                    errors=errors)
+
+    async def async_step_extras(self, user_input: dict[str, Any] | None = None):
+        if user_input is not None:
+            self._new.update(user_input)
+            return await self.async_step_init()
+        base = self.hass.config.external_url or "https://<внешний адрес HA>"
+        url = f"{base}/api/boilernaya/alice/{self.config_entry.data.get(CONF_ALICE_SECRET, '')}"
+        return self.async_show_form(step_id="extras", data_schema=extras_schema(self._cur),
+                                    description_placeholders={"skill_url": url})
+
+    async def async_step_save(self, user_input: dict[str, Any] | None = None):
+        return self.async_create_entry(title="", data={**self.config_entry.options, **self._new})

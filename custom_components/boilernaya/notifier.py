@@ -1,0 +1,190 @@
+"""Уведомления: неисправности, тревоги, водоочистка, загрузка котла. Заменяет автоматизации."""
+from __future__ import annotations
+
+from datetime import timedelta
+import logging
+import time
+from typing import Any
+
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_ALICE_FROM,
+    CONF_ALICE_SPEAKER,
+    CONF_ALICE_TO,
+    CONF_LOAD_THRESHOLD,
+    CONF_NOTIFY_ALERTS,
+    CONF_NOTIFY_FAULTS,
+    CONF_NOTIFY_LOAD,
+    CONF_NOTIFY_PERSISTENT,
+    CONF_NOTIFY_TARGETS,
+    CONF_NOTIFY_WATER,
+    FAULTS,
+)
+from .hub import Hub
+from .logic import in_window
+
+_LOGGER = logging.getLogger(__name__)
+
+FAULT_DELAY = 120          # неисправность держится столько секунд
+LINK_DELAY = 300           # потеря связи с RP
+OFFLINE_DELAY = 600        # контроллер (ESP) недоступен
+LOAD_REPEAT = 12 * 3600    # уведомление о загрузке не чаще
+
+
+class Notifier:
+    def __init__(self, hub: Hub) -> None:
+        self.hub = hub
+        self.hass: HomeAssistant = hub.hass
+        self._timers: dict[str, Any] = {}
+        self._last_load_note = 0.0
+        self._last_water_seq: str | None = None
+
+    # ---------------- отправка ----------------
+    async def send(self, title: str, message: str, speak: bool = True) -> None:
+        o = self.hub.opts
+        for target in o.get(CONF_NOTIFY_TARGETS) or []:
+            svc = target.split(".", 1)[-1]
+            try:
+                await self.hass.services.async_call("notify", svc, {"title": title, "message": message})
+            except Exception as err:  # noqa: BLE001 - один получатель не должен ломать остальных
+                _LOGGER.warning("Уведомление через notify.%s не отправлено: %s", svc, err)
+        if o.get(CONF_NOTIFY_PERSISTENT):
+            await self.hass.services.async_call(
+                "persistent_notification", "create", {"title": title, "message": message})
+        spk = o.get(CONF_ALICE_SPEAKER)
+        if speak and spk and self.hass.states.get(spk):
+            now = dt_util.now()
+            if in_window((now.hour, now.minute), o.get(CONF_ALICE_FROM), o.get(CONF_ALICE_TO)):
+                try:
+                    await self.hass.services.async_call(
+                        "media_player", "play_media",
+                        {"entity_id": spk, "media_content_type": "text",
+                         "media_content_id": f"{title}. {message}"})
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Озвучка через %s не удалась: %s", spk, err)
+
+    # ---------------- подписки ----------------
+    def start(self) -> None:
+        hub = self.hub
+        if hub.has_heating:
+            faults = {eid: name for key, name in FAULTS.items() if (eid := hub.heat.get(key))}
+            if faults:
+                hub.unsubs.append(async_track_state_change_event(
+                    self.hass, list(faults), lambda ev: self._on_fault(ev, faults)))
+            alerts = [e for e in (hub.h("alert_water"), hub.h("alert_house")) if e]
+            if alerts:
+                hub.unsubs.append(async_track_state_change_event(self.hass, alerts, self._on_alert))
+            link = hub.h("link_rp")
+            if link:   # недоступность ESP видна по любой её сущности
+                hub.unsubs.append(async_track_state_change_event(self.hass, [link], self._on_avail))
+        if hub.has_water and (alert := hub.w("alert")):
+            st = self.hass.states.get(alert)
+            self._last_water_seq = (st.state.split("|", 1)[0] if st else None)
+            hub.unsubs.append(async_track_state_change_event(self.hass, [alert], self._on_water))
+
+    def stop(self) -> None:
+        for t in self._timers.values():
+            t()
+        self._timers.clear()
+
+    def _arm(self, key: str, delay: int, action) -> None:
+        self._cancel(key)
+        self._timers[key] = async_call_later(self.hass, delay, action)
+
+    def _cancel(self, key: str) -> None:
+        if (t := self._timers.pop(key, None)):
+            t()
+
+    # ---------------- обработчики ----------------
+    @callback
+    def _on_fault(self, ev: Event, names: dict[str, str]) -> None:
+        if not self.hub.opts.get(CONF_NOTIFY_FAULTS):
+            return
+        eid = ev.data["entity_id"]
+        new = ev.data.get("new_state")
+        key = f"fault:{eid}"
+        if new and new.state == "on":
+            is_link = eid == self.hub.h("link_rp")
+            delay = LINK_DELAY if is_link else FAULT_DELAY
+
+            async def fire(_now, eid=eid, delay=delay):
+                self._timers.pop(key, None)
+                st = self.hass.states.get(eid)
+                if st and st.state == "on":
+                    await self.send("Отопление: неисправность",
+                                    f"{names[eid]} — держится уже {delay // 60} мин.")
+            self._arm(key, delay, fire)
+        else:
+            self._cancel(key)
+
+    @callback
+    def _on_avail(self, ev: Event) -> None:
+        if not self.hub.opts.get(CONF_NOTIFY_FAULTS):
+            return
+        new = ev.data.get("new_state")
+        if new and new.state == "unavailable":
+            async def fire(_now):
+                self._timers.pop("offline", None)
+                await self.send("Отопление: контроллер не на связи",
+                                "ESP недоступен в Home Assistant более 10 минут. "
+                                "Отопление на RP2040 продолжает работать по своим настройкам.")
+            self._arm("offline", OFFLINE_DELAY, fire)
+        else:
+            self._cancel("offline")
+
+    @callback
+    def _on_alert(self, ev: Event) -> None:
+        if not self.hub.opts.get(CONF_NOTIFY_ALERTS):
+            return
+        old, new = ev.data.get("old_state"), ev.data.get("new_state")
+        if not new or new.state != "on" or (old and old.state == "on"):
+            return
+        hub = self.hub
+        if ev.data["entity_id"] == hub.h("alert_water"):
+            t = hub.num(hub.h("boiler_temp"))
+            msg = "Бойлер долго не нагревается" + (f" (сейчас {t:.1f} °C)" if t is not None else "") + \
+                  ". Проверьте бойлер, насос и котёл."
+            self.hass.async_create_task(self.send("Отопление: нет горячей воды", msg))
+        else:
+            avg = hub.num(hub.h("house_avg"))
+            msg = "Одна из зон давно холоднее уставки при включённом отоплении" + \
+                  (f" (средняя по дому {avg:.1f} °C)" if avg is not None else "") + \
+                  ". Возможно, не хватает мощности котла или есть неисправность."
+            self.hass.async_create_task(self.send("Отопление: дом не прогревается", msg))
+
+    @callback
+    def _on_water(self, ev: Event) -> None:
+        new = ev.data.get("new_state")
+        if not new or new.state in ("unknown", "unavailable", ""):
+            return
+        parts = new.state.split("|", 2)
+        if len(parts) < 3 or parts[0] == self._last_water_seq:
+            return
+        self._last_water_seq = parts[0]
+        if self.hub.opts.get(CONF_NOTIFY_WATER):
+            self.hass.async_create_task(self.send(parts[1], parts[2]))
+
+    async def check_load(self, load_pct: float | None) -> None:
+        """Вызывается датчиком загрузки котла при каждом пересчёте."""
+        o = self.hub.opts
+        if load_pct is None or not o.get(CONF_NOTIFY_LOAD):
+            return
+        thr = float(o.get(CONF_LOAD_THRESHOLD) or 70)
+        now = time.monotonic()
+        if load_pct < thr or (self._last_load_note and now - self._last_load_note < LOAD_REPEAT):
+            return
+        self._last_load_note = now
+        hub = self.hub
+        lvl = self.hass.states.get(hub.h("power_level")) if hub.h("power_level") else None
+        p = 0
+        if lvl and lvl.state.split(" ")[0].isdigit():
+            p = int(lvl.state.split(" ")[0])
+        nxt = {3: 6, 6: 9}.get(p)
+        tail = (f" Сейчас {p} кВт — стоит переключить котёл на {nxt} кВт и выбрать новую мощность "
+                f"в настройках.") if nxt else (f" Котёл уже на максимальной мощности ({p} кВт)." if p else "")
+        await self.send("Отопление: пора увеличить мощность котла",
+                        f"За последние 24 часа котёл отработал на отопление {load_pct:.0f} % времени "
+                        f"(порог {thr:.0f} %), запас мощности {max(0, 100 - load_pct):.0f} %.{tail}")
