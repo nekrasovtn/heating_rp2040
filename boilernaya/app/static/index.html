@@ -752,7 +752,8 @@ async function keyscanWizard(dev) {
       try { const r = await api("api/keyscan?dev=" + dev); if (r.status === "done:" + step) return r; } catch (e) {} }
     throw new Error("плата не ответила — проверьте, что она на связи и прошивка обновлена"); };
   const norm = t => String(t || "").toLowerCase().replace(/[\s:]/g, "").replace(/,/g, ".").replace(/м³\/ч|m³\/h|м3\/ч|м³|m³|м3/g, "");
-  const lines = r => ["DATA", ...(probes ? ["K1", "K2", "K3"] : [])].map(k => `${k}: ${String(r[k] || "—").replace(/^[^|]*\|/, "")}`).join("\n");
+  const KS_LBL = {DATA: "DATA", K1: "K1", K2: "K2", K3: "K3", high: "HIGH, мкс", low: "LOW, мкс", odd: "Необычные"};
+  const lines = r => ["DATA", "high", "low", "odd", ...(probes ? ["K1", "K2", "K3"] : [])].filter(k => r[k] != null).map(k => `${KS_LBL[k]}: ${String(r[k] || "—").replace(/^[^|]*\|/, "")}`).join("\n");
   const run = async i => {
     if (i >= steps.length) return finish();
     const [step, title, hint, sec, scr] = steps[i];
@@ -769,7 +770,7 @@ async function keyscanWizard(dev) {
         await api("api/keyscan", {dev, step, seconds: sec});
         const t0 = Date.now(), tick = setInterval(() => { const left = Math.max(0, sec - Math.floor((Date.now() - t0) / 1000)); st.textContent = left ? `ЗАПИСЬ — ${title.toLowerCase()} · ещё ${left} с` : "Обрабатываю…"; }, 250);
         const r = await poll(step, sec * 1000); clearInterval(tick);
-        const res = {step, title, kind: scr ? "screen" : "key", typed, display: r.display, DATA: r.DATA, ...(probes ? {K1: r.K1, K2: r.K2, K3: r.K3} : {})};
+        const res = {step, title, kind: scr ? "screen" : "key", typed, display: r.display, DATA: r.DATA, high: r.high, low: r.low, odd: r.odd, ...(probes ? {K1: r.K1, K2: r.K2, K3: r.K3} : {})};
         results.push(res);
         const okScr = scr && norm(r.display) === norm(typed);
         stw.className = "mstat ok"; st.textContent = scr ? (okScr ? `✓ Записано. Прошивка видит то же: «${r.display}» — экран распознаётся верно` : `✓ Записано. Прошивка видит «${r.display || "—"}» — это пойдёт в обучение`) : "✓ Записано";
