@@ -182,3 +182,12 @@ _Сгенерировано `tools/gen_docs.py` из `#define REG_*` проши�
 | `REG_CLIM3_DAYS_SINCE` | `0x0366` | дней с последней успешной (0xFFFF = не было) | [ha_link.h:209](https://github.com/nekrasovtn/heating_rp2040/blob/main/firmware/heating_rp2040/ha_link.h#L209) |
 | `REG_CLIM3_HOLD_MIN` | `0x0367` | сколько минут выдержки уже набрано | [ha_link.h:210](https://github.com/nekrasovtn/heating_rp2040/blob/main/firmware/heating_rp2040/ha_link.h#L210) |
 | `REG_CLIM3_COUNT` | `8` |  | [ha_link.h:211](https://github.com/nekrasovtn/heating_rp2040/blob/main/firmware/heating_rp2040/ha_link.h#L211) |
+
+### hw_config.h: регистры
+
+| Регистр | Адрес | Комментарий | Строка |
+|---|---|---|---|
+| `REG_HWCMD_BASE` | `0x05A0` | ESP -> RP: 0 счётчик команды, 1 адрес реле, 2 TX, 3 RX, 4 вывод 1-Wire | [hw_config.h:26](https://github.com/nekrasovtn/heating_rp2040/blob/main/firmware/heating_rp2040/hw_config.h#L26) |
+| `REG_HWCMD_COUNT` | `5` |  | [hw_config.h:27](https://github.com/nekrasovtn/heating_rp2040/blob/main/firmware/heating_rp2040/hw_config.h#L27) |
+| `REG_HWSTAT_BASE` | `0x05B0` | RP -> ESP: 0 магия 0xC1D0, 1 адрес реле, 2 адрес ESP, 3 TX, 4 RX, | [hw_config.h:28](https://github.com/nekrasovtn/heating_rp2040/blob/main/firmware/heating_rp2040/hw_config.h#L28) |
+| `REG_HWSTAT_COUNT` | `8` |  | [hw_config.h:30](https://github.com/nekrasovtn/heating_rp2040/blob/main/firmware/heating_rp2040/hw_config.h#L30) |

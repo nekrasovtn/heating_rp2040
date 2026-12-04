@@ -1,4 +1,5 @@
 #include "sensors.h"
+#include "hw_config.h"
 #include <LittleFS.h>
 #include <string.h>
 #include <cstddef>
@@ -142,6 +143,7 @@ bool SensorHub::saveTable() {
 //  SensorHub
 // ---------------------------------------------------------------------
 void SensorHub::begin() {
+    _oneWire.begin(HW.v().owPin);
     _sensors.begin();
     _sensors.setWaitForConversion(false);   // неблокирующий режим - критично для RP2040 real-time цикла
     for (int i = 0; i < SENSOR_COUNT; i++) {

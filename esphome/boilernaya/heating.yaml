@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.11.0"
+    version: "3.12.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -87,6 +87,13 @@ time:
 #  которые редактирует пользователь - RP2040 читает их через REG_SET_*.
 # =========================================================================
 globals:
+  # v3.12: адреса и выводы RP2040 (меняются из HA с пробой и откатом, см. hw_config.h в прошивке RP)
+  - id: g_hw_seq
+    type: uint16_t
+    initial_value: '0'
+  - id: g_hw_stat
+    type: std::array<uint16_t, 8>
+    initial_value: '{0,0,0,0,0,0,0,0}'
   - id: g_zone1_air
     type: float
     initial_value: 'NAN'
@@ -1146,6 +1153,55 @@ modbus_server:
         value_type: U_WORD
         read_lambda: 'return (uint16_t)id(g_fw_rp_ver);'
         write_lambda: 'id(g_fw_rp_ver) = x; return true;'
+      # v3.12: команда «новые адреса/выводы» (RP читает): 0x05A0 счётчик нажатий, 0x05A1 адрес реле, 0x05A2 TX, 0x05A3 RX, 0x05A4 1-Wire
+      - address: 0x05A0
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_seq);'
+      - address: 0x05A1
+        value_type: U_WORD
+        read_lambda: 'float v = id(hw_new_io_addr).state; return isnan(v) ? (uint16_t)0xFFFF : (uint16_t)lroundf(v);'
+      - address: 0x05A2
+        value_type: U_WORD
+        read_lambda: 'static const uint16_t P[] = {4, 8, 20, 24}; auto i = id(hw_new_tx).active_index(); return (i.has_value() && *i < 4) ? P[*i] : (uint16_t)0xFFFF;'
+      - address: 0x05A3
+        value_type: U_WORD
+        read_lambda: 'static const uint16_t P[] = {5, 9, 21, 25}; auto i = id(hw_new_rx).active_index(); return (i.has_value() && *i < 4) ? P[*i] : (uint16_t)0xFFFF;'
+      - address: 0x05A4
+        value_type: U_WORD
+        read_lambda: 'float v = id(hw_new_ow).state; return isnan(v) ? (uint16_t)0xFFFF : (uint16_t)lroundf(v);'
+      # v3.12: состояние от RP (RP пишет): магия 0xC1D0, адрес реле, адрес ESP, TX, RX, 1-Wire, состояние, результат
+      - address: 0x05B0
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_stat)[0];'
+        write_lambda: 'id(g_hw_stat)[0] = x; return true;'
+      - address: 0x05B1
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_stat)[1];'
+        write_lambda: 'id(g_hw_stat)[1] = x; return true;'
+      - address: 0x05B2
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_stat)[2];'
+        write_lambda: 'id(g_hw_stat)[2] = x; return true;'
+      - address: 0x05B3
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_stat)[3];'
+        write_lambda: 'id(g_hw_stat)[3] = x; return true;'
+      - address: 0x05B4
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_stat)[4];'
+        write_lambda: 'id(g_hw_stat)[4] = x; return true;'
+      - address: 0x05B5
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_stat)[5];'
+        write_lambda: 'id(g_hw_stat)[5] = x; return true;'
+      - address: 0x05B6
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_stat)[6];'
+        write_lambda: 'id(g_hw_stat)[6] = x; return true;'
+      - address: 0x05B7
+        value_type: U_WORD
+        read_lambda: 'return id(g_hw_stat)[7];'
+        write_lambda: 'id(g_hw_stat)[7] = x; return true;'
       # v6.5: настройки прогноза/тревог из HA (хранятся на ESP), RP читает одним блоком
       - address: 0x004C
         value_type: U_WORD
@@ -2157,6 +2213,37 @@ modbus_server:
         write_lambda: 'id(g_ster_hold_min) = x; return true;'
 
 sensor:
+  # v3.12: текущие адреса и выводы RP2040 (эхо от RP)
+  - platform: template
+    name: "RP: адрес платы гальваноразвязки"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[1] : NAN;'
+  - platform: template
+    name: "RP: адрес ESP на шине"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[2] : NAN;'
+  - platform: template
+    name: "RP: вывод RS-485 TX"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[3] : NAN;'
+  - platform: template
+    name: "RP: вывод RS-485 RX"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[4] : NAN;'
+  - platform: template
+    name: "RP: вывод датчиков DS18B20"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: 'return id(g_hw_stat)[0] == 0xC1D0 ? (float)id(g_hw_stat)[5] : NAN;'
   # v3.9: обновление прошивки RP2040
   - platform: template
     name: "RP прошивка: прогресс обновления"
@@ -3104,6 +3191,21 @@ climate:
         mode: HEAT
 
 select:
+  # v3.12: выводы RS-485 на RP2040 (UART1)
+  - platform: template
+    name: "RP: новый вывод RS-485 TX"
+    id: hw_new_tx
+    optimistic: true
+    entity_category: config
+    options: ["GP4", "GP8", "GP20", "GP24"]
+    initial_option: "GP8"
+  - platform: template
+    name: "RP: новый вывод RS-485 RX"
+    id: hw_new_rx
+    optimistic: true
+    entity_category: config
+    options: ["GP5", "GP9", "GP21", "GP25"]
+    initial_option: "GP9"
   - platform: template
     name: "Рециркуляция: режим"
     id: recirc_mode_select
@@ -3203,6 +3305,25 @@ select:
     initial_option: "Воскресенье"
 
 number:
+  # v3.12: новые адреса/выводы RP2040 - применяются кнопкой «RP: применить адреса и выводы»
+  - platform: template
+    name: "RP: новый адрес платы гальваноразвязки"
+    id: hw_new_io_addr
+    min_value: 1
+    max_value: 247
+    step: 1
+    optimistic: true
+    entity_category: config
+    mode: box
+  - platform: template
+    name: "RP: новый вывод датчиков DS18B20"
+    id: hw_new_ow
+    min_value: 0
+    max_value: 28
+    step: 1
+    optimistic: true
+    entity_category: config
+    mode: box
   # v3.11: входы из HA для RP2040 - их пишет компонент «Бойлерная» (вкладка «Погода»).
   # Значение старше 3 ч считается устаревшим (см. регистры 0x0046/0x0047/0x0049).
   - platform: template
@@ -3516,6 +3637,13 @@ switch:
 # "реальное нажатие" (счётчик вырос) и "ESP перезагрузился" (счётчик
 # обнулился) - см. EnergyMeter::handleResetRequest в energy_meter.cpp.
 button:
+  # v3.12: применить адреса/выводы на RP2040 (RP перезагрузится и проверит связь; нет связи 2 мин - вернёт старые)
+  - platform: template
+    name: "RP: применить адреса и выводы"
+    icon: "mdi:swap-horizontal"
+    entity_category: config
+    on_press:
+      - lambda: 'id(g_hw_seq) = id(g_hw_seq) + 1; if (id(g_hw_seq) == 0) id(g_hw_seq) = 1;'
   # ==== v3.9: обновление прошивки RP2040 по воздуху ====
   - platform: template
     name: "RP прошивка: обновить"
@@ -3976,6 +4104,23 @@ interval:
 
 # НОВОЕ: наглядный индикатор фактически применённого режима по зоне
 text_sensor:
+  # v3.12: что происходит со сменой адресов/выводов
+  - platform: template
+    name: "RP: смена адресов и выводов"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto &h = id(g_hw_stat);
+      if (h[0] != 0xC1D0) return std::string("нет данных (прошивка RP старше 6.9)");
+      if (h[6] == 1) return std::string("проверка новых значений...");
+      switch (h[7]) {
+        case 1: return std::string("принято, RP перезагружается");
+        case 2: return std::string("ошибка: недопустимые значения");
+        case 3: return std::string("ничего не изменилось");
+        case 4: return std::string("новые значения проверены и сохранены");
+      }
+      if (h[6] == 2) return std::string("связи с новыми значениями не было - вернули старые");
+      return std::string("работает");
   # v3.9: обновление прошивки RP2040
   - platform: template
     name: "RP прошивка: версия"

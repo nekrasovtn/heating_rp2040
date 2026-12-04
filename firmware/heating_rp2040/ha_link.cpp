@@ -20,6 +20,7 @@ bool HaLink::pullSetpoints(SystemState& state) {
       ESP32_HA_ADDR, REG_SET_ZONE_BASE, buf, REG_SET_COUNT);
   if (err != 0) { _failCount++; return false; }
   _failCount = 0;
+  _lastOkMs = millis();
 
   // НОВОЕ: пока ESP не подтвердил, что подтянул к себе реальные настройки
   // после своей (пере)загрузки - полностью игнорируем этот блок. RP2040
@@ -196,6 +197,7 @@ bool HaLink::pushStatus(const SystemState& state) {
       ESP32_HA_ADDR, REG_STAT_ZONE_AIR_BASE, buf, REG_STAT_COUNT);
   if (err != 0) { _failCount++; return false; }
   _failCount = 0;
+  _lastOkMs = millis();
   return true;
 }
 

@@ -26,9 +26,12 @@ public:
     // Счётчик подряд идущих неудачных обменов с платой (для FAULT_BIT_IO_BOARD_COMM).
     uint16_t consecutiveFailures() const { return _failCount; }
     bool isLinkHealthy() const { return _failCount < MODBUS_RETRY_COUNT; }
+    bool probe();                                         // v6.9: проверить связь с платой
+    unsigned long lastOkMs() const { return _lastOkMs; }  // когда последний раз плата ответила
 
 private:
     ModbusRTUMaster& _modbus;
+    unsigned long _lastOkMs = 0;
     uint16_t _knownMask = 0;      // бит = 1, если канал включен (по нашим данным)
     uint16_t _failCount = 0;
 

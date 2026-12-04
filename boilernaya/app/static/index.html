@@ -84,6 +84,37 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .ccard .ro.val.bad{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
 .ccard .item-row .ctl input[type=number]{width:110px;text-align:right}
 .ccard .item-row .ctl select{width:200px}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:6px 0 4px}
+.opts .radio{margin:0;padding:9px 11px}.opts .radio b{font-size:14px}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.pill{background:var(--chip);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-weight:600;font-size:13px}
+.pill.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.crow{padding:12px 0;border-bottom:1px solid var(--line)}.crow:last-child{border-bottom:0}
+.crow .top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.crow .t{font-weight:600;font-size:14px}.crow .d{color:var(--muted);font-size:12.5px;margin-top:2px}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card);flex:none}
+.stepper button{background:var(--chip);color:var(--ink);border-radius:0;padding:6px 11px;font-size:16px;line-height:1}
+.stepper input{border:0;border-radius:0;width:78px;text-align:center;padding:6px 4px;font-weight:600}
+.stepper span{padding:0 9px 0 0;color:var(--muted);font-size:13px}
+.ghint{color:var(--muted);font-size:13px;padding:10px 16px 0}
+.okpill{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);border-radius:8px;padding:3px 10px;font-weight:600;font-size:13px}
+.badpill{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);border-radius:8px;padding:3px 10px;font-weight:600;font-size:13px}
+.heroes{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:0 0 16px}
+.hero{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:14px;display:flex;gap:12px;align-items:center}
+.hero .hico{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:var(--chip);flex:none}
+.hero .hval{font-size:22px;font-weight:800;line-height:1.1}.hero .hlbl{color:var(--muted);font-size:12.5px}.hero .hsub{font-size:12px;margin-top:2px}
+.hero.good .hico{background:color-mix(in srgb,var(--ok) 18%,transparent)}.hero.bad{border-color:color-mix(in srgb,var(--bad) 50%,var(--line))}.hero.bad .hico{background:color-mix(in srgb,var(--bad) 16%,transparent)}
+.hero.warm .hico{background:color-mix(in srgb,#ff8a00 22%,transparent)}
+.zgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
+.zcard{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--bg)}.zcard.heat{border-color:color-mix(in srgb,#ff8a00 55%,var(--line));background:color-mix(in srgb,#ff8a00 6%,var(--bg))}
+.zcard.off{opacity:.55}.zhead{display:flex;justify-content:space-between;align-items:center;font-size:14px}
+.ztemp{font-size:26px;font-weight:800;margin:4px 0 0}.ztemp span{font-size:14px;font-weight:600;color:var(--muted)}.ztemp .cold{color:#2b7de9}.ztemp .hot{color:#d9480f}.ztemp .okc{color:var(--ok)}
+.zsub{color:var(--muted);font-size:12px;margin-top:2px}
+.zbar{height:5px;border-radius:9px;background:var(--line);overflow:hidden;margin-top:8px}.zbar i{display:block;height:100%;background:linear-gradient(90deg,#ffb347,#ff6a00)}
+.zbar.big{height:9px}.wbar .zbar i{background:linear-gradient(90deg,#18b3a6,#0b7bd6)}.wbar .zbar i.low{background:linear-gradient(90deg,#ff9a9a,#d64545)}
+.wgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:10px}
+.stat2{background:var(--chip);border-radius:999px;padding:5px 12px;font-size:13px}.stat2.onp{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok);font-weight:600}
+.devrow{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}.devrow:last-child{border-bottom:0}
 .secthead{display:flex;align-items:center;gap:12px;margin:4px 0 14px}.secthead .ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:linear-gradient(135deg,#0b7bd6,#18b3a6);color:#fff}
 .secthead h2{margin:0}.secthead .hint{margin:2px 0 0}
 .ed{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
@@ -203,7 +234,32 @@ function bindInputs(root) {
     if (el.type === "number") v = parseFloat(v);
     try { await api("api/set", {entity_id: el.dataset.set, value: v}); toast("Применено"); } catch (e) { toast(e.message, true); }
   }));
+  const on2 = (id, fn) => { const el = root.querySelector("#" + id); if (el) el.onclick = fn; };
   bindEditors(root);
+  root.querySelectorAll("[data-pick2]").forEach(b => b.onclick = async () => { await setEntity(b.dataset.pick2, b.dataset.v); render(); });
+  root.querySelectorAll("[data-set2]").forEach(el => el.addEventListener("change", async () => {
+    let v = el.type === "checkbox" ? el.checked : el.value; if (el.type === "number") v = parseFloat(v); await setEntity(el.dataset.set2, v); }));
+  const stepT = {};
+  root.querySelectorAll("[data-step]").forEach(b => b.onclick = () => { const inp = b.parentElement.querySelector("input"); const st = parseFloat(inp.step) || 1;
+    let v = (parseFloat(inp.value) || 0) + st * +b.dataset.d; if (inp.min !== "") v = Math.max(+inp.min, v); if (inp.max !== "") v = Math.min(+inp.max, v);
+    inp.value = +v.toFixed(4); clearTimeout(stepT[b.dataset.step]); stepT[b.dataset.step] = setTimeout(() => setEntity(b.dataset.step, +inp.value), 700); });
+  root.querySelectorAll("[data-press2]").forEach(b => b.onclick = async () => { if (!confirm("Выполнить «" + (b.closest(".crow")?.querySelector(".t")?.textContent || "") + "»?")) return;
+    try { await api("api/press", {entity_id: b.dataset.press2}); toast("Отправлено"); } catch (e) { toast(e.message, true); } });
+  on2("hwapply", async () => { const H = S.ha.maps?.H || {}, hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
+    const io = +$("#hw_io").value, tx = $("#hw_tx").value, rx = $("#hw_rx").value, ow = +$("#hw_ow").value;
+    if (!(io >= 1 && io <= 247)) return toast("Адрес платы — от 1 до 247", true);
+    if (!(ow >= 0 && ow <= 28) || (ow >= 23 && ow <= 25) || "GP" + ow === tx || "GP" + ow === rx) return toast("Этот вывод для датчиков не подходит", true);
+    if (!confirm("RP2040 перезагрузится с новыми значениями. Если связи не будет 2 минуты — вернёт старые. Продолжить?")) return;
+    try { await api("api/set", {entity_id: hk(/RP: новый адрес платы/), value: io}); await api("api/set", {entity_id: hk(/RP: новый вывод RS-485 TX/), value: tx});
+      await api("api/set", {entity_id: hk(/RP: новый вывод RS-485 RX/), value: rx}); await api("api/set", {entity_id: hk(/RP: новый вывод датчиков/), value: ow});
+      await new Promise(r => setTimeout(r, 1500)); await api("api/press", {entity_id: hk(/RP: применить адреса/)}); toast("Отправлено. RP2040 перезагрузится — статус обновится через минуту."); setTimeout(refresh, 60000); }
+    catch (e) { toast(e.message, true); } });
+  root.querySelectorAll("[data-espboard]").forEach(b => b.onclick = () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espboard); if (w) { w.board = b.dataset.id; w.pins = {}; render(); } });
+  root.querySelectorAll("[data-espin]").forEach(el => el.onchange = () => { const w = (ESP.wrappers || []).find(x => x.file === el.dataset.espin); if (w) { w.pins = {...(w.pins || {}), [el.dataset.k]: el.value.trim()}; } });
+  root.querySelectorAll("[data-espsave]").forEach(b => b.onclick = async () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espsave);
+    if (!confirm("Сохранить плату и выводы и перепрошить ESP по воздуху? Займёт 3–10 минут.")) return;
+    try { await api("api/esp/pins", {file: w.file, board: w.board, pins: w.pins || {}}); } catch (e) { return toast(e.message, true); }
+    await flashEsp(b.dataset.role, {port: "OTA", config: w.file, board: w.board}); ESP = null; refresh(); });
   root.querySelectorAll("[data-wopt]").forEach(b => b.onclick = () => { draft.options[b.dataset.wopt] = b.dataset.v; render(); });
   root.querySelectorAll("[data-wmode]").forEach(b => b.onclick = () => { wxMode[b.dataset.wmode] = b.dataset.v; if (b.dataset.v === "weather") draft.options[b.dataset.sk] = ""; render(); });
   root.querySelectorAll("[data-board]").forEach(b => b.onclick = e => { e.preventDefault(); boardSel[b.dataset.board] = b.dataset.id; render(); });
@@ -214,12 +270,13 @@ function bindInputs(root) {
       const ports = (r || []).filter(p => p.port && p.port !== "OTA");
       sel.innerHTML = ports.length ? ports.map(p => `<option value="${esc(p.port)}">${esc(p.desc || p.port)} — ${esc(p.port)}</option>`).join("") : `<option value="">Плата не найдена — проверьте кабель</option>`;
     } catch (e) { toast("Не удалось спросить ESPHome о портах", true); } });
+  root.querySelectorAll("[data-fm]").forEach(b => b.onclick = () => { flashSel[b.dataset.fm] = b.dataset.k; render(); });
   root.querySelectorAll("[data-flash]").forEach(b => b.onclick = async () => {
-    const role = b.dataset.flash, port = root.querySelector(`[data-port="${role}"]`).value;
-    if (!port) return toast("Сначала найдите плату на USB", true);
+    const role = b.dataset.flash, method = flashSel[role] || "ha", port = method === "ha" ? root.querySelector(`[data-port="${role}"]`)?.value : null;
+    if (method === "ha" && !port) return toast("Сначала найдите плату на USB", true);
     const wifi = root.querySelector("#wssid") ? {ssid: root.querySelector("#wssid").value.trim(), password: root.querySelector("#wpass").value} : null;
     if (wifi && !wifi.ssid) return toast("Укажите имя Wi-Fi сети", true);
-    if (await flashEsp(role, {port, wifi, board: boardSel[role]})) { ESP = null; await new Promise(r => setTimeout(r, 3000)); const prev = {...draft.devices}; await refresh(); draft.devices = {...prev, ...Object.fromEntries(Object.entries(S.ha.devices).filter(([k, v]) => v && prev[k] === "__new__").map(([k, v]) => [k, v.id]))}; render(); }
+    if (await flashEsp(role, {port, wifi, board: boardSel[role], method})) { ESP = null; await new Promise(r => setTimeout(r, 3000)); const prev = {...draft.devices}; await refresh(); draft.devices = {...prev, ...Object.fromEntries(Object.entries(S.ha.devices).filter(([k, v]) => v && prev[k] === "__new__").map(([k, v]) => [k, v.id]))}; render(); }
   });
   root.querySelectorAll("[data-espupd]").forEach(b => b.onclick = async () => { if (!confirm("Обновить прошивку контроллера по воздуху? Займёт 3–10 минут, контроллер один раз перезагрузится.")) return; await flashEsp(b.dataset.espupd, {port: "OTA", haName: b.dataset.haname}); refresh(); });
   root.querySelectorAll("[data-cardreset]").forEach(b => b.onclick = () => { for (const sfx of ["_t", "_m"]) { const id = b.dataset.cardreset + sfx, e = ED[id]; const box = document.querySelector(`[data-edbox="${id}"]`); if (e && box) { box.innerHTML = chipsHTML(e.def, e.vars); edChanged(id); } } toast("Возвращён заводской текст — не забудьте «Сохранить»"); });
@@ -404,24 +461,136 @@ function ctl(eid, label) {
   else if (dom === "time") c = `<input type="time" data-set="${eid}" value="${esc(String(v).slice(0,5))}">`;
   else if (dom === "text") c = `<input type="text" data-set="${eid}" value="${esc(v)}">`;
   else if (dom === "button") c = `<button class="secondary" data-set="${eid}">Нажать</button>`;
+  else if (dom === "binary_sensor" && a.device_class === "problem") c = problemSensor(st.name || "", v === "on");
   else if (dom === "update") c = `<span class="ro">${esc(a.installed_version || "")}${a.latest_version && a.latest_version !== a.installed_version ? " → " + esc(a.latest_version) : ""}</span>`;
   else { const n = parseFloat(v), isNum = unit && !isNaN(n) && /^-?[0-9.]+$/.test(v); c = `<span class="ro val ${dom === "binary_sensor" ? (v === "on" ? "ok" : "bad") : ""}">${esc(isNum ? (Math.round(n * 10) / 10).toLocaleString("ru") + unit : (v === "on" ? "да" : v === "off" ? "нет" : v === "unknown" ? "—" : v))}</span>`; }
   return `<div class="item-row"><span class="lbl">${esc(label || st.name || eid)}</span><span class="ctl">${c}</span></div>`;
 }
 function secCtrlH() { return secControllers("heating"); }
 function secCtrlW() { return secControllers("water"); }
-const GRP_ICO = [[/климат|прогноз|погод/i, "🌤️"], [/общ/i, "🏠"], [/тревог|уведомл/i, "🔔"], [/бойлер|гвс/i, "🚿"], [/пид/i, "🎛️"], [/энерг/i, "⚡"], [/прошивк/i, "⬆️"],
+const GRP_ICO = [[/климат|прогноз|погод/i, "🎛️"], [/общ/i, "🏠"], [/тревог|уведомл/i, "🔔"], [/бойлер|гвс/i, "🚿"], [/пид/i, "🎛️"], [/энерг/i, "⚡"], [/прошивк/i, "⬆️"],
   [/связь|систем|диагност/i, "📡"], [/датчик|назнач|слот/i, "🌡️"], [/соль/i, "🧂"], [/септик/i, "🚽"], [/регенерац/i, "🔄"], [/фильтр|bb20/i, "🧴"], [/обзор|умягч/i, "💧"]];
 const grpTitle = t => { const p = t.split(": "); return p.length === 2 && p[0] === p[1] ? p[0] : t; };
 const grpIco = t => (GRP_ICO.find(([r]) => r.test(t)) || [0, "⚙️"])[1];
+// подсказки к настройкам (по названию)
+const ITEM_HINT = [
+  [/^Общий выключатель/, "Главный выключатель отопления. Горячая вода работает и при выключенном отоплении."],
+  [/^Сценарий/, ""], [/^Мощность котла/, "Какая ступень котла включена автоматами (нужно для учёта энергии)."],
+  [/^Диагностика/, "Контроллер следит за датчиками, насосами и зонами и сообщает о неисправностях."],
+  [/^Режим климата/, ""], [/Горизонт прогноза/, "На сколько минут вперёд контроллер «смотрит», решая, греть ли зону."],
+  [/Вес подпитки по погоде/, "Насколько сильно уличная температура влияет на мощность зон (0 — только термостат)."],
+  [/Термоголовки установлены/, "Включите, когда на коллекторе стоят термоголовки зон. Без них все зоны греются вместе."],
+  [/Сбросить обучение/, "Стереть то, чему контроллер научился о доме (если сильно поменяли дом или отопление)."],
+  [/^Вес прогноза/, "Насколько учитывать прогноз похолодания (0 — не учитывать)."],
+  [/Макс. учитываемое изменение/, "Больший скачок погоды в прогнозе обрезается до этого значения."],
+  [/Ветер: поправка/, "На сколько градусов «холоднее» считать улицу за каждый 1 м/с ветра."],
+  [/Нет горячей воды: бойлер холоднее/, "Тревога, если вода в бойлере остыла ниже этой температуры…"],
+  [/Нет горячей воды: дольше/, "…и держится так дольше этого времени."],
+  [/Дом не прогревается: зона ниже/, "Тревога, если комната холоднее уставки на столько градусов…"],
+  [/Дом не прогревается: дольше/, "…и не догоняет дольше этого времени."],
+  [/Порог загрузки котла/, "Если котёл за сутки занят отоплением дольше этой доли времени — подскажем включить следующую ступень."],
+  [/Гистерезис бойлера/, "Бойлер начинает греть, когда остынет на столько градусов ниже уставки."],
+  [/Рециркуляция: длительность/, "Сколько секунд работает насос рециркуляции за один импульс."],
+  [/Рециркуляция: период/, "Как часто повторять импульс."],
+  [/Ограничение ГВС/, "Когда дому не хватает тепла, бойлер уступает котёл отоплению (вода не остынет ниже безопасной)."],
+  [/Стерилизация раз в неделю/, "Раз в неделю бойлер греется до 65 °C и держит час — защита от бактерий (легионеллы)."],
+  [/^Kp/, "Насколько сильно реагировать на отклонение от уставки."], [/^Ki/, "Как быстро убирать постоянную ошибку."],
+  [/^Kd/, "Гашение раскачки (обычно 0)."], [/Минимальная мощность зоны/, "Меньше этой мощности зона не греется вовсе (защита от коротких включений)."],
+  [/Цена за кВт/, "Тариф для подсчёта расходов, если в приложении не задан другой."],
+  [/Соли в полном баке/, "Сколько килограммов соли помещается в солевой бак."], [/Соли на регенерацию/, "Сколько соли уходит на одну промывку умягчителя."],
+  [/Задать соли сейчас/, "Если досыпали не до полного бака — впишите, сколько соли сейчас."],
+  [/Уже отработал/, "Если картридж поставлен не сегодня — сколько воды через него уже прошло."],
+  [/Ресурс картриджа/, "Сколько воды картридж очищает до замены."], [/Ресурс по времени/, "Менять не реже, чем через столько дней, даже если вода не израсходована."],
+  [/Расход на дренаж/, "Сколько воды уходит в слив при промывке оксидайзера (для учёта септика)."],
+  [/Есть септик/, "Следить, чтобы за час и за сутки в септик не ушло слишком много воды."],
+  [/Залп почти|Залп макс/, "За один час."], [/Сутки почти|Сутки макс/, "За сутки."],
+  [/^Этап \d/, "Длительность этапа промывки (как на клапане)."],
+];
+const OPT_HINT = {
+  "Дома / Зима": "обычный режим", "Вне дома": "пониженные температуры на день", "Отпуск": "только защита от замерзания", "Лето": "отопление выключено, только горячая вода",
+  "Выкл (как раньше)": "обычный ПИД по датчику комнаты", "Упреждение": "греть заранее по прогнозу и солнцу", "Упреждение + обучение": "плюс сам учится, как остывает дом",
+  "Из Home Assistant": "солнце считает приложение (вкладка «Погода»)", "Датчик на RP (I2C)": "BH1750/VEML7700 на самом контроллере", "Аналоговый вход RP": "фотодатчик на аналоговом входе", "Не использовать": "не учитывать солнце",
+  "Выключено": "насос рециркуляции не работает", "Расписание": "в заданные часы", "Импульсный": "короткие включения по периоду", "Расписание + импульсы": "импульсы только в заданные часы", "Всегда включено": "насос работает постоянно",
+};
+const GROUP_HINT = [[/^Общие/, "Главное: включено ли отопление, в каком режиме дом и какая ступень котла."],
+  [/Тревог|уведомл/i, "Когда контроллер поднимает тревогу. Сами тексты уведомлений — на вкладке «Уведомления»."],
+  [/Бойлер|ГВС/, "Горячая вода: бойлер, рециркуляция и еженедельная стерилизация."],
+  [/ПИД/, "Как точно регулировать температуру в комнатах. Обычно трогать не нужно."],
+  [/Энерги/, "Учёт электроэнергии котла."], [/Прошивк/, "Обновление прошивки RP2040 — удобнее на вкладке «Обновления»."],
+  [/Связь|систем/i, "Состояние связи между платами и откуда берутся данные."], [/Новые датчики|Назначение|Слоты/, "Подключили новый датчик DS18B20 — выберите его и назначьте место."],
+  [/Соль/, "Учёт соли в солевом баке умягчителя."], [/BB20/, "Картриджи грубой очистки и их ресурс."], [/Септик/, "Контроль сброса воды в септик."],
+  [/Регенерац/, "Длительности этапов промывки (берутся с экрана клапана)."], [/Уведомления/, "Какие события водоочистки присылать."]];
+const hintOf = (list, t) => (list.find(([r]) => r.test(t)) || [0, ""])[1];
+function problemSensor(label, on) {
+  const link = /связ/i.test(label);
+  return on ? `<span class="badpill">${link ? "нет связи" : "неисправность"}</span>` : `<span class="okpill">${link ? "на связи" : "в норме"}</span>`;
+}
+function ctl2(eid, label) {
+  const st = S.ha.states[eid] || {}, a = st.attr || {}, dom = eid.split(".")[0], v = st.state;
+  const hint = hintOf(ITEM_HINT, label), u = a.unit_of_measurement || "";
+  const row = (right, below = "") => `<div class="crow"><div class="top"><div><div class="t">${esc(label)}</div>${hint ? `<div class="d">${esc(hint)}</div>` : ""}</div>${right}</div>${below}</div>`;
+  if (v === "unavailable" || v === undefined) return row(`<span class="ro val">недоступно</span>`);
+  if (dom === "select") {
+    const opts = a.options || [];
+    if (opts.length > 7 || /Выбрать/.test(label)) return row(`<select data-set2="${eid}" style="max-width:220px">${opts.map(x => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`);
+    if (opts.every(o => !OPT_HINT[o])) return row("", `<div class="pills">${opts.map(o => `<button type="button" class="pill ${o === v ? "on" : ""}" data-pick2="${eid}" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>`);
+    return row("", `<div class="opts">${opts.map(o => `<div class="radio ${o === v ? "on" : ""}" data-pick2="${eid}" data-v="${esc(o)}"><input type="radio" ${o === v ? "checked" : ""}><span><b>${esc(o)}</b>${OPT_HINT[o] ? `<small>${esc(OPT_HINT[o])}</small>` : ""}</span></div>`).join("")}</div>`);
+  }
+  if (dom === "number") return row(`<span class="stepper"><button type="button" data-step="${eid}" data-d="-1">−</button><input type="number" data-set2="${eid}" value="${esc(v)}" min="${a.min ?? ""}" max="${a.max ?? ""}" step="${a.step ?? "any"}">${u ? `<span>${esc(u)}</span>` : ""}<button type="button" data-step="${eid}" data-d="1">+</button></span>`);
+  if (dom === "switch" || dom === "input_boolean") return row(`<span class="toggle"><input type="checkbox" data-set2="${eid}" ${v === "on" ? "checked" : ""}><i></i></span>`);
+  if (dom === "time") return row(`<input type="time" data-set2="${eid}" value="${esc(String(v).slice(0, 5))}" style="width:130px">`);
+  if (dom === "text") return row(`<input type="text" data-set2="${eid}" value="${esc(v)}" style="max-width:260px">`);
+  if (dom === "button") return row(`<button type="button" class="secondary" data-press2="${eid}">${/Сброс|Отмен/.test(label) ? "↺ " : "▶ "}${esc(/Сбросить|Отменить|Запустить|Обновить|Назначить|Освободить/.test(label) ? label.split(" ")[0] : "Нажать")}</button>`);
+  if (dom === "binary_sensor" && a.device_class === "problem") return row(problemSensor(label, v === "on"));
+  if (dom === "binary_sensor") return row(`<span class="${v === "on" ? "okpill" : "ro val"}">${v === "on" ? "да" : "нет"}</span>`);
+  if (dom === "update") return row(`<span class="ro val">${esc(a.installed_version || "")}${a.latest_version && a.latest_version !== a.installed_version ? " → " + esc(a.latest_version) : ""}</span>`);
+  const n = parseFloat(v), isNum = !isNaN(n) && /^-?[0-9.]+$/.test(v);
+  return row(`<span class="ro val">${esc(isNum ? (Math.round(n * 10) / 10).toLocaleString("ru") + (u ? " " + u : "") : (v === "unknown" ? "—" : v))}</span>`);
+}
+function ctlGroupCard(g, extra = "") {
+  const gh = hintOf(GROUP_HINT, g.title);
+  return `<div class="ccard"><h4><span class="ico">${grpIco(g.title)}</span>${esc(grpTitle(g.title))}</h4>${gh ? `<div class="ghint">${esc(gh)}</div>` : ""}<div class="rows">${g.items.map(it => ctl2(it.entity_id, it.label)).join("")}</div>${extra}</div>`;
+}
+async function setEntity(eid, value) {
+  try { await api("api/set", {entity_id: eid, value}); if (S.ha.states[eid]) S.ha.states[eid].state = typeof value === "boolean" ? (value ? "on" : "off") : String(value); toast("Применено"); }
+  catch (e) { toast(e.message, true); }
+}
+// ---- адреса и выводы (RP2040 и ESP)
+const RP_TX = ["GP4", "GP8", "GP20", "GP24"], RP_RX = ["GP5", "GP9", "GP21", "GP25"];
+function hwCard() {
+  const H = S.ha.maps?.H || {}, st = S.ha.states, hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
+  const cur = k => { const e = hk(k); const v = e && st[e] ? parseFloat(st[e].state) : NaN; return isNaN(v) ? null : v; };
+  const status = hk(/RP: смена адресов/), btn = hk(/RP: применить адреса/);
+  const io = cur(/RP: адрес платы гальваноразвязки/), esp = cur(/RP: адрес ESP/), tx = cur(/RP: вывод RS-485 TX/), rx = cur(/RP: вывод RS-485 RX/), ow = cur(/RP: вывод датчиков/);
+  let h = `<div class="ccard" style="grid-column:1/-1"><h4><span class="ico">🔌</span>Адреса и выводы RP2040</h4><div class="ghint">Обычно менять не нужно. Если поставили плату реле с другим адресом или перепаяли провода на другие выводы — укажите новые значения. RP2040 перезагрузится и проверит связь: если за 2 минуты связи с платой реле и ESP не будет, он сам вернёт старые значения.</div><div class="rows">`;
+  if (!btn) return h + `<div class="crow"><div class="t">Нужна прошивка ESP 3.12 и RP2040 6.9</div><div class="d">Обновите контроллер отопления на вкладке «Обновления» — после этого здесь можно будет менять адреса и выводы.</div></div></div></div>`;
+  if (io == null) h += `<div class="crow"><div class="t">RP2040 пока не прислал свои значения</div><div class="d">${esc(st[status]?.state || "")} — нужна прошивка RP2040 6.9 или новее.</div></div>`;
+  const sel = (id, list, v) => `<select id="${id}" style="width:120px">${list.map(o => `<option ${o === "GP" + v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+  h += `<div class="crow"><div class="top"><div><div class="t">Адрес платы гальваноразвязки (реле)</div><div class="d">Сейчас: ${io ?? "—"}. Выставляется перемычками/DIP на самой плате, 1–247.</div></div><span class="stepper"><input type="number" id="hw_io" min="1" max="247" step="1" value="${io ?? 1}"></span></div></div>
+    <div class="crow"><div class="top"><div><div class="t">Адрес ESP на шине</div><div class="d">Не меняется: через него приходят сами команды.</div></div><span class="ro val">${esp ?? 16}</span></div></div>
+    <div class="crow"><div class="top"><div><div class="t">RS-485: вывод TX (к DI/TXD модуля)</div><div class="d">Сейчас: GP${tx ?? 8}. RP2040 UART1: GP4, GP8, GP20 или GP24.</div></div>${sel("hw_tx", RP_TX, tx ?? 8)}</div></div>
+    <div class="crow"><div class="top"><div><div class="t">RS-485: вывод RX (от RO/RXD модуля)</div><div class="d">Сейчас: GP${rx ?? 9}. GP5, GP9, GP21 или GP25.</div></div>${sel("hw_rx", RP_RX, rx ?? 9)}</div></div>
+    <div class="crow"><div class="top"><div><div class="t">Датчики DS18B20 (1-Wire): вывод</div><div class="d">Сейчас: GP${ow ?? 10}. Любой GP0–GP22 или GP26–GP28, кроме выводов RS-485.</div></div><span class="stepper"><span style="padding:0 0 0 10px">GP</span><input type="number" id="hw_ow" min="0" max="28" step="1" value="${ow ?? 10}"></span></div></div>
+    <div class="crow"><div class="top"><div class="d">Состояние: <b>${esc(st[status]?.state || "—")}</b></div><button type="button" id="hwapply">Применить (RP перезагрузится)</button></div></div></div></div>`;
+  return h;
+}
+function espPinsCard(role) {
+  if (!ESP) { loadEsp().then(() => (tab === "ctrlH" || tab === "ctrlW") && render()); return ""; }
+  const W = (ESP.wrappers || []).filter(w => w.role === role); if (!W.length) return "";
+  return W.map(w => { const B = boardsOf(role), P = {...(BOARD_PINS[w.board] || {}), ...(w.pins || {})};
+    const pinF = (k, t) => `<div class="crow"><div class="top"><div><div class="t">${t}</div><div class="d">Для платы ${esc((B.list.find(b => b.id === w.board) || {}).title || w.board)} по умолчанию ${esc(BOARD_PINS[w.board]?.[k] || "")}</div></div><input type="text" data-espin="${esc(w.file)}" data-k="${k}" value="${esc(P[k] || "")}" style="width:140px"></div></div>`;
+    return `<div class="ccard"><h4><span class="ico">📟</span>${esc(ROLE_TITLE[role])}: плата и выводы ESP</h4><div class="ghint">Если плата другая или провода подключены к другим выводам. После сохранения прошивка ESP пересоберётся и загрузится по воздуху (3–10 мин).</div><div class="rows">
+      <div class="crow"><div class="t">Плата</div><div class="opts">${B.list.map(b => `<div class="radio ${w.board === b.id ? "on" : ""}" data-espboard="${esc(w.file)}" data-id="${b.id}"><input type="radio" ${w.board === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b></span></div>`).join("")}</div></div>
+      ${role === "heating" ? pinF("rs485_tx", "RS-485 TX (к DI/TXD модуля)") + pinF("rs485_rx", "RS-485 RX (от RO/RXD модуля)") : pinF("runxin_pin", "Вход данных дисплея клапана")}
+      <div class="crow"><div class="top"><button type="button" class="ghost" data-wiring="${role}" data-board="${esc(w.board)}">ⓘ Схема подключения</button><button type="button" data-espsave="${esc(w.file)}" data-role="${role}">Сохранить и перепрошить</button></div></div></div></div>`; }).join("");
+}
 function secControllers(only) {
   const G = S.ha.groups || {};
   const gs = (G[only] || []).filter(g => !(only === "heating" && /климат|прогноз/i.test(g.title)));
   const title = only === "heating" ? "Настройки отопления" : "Настройки водоочистки";
   const head = `<div class="secthead"><span class="ico">${only === "heating" ? "🔥" : "💧"}</span><div><h2>${title}</h2><div class="hint">Настройки самих контроллеров. Применяются сразу и хранятся в контроллере — работают и без Home Assistant.${only === "heating" ? " Погода и прогноз — на вкладке «Погода»." : ""}</div></div></div>`;
   if (!gs.length) return head + `<div class="hint">Контроллеры не найдены.</div>`;
-  return head + `<div class="cgrid">${gs.map(g => `<div class="ccard"><h4><span class="ico">${grpIco(g.title)}</span>${esc(grpTitle(g.title))}</h4>
-    <div class="rows">${g.items.map(it => ctl(it.entity_id, it.label)).join("")}</div></div>`).join("")}</div>`;
+  return head + `<div class="cgrid">${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() : ""}${espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>`;
 }
 function secUpdates() {
   const ha = S.ha, app = S.app, f = S.files;
@@ -531,8 +700,7 @@ function secWeather() {
     <div class="hint" style="margin-top:8px">Если к самому контроллеру подключён датчик освещённости, выберите его в настройке «Солнце: выбрать источник» ниже.</div>
   </div></div>`;
   const cg = (S.ha.groups?.heating || []).filter(g => /климат|прогноз/i.test(g.title));
-  for (const g of cg) h += `<div class="ccard"><h4><span class="ico">🎛️</span>${esc(g.title)} — в контроллере</h4><div class="rows">${g.items.map(it => ctl(it.entity_id, it.label)).join("")}</div>
-    <div class="hint" style="padding:0 16px 12px">Эти настройки применяются сразу, кнопка «Сохранить» для них не нужна.</div></div>`;
+  for (const g of cg) h += ctlGroupCard({...g, title: "Климат и прогноз — в контроллере"}, `<div class="hint" style="padding:0 16px 12px">Эти настройки применяются сразу, кнопка «Сохранить» для них не нужна.</div>`);
   h += `</div>`;
   if (!hk(/HA 1: улица/)) h += `<div class="hint" style="margin-top:12px">Чтобы контроллер получал из HA солнце и запасную температуру улицы, обновите прошивку ESP контроллера отопления до 3.11 на вкладке «Обновления».</div>`;
   return h;
@@ -569,92 +737,219 @@ function secDashboards() {
 
 // ---------- обзор ----------
 function overview() {
-  const ha = S.ha, B = ha.maps.B, st = k => ha.states[B[k]]?.state;
-  const fw = B.rp_firmware ? (ha.states[B.rp_firmware] || {}) : null;
-  const stat = (v, t) => `<div class="stat"><b>${esc(v ?? "—")}</b><span>${esc(t)}</span></div>`;
-  const num = (k, u) => { const v = parseFloat(st(k)); return isNaN(v) ? "—" : (Math.round(v * 10) / 10).toLocaleString("ru") + (u ? " " + u : ""); };
-  const has = k => !!B[k];
-  return `<div class="card"><h2>Сейчас</h2><div class="grid2" style="margin-top:10px">
-    ${has("boiler_load_24h") ? stat(num("boiler_load_24h", "%"), "загрузка котла на отопление за 24 ч") : ""}
-    ${has("kwh_day") ? stat(num("kwh_day", "кВт·ч"), "котёл за сегодня") : ""}
-    ${has("rub_month") ? stat(num("rub_month", "₽"), "расходы за месяц") : ""}
-    ${has("water_ox_day") ? stat(num("water_ox_day", "м³"), "воды за сегодня") : ""}
-    ${has("problem") ? stat(st("problem") === "on" ? "есть" : st("problem") === "off" ? "нет" : "—", "проблемы") : ""}
-  </div>
-  <div class="row" style="margin-top:14px">${B.test_notify ? `<button class="secondary" data-press="${B.test_notify}">Проверить уведомления</button>` : ""}
-  ${(S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-")).map(d => `<a class="chip" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}</div></div>
-  ${fw ? `<div class="card"><h2>Прошивка RP2040</h2><div class="hint">Обновление по воздуху: файл берётся из репозитория, проверяется по MD5; при ошибке остаётся текущая прошивка.</div>
-  <div class="row spread"><span>Состояние: <b>${fw.state === "on" ? "есть обновление" : fw.state === "off" ? "последняя версия" : esc(fw.state || "—")}</b></span>
-  ${fw.state === "on" ? `<button data-press="${B.rp_firmware}">Обновить</button>` : ""}</div></div>` : ""}
-  <div class="card"><h2>Устройства</h2>${["heating_device","water_device","softener_device"].map(k => `<div class="switch"><span>${{heating_device:"Отопление",water_device:"Водоочистка (оксидайзер)",softener_device:"Умягчитель"}[k]}</span><span>${ha.devices[k] ? `<span class="chip"><span class="dot ok"></span>${esc(ha.devices[k].name)}</span>` : `<span class="chip"><span class="dot"></span>не подключено</span>`}</span></div>`).join("")}</div>`;
+  const ha = S.ha, M = ha.maps || {}, B = M.B || {}, st = ha.states;
+  const E = (map, key) => (M[map] || {})[key];
+  const raw = eid => eid && st[eid] ? st[eid].state : undefined;
+  const num = (eid, d = 1) => { const v = parseFloat(raw(eid)); return isNaN(v) ? null : Math.round(v * 10 ** d) / 10 ** d; };
+  const fmt = (v, u = "", d = 1) => v == null ? "—" : v.toLocaleString("ru", {maximumFractionDigits: d}) + (u ? (u === "%" || u === "°" ? "" : " ") + u : "");
+  const on = eid => raw(eid) === "on";
+  const hero = (ico, label, val, sub, cls = "") => `<div class="hero ${cls}"><span class="hico">${ico}</span><div><div class="hval">${val}</div><div class="hlbl">${esc(label)}</div>${sub ? `<div class="hsub">${sub}</div>` : ""}</div></div>`;
+  let h = "";
+  // --- проблемы
+  const faults = Object.entries(M.H || {}).filter(([k, e]) => k.startsWith("binary_sensor/") && st[e]?.attr?.device_class === "problem" && on(e)).map(([k]) => k.split("/")[1].replace(/ \d+$/, ""));
+  const alerts = ["binary_sensor/Тревога 1: нет горячей воды", "binary_sensor/Тревога 2: дом не прогревается"].filter(k => on(E("H", k))).map(k => k.split(": ")[1]);
+  const wAlert = raw(E("W", "text_sensor/Alert"));
+  const probs = [...faults, ...alerts];
+  // --- герои
+  if (hasH()) {
+    const out = num(E("H", "sensor/K1 Улица: температура")), house = num(E("H", "sensor/K8 Дом: средняя температура"));
+    const boil = num(E("H", "sensor/Boiler Бойлер: температура")), pw = num(E("H", "sensor/Мощность отопления 1: общая, %"), 0);
+    const charging = on(E("H", "binary_sensor/Бойлер: идёт зарядка 5")), demand = on(E("H", "binary_sensor/Котёл: запрос тепла 6"));
+    const cond = raw(Object.keys(st).find(k => k === ha.options?.weather_entity));
+    const COND = {sunny: "☀️ ясно", "clear-night": "🌙 ясно", partlycloudy: "⛅ облачно", cloudy: "☁️ пасмурно", rainy: "🌧️ дождь", snowy: "🌨️ снег", "snowy-rainy": "🌨️ снег с дождём", fog: "🌫️ туман", windy: "💨 ветер", pouring: "🌧️ ливень", lightning: "⛈️ гроза"};
+    h += `<div class="heroes">
+      ${hero("🌡️", "на улице", fmt(out, "°C"), COND[cond] || "")}
+      ${hero("🏠", "в доме, средняя", fmt(house, "°C"), B.wx_delta && num(B.wx_delta) ? `через 2–5 ч на улице ${num(B.wx_delta) > 0 ? "+" : ""}${fmt(num(B.wx_delta), "°C")}` : "")}
+      ${hero("🚿", "вода в бойлере", fmt(boil, "°C"), charging ? "🔥 греется" : "готова")}
+      ${hero("🔥", "котёл", demand ? "греет" : "ждёт", pw != null ? `мощность отопления ${fmt(pw, "%", 0)}` : "", demand ? "warm" : "")}
+      ${B.rub_day ? hero("💰", "расходы сегодня", fmt(num(B.rub_day, 0), "₽", 0), `за месяц ${fmt(num(B.rub_month, 0), "₽", 0)}`) : ""}
+      ${hero(probs.length ? "⚠️" : "✅", probs.length ? "требует внимания" : "всё в порядке", probs.length ? probs.length + " " + (probs.length === 1 ? "проблема" : "проблемы") : "норма", probs.slice(0, 2).map(esc).join(", "), probs.length ? "bad" : "good")}
+    </div>`;
+    // --- зоны
+    const inactive = new Set((ha.options?.inactive_zones || []).map(String)), zn = ha.options?.zone_names || {};
+    const zones = ZONE_DEF.map(([code, def], i) => ({n: i + 1, code, name: zn[i + 1] || def, def})).filter(z => !inactive.has(String(z.n)));
+    h += `<div class="card"><h2>Комнаты</h2><div class="zgrid">${zones.map(z => {
+      const cl = E("H", `climate/${z.code} ${z.def}`), a = st[cl]?.attr || {};
+      const air = num(E("H", `sensor/${z.code} ${z.def}: температура воздуха`)), fl = num(E("H", `sensor/${z.code} ${z.def}: температура пола`));
+      const sp = a.temperature ?? a.target_temp_low, heat = on(E("H", Object.keys(M.H || {}).find(k => k.startsWith(`binary_sensor/${z.code} `) && /реально греет/.test(k))));
+      const pwr = num(E("H", Object.keys(M.H || {}).find(k => k.startsWith(`sensor/${z.code} `) && /мощность нагрева/.test(k))), 0);
+      const off = raw(cl) === "off", cur = air ?? fl;
+      const diff = cur != null && sp != null ? cur - sp : null;
+      return `<div class="zcard ${heat ? "heat" : ""} ${off ? "off" : ""}"><div class="zhead"><b>${esc(z.name)}</b>${heat ? `<span class="zflame" title="греется">🔥</span>` : ""}</div>
+        <div class="ztemp">${fmt(cur, "°", 1)}<span class="${diff == null ? "" : diff < -0.5 ? "cold" : diff > 0.5 ? "hot" : "okc"}">${sp != null ? " / " + fmt(+sp, "°", 1) : ""}</span></div>
+        <div class="zsub">${air != null && fl != null ? `пол ${fmt(fl, "°", 1)}` : air == null && fl != null ? "по полу" : air == null ? "нет датчика" : ""}${pwr != null ? ` · ${fmt(pwr, "%", 0)}` : ""}${off ? " · выключена" : ""}</div>
+        <div class="zbar"><i style="width:${Math.max(0, Math.min(100, pwr || 0))}%"></i></div></div>`; }).join("")}</div></div>`;
+    // --- котельная
+    const pumps = [["binary_sensor/Насос: тёплый пол 1", "насос пола"], ["binary_sensor/Насос: бойлер 2", "насос бойлера"], ["binary_sensor/Насос: рециркуляция ГВС 3", "рециркуляция"], ["binary_sensor/Бойлер: приоритет активен 4", "приоритет бойлера"]];
+    h += `<div class="card"><h2>Котельная</h2><div class="row" style="gap:10px;flex-wrap:wrap;margin-top:8px">
+      <span class="stat2">подача <b>${fmt(num(E("H", "sensor/Подача (общая)")), "°C")}</b></span><span class="stat2">обратка <b>${fmt(num(E("H", "sensor/Обратка (общая)")), "°C")}</b></span>
+      ${pumps.map(([k, t]) => `<span class="stat2 ${on(E("H", k)) ? "onp" : ""}">${on(E("H", k)) ? "●" : "○"} ${t}</span>`).join("")}
+      ${B.boiler_load_24h ? `<span class="stat2">загрузка котла за 24 ч <b>${fmt(num(B.boiler_load_24h, 0), "%", 0)}</b></span>` : ""}
+      ${B.kwh_day ? `<span class="stat2">сегодня <b>${fmt(num(B.kwh_day), "кВт·ч")}</b></span>` : ""}${B.kwh_month ? `<span class="stat2">за месяц <b>${fmt(num(B.kwh_month, 0), "кВт·ч", 0)}</b></span>` : ""}
+    </div></div>`;
+  }
+  if (hasW()) {
+    const salt = num(E("W", "sensor/Salt level"), 0), kg = num(E("W", "sensor/Salt in tank")), enough = num(E("W", "sensor/Salt enough for"), 0);
+    const bar = (label, pct, sub) => `<div class="wbar"><div class="row spread"><span>${label}</span><b>${pct == null ? "—" : pct + " %"}</b></div><div class="zbar big"><i class="${pct != null && pct < 20 ? "low" : ""}" style="width:${pct ?? 0}%"></i></div>${sub ? `<div class="zsub">${sub}</div>` : ""}</div>`;
+    const bbIn = num(E("W", "sensor/BB20 in resource"), 0), bbOut = num(E("W", "sensor/BB20 out resource"), 0);
+    const regen = on(E("W", "binary_sensor/Regenerating")) || on(E("S", "binary_sensor/Regenerating"));
+    h += `<div class="card"><div class="row spread"><h2>Водоочистка</h2>${regen ? `<span class="badge">🔄 идёт промывка</span>` : ""}</div>
+      <div class="wgrid">${bar("🧂 Соль", salt, kg != null ? `${fmt(kg, "кг")} · хватит на ${enough ?? "—"} промывок` : "")}
+      ${bar("🧴 Картридж BB20 на входе", bbIn, `осталось ${fmt(num(E("W", "sensor/BB20 in days left"), 0), "дн.", 0)}`)}
+      ${bar("🧴 Картридж BB20 на выходе", bbOut, `осталось ${fmt(num(E("W", "sensor/BB20 out days left"), 0), "дн.", 0)}`)}</div>
+      <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:12px">
+        <span class="stat2">промывка оксидайзера: <b>${esc(raw(E("W", "text_sensor/Oxidizer next regeneration")) || "—")}</b></span>
+        <span class="stat2">промывка умягчителя: <b>${esc(raw(E("W", "text_sensor/Softener next regeneration")) || "—")}</b></span>
+        ${B.water_ox_day ? `<span class="stat2">воды сегодня <b>${fmt(num(B.water_ox_day, 2), "м³", 2)}</b></span>` : ""}
+        <span class="stat2">за 24 ч <b>${fmt(num(E("W", "sensor/Oxidizer used 24h"), 2), "м³", 2)}</b></span>
+      </div>${wAlert && !/^(OK|ok|—|unknown|)$/.test(wAlert) ? `<div class="hint" style="margin-top:8px">Последнее событие: ${esc(wAlert)}</div>` : ""}</div>`;
+  }
+  // --- контроллеры и ссылки
+  const dev = (k, t, link) => { const d = ha.devices[k]; if (!d) return ""; const ok = link ? !on(link) : true;
+    return `<div class="devrow"><span class="dot ${ok ? "ok" : "bad"}"></span><b>${esc(t)}</b><span class="muted">${esc(d.name)}</span><span class="muted" style="margin-left:auto">${esc(String(ha.esp?.[k]?.sw || "").replace(/ \(.*/, ""))}</span></div>`; };
+  h += `<div class="cgrid"><div class="ccard"><h4><span class="ico">📡</span>Контроллеры</h4><div class="rows" style="padding:6px 16px 12px">
+      ${dev("heating_device", "Отопление (ESP)", null)}${hasH() ? `<div class="devrow"><span class="dot ${on(E("H", "binary_sensor/Связь: RP2040 8")) ? "bad" : "ok"}"></span><b>RP2040</b><span class="muted">${on(E("H", "binary_sensor/Связь: RP2040 8")) ? "нет связи" : "на связи"}</span><span class="muted" style="margin-left:auto">${esc(raw(E("H", "text_sensor/RP прошивка: версия")) || "")}</span></div>` : ""}
+      ${dev("water_device", "Оксидайзер", null)}${dev("softener_device", "Умягчитель", null)}</div></div>
+    <div class="ccard"><h4><span class="ico">🧭</span>Быстрые действия</h4><div class="rows" style="padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px">
+      ${(S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-")).map(d => `<a class="pill" style="text-decoration:none" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}
+      ${B.test_notify ? `<button class="pill" data-press="${B.test_notify}">🔔 Проверить уведомления</button>` : ""}
+      <button class="pill" data-tab="upd">⬆️ Обновления</button><button class="pill" data-tab="weather">🌤️ Погода</button></div></div></div>`;
+  return h;
 }
-
 // ---------- прошивка ESP через ESPHome Device Builder ----------
 const ROLE_OF = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener"};
 const ROLE_TITLE = {"heating": "Контроллер отопления", "water-filter": "Обезжелезивание (Оксидайзер)", "water-softener": "Умягчитель"};
-// выводы плат - те же, что в esphome/boilernaya/boards/*.yaml
+// выводы плат - те же, что в esphome/boilernaya/boards/*.yaml; silk - как подписано на самой плате
 const BOARD_PINS = {
-  esp32s3_supermini: {tx: "GPIO4", rx: "GPIO5", runxin: "GPIO6", v33: "3V3", v5: "5V"},
-  esp32dev: {tx: "GPIO17 (TX2)", rx: "GPIO16 (RX2)", runxin: "GPIO27", v33: "3V3", v5: "VIN (5V)"},
-  esp32c3_supermini: {tx: "GPIO21", rx: "GPIO20", runxin: "GPIO4", v33: "3V3", v5: "5V"},
-  d1_mini: {runxin: "D5 (GPIO14)", v33: "3V3", v5: "5V"}};
+  esp32s3_supermini: {rs485_tx: "GPIO4", rs485_rx: "GPIO5", runxin_pin: "GPIO6", v5: "5V", gnd: "GND", v33: "3V3"},
+  esp32dev: {rs485_tx: "GPIO17", rs485_rx: "GPIO16", runxin_pin: "GPIO27", v5: "VIN", gnd: "GND", v33: "3V3"},
+  esp32c3_supermini: {rs485_tx: "GPIO21", rs485_rx: "GPIO20", runxin_pin: "GPIO4", v5: "5V", gnd: "GND", v33: "3V3"},
+  d1_mini: {runxin_pin: "GPIO14", v5: "5V", gnd: "G", v33: "3V3"}};
+// как вывод подписан на плате
+function silk(board, pin) {
+  const n = String(pin || "").replace(/^GPIO/i, "");
+  if (board === "d1_mini") return ({14: "D5", 12: "D6", 13: "D7", 4: "D2", 5: "D1", 0: "D3", 2: "D4", 15: "D8", 16: "D0"}[n] || pin);
+  if (board === "esp32dev") return ({17: "TX2 / D17", 16: "RX2 / D16"}[n] || "D" + n);
+  if (/^D\d/.test(pin)) return pin;
+  return n;   // Supermini: просто номер
+}
 const BOARD_PIC = {esp32s3_supermini: "маленькая плата 18×22 мм, разъём USB-C", esp32dev: "плата 28×52 мм, 30 или 38 выводов, micro-USB или USB-C",
   esp32c3_supermini: "маленькая плата 18×22 мм, разъём USB-C", d1_mini: "плата 26×35 мм, разъём micro-USB"};
-const boardSel = {};   // роль -> выбранная плата (мастер)
+const BOARD_LOOK = {esp32s3_supermini: {w: 120, h: 150, pcb: "#1c1f24", chip: "ESP32-S3"}, esp32c3_supermini: {w: 120, h: 150, pcb: "#1c1f24", chip: "ESP32-C3"},
+  esp32dev: {w: 150, h: 230, pcb: "#1f3b73", chip: "ESP32-WROOM"}, d1_mini: {w: 140, h: 170, pcb: "#1f5aa6", chip: "ESP-12F"}};
+const boardSel = {};
+const flashSel = {};   // роль -> способ прошивки
+const FLASH_METHODS = [["ha", "USB к компьютеру с Home Assistant", "плата подключена к мини-ПК / Raspberry Pi, где работает HA"],
+  ["browser", "USB к этому компьютеру", "прошить прямо из браузера (Chrome или Edge)"],
+  ["download", "Скачать прошивку", "получить файл и прошить самостоятельно, например через web.esphome.io"]];   // роль -> выбранная плата (мастер)
 function boardsOf(role) { const r = ESP?.versions?.[role] || {}; return {list: r.boards || [], def: r.board_default}; }
-function wiringSVG(role, board) {
-  const P = BOARD_PINS[board] || {}, bt = (boardsOf(role).list.find(b => b.id === board) || {}).title || board;
-  const box = (x, y, w, h, t, sub, fill) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="${fill}" stroke="#7a8794"/><text x="${x + w / 2}" y="${y + 24}" text-anchor="middle" font-weight="700" font-size="15">${t}</text>${sub ? `<text x="${x + w / 2}" y="${y + 42}" text-anchor="middle" font-size="12" fill="#64707d">${sub}</text>` : ""}`;
-  const pin = (x, y, t, anchor = "start") => `<circle cx="${x}" cy="${y}" r="4" fill="#17212b"/><text x="${x + (anchor === "start" ? 9 : -9)}" y="${y + 4}" font-size="12.5" text-anchor="${anchor}">${t}</text>`;
-  const wire = (pts, c) => `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2.6" stroke-linejoin="round"/>`;
-  const res = (x, y, t, vert) => vert ? `<rect x="${x - 8}" y="${y}" width="16" height="44" rx="3" fill="#f5e6c8" stroke="#a07a2c"/><text x="${x + 14}" y="${y + 27}" font-size="12.5" font-weight="700">${t}</text>`
-    : `<rect x="${x}" y="${y - 8}" width="56" height="16" rx="3" fill="#f5e6c8" stroke="#a07a2c"/><text x="${x + 28}" y="${y - 13}" font-size="12.5" text-anchor="middle" font-weight="700">${t}</text>`;
-  let g = "";
-  if (role === "heating") {
-    g += box(20, 40, 200, 220, "ESP32", bt, "#eaf3fb");
-    g += pin(220, 120, P.tx, "end") + pin(220, 160, P.rx, "end") + pin(220, 200, P.v33, "end") + pin(220, 240, "GND", "end");
-    g += box(300, 60, 170, 200, "Модуль RS-485", "TTL ↔ RS-485, с автонаправлением", "#f3f0fa");
-    g += pin(300, 120, "TXD / DI") + pin(300, 160, "RXD / RO") + pin(300, 200, "VCC") + pin(300, 240, "GND");
-    g += wire("220,120 300,120", "#0b7bd6") + wire("220,160 300,160", "#18a058") + wire("220,200 300,200", "#d64545") + wire("220,240 300,240", "#17212b");
-    g += pin(470, 130, "A", "end") + pin(470, 190, "B", "end");
-    g += box(560, 40, 200, 220, "RP2040", "свой модуль RS-485", "#fdf1e7");
-    g += `<text x="660" y="100" text-anchor="middle" font-size="12.5">GP8 → TXD/DI</text><text x="660" y="120" text-anchor="middle" font-size="12.5">GP9 ← RXD/RO</text><text x="660" y="140" text-anchor="middle" font-size="12.5">GP10 — датчики DS18B20</text><text x="660" y="158" text-anchor="middle" font-size="12" fill="#64707d">(+ резистор 4,7 кОм к 3V3)</text><text x="660" y="190" text-anchor="middle" font-size="12.5">плата реле: тот же A/B</text>`;
-    g += pin(560, 130, "A") + pin(560, 190, "B");
-    g += wire("470,130 560,130", "#d98a00") + wire("470,190 560,190", "#7b5cd6");
-    g += `<text x="515" y="165" text-anchor="middle" font-size="12" fill="#64707d">витая пара</text>`;
-
-  } else {
-    g += box(20, 60, 190, 180, "Клапан Runxin", "разъём шлейфа дисплея", "#eef7f1");
-    g += pin(210, 120, "данные дисплея", "end") + pin(210, 210, "GND", "end");
-    g += res(270, 120, "47 кОм") + wire("210,120 270,120", "#0b7bd6") + wire("326,120 420,120", "#0b7bd6");
-    g += `<circle cx="380" cy="120" r="5" fill="#0b7bd6"/>` + res(380, 135, "100 кОм", true) + wire("380,120 380,135", "#0b7bd6") + wire("380,179 380,210", "#17212b");
-    g += wire("210,210 560,210", "#17212b") + `<circle cx="380" cy="210" r="5" fill="#17212b"/>`;
-    g += box(560, 40, 200, 220, board === "d1_mini" ? "Wemos D1 mini" : "ESP32", bt, "#eaf3fb");
-    g += pin(560, 120, P.runxin) + pin(560, 210, "GND") + pin(560, 160, P.v5 + " ← USB 5 В");
-    g += wire("420,120 560,120", "#0b7bd6");
-
+function wirePins(role, board) {
+  const w = (ESP?.wrappers || []).find(x => x.role === role && x.board === board);
+  return {...(BOARD_PINS[board] || {}), ...(w?.pins || {})};
+}
+// плата ESP: корпус, USB, чип, гребёнка; pins = [{label, y, color}] - выводы, к которым идут провода (справа или слева)
+function svgBoard(x, y, board, title, pins, side = "left") {
+  const L = BOARD_LOOK[board] || BOARD_LOOK.esp32dev, w = L.w, h = Math.max(L.h, 60 + pins.length * 34, Math.max(...pins.map(p => p.y)) - y + 30);
+  let g = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${L.pcb}"/>`;
+  g += `<rect x="${x + w / 2 - 16}" y="${y - 8}" width="32" height="14" rx="3" fill="#b9c0c8" stroke="#8a939c"/>`;           // USB
+  const cx = side === "left" ? x + w - 22 - (w - 60) : x + 18, cw = w - 60;   // модуль - подальше от подписей выводов
+  g += `<rect x="${cx}" y="${y + 18}" width="${cw}" height="${Math.min(60, h * 0.3)}" rx="4" fill="#c7ccd2" stroke="#9aa2ab"/>`;
+  g += `<text x="${cx + cw / 2}" y="${y + 18 + Math.min(60, h * 0.3) / 2 + 4}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#3b444d">${L.chip}</text>`;
+  const px = side === "left" ? x + 9 : x + w - 9;
+  for (let i = 0; i * 17 < h - 30; i++) g += `<circle cx="${side === "left" ? x + 9 : x + w - 9}" cy="${y + 22 + i * 17}" r="3.2" fill="#d9b44a" opacity=".55"/>`;
+  for (const p of pins) {
+    g += `<circle cx="${px}" cy="${p.y}" r="6" fill="#ffd55a" stroke="#fff" stroke-width="2"/>`;
+    g += `<rect x="${side === "left" ? px + 10 : px - 10 - p.label.length * 7.2 - 10}" y="${p.y - 10}" width="${p.label.length * 7.2 + 10}" height="20" rx="5" fill="#fff"/>`;
+    g += `<text x="${side === "left" ? px + 15 : px - 15}" y="${p.y + 4.5}" font-size="12.5" font-weight="700" text-anchor="${side === "left" ? "start" : "end"}" fill="#17212b">${esc(p.label)}</text>`;
   }
-  return `<svg viewBox="0 0 780 280" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;font-family:inherit;color:#17212b;background:#fff;border-radius:12px">${g}</svg>`;
+  g += `<text x="${x + w / 2}" y="${y + h + 20}" text-anchor="middle" font-size="13" font-weight="700">${esc(title)}</text>`;
+  return {g, h, px};
+}
+function svgRes(x, y, label, bands, vertical) {
+  const body = vertical ? `<rect x="${x - 9}" y="${y}" width="18" height="46" rx="8" fill="#e8d3a6" stroke="#a07a2c"/>` + bands.map((c, i) => `<rect x="${x - 9}" y="${y + 9 + i * 8}" width="18" height="4" fill="${c}"/>`).join("")
+    : `<rect x="${x}" y="${y - 9}" width="58" height="18" rx="8" fill="#e8d3a6" stroke="#a07a2c"/>` + bands.map((c, i) => `<rect x="${x + 12 + i * 9}" y="${y - 9}" width="4" height="18" fill="${c}"/>`).join("");
+  const t = vertical ? `<text x="${x + 16}" y="${y + 28}" font-size="12.5" font-weight="700">${label}</text>` : `<text x="${x + 29}" y="${y - 15}" text-anchor="middle" font-size="12.5" font-weight="700">${label}</text>`;
+  return body + t;
+}
+const wire = (pts, c, w = 3) => `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`;
+const dot = (x, y, c) => `<circle cx="${x}" cy="${y}" r="5" fill="${c}"/>`;
+function wiringSVG(role, board) {
+  const P = wirePins(role, board), bt = (boardsOf(role).list.find(b => b.id === board) || {}).title || board;
+  const C = {data: "#0b7bd6", v5: "#d64545", gnd: "#2b2f33", tx: "#0b7bd6", rx: "#18a058", a: "#d98a00", b: "#7b5cd6", v33: "#e0702a"};
+  let g = "", H = 330;
+  if (role !== "heating") {
+    // клапан Runxin F63P3: разъём шлейфа дисплея
+    g += `<rect x="20" y="40" width="210" height="230" rx="14" fill="#2f6f4f"/><rect x="34" y="56" width="182" height="64" rx="6" fill="#9fd3b6"/>`;
+    g += `<text x="125" y="84" text-anchor="middle" font-size="14" font-weight="800" fill="#123">Runxin F63P3</text><text x="125" y="104" text-anchor="middle" font-size="11.5" fill="#123">плата управления клапана</text>`;
+    g += `<rect x="150" y="135" width="66" height="148" rx="5" fill="#f4f4f4" stroke="#999"/><text x="183" y="152" text-anchor="middle" font-size="10.5" fill="#333">к дисплею</text>`;
+    const vp = [["+5V", 170, C.v5], ["DATA", 205, C.data], ["GND", 265, C.gnd]];
+    for (const [t, y, c] of vp) g += `<circle cx="216" cy="${y}" r="6" fill="#ffd55a" stroke="#fff" stroke-width="2"/><text x="208" y="${y + 4}" text-anchor="end" font-size="12" font-weight="700" fill="#222">${t}</text>`;
+    g += `<text x="125" y="292" text-anchor="middle" font-size="13" font-weight="700">Клапан фильтра</text>`;
+    const bx = 560, b = svgBoard(bx, 60, board, bt, [{label: P.v5 === "VIN" ? "VIN (5V)" : P.v5, y: 170}, {label: silk(board, P.runxin_pin), y: 205}, {label: P.gnd, y: 265}], "left");
+    g += wire("222,170 " + (bx + 9) + ",170", C.v5) + `<text x="300" y="162" font-size="12" fill="${C.v5}" font-weight="700">5 В — питание прямо от клапана</text>`;
+    g += wire("222,205 300,205", C.data) + svgRes(300, 205, "47 кОм", ["#e6c200", "#7b3fa0", "#e67e22"]) + wire("358,205 " + (bx + 9) + ",205", C.data);
+    g += dot(420, 205, C.data) + wire("420,205 420,212", C.data) + svgRes(420, 212, "100 кОм", ["#8b4513", "#222", "#e6c200"], true) + wire("420,258 420,265", C.gnd);
+    g += wire("222,265 " + (bx + 9) + ",265", C.gnd) + dot(420, 265, C.gnd);
+    g += `<text x="250" y="243" font-size="11.5" fill="#64707d">делитель 5 В → ~3,4 В</text>`;
+    g += b.g; H = Math.max(330, 60 + b.h + 40);
+  } else {
+    const b = svgBoard(30, 60, board, bt, [{label: silk(board, P.rs485_tx), y: 120}, {label: silk(board, P.rs485_rx), y: 154}, {label: P.v33, y: 188}, {label: P.gnd, y: 222}], "right");
+    const ex = 30 + (BOARD_LOOK[board] || BOARD_LOOK.esp32dev).w - 9;
+    g += b.g;
+    // модуль RS-485
+    g += `<rect x="280" y="90" width="150" height="160" rx="10" fill="#1d6fb8"/><rect x="355" y="100" width="44" height="30" rx="3" fill="#222"/><text x="355" y="270" text-anchor="middle" font-size="13" font-weight="700">Модуль RS-485</text>`;
+    const mp = [["TXD", 120, C.tx], ["RXD", 154, C.rx], ["VCC", 188, C.v33], ["GND", 222, C.gnd]];
+    for (const [t, y] of mp) g += `<circle cx="290" cy="${y}" r="6" fill="#ffd55a" stroke="#fff" stroke-width="2"/><text x="300" y="${y + 4}" font-size="12" font-weight="700" fill="#fff">${t}</text>`;
+    for (const [, y, c] of mp) g += wire(`${ex + 6},${y} 284,${y}`, c);
+    g += `<rect x="420" y="130" width="22" height="70" rx="3" fill="#2ea44f"/>`;
+    for (const [t, y, c] of [["A", 150, C.a], ["B", 182, C.b]]) g += `<circle cx="431" cy="${y}" r="6" fill="#ffd55a" stroke="#fff" stroke-width="2"/><text x="414" y="${y + 4}" text-anchor="end" font-size="12" font-weight="800" fill="#fff">${t}</text>`;
+    g += wire("437,150 520,150", C.a) + wire("437,182 520,182", C.b) + `<text x="478" y="140" text-anchor="middle" font-size="11.5" fill="#64707d">витая пара</text>`;
+    // RP2040 и плата реле на той же шине
+    g += `<rect x="520" y="60" width="250" height="120" rx="12" fill="#f6efe6" stroke="#d9c7ad"/><text x="645" y="84" text-anchor="middle" font-size="14" font-weight="800">RP2040 + модуль RS-485</text>`;
+    g += `<text x="534" y="106" font-size="11.5">A → A, B → B</text><text x="534" y="125" font-size="11.5">GP8 → TXD, GP9 ← RXD (по умолчанию)</text><text x="534" y="144" font-size="11.5">GP10 — DS18B20 + 4,7 кОм к 3V3</text><text x="534" y="164" font-size="11" fill="#64707d">выводы меняются в «Адреса и выводы»</text>`;
+    g += `<rect x="520" y="200" width="250" height="80" rx="12" fill="#eef3f8" stroke="#c9d5e2"/><text x="640" y="224" text-anchor="middle" font-size="14" font-weight="800">Плата реле (Modbus, адрес 1)</text><text x="540" y="248" font-size="12">A, B — на ту же пару</text><text x="540" y="268" font-size="12" fill="#64707d">на концах длинной линии — 120 Ом</text>`;
+    g += wire("500,150 500,240 520,240", C.a, 2) + wire("510,182 510,252 520,252", C.b, 2);
+    H = Math.max(330, 60 + b.h + 40);
+  }
+  return `<svg viewBox="0 0 780 ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;font-family:inherit;color:#17212b;background:#fff;border-radius:12px;border:1px solid #e3e8ee">${g}</svg>`;
+}
+function wiringSteps(role, board) {
+  const P = wirePins(role, board);
+  if (role === "heating") return [
+    `ESP <b>${esc(silk(board, P.rs485_tx))}</b> → <b>TXD</b> (или DI) модуля RS-485.`,
+    `ESP <b>${esc(silk(board, P.rs485_rx))}</b> → <b>RXD</b> (или RO) модуля.`,
+    `ESP <b>${esc(P.v33)}</b> → <b>VCC</b> модуля, <b>${esc(P.gnd)}</b> → <b>GND</b>. Модуль нужен с автонаправлением (без выводов DE/RE) и питанием 3,3 В.`,
+    `Клеммы <b>A</b> и <b>B</b> модуля — витой парой к A и B модуля RP2040; плата реле подключается к той же паре.`,
+    `ESP питается от USB 5 В (зарядка телефона или USB-порт).`];
+  return [
+    `Найдите разъём шлейфа между платой клапана и дисплеем: провода <b>+5V</b>, <b>GND</b> и <b>DATA</b> (данные дисплея).`,
+    `<b>+5V</b> клапана → <b>${esc(P.v5)}</b> платы ESP — плата питается прямо от клапана (проверено на F63P3).`,
+    `<b>GND</b> клапана → <b>${esc(P.gnd)}</b> платы.`,
+    `<b>DATA</b> → резистор <b>47 кОм</b> → вывод <b>${esc(silk(board, P.runxin_pin))}</b>; от этого же вывода резистор <b>100 кОм</b> на <b>GND</b>. Делитель снижает 5 В до безопасных для ESP ~3,4 В.`,
+    `Плата только «слушает» линию и не мешает клапану. Резисторы — обычные 0,25 Вт.`];
 }
 function wiringModal(role, board) {
   const m = document.createElement("div"); m.className = "modal";
-  const bt = (boardsOf(role).list.find(b => b.id === board) || {}).title || board;
-  m.innerHTML = `<div class="box"><div class="row spread"><h2 style="margin:0">Как подключить: ${esc(ROLE_TITLE[role])}</h2><button class="secondary" data-close>Закрыть</button></div>
-    <div class="hint">Плата: <b>${esc(bt)}</b> — ${esc(BOARD_PIC[board] || "")}.</div>${wiringSVG(role, board)}
-    ${role === "heating" ? `<div class="hint">ESP питается от USB 5 В. Шина 9600 бод, адрес ESP 0x10. A к A, B к B; на концах длинной линии — резистор 120 Ом.</div><div class="hint">Модуль RS-485 нужен «с автоматическим направлением» (выводы TXD/RXD, без DE/RE), питание 3,3 В. На стороне RP2040 — такой же модуль: GP8 → TXD, GP9 ← RXD; к той же паре A/B подключена плата реле.</div>`
-      : `<div class="hint">Делитель 47 кОм / 100 кОм снижает 5-вольтовый сигнал клапана до безопасных ~3,4 В. Плату питать отдельно (USB 5 В), земли клапана и платы объединить.</div><div class="hint">Линия данных — провод шлейфа, по которому плата клапана передаёт картинку на дисплей. Резисторы — обычные 0,25 Вт. Подключение не мешает работе клапана: плата только «слушает» линию.</div>`}</div>`;
+  const B = boardsOf(role), bt = (B.list.find(b => b.id === board) || {}).title || board;
+  m.innerHTML = `<div class="box" style="max-width:860px;overflow:auto"><div class="row spread"><h2 style="margin:0">Как подключить: ${esc(ROLE_TITLE[role])}</h2><button class="secondary" data-close>Закрыть</button></div>
+    <div class="pills">${B.list.map(b => `<button type="button" class="pill ${b.id === board ? "on" : ""}" data-wb="${b.id}">${esc(b.title)}</button>`).join("")}</div>
+    <div class="hint">Плата: <b>${esc(bt)}</b> — ${esc(BOARD_PIC[board] || "")}. Жёлтые точки — выводы, к которым припаиваются провода; подписи — как на самой плате.</div>
+    ${wiringSVG(role, board)}
+    <ol style="margin:4px 0 0;padding-left:22px;line-height:1.7">${wiringSteps(role, board).map(x => `<li>${x}</li>`).join("")}</ol></div>`;
   document.body.appendChild(m); m.querySelector("[data-close]").onclick = () => m.remove(); m.onclick = e => { if (e.target === m) m.remove(); };
+  m.querySelectorAll("[data-wb]").forEach(b => b.onclick = () => { m.remove(); wiringModal(role, b.dataset.wb); });
 }
 let ESP = null;
 async function loadEsp() { try { ESP = await api("api/esp"); } catch (e) { ESP = {error: e.message}; } return ESP; }
 function modal(title) {
   const m = document.createElement("div"); m.className = "modal";
-  m.innerHTML = `<div class="box"><h2 style="margin:0">${esc(title)}</h2><div class="hint" data-st>Готовлю файлы…</div><pre data-log></pre><div class="row spread"><span class="muted">Не закрывайте окно до конца прошивки.</span><button data-close disabled>Закрыть</button></div></div>`;
+  m.innerHTML = `<div class="box"><h2 style="margin:0">${esc(title)}</h2><div class="hint" data-st>Готовлю файлы…</div><pre data-log></pre><div data-act></div><div class="row spread"><span class="muted">Не закрывайте окно до конца прошивки.</span><button data-close disabled>Закрыть</button></div></div>`;
   document.body.appendChild(m);
   const log = m.querySelector("[data-log]"), st = m.querySelector("[data-st]"), cl = m.querySelector("[data-close]");
   cl.onclick = () => m.remove();
   return {add: t => { log.textContent = (log.textContent + t).split("\n").slice(-300).join("\n"); log.scrollTop = log.scrollHeight; },
-          status: t => st.textContent = t, done: () => { cl.disabled = false; }};
+          status: t => st.textContent = t, done: () => { cl.disabled = false; },
+          act: html => { const a = m.querySelector("[data-act]"); a.innerHTML = html; return a; }};
 }
 // ESPHome Device Builder: сначала сборка (compile), потом загрузка (upload).
 // Команда "run" в ESPHome через ingress молчит, поэтому два шага.
@@ -675,48 +970,119 @@ async function runEsphome(config, port, m) {
   m.status("Собрано. Загружаю прошивку в контроллер…");
   return esphomeCmd("upload", {configuration: config, port}, m);
 }
+// подготовить файлы на HA и собрать прошивку (общий шаг всех способов)
+async function buildEsp(role, opts, m) {
+  m.status("Скачиваю прошивку с GitHub и готовлю файлы…");
+  if (opts.port === "OTA" && !opts.config) { const w = (ESP.wrappers || []).filter(x => x.role === role); if (w.length === 1) opts.config = w[0].file; }
+  if (opts.port === "OTA" && !opts.config && opts.haName) {   // найти файл устройства в ESPHome по имени
+    const dv = await fetch(ESP.addon.ingress_url + "devices").then(x => x.json()).catch(() => ({}));
+    const hit = (dv.configured || []).find(d => [d.friendly_name, d.name].includes(opts.haName));
+    if (!hit) throw new Error("Не нашёл файл этого контроллера в ESPHome Device Builder");
+    opts.config = hit.configuration;
+  }
+  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board});
+  m.status(`Собираю прошивку ${p.version} в ESPHome Device Builder — это 3–10 минут…`);
+  if (!await esphomeCmd("compile", {configuration: p.config}, m)) throw new Error("сборка не удалась, посмотрите журнал выше");
+  return p;
+}
+// новый API ESPHome Device Builder: скачать собранный файл
+function ebCommand(command, args) {
+  return new Promise((res, rej) => {
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + ESP.addon.ingress_url + "ws");
+    const t = setTimeout(() => { ws.close(); rej(new Error("ESPHome не ответил")); }, 15000);
+    ws.onopen = () => setTimeout(() => ws.send(JSON.stringify({command, message_id: "1", args})), 300);
+    ws.onmessage = e => { const d = JSON.parse(e.data); if (d.message_id === "1") { clearTimeout(t); ws.close(); d.error ? rej(new Error(d.error.message || d.error)) : res(d.result); } };
+    ws.onerror = () => { clearTimeout(t); rej(new Error("нет связи с ESPHome")); };
+  });
+}
+async function fetchFirmware(config) {
+  const bins = await ebCommand("firmware/get_binaries", {configuration: config});
+  const f = (bins.find(b => /factory/.test(b.file)) || bins.find(b => b.file === "firmware.bin") || bins[0]).file;
+  const tok = await ebCommand("firmware/download_token", {configuration: config, file: f});
+  const r = await fetch(ESP.addon.ingress_url + "api/firmware/download?token=" + encodeURIComponent(tok.token));
+  if (!r.ok) throw new Error("не удалось скачать прошивку (" + r.status + ")");
+  return {buf: await r.arrayBuffer(), name: tok.filename || config.replace(".yaml", "") + "-" + f};
+}
+// прошивка через USB этого компьютера (Web Serial, Chrome/Edge)
+async function serialFlash(buf, m) {
+  m.status("Выберите в окне браузера порт платы (USB-Serial, CP210x, CH340, «USB JTAG»)…");
+  const port = await navigator.serial.requestPort();
+  const {ESPLoader, Transport} = await import("https://unpkg.com/esptool-js@0.5.4/bundle.js");
+  const term = {clean() {}, writeLine: t => m.add(t + "\n"), write: t => m.add(t)};
+  const loader = new ESPLoader({transport: new Transport(port, true), baudrate: 115200, terminal: term});
+  m.status("Подключаюсь к плате… (если не получается — зажмите кнопку BOOT и нажмите RESET)");
+  const chip = await (loader.main || loader.main_fn).call(loader);
+  m.add("Плата: " + chip + "\n");
+  let bin = ""; const u8 = new Uint8Array(buf); for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  m.status("Записываю прошивку в плату…");
+  await (loader.writeFlash || loader.write_flash).call(loader, {fileArray: [{data: bin, address: 0}], flashSize: "keep", flashMode: "keep", flashFreq: "keep",
+    eraseAll: false, compress: true, reportProgress: (i, w, t) => m.status(`Записываю прошивку: ${Math.round(w / t * 100)} %`)});
+  if (loader.after) await loader.after("hard_reset"); else await loader.hard_reset();
+  try { await loader.transport.disconnect(); } catch (e) {}
+}
+async function adoptEsp(p, m) {
+  m.status("Прошито. Жду, пока контроллер подключится к Wi-Fi, и добавляю его в Home Assistant…");
+  await new Promise(r => setTimeout(r, 25000));
+  let a = {ok: false};
+  for (let i = 0; i < 6 && !a.ok; i++) { try { a = await api("api/esp/adopt", {device_name: p.device_name, api_key: p.api_key}); } catch (e) {} if (!a.ok) await new Promise(r => setTimeout(r, 15000)); }
+  m.status(a.ok ? "Готово: контроллер прошит и добавлен в Home Assistant." : "Прошито, но добавить в HA автоматически не вышло — проверьте Wi-Fi; контроллер появится в «Устройства и службы → Обнаружено».");
+  return a.ok;
+}
 async function flashEsp(role, opts = {}) {
   if (!ESP) await loadEsp();
   if (!ESP.addon?.installed) return toast("Нужно приложение ESPHome Device Builder: Настройки → Приложения → Магазин → ESPHome", true);
   if (ESP.addon.state !== "started") return toast("Запустите приложение ESPHome Device Builder", true);
+  const method = opts.method || (opts.port ? "ha" : "ha");
   const m = modal((opts.port === "OTA" ? "Обновление: " : "Прошивка: ") + ROLE_TITLE[role]);
   try {
-    m.status("Скачиваю прошивку с GitHub и готовлю файлы…");
-    if (opts.port === "OTA" && opts.haName) {   // найти файл устройства в ESPHome по имени
-      const dv = await fetch(ESP.addon.ingress_url + "devices").then(x => x.json()).catch(() => ({}));
-      const hit = (dv.configured || []).find(d => [d.friendly_name, d.name].includes(opts.haName));
-      if (!hit) throw new Error("Не нашёл файл этого контроллера в ESPHome Device Builder");
-      opts.config = hit.configuration;
+    const p = await buildEsp(role, opts, m);
+    if (method === "ha") {
+      m.status("Собрано. Загружаю прошивку в контроллер…");
+      if (!await esphomeCmd("upload", {configuration: p.config, port: opts.port}, m)) { m.status("Не получилось загрузить. Посмотрите журнал выше; старая прошивка в контроллере осталась."); m.done(); return false; }
+      if (opts.port === "OTA") m.status(`Готово: контроллер обновлён до ${p.version}.`); else await adoptEsp(p, m);
+      m.done(); return true;
     }
-    const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board});
-    m.status(`Собираю прошивку ${p.version} и загружаю в контроллер — это 3–10 минут…`);
-    const ok = await runEsphome(p.config, opts.port, m);
-    if (!ok) { m.status("Не получилось. Посмотрите журнал выше; старая прошивка в контроллере осталась."); return m.done(), false; }
-    if (opts.port !== "OTA") {
-      m.status("Прошито. Жду, пока контроллер подключится к Wi-Fi, и добавляю его в Home Assistant…");
-      await new Promise(r => setTimeout(r, 25000));
-      let a = {ok: false};
-      for (let i = 0; i < 4 && !a.ok; i++) { try { a = await api("api/esp/adopt", {device_name: p.device_name, api_key: p.api_key}); } catch (e) {} if (!a.ok) await new Promise(r => setTimeout(r, 15000)); }
-      m.status(a.ok ? "Готово: контроллер прошит и добавлен в Home Assistant." : "Прошито, но добавить в HA автоматически не вышло — он появится в «Устройства и службы → Обнаружено».");
-    } else m.status(`Готово: контроллер обновлён до ${p.version}.`);
-    m.done(); return true;
+    m.status("Собрано. Скачиваю готовый файл прошивки…");
+    const fw = await fetchFirmware(p.config);
+    if (method === "download") {
+      const url = URL.createObjectURL(new Blob([fw.buf], {type: "application/octet-stream"}));
+      const a = m.act(`<div class="dash"><b>Файл готов: ${esc(fw.name)}</b> (${Math.round(fw.buf.byteLength / 1024)} КБ)
+        <ol style="margin:6px 0;padding-left:20px;line-height:1.7"><li><a href="${url}" download="${esc(fw.name)}">Скачайте файл</a> на компьютер.</li>
+        <li>Откройте <a href="https://web.esphome.io" target="_blank">web.esphome.io</a> в Chrome или Edge, подключите плату к USB и нажмите «Connect».</li>
+        <li>Выберите порт, затем «Install» и укажите скачанный файл. Если плата не подключается — зажмите BOOT и нажмите RESET.</li>
+        <li>Когда прошьётся, нажмите кнопку ниже — приложение найдёт плату в сети и добавит её в Home Assistant.</li></ol>
+        <button type="button" data-adopt>Я прошил — добавить в Home Assistant</button></div>`);
+      m.status("Скачайте файл и прошейте плату (инструкция ниже).");
+      m.done();
+      return await new Promise(res => { a.querySelector("[data-adopt]").onclick = async () => res(await adoptEsp(p, m)); });
+    }
+    // browser: прошить прямо отсюда через Web Serial
+    if (!navigator.serial) throw new Error("этот браузер не умеет работать с USB. Откройте приложение в Chrome или Edge на компьютере или выберите «Скачать прошивку».");
+    const a = m.act(`<div class="dash"><b>Прошивка собрана.</b> Подключите плату к USB этого компьютера и нажмите кнопку — браузер спросит, какой порт использовать.<div class="row" style="margin-top:8px"><button type="button" data-ser>Подключиться к плате и прошить</button></div></div>`);
+    return await new Promise(res => { a.querySelector("[data-ser]").onclick = async () => {
+      try { a.innerHTML = ""; await serialFlash(fw.buf, m); m.add("\nПрошивка записана.\n"); res(await adoptEsp(p, m)); }
+      catch (e) { m.status("Ошибка прошивки: " + e.message + ". Можно попробовать ещё раз или выбрать «Скачать прошивку»."); res(false); }
+      m.done(); }; });
   } catch (e) { m.status("Ошибка: " + e.message); m.done(); return false; }
 }
 function secFlash() {
   const want = Object.entries(draft.devices).filter(([, v]) => v === "__new__").map(([k]) => ROLE_OF[k]);
   if (!ESP) { loadEsp().then(render); return `<div class="spinner"></div>`; }
   const addon = ESP.addon || {};
-  let h = `<h2>Первая прошивка контроллеров</h2><div class="hint">Подключите плату USB-кабелем к компьютеру, на котором работает Home Assistant (мини-ПК, Raspberry Pi и т. п.). Приложение скачает прошивку с GitHub, соберёт её в ESPHome Device Builder и запишет в плату. Потом плата подключится к Wi-Fi и сама появится в Home Assistant.</div>`;
+  let h = `<div class="secthead"><span class="ico">⚡</span><div><h2>Первая прошивка контроллеров</h2><div class="hint">Выберите плату и способ прошивки. Приложение скачает прошивку с GitHub и соберёт её в ESPHome Device Builder. После прошивки плата подключится к Wi-Fi и сама появится в Home Assistant.</div></div></div>`;
   if (!addon.installed) h += `<div class="card banner bad"><div><b>Нужно приложение ESPHome Device Builder</b><div class="hint">Настройки → Приложения → Магазин приложений → ESPHome Device Builder → Установить и Запустить. Потом вернитесь сюда.</div></div></div>`;
   else if (addon.state !== "started") h += `<div class="card banner"><div><b>Запустите ESPHome Device Builder</b><div class="hint">Настройки → Приложения → ESPHome Device Builder → Запустить.</div></div></div>`;
   if (!ESP.wifi_ok) h += `<h3>Wi-Fi для контроллеров</h3><div class="grid2"><label class="field"><span>Имя сети (SSID)</span><input type="text" id="wssid"></label><label class="field"><span>Пароль</span><input type="text" id="wpass"></label></div>`;
-  for (const role of want) { const B = boardsOf(role); boardSel[role] = boardSel[role] || B.def;
+  for (const role of want) { const B = boardsOf(role); boardSel[role] = boardSel[role] || B.def; flashSel[role] = flashSel[role] || "ha";
     h += `<div class="dash"><b>${ROLE_TITLE[role]}</b>
     <div class="lbl2">Какая у вас плата</div>
     <div class="boards">${B.list.map(b => `<label class="radio ${boardSel[role] === b.id ? "on" : ""}" data-board="${role}" data-id="${b.id}"><input type="radio" ${boardSel[role] === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b><small>${esc(BOARD_PIC[b.id] || "")}${b.tested ? " · проверена" : " · не проверялась, но должна подойти"}</small></span></label>`).join("")}</div>
     <div class="row" style="margin:6px 0 2px"><button type="button" class="ghost" data-wiring="${role}">ⓘ Как подключить плату (схема)</button></div>
-    ${role === "heating" ? `<div class="hint">Для котельной нужны две платы. <b>RP2040</b> прошивается один раз с обычного компьютера: зажмите кнопку BOOT, подключите плату к компьютеру — появится диск RPI-RP2; скопируйте на него файл <a href="${esc(ESP.uf2)}" target="_blank">firmware.uf2</a>. Дальше RP2040 обновляется по воздуху. <b>ESP32-S3</b> прошейте здесь:</div>` : ""}
-    <div class="row" style="margin-top:8px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div></div>`; }
+    ${role === "heating" ? `<div class="hint">Для котельной нужны две платы. <b>RP2040</b> прошивается один раз с обычного компьютера: зажмите кнопку BOOT, подключите плату к компьютеру — появится диск RPI-RP2; скопируйте на него файл <a href="${esc(ESP.uf2)}" target="_blank">firmware.uf2</a>. Дальше RP2040 обновляется по воздуху. <b>ESP</b> прошейте здесь:</div>` : ""}
+    <div class="lbl2">Как прошить</div>
+    <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
+    ${flashSel[role] === "ha" ? `<div class="row" style="margin-top:10px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div>`
+      : `<div class="row" style="margin-top:10px">${flashSel[role] === "browser" && !navigator.serial ? `<span class="badpill">этот браузер не умеет работать с USB — нужен Chrome или Edge на компьютере</span>` : ""}<button data-flash="${role}">${flashSel[role] === "browser" ? "Собрать и прошить" : "Собрать и скачать"}</button></div>`}</div>`; }
   if (!want.length) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
   return h;
 }

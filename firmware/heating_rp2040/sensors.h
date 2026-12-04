@@ -77,7 +77,7 @@ private:
     // Рабочая таблица "слот -> адрес" (нули = слот пуст).
     uint8_t _addr[SENSOR_COUNT][8];
 
-    OneWire _oneWire{ONEWIRE_PIN};
+    OneWire _oneWire;   // v6.9: вывод задаётся в begin() (HW.v().owPin, меняется из HA)
     DallasTemperature _sensors{&_oneWire};
     float _cache[SENSOR_COUNT];
     bool  _ok[SENSOR_COUNT];

@@ -233,8 +233,10 @@ public:
   bool pullSterilize(SystemState& state);
   bool pushSterilize(const SystemState& state);
   bool isLinkHealthy() const { return _failCount < MODBUS_RETRY_COUNT; }
+  unsigned long lastOkMs() const { return _lastOkMs; }   // v6.9: когда ESP последний раз ответил
 private:
   ModbusRTUMaster& _modbus;
+  unsigned long _lastOkMs = 0;
   uint16_t _failCount = 0;
   static int16_t tempToReg(float t);
   static float   regToTemp(int16_t r);

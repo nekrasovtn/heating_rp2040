@@ -9,7 +9,8 @@
 #include "settings_store.h"   // НОВОЕ: заменяет старый самодельный EepromData
 #include "energy_meter.h"     // НОВОЕ: косвенный счётчик электроэнергии
 #include "climate.h"
-#include "sterilize.h"          // v6: уличный датчик, солнце, упреждение, обучение, теплопотери
+#include "sterilize.h"
+#include "hw_config.h"          // v6.9: адреса и выводы, меняемые из HA          // v6: уличный датчик, солнце, упреждение, обучение, теплопотери
 
 ModbusRTUMaster modbus(Serial2);
 FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
@@ -92,8 +93,9 @@ void applyOutputs() {
 
 void setup() {
   Serial.begin(115200);
-  Serial2.setTX(RS485_TX);
-  Serial2.setRX(RS485_RX);
+  HW.begin();                  // v6.9: адреса/выводы из /hw.dat (или заводские из config.h)
+  Serial2.setTX(HW.v().txPin);
+  Serial2.setRX(HW.v().rxPin);
   Serial2.begin(MODBUS_BAUD);
   modbus.begin(MODBUS_BAUD);
 
@@ -202,6 +204,11 @@ void loop() {
     haLink.pullSterilize(state);
     haLink.pushSterilize(state);
     fwUpdate.poll(state, now);   // v6.6: команда обновления / статус и версия в HA
+    {   // v6.9: адреса и выводы из HA, подтверждение/откат пробы
+      bool ioOk = HW.trial() ? ioBoard.probe() : true;   // проверяем плату только во время пробы
+      bool espOk = haLink.lastOkMs() && now - haLink.lastOkMs() < 10000UL;
+      HW.poll(modbus, ioOk, espOk, now);
+    }
     lastClimSync = now;
   }
 

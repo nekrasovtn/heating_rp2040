@@ -261,12 +261,15 @@ async def collect() -> dict:
                and (e.get("device_id") in our_devs or e.get("platform") == DOMAIN)]
     want |= set(updates)
     import re as _re
-    want |= {e for k, e in maps["H"].items() if _re.search(r"/(K\d+ |Ветер|Прогноз|HA \d)", k)}
+    want |= {e for k, e in maps["H"].items() if _re.search(r"/(K\d+ |Ветер|Прогноз|HA \d|RP: )", k)}
     want |= {s["entity_id"] for s in states if s["entity_id"].startswith("weather.") or s["entity_id"] == "sun.sun"}
+    for mk in ("H", "W", "S"):   # для «Обзора»: все показания контроллеров
+        want |= {e for k, e in maps[mk].items() if k.split("/", 1)[0] in ("sensor", "binary_sensor", "text_sensor", "climate")}
     ATTRS = ("friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
              "installed_version", "latest_version", "in_progress", "update_percentage", "title",
              "device_class", "release_url", "temperature", "humidity", "cloud_coverage", "wind_speed",
-             "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution")
+             "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution",
+             "current_temperature", "hvac_action", "target_temp_low")
     cand = {"energy": [], "power": [], "media_player": [], "weather": [],
             "temperature": [], "illuminance": [], "wind": [], "percent": []}
     for s in states:
@@ -598,14 +601,61 @@ def role_boards(ver: dict, role: str) -> tuple[list[str], str]:
     return allowed, r.get("board_default") or ROLE_BOARD[role]
 
 
+PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin")
+
+
+def parse_wrapper(txt: str) -> dict:
+    """Файл устройства (созданный приложением) -> роль-файл, плата, имена, свои выводы."""
+    import re
+    out: dict = {"pins": {}}
+    m = re.search(r"boilernaya: !include boilernaya/([\w.-]+\.yaml)", txt)
+    out["file_pkg"] = m.group(1) if m else None
+    m = re.search(r"boilernaya/boards/([\w-]+)\.yaml", txt)
+    out["board"] = m.group(1) if m else None
+    for k in ("device_name", "friendly_name", "rp_fw_url") + PIN_KEYS:
+        m = re.search(rf"(?m)^\s+{k}:\s*(.+?)\s*$", txt)
+        if m:
+            v = m.group(1).split(" #")[0].strip()
+            try:
+                v = json.loads(v) if v.startswith('"') else v
+            except ValueError:
+                v = v.strip('"')
+            (out["pins"] if k in PIN_KEYS else out)[k] = v
+    return out
+
+
+def esp_wrappers(ver: dict | None) -> list[dict]:
+    """Все файлы устройств «Бойлерной» в папке ESPHome."""
+    res = []
+    if not ver or not os.path.isdir(ESP_DIR):
+        return res
+    file_role = {v["file"]: k for k, v in ver.items() if isinstance(v, dict) and v.get("file")}
+    for f in sorted(os.listdir(ESP_DIR)):
+        if not f.endswith(".yaml") or f == "secrets.yaml" or f.startswith(("zz-bn-test-", "zz-boilernaya-test-")):
+            continue
+        try:
+            with open(os.path.join(ESP_DIR, f), encoding="utf-8") as fh:
+                w = parse_wrapper(fh.read())
+        except OSError:
+            continue
+        if w.get("file_pkg") in file_role:
+            role = file_role[w["file_pkg"]]
+            res.append({"file": f, "role": role, "board": w.get("board") or role_boards(ver, role)[1],
+                        "device_name": w.get("device_name"), "friendly_name": w.get("friendly_name"),
+                        "pins": w["pins"]})
+    return res
+
+
 def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, board: str,
-                 rp_url: str | None) -> str:
+                 rp_url: str | None, pins: dict | None = None) -> str:
     return ("# Файл устройства создан приложением «Бойлерная». Сама прошивка - в папке boilernaya/\n"
             "# (обновляется с GitHub). Здесь только имя устройства, плата и адреса.\n"
             "substitutions:\n"
             f"  device_name: {device_name}\n"
             f"  friendly_name: {json.dumps(friendly_name, ensure_ascii=False)}\n"
             + (f"  rp_fw_url: {json.dumps(rp_url)}\n" if role == "heating" and rp_url else "")
+            + "".join(f"  {k}: {v}   # свой вывод (вместо вывода платы по умолчанию)\n"
+                      for k, v in (pins or {}).items() if k in PIN_KEYS and v)
             + "packages:\n"
             f"  board: !include boilernaya/boards/{board}.yaml\n"
             f"  boilernaya: !include boilernaya/{ver[role]['file']}\n")
@@ -723,7 +773,10 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
     if role == "heating" and not rp_url:
         base = (await ha.rest("GET", "/config")).get("internal_url") or "http://homeassistant.local:8123"
         rp_url = base.rstrip("/") + "/local/rp2040/"
-    wrapper = wrapper_text(role, ver, device_name, friendly_name, board, rp_url)
+    pins = parse_wrapper(old)["pins"] if is_wrapper else {}
+    if board != (_old_value(old, r"boilernaya/boards/([\w-]+)\.yaml") or board):
+        pins = {}   # другая плата - свои выводы старой платы не подходят
+    wrapper = wrapper_text(role, ver, device_name, friendly_name, board, rp_url, pins)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(wrapper)
     return {"config": config, "device_name": device_name, "version": ver[role]["version"],
@@ -898,7 +951,8 @@ async def api_dashboards(req):
 
 @routes.get("/api/esp")
 async def api_esp(_req):
-    return ok({"versions": await esp_versions(), "addon": await esphome_addon(),
+    ver = await esp_versions()
+    return ok({"versions": ver, "addon": await esphome_addon(), "wrappers": esp_wrappers(ver),
                "wifi_ok": bool(read_secrets().get("wifi_ssid")),
                "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2"})
 
@@ -930,6 +984,38 @@ async def api_esp_selftest_cleanup(req):
             os.remove(os.path.join(ESP_DIR, f))
             gone.append(f)
     return ok(gone)
+
+
+@routes.post("/api/esp/pins")
+async def api_esp_pins(req):
+    """Поменять плату и/или выводы в файле устройства (потом интерфейс перепрошивает ESP)."""
+    import re
+    b = await req.json()
+    ver = await esp_versions()
+    f = os.path.basename(b.get("file") or "")
+    w = next((x for x in esp_wrappers(ver) if x["file"] == f), None)
+    if not w:
+        return fail("Файл устройства не найден")
+    board = b.get("board") or w["board"]
+    if board not in role_boards(ver, w["role"])[0]:
+        return fail("Эта плата не подходит для контроллера")
+    pins = {}
+    for k, v in (b.get("pins") or {}).items():
+        v = str(v or "").strip().upper()
+        if k not in PIN_KEYS or not v:
+            continue
+        if not re.fullmatch(r"GPIO\d{1,2}|D\d", v):
+            return fail(f"Вывод «{v}» записан непонятно: нужно, например, GPIO5 (или D5 для D1 mini)")
+        pins[k] = v
+    path = os.path.join(ESP_DIR, f)
+    with open(path, encoding="utf-8") as fh:
+        old = fh.read()
+    shutil.copy2(path, f"{path}.bak-pins")
+    rp_url = parse_wrapper(old).get("rp_fw_url")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(wrapper_text(w["role"], ver, w["device_name"] or ROLE_DEFAULTS[w["role"]][0],
+                              w["friendly_name"] or ROLE_DEFAULTS[w["role"]][1], board, rp_url, pins))
+    return ok({"file": f, "board": board, "pins": pins})
 
 
 @routes.post("/api/esp/prepare")
