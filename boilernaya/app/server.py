@@ -522,12 +522,27 @@ DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "sof
 _versions_cache: dict = {"t": 0, "data": None}
 
 
+async def esp_repo_base() -> str:
+    """Адрес файлов на GitHub по последнему коммиту (raw-кеш GitHub по ветке живёт ~5 минут)."""
+    try:
+        async with ha.session.get("https://api.github.com/repos/nekrasovtn/heating_rp2040/commits/main",
+                                  headers={"Accept": "application/vnd.github.sha"},
+                                  timeout=aiohttp.ClientTimeout(total=10)) as r:
+            if r.status == 200:
+                sha = (await r.text()).strip()
+                if len(sha) == 40:
+                    return ESP_REPO.replace("/main/", f"/{sha}/")
+    except Exception:  # noqa: BLE001
+        pass
+    return ESP_REPO
+
+
 async def esp_versions(force: bool = False) -> dict | None:
     import time as _t
     if not force and _versions_cache["data"] and _t.time() - _versions_cache["t"] < 3600:
         return _versions_cache["data"]
     try:
-        async with ha.session.get(f"{ESP_REPO}versions.json?t={int(_t.time())}", timeout=aiohttp.ClientTimeout(total=20)) as r:
+        async with ha.session.get(f"{await esp_repo_base()}versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
             if r.status == 200:
                 _versions_cache.update(t=_t.time(), data=json.loads(await r.text()))
     except Exception as err:  # noqa: BLE001
@@ -698,8 +713,9 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
     if not ver:
         raise HAError("github", "Не удалось скачать описание прошивок с GitHub")
     files = {}
+    base = await esp_repo_base()
     for rel in ver.get("files", []):
-        async with ha.session.get(f"{ESP_REPO}{rel}?t={int(_t.time())}",   # ?t= - мимо кеша GitHub
+        async with ha.session.get(f"{base}{rel}",
                                   timeout=aiohttp.ClientTimeout(total=60)) as r:
             if r.status != 200:
                 raise HAError("github", f"Не удалось скачать {rel} (HTTP {r.status})")
