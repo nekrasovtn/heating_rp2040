@@ -988,6 +988,27 @@ async def changelog(force: bool = False) -> dict:
     return _changelog_cache["data"] or {}
 
 
+@routes.get("/api/daily")
+async def api_daily(req):
+    """Расход по дням (долгосрочная статистика HA) для графиков на «Обзоре»."""
+    ids = [i for i in req.query.get("ids", "").split(",") if i.startswith("sensor.")][:6]
+    start, today = req.query.get("start"), req.query.get("today")
+    if not ids or not start or not today:
+        return fail("ids/start/today")
+    try:
+        base = {"type": "recorder/statistics_during_period", "statistic_ids": ids, "types": ["change"], "units": {"volume": "m³"}}
+        days = await ha.call({**base, "start_time": start, "period": "day"}) or {}
+        hours = await ha.call({**base, "start_time": today, "period": "hour"}) or {}
+    except Exception as err:  # noqa: BLE001
+        return fail(str(err))
+    out = {}
+    for i in ids:
+        rows = [{"t": r["start"], "v": round(r.get("change") or 0, 3)} for r in days.get(i, [])]
+        tod = sum((r.get("change") or 0) for r in hours.get(i, []))
+        out[i] = {"days": rows, "today": round(tod, 3)}
+    return ok(out)
+
+
 @routes.get("/api/changelog")
 async def api_changelog(_req):
     return ok(await changelog())
