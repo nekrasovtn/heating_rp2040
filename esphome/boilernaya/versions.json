@@ -23,7 +23,7 @@
     ]
   },
   "water-filter": {
-    "version": "1.1.0",
+    "version": "1.1.1",
     "file": "water-filter.yaml",
     "title": "Обезжелезивание (Оксидайзер)",
     "board_default": "esp32dev",

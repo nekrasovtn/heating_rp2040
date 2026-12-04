@@ -101,7 +101,7 @@ class Brain {
   }
 
   void save(bool force = false) {
-    uint32_t ms = esphome::millis();
+    uint32_t ms = (esphome::millis)();
     if (!this->dirty_) return;
     if (!force && ms - this->last_save_ms_ < 600000) return;  // раз в 10 мин
     this->pref_.save(&this->p);
@@ -192,7 +192,7 @@ class Brain {
 
   // ---------------- раз в несколько секунд ----------------
   void tick(const In &in, Out &o) {
-    uint32_t ms = esphome::millis();
+    uint32_t ms = (esphome::millis)();
     this->rotate_(in);
     // промывка оксидайзера: вода на обратную и прямую промывку проходит BB20 вход, но не видна
     // ни одному счётчику — считаем по времени этапа и расходу на дренаж (настройка, л/мин)
@@ -327,7 +327,7 @@ class Brain {
     for (uint32_t i = 1; i <= steps; i++) this->sep_min_[(this->sep_min_key_ + i) % 60] = 0;
     this->sep_min_key_ = key;
   }
-  void sep_add_min_(float l) { uint32_t ms = esphome::millis(); this->sep_shift_(ms); this->sep_min_[this->sep_min_key_ % 60] += l; }
+  void sep_add_min_(float l) { uint32_t ms = (esphome::millis)(); this->sep_shift_(ms); this->sep_min_[this->sep_min_key_ % 60] += l; }
   float sep_1h_(uint32_t ms) { this->sep_shift_(ms); float s = 0; for (float v : this->sep_min_) s += v; return s; }
 
   void bb_(const In &in, bool in_side, float &used, float &left, float &days_left, float &pct) {
