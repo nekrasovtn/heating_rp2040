@@ -1142,7 +1142,7 @@ function render() {
   const on = (id, fn) => { const el = $("#" + id); if (el) el.onclick = fn; };
   on("retry", refresh);
   on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
-  on("restart", async () => { busy = true; render(); try { await api("api/restart", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
+  on("restart", async () => { busy = true; render(); try { await api("api/reboot_ha", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
   on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); });
   on("next", () => { if (step === 0 && !draft.devices.heating_device && !draft.devices.water_device) return toast("Выберите хотя бы одно устройство", true);

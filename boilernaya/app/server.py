@@ -904,7 +904,7 @@ async def api_install(_req):
     return ok(integration_files_state())
 
 
-@routes.post("/api/restart")
+@routes.post("/api/reboot_ha")
 async def api_restart(_req):
     cfg = await ha.rest("POST", "/config/core/check_config")
     if (cfg or {}).get("result") != "valid":
