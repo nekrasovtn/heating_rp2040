@@ -257,7 +257,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #define CLIMATE_MODE_FULL          2           // + обучение (солнце/внутренние тепловыделения/погода)
 #define CLIMATE_LOOKAHEAD_DEFAULT_MIN  60
 #define CLIMATE_LOOKAHEAD_MAX_MIN      180
-#define CLIMATE_MAX_PRED_RISE_C    3.0f        // упреждение не прибавляет больше этого
+#define CLIMATE_MAX_PRED_RISE_C    0.4f        // v7.0: упреждение не прибавляет больше этого (было 3.0 - недогрев)
 #define CLIMATE_MAX_SLOPE_C_PER_H  3.0f
 #define CLIMATE_TAPER_BAND_C       0.3f        // мягкий потолок: выход гаснет в ноль на этом участке выше уставки (по прогнозу)
 #define CLIMATE_SLOPE_SAMPLES      16          // кольцо: 1 отсчёт в минуту
@@ -415,7 +415,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE 690     // 690 = v6.9.0 (адреса и выводы из HA)
+#define FW_VERSION_CODE 700     // 700 = v7.0 (точное удержание уставки, интеграл переживает перезагрузку)
 // v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
 #ifndef ZONE_NOSENSOR_FOLLOW
 #define ZONE_NOSENSOR_FOLLOW        1

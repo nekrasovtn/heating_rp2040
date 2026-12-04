@@ -187,7 +187,10 @@ public:
   // v6: ffPct - "подмешиваемая" базовая скважность (по погоде), 0 = как в v5.
   float compute(float temp, float setpoint, float dtSec,
                 float kp, float ki, float kd, float minDutyPct, float ffPct = 0.0f,
-                float taperBandC = 0.0f, bool freezeI = false);
+                float taperBandC = 0.0f, bool freezeI = false, float tempReal = NAN);
+  // v7.0: «память» интеграла в процентах мощности - сохраняется между перезагрузками
+  float integralPct(float ki) const { return ki * _integral; }
+  void  setIntegralPct(float pct, float ki) { _integral = pct / fmaxf(ki, 0.0001f); }
   bool  shouldBeOn(float dutyPct, unsigned long nowMs);
   uint16_t secToWindowEnd(unsigned long nowMs) const;   // v6.4: до начала следующего окна ШИМ
 private:
@@ -208,9 +211,11 @@ public:
   // v6: zc - климатическая "приставка" этой зоны (упреждение + обучение).
   void update(SystemState& state, const SensorHub& sensors, uint8_t zoneIdx, float dtSec,
               ZoneClimate& zc);
+  ZonePid& pid() { return _pid; }   // v7.0: для сохранения интеграла
 private:
   ZoneConfig _cfg;
   ZonePid _pid;
+  float _tRealFilt = NAN;           // v7.0: сглаженная РЕАЛЬНАЯ температура (для интеграла)
   // v6.4: фильтр входа ПИД и минимальное время между переключениями реле зоны
   float _tFilt = NAN;
   bool  _valve = false;

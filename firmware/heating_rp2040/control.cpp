@@ -11,9 +11,15 @@ void ZonePid::begin(uint16_t windowSec) {
 }
 
 float ZonePid::compute(float temp, float setpoint, float dtSec,
-                        float kp, float ki, float kd, float minDutyPct, float ffPct, float taperBandC, bool freezeI) {
+                        float kp, float ki, float kd, float minDutyPct, float ffPct, float taperBandC, bool freezeI,
+                        float tempReal) {
   if (isnan(temp)) return 0;
   float error = setpoint - temp;
+  // v7.0: интеграл копится по РЕАЛЬНОЙ ошибке (уставка - фактическая температура), а не по
+  // прогнозной. Раньше прогноз «скоро догреется» (по скорости роста, которую даёт сам нагрев)
+  // уменьшал ошибку интеграла, мощность падала, рост останавливался - и комната годами
+  // недогревалась на 0.5-1 °C. Прогноз теперь влияет только на П-часть и «мягкий потолок».
+  float errorI = isnan(tempReal) ? error : setpoint - tempReal;
 
   // ИЗМЕНЕНО: честная производная. compute() вызывается практически
   // непрерывно (каждую итерацию главного цикла), а температура реально
@@ -47,10 +53,10 @@ float ZonePid::compute(float temp, float setpoint, float dtSec,
   // условие насыщения перестаёт выполняться, и интеграл сразу снова
   // работает как обычно.
   float provisionalOut = kp * error + ki * _integral + kd * derivative + ffPct;
-  bool saturatedHigh = provisionalOut >= 100.0f && error > 0;
-  bool saturatedLow  = provisionalOut <= 0.0f   && error < 0;
+  bool saturatedHigh = provisionalOut >= 100.0f && errorI > 0;
+  bool saturatedLow  = provisionalOut <= 0.0f   && errorI < 0;
   if (!freezeI && !saturatedHigh && !saturatedLow) {
-    _integral += error * dtSec;
+    _integral += errorI * dtSec;
     float maxIntegral = 100.0f / max(ki, 0.0001f);
     _integral = constrain(_integral, -maxIntegral, maxIntegral);
   }
@@ -63,7 +69,9 @@ float ZonePid::compute(float temp, float setpoint, float dtSec,
   // температура вот-вот выше уставки - выход плавно гасится в ноль на
   // участке taperBandC (°C) выше уставки; сам интеграл при этом не
   // трогается (он - память о реальной потребности дома).
-  if (taperBandC > 0 && error < 0) {
+  // v7.0: потолок работает, только когда комната УЖЕ почти у уставки (реальная ошибка < 0.1 °C),
+  // иначе прогноз мог выключать нагрев, пока в комнате ещё холодно.
+  if (taperBandC > 0 && error < 0 && errorI < 0.1f) {
     float g = constrain((error + taperBandC) / taperBandC, 0.0f, 1.0f);
     out *= g;
   }
@@ -210,6 +218,10 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
     return;
   }
 #endif
+  if (!isnan(controlTemp)) {   // v7.0: фактическая температура, сглаженная так же, как вход ПИД
+    if (isnan(_tRealFilt)) _tRealFilt = controlTemp;
+    else { float a = dtSec / (ZONE_PID_INPUT_TAU_SEC + dtSec); _tRealFilt += a * (controlTemp - _tRealFilt); }
+  } else _tRealFilt = NAN;
   float tIn = co.predTemp;
   if (!isnan(tIn)) {
     if (isnan(_tFilt)) _tFilt = tIn;
@@ -219,7 +231,8 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
   float duty = _pid.compute(tIn, setpoint, dtSec,
                              state.pidKp, state.pidKi, state.pidKd, state.pidMinDutyPct, co.ffPct,
                              state.climateMode >= CLIMATE_MODE_PREDICT ? CLIMATE_TAPER_BAND_C : 0.0f,
-                             DHW_COMP_MODE >= 1 && state.climateMode >= CLIMATE_MODE_PREDICT && state.dhwBlocked);
+                             DHW_COMP_MODE >= 1 && state.climateMode >= CLIMATE_MODE_PREDICT && state.dhwBlocked,
+                             _tRealFilt);
   state.zoneDutyRawPct[zoneIdx] = duty;     // "на доступное время" - по нему учимся
   // v6.1: пока бойлер забирает часть времени, скважность считается от
   // ДОСТУПНОГО времени (медленное сглаживание -> без раскачки).

@@ -48,6 +48,32 @@ bool sensorsPending = false;
 // изменения настройки - см. config.h), плюс поля ПИД (pidKp/Ki/Kd/
 // pidMinDutyPct), которых в старой EepromData не было.
 
+// v7.0: «память» интегралов ПИД зон (в % мощности) - переживает перезагрузки и обновления.
+// Без неё после каждой перезагрузки RP зона часами набирала мощность заново и недогревала.
+#include <LittleFS.h>
+static const char* PID_FILE = "/pid.dat";
+struct PidFile { uint32_t magic; float pct[ZONE_COUNT]; uint32_t sum; };
+static uint32_t pidSum(const PidFile& f) { uint32_t s = f.magic; const uint8_t* p = (const uint8_t*)f.pct; for (size_t i = 0; i < sizeof(f.pct); i++) s = s * 31 + p[i]; return s; }
+unsigned long lastPidSave = 0;
+void loadPidMemory() {
+  File fh = LittleFS.open(PID_FILE, "r");
+  if (!fh) return;
+  PidFile f{}; size_t n = fh.read((uint8_t*)&f, sizeof(f)); fh.close();
+  if (n != sizeof(f) || f.magic != 0x50494431UL || f.sum != pidSum(f)) return;
+  for (uint8_t i = 0; i < ZONE_COUNT; i++)
+    if (isfinite(f.pct[i]) && fabsf(f.pct[i]) <= 100.0f) zoneCtrl[i].pid().setIntegralPct(f.pct[i], state.pidKi);
+  Serial.println(F("[PID] интегралы зон восстановлены"));
+}
+void savePidMemory() {
+  PidFile f{}; f.magic = 0x50494431UL;   // "PID1"
+  for (uint8_t i = 0; i < ZONE_COUNT; i++) f.pct[i] = zoneCtrl[i].pid().integralPct(state.pidKi);
+  f.sum = pidSum(f);
+  File fh = LittleFS.open("/pid.tmp", "w");
+  if (!fh) return;
+  bool ok = fh.write((uint8_t*)&f, sizeof(f)) == sizeof(f); fh.close();
+  if (ok) { LittleFS.remove(PID_FILE); LittleFS.rename("/pid.tmp", PID_FILE); }
+}
+
 bool computeAnyTrustedZoneOpen() {
   for (uint8_t i = 0; i < ZONE_COUNT; i++) {
     if (!state.zoneValveOn[i]) continue;
@@ -122,6 +148,7 @@ void setup() {
   fwUpdate.begin();            // v6.6: убрать firmware.bin после обновления
   sterilCtrl.begin(state, millis());   // v6.3
   for (uint8_t i = 0; i < ZONE_COUNT; i++) zoneCtrl[i].begin(ZONES[i]);
+  loadPidMemory();             // v7.0
   sysModeCtrl.begin();
   boilerCtrl.begin();
   valve3w.begin();
@@ -252,6 +279,7 @@ void loop() {
     // связи/времени нет - state.currentMinuteOfDay == -1 и расписание
     // рециркуляции просто не сработает (это штатно обрабатывается внутри).
     recircSched.update(state, state.currentMinuteOfDay, now);
+    if (now - lastPidSave >= 600000UL) { savePidMemory(); lastPidSave = now; }   // v7.0: раз в 10 минут
     lastControlMs = now;
   }
 
