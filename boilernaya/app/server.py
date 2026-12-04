@@ -255,6 +255,7 @@ async def collect() -> dict:
     want = set(own.values()) | {i["entity_id"] for g in groups.values() for gr in g for i in gr["items"]}
     our_devs = {d for d in devices.values() if d}
     updates = [e["entity_id"] for e in ents if e["entity_id"].startswith("update.")
+               and e.get("disabled_by") is None
                and (e.get("device_id") in our_devs or e.get("platform") == DOMAIN)]
     want |= set(updates)
     ATTRS = ("friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
