@@ -94,13 +94,21 @@ class HA:
 
     async def call(self, msg: dict, timeout: float = 60):
         async with self.lock:
-            if self.ws is None or self.ws.closed:
-                await self._connect()
-            self.msg_id += 1
-            mid = self.msg_id
-            fut = asyncio.get_running_loop().create_future()
-            self.pending[mid] = fut
-            await self.ws.send_json({**msg, "id": mid})
+            for attempt in (1, 2):
+                if self.ws is None or self.ws.closed:
+                    await self._connect()
+                self.msg_id += 1
+                mid = self.msg_id
+                fut = asyncio.get_running_loop().create_future()
+                self.pending[mid] = fut
+                try:
+                    await self.ws.send_json({**msg, "id": mid})
+                    break
+                except (ConnectionError, RuntimeError):   # HA перезапускался - переподключаемся
+                    self.pending.pop(mid, None)
+                    self.ws = None
+                    if attempt == 2:
+                        raise
         res = await asyncio.wait_for(fut, timeout)
         if not res.get("success", False):
             err = res.get("error") or {}

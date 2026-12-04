@@ -7,7 +7,11 @@ import time
 from typing import Any, Callable
 
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -417,11 +421,27 @@ class PeriodTracker:
     async def async_start(self) -> None:
         self.p.b = await self.store.async_load() or {}
         if not self.p.b.get("hist3"):
-            await self._bootstrap()
-        self.p.roll(self.total_fn(), *self._keys())
+            if self.total_fn() is None:
+                # после перезапуска HA устройство ещё не на связи - ждём первое значение
+                self._tries = 0
+                self.hub.unsubs.append(async_call_later(self.hub.hass, 20, self._retry))
+            else:
+                await self._bootstrap()
+        if self.p.b.get("hist3") or self.total_fn() is not None:
+            self.p.roll(self.total_fn(), *self._keys())
         self.hub.unsubs.append(async_track_time_interval(self.hub.hass, self._save, timedelta(minutes=10)))
         if self.watch and (ids := self.stat_ids_fn()):
             self.hub.unsubs.append(async_track_state_change_event(self.hub.hass, ids, self._on_change))
+
+    async def _retry(self, _now=None) -> None:
+        if self.total_fn() is None and self._tries < 30:
+            self._tries += 1
+            self.hub.unsubs.append(async_call_later(self.hub.hass, 20, self._retry))
+            return
+        await self._bootstrap()
+        self.p.roll(self.total_fn(), *self._keys())
+        for cb in self.listeners:
+            cb()
 
     @callback
     def _on_change(self, _ev) -> None:
@@ -530,3 +550,66 @@ class RegenCounter:
 
     async def async_stop(self) -> None:
         await self._save()
+
+
+async def async_import_cost_history(hub: Hub) -> None:
+    """Один раз: восстановить историю «Расходы: отопление/ГВС» по статистике счётчиков.
+
+    Почасовой расход энергии (из долгосрочной статистики HA) умножается на текущий тариф
+    и записывается как статистика датчиков расходов - графики «₽ по дням» сразу полные.
+    Текущие значения датчиков продолжают накопленную сумму.
+    """
+    store = Store(hub.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.cost_import")
+    if (await store.async_load() or {}).get("done"):
+        return
+    energy: EnergyCounter = hub.services.get("energy")
+    if not energy or energy.source != ENERGY_RP:
+        await store.async_save({"done": True})
+        return
+    t = energy._tariff()
+    if not t:
+        return                       # тариф ещё неизвестен - попробуем при следующем запуске
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.models import StatisticData
+    from homeassistant.components.recorder.statistics import (
+        async_import_statistics,
+        statistics_during_period,
+    )
+    from homeassistant.helpers import entity_registry as er
+    hass = hub.hass
+    reg = er.async_get(hass)
+    end = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    start = end - timedelta(days=62)
+    for key, src_key in (("heat", "energy_heat"), ("dhw", "energy_dhw")):
+        src = hub.h(src_key)
+        dst = reg.async_get_entity_id("sensor", DOMAIN, f"{hub.entry.entry_id}_cost_{key}_total")
+        if not src or not dst:
+            continue
+        stats = await get_instance(hass).async_add_executor_job(
+            statistics_during_period, hass, start, end, {src}, "hour", None, {"change"})
+        rows = stats.get(src, [])
+        total, out = 0.0, []
+        for r in rows:
+            ch = r.get("change")
+            if ch is None or ch < 0 or ch > 50:
+                continue
+            total += ch * t
+            st = r["start"]
+            st = dt_util.utc_from_timestamp(st) if isinstance(st, (int, float)) else st
+            out.append(StatisticData(start=st, state=round(total, 2), sum=round(total, 2)))
+        if not out:
+            continue
+        meta = {"has_mean": False, "has_sum": True, "name": None, "source": "recorder",
+                "statistic_id": dst, "unit_of_measurement": "RUB", "unit_class": None}
+        try:
+            from homeassistant.components.recorder.models import StatisticMeanType
+            meta["mean_type"] = StatisticMeanType.NONE
+        except ImportError:
+            pass
+        async_import_statistics(hass, meta, out)
+        energy.rub[key] = round(total, 2)          # датчик продолжает накопленную сумму
+        _LOGGER.info("История расходов %s восстановлена: %s ч, %.0f ₽", key, len(out), total)
+    await energy._save()
+    await store.async_save({"done": True})
+    for cb in energy.listeners:
+        cb()

@@ -13,6 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
 
 from .alice import AliceScenarios, AliceSkillView
 from .api import async_register as async_register_api
@@ -27,6 +28,7 @@ from .services_core import (
     LoadTracker,
     PeriodTracker,
     RegenCounter,
+    async_import_cost_history,
 )
 from .zones import async_apply_zones
 
@@ -90,6 +92,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_updated))
+    if hub.has_heating:
+        async def _import(_now=None) -> None:
+            try:
+                await async_import_cost_history(hub)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Не удалось восстановить историю расходов")
+        entry.async_on_unload(async_call_later(hass, 60, _import))
     try:
         await async_apply_zones(hub)
     except Exception:  # noqa: BLE001
