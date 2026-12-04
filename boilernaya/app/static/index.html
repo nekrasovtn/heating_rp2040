@@ -758,7 +758,7 @@ function dashBanner() {
 }
 // ---------- карточки водоочистки: стиль и живой предпросмотр ----------
 let CARDS = null;
-const CARD_STYLES = [["ring", "Кольцо", "круговая шкала остатка, рядом главное"], ["tile", "Плитка", "крупная цифра и полоса, показатели блоками"], ["list", "Список", "строгий список строк, ничего лишнего"]];
+const CARD_STYLES = [["ring", "Кольцо", "круговая шкала остатка, рядом главное"], ["tile", "Плитка", "крупная цифра и полоса, показатели блоками"], ["thermostat", "Термостат", "как стандартная карточка термостата Home Assistant"]];
 function valveConfigs() {
   const M = S.ha.maps || {}, W = M.W || {}, Sm = M.S || {};
   const pick = (mp, o) => Object.fromEntries(Object.entries(o).map(([k, [m, key]]) => [k, (m === "W" ? W : Sm)[key]]).filter(([, v]) => v));
@@ -778,7 +778,7 @@ function valveConfigs() {
 function secCards() {
   if (!hasW()) return "";
   if (!CARDS) { api("api/cards").then(c => { CARDS = c; render(); }).catch(() => { CARDS = {style: "ring", url: null}; render(); }); return ""; }
-  return `<h3 style="margin-top:22px">Карточки водоочистки</h3><div class="hint">Карточки оксидайзера и умягчителя ставятся вместе с приложением и стоят на панели «Водоочистка» (раздел «Клапаны»). Выберите стиль — он применится ко всем карточкам; откройте панель заново, чтобы увидеть.</div>
+  return `<h3 style="margin-top:22px">Карточки водоочистки</h3><div class="hint">Карточки оксидайзера и умягчителя ставятся вместе с приложением и стоят на панели «Водоочистка» (раздел «Клапаны»). На любую другую панель их можно добавить без кода: «Изменить панель» → «Добавить карточку» → найдите «Бойлерная: оксидайзер» или «Бойлерная: умягчитель». Выберите стиль — он применится ко всем карточкам; откройте панель заново, чтобы увидеть.</div>
     ${CARD_STYLES.map(([k, t, d]) => `<div class="cstyle ${CARDS.style === k ? "on" : ""}"><div class="radio ${CARDS.style === k ? "on" : ""}" data-cstyle="${k}"><input type="radio" ${CARDS.style === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>
       <div class="cprev" data-cprev="${k}"></div></div>`).join("")}`;
 }

@@ -2,6 +2,13 @@
  * Карточки водоочистки «Бойлерной»: оксидайзер (обезжелезивание) и умягчитель.
  * Ставятся приложением «Бойлерная» в /config/www/boilernaya/ и регистрируются как ресурс панелей.
  *
+ * Добавляются без кода: «Добавить карточку» -> «Бойлерная: оксидайзер» или «Бойлерная: умягчитель».
+ * Нужные сущности карточка берёт сама из /local/boilernaya/cards.json (его пишет приложение).
+ *
+ *   type: custom:boilernaya-oxidizer-card | custom:boilernaya-softener-card
+ *   style: ring | tile | thermostat   (необязательно; по умолчанию - стиль из приложения)
+ *
+ * Старый вариант с явными сущностями тоже работает:
  *   type: custom:boilernaya-valve-card
  *   kind: oxidizer | softener
  *   title: Обезжелезивание          (необязательно)
@@ -14,11 +21,11 @@
  * Стиль для всех карточек хранится в /local/boilernaya/cards.json ({"style": "ring"}),
  * его меняет приложение (вкладка «Панели» -> «Карточки водоочистки»).
  */
-const BN_VERSION = "1.0.0";
-const BN_STYLES = ["ring", "tile", "list"];
-let bnGlobalStyle = null;
+const BN_VERSION = "1.1.0";
+const BN_STYLES = ["ring", "tile", "thermostat"];
+let bnGlobal = {}, bnLoaded = false;
 const bnStyleReady = fetch(`/local/boilernaya/cards.json?t=${Date.now()}`)
-  .then(r => (r.ok ? r.json() : {})).then(j => { bnGlobalStyle = j.style; }).catch(() => {});
+  .then(r => (r.ok ? r.json() : {})).then(j => { bnGlobal = j || {}; }).catch(() => {}).finally(() => { bnLoaded = true; });
 
 const C = {
   accent: "#5f8a8b",      // спокойный сине-зелёный
@@ -55,12 +62,19 @@ function when(iso) {
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 
 class BoilernayaValveCard extends HTMLElement {
-  static getStubConfig() { return {kind: "softener", entity: ""}; }
+  static getStubConfig() { return {kind: "softener"}; }
+  static getConfigElement() { return document.createElement("boilernaya-valve-card-editor"); }
   setConfig(config) {
-    if (!config.entity) throw new Error("Нужен entity: остаток объёма до промывки");
-    this._config = {kind: "softener", ...config, optional: {...(config.optional || {})}};
+    this._raw = {kind: "softener", ...config};
     if (!this.shadowRoot) this.attachShadow({mode: "open"});
-    bnStyleReady.then(() => this._render());
+    bnStyleReady.then(() => { this._resolve(); this._render(); });
+    this._resolve();
+  }
+  // сущности: из конфигурации карточки или (без кода) из cards.json, который пишет приложение
+  _resolve() {
+    const c = this._raw, auto = (bnGlobal.entities || {})[c.kind] || {};
+    this._config = {...c, entity: c.entity || auto.entity, title: c.title || auto.title,
+                    optional: {...(auto.optional || {}), ...(c.optional || {})}};
   }
   set hass(h) { this._hass = h; this._render(); }
   getCardSize() { return 4; }
@@ -85,10 +99,16 @@ class BoilernayaValveCard extends HTMLElement {
 
   _render() {
     if (!this._hass || !this._config || !this.shadowRoot) return;
+    if (!this._config.entity) {
+      if (!bnLoaded) return;
+      this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card class="empty"><div class="hcf0">${this._config.kind === "oxidizer" ? "Оксидайзер" : "Умягчитель"} не найден. Откройте приложение «Бойлерная» и выберите плату на вкладке «Устройства».</div></ha-card>`;
+      return;
+    }
     const d = this._data();
-    let style = this._config.style || bnGlobalStyle || "ring";
+    let style = this._config.style || bnGlobal.style || "ring";
+    if (style === "list") style = "thermostat";
     if (!BN_STYLES.includes(style)) style = "ring";
-    const body = style === "tile" ? this._tile(d) : style === "list" ? this._list(d) : this._ring(d);
+    const body = style === "tile" ? this._tile(d) : style === "thermostat" ? this._thermo(d) : this._ring(d);
     // вне Home Assistant (предпросмотр в приложении) ha-card/ha-icon нет - рисуем простую замену
     const inHA = !!customElements.get("ha-card");
     this.shadowRoot.innerHTML = `<style>${CSS}</style>` + (inHA ? `<ha-card class="st-${style}">${body}</ha-card>` : `<div class="hcf st-${style}">${body}</div>`);
@@ -147,12 +167,33 @@ class BoilernayaValveCard extends HTMLElement {
       ${this._regen(d)}<div class="stats">${this._stats(d).map(([k, v]) => `<div><b>${esc(v)}</b><span>${k}</span></div>`).join("")}</div>
       <div class="extra">${this._extra(d)}</div>`;
   }
-  // ---------- стиль 3: список
-  _list(d) {
-    const rows = [["До промывки", `${f1(d.remaining)} м³${d.pct != null ? ` · ${f0(d.pct)}%` : ""}`], ...this._stats(d)];
-    if (d.days != null && !d.regenerating) rows.splice(2, 0, ["Дней до промывки", f1(d.days)]);
-    return `${this._head(d)}<div class="lst">${rows.map(([k, v]) => `<div class="li"><span class="muted">${k}</span><span>${esc(v)}</span></div>`).join("")}</div>
-      ${this._regen(d)}<div class="extra">${this._extra(d)}</div>`;
+  // ---------- стиль 3: как стандартный термостат HA (дуга 270°, большая цифра в центре)
+  _thermo(d) {
+    const p = Math.max(0, Math.min(100, d.regenerating ? (d.progress ?? 0) : (d.pct ?? 0)));
+    const col = d.regenerating ? C.regen : p < 15 ? C.warn : C.accent;
+    const R = 92, cx = 120, cy = 120, a0 = 135, span = 270;
+    const pt = a => [cx + R * Math.cos(a * Math.PI / 180), cy + R * Math.sin(a * Math.PI / 180)];
+    const arc = (from, to) => { const [x1, y1] = pt(from), [x2, y2] = pt(to); return `M ${x1} ${y1} A ${R} ${R} 0 ${to - from > 180 ? 1 : 0} 1 ${x2} ${y2}`; };
+    const end = a0 + span * p / 100, [hx, hy] = pt(end);
+    const dial = `<svg viewBox="0 0 240 220" class="dial">
+      <path d="${arc(a0, a0 + span)}" stroke="${C.track}" stroke-width="20" fill="none" stroke-linecap="round"/>
+      ${p > 0.5 ? `<path d="${arc(a0, end)}" stroke="${col}" stroke-width="20" fill="none" stroke-linecap="round"/>` : ""}
+      <circle cx="${hx}" cy="${hy}" r="13" fill="var(--card-background-color, #fff)" stroke="${col}" stroke-width="3"/></svg>`;
+    const main = d.regenerating ? `<div class="dlab">Промывка</div><div class="dval">${f0(d.progress ?? 0)}<span>%</span></div><div class="dsub">${esc(d.stage || "")}${d.left != null ? ` · ещё ${f0(d.left)} мин` : ""}</div>`
+      : `<div class="dlab">До промывки</div><div class="dval">${f1(d.remaining)}<span>м³</span></div><div class="dsub">${d.capacity != null ? `из ${f1(d.capacity)} м³ · ` : ""}${f0(d.pct)}%</div>`;
+    const feats = [];
+    if (!d.regenerating) feats.push(["Промывка", d.next]);
+    if (d.flow != null) feats.push(["Сейчас", d.flow > 0 ? `${f1(d.flow)} м³/ч` : "нет расхода"]);
+    if (d.used24 != null) feats.push(["За сутки", `${f1(d.used24)} м³`]);
+    if (d.kind === "softener" && d.salt != null) feats.push(["Соль", `${f0(d.salt)}%${d.saltEnough != null ? ` · ${f0(d.saltEnough)} пром.` : ""}`, d.salt < 20]);
+    if (d.kind === "oxidizer" && d.bbIn != null) feats.push(["BB20", `${f0(d.bbIn)}% / ${f0(d.bbOut)}%`, Math.min(d.bbIn, d.bbOut ?? 100) < 10]);
+    return `<div class="th">
+      <div class="thtop"><span class="chipwrap">${d.regenerating ? `<span class="chip regen">${ICON_SYNC}промывка</span>` : d.link === false ? `<span class="chip off">нет связи</span>` : ""}</span>
+        <span class="more" data-more="${esc(this._config.entity)}">${ICON_DOTS}</span></div>
+      <div class="dialwrap" data-more="${esc(this._config.entity)}">${dial}<div class="dcenter">${main}</div></div>
+      <div class="thname">${esc(d.title)}</div>
+      <div class="feats">${feats.map(([k, v, bad]) => `<div class="feat ${bad ? "bad" : ""}"><span>${k}</span><b>${esc(v)}</b></div>`).join("")}</div>
+    </div>`;
   }
 }
 
@@ -160,6 +201,7 @@ class BoilernayaValveCard extends HTMLElement {
 const svg = (d, sz = 18) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const ICON_DROP = svg('<path d="M12 3.5c3 3.6 6 7.1 6 10.4a6 6 0 0 1-12 0c0-3.3 3-6.8 6-10.4z"/><path d="M9.5 14.5a2.6 2.6 0 0 0 2.5 2.4"/>');
 const ICON_FILTER = svg('<path d="M4 5h16l-6 7.5V19l-4 1.5v-8L4 5z"/>');
+const ICON_DOTS = svg('<circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/>', 20);
 const ICON_SYNC = svg('<path d="M20 11a8 8 0 0 0-14.6-4.4M4 4v3.6h3.6"/><path d="M4 13a8 8 0 0 0 14.6 4.4M20 20v-3.6h-3.6"/>', 13);
 
 const CSS = `
@@ -194,15 +236,60 @@ ha-card, .hcf { padding:16px; color:var(--primary-text-color, #1f2933); font-siz
 .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(90px, 1fr)); gap:8px; margin-top:12px }
 .stats div { display:flex; flex-direction:column; padding:8px 10px; border-radius:10px; background:var(--secondary-background-color, rgba(127,127,127,.08)) }
 .stats b { font-weight:500 } .stats span { font-size:12px; color:var(--secondary-text-color, #6b7785) }
-/* список */
-.lst { display:flex; flex-direction:column }
-.li { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid ${C.track} }
-.li:last-child { border-bottom:0 }
+/* термостат */
+.th { position:relative }
+.thtop { display:flex; justify-content:space-between; align-items:center; min-height:28px }
+.more { color:var(--secondary-text-color, #6b7785); cursor:pointer; display:inline-flex }
+.dialwrap { position:relative; width:100%; max-width:300px; margin:-8px auto 0; cursor:pointer }
+.dial { width:100%; display:block }
+.dcenter { position:absolute; inset:0 0 8% 0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center }
+.dlab { font-size:13px; color:var(--secondary-text-color, #6b7785) }
+.dval { font-size:52px; font-weight:400; line-height:1.05; letter-spacing:-1px }
+.dval span { font-size:20px; margin-left:3px; vertical-align:top; position:relative; top:8px; color:var(--secondary-text-color, #6b7785) }
+.dsub { font-size:12.5px; color:var(--secondary-text-color, #6b7785); margin-top:2px; max-width:62%; line-height:1.3 }
+.thname { text-align:center; font-size:16px; font-weight:500; margin:-6px 0 12px }
+.feats { display:grid; grid-template-columns:repeat(auto-fit, minmax(92px, 1fr)); gap:8px }
+.feat { display:flex; flex-direction:column; align-items:center; padding:8px 6px; border-radius:12px; background:var(--secondary-background-color, rgba(127,127,127,.08)); text-align:center }
+.feat span { font-size:11.5px; color:var(--secondary-text-color, #6b7785) } .feat b { font-weight:500; font-size:13.5px }
+.feat.bad b { color:${C.warn} }
+.hcf0 { padding:16px; color:var(--secondary-text-color, #6b7785) }
 `;
 
-if (!customElements.get("boilernaya-valve-card")) customElements.define("boilernaya-valve-card", BoilernayaValveCard);
+class BoilernayaOxidizerCard extends BoilernayaValveCard {
+  static getStubConfig() { return {}; }
+  setConfig(c) { super.setConfig({...c, kind: "oxidizer"}); }
+}
+class BoilernayaSoftenerCard extends BoilernayaValveCard {
+  static getStubConfig() { return {}; }
+  setConfig(c) { super.setConfig({...c, kind: "softener"}); }
+}
+// простой визуальный редактор: только стиль (всё остальное карточка находит сама)
+class BoilernayaCardEditor extends HTMLElement {
+  setConfig(c) { this._c = {...c}; this._draw(); }
+  set hass(h) { this._h = h; }
+  _draw() {
+    const v = this._c.style || "";
+    this.innerHTML = `<div style="padding:8px 0;display:flex;flex-direction:column;gap:8px">
+      <label style="font-size:14px">Стиль карточки</label>
+      <select style="padding:10px;border-radius:8px;font-size:15px;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color)">
+        ${[["", "Как выбрано в приложении"], ["ring", "Кольцо"], ["tile", "Плитка"], ["thermostat", "Термостат"]].map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("")}
+      </select>
+      <div style="font-size:12.5px;color:var(--secondary-text-color)">Данные карточка берёт сама — настраивать ничего не нужно.</div></div>`;
+    this.querySelector("select").onchange = e => {
+      const c = {...this._c}; if (e.target.value) c.style = e.target.value; else delete c.style;
+      this._c = c;
+      this.dispatchEvent(new CustomEvent("config-changed", {detail: {config: c}, bubbles: true, composed: true}));
+    };
+  }
+}
+const def = (n, c) => { if (!customElements.get(n)) customElements.define(n, c); };
+def("boilernaya-valve-card", BoilernayaValveCard);
+def("boilernaya-oxidizer-card", BoilernayaOxidizerCard);
+def("boilernaya-softener-card", BoilernayaSoftenerCard);
+def("boilernaya-valve-card-editor", BoilernayaCardEditor);
 window.customCards = window.customCards || [];
-if (!window.customCards.find(c => c.type === "boilernaya-valve-card"))
-  window.customCards.push({type: "boilernaya-valve-card", name: "Бойлерная: клапан водоочистки",
-    description: "Оксидайзер или умягчитель: остаток до промывки, промывка, соль и картриджи", preview: false});
+for (const c of [
+  {type: "boilernaya-oxidizer-card", name: "Бойлерная: оксидайзер", description: "Обезжелезивание: остаток до промывки, промывка, картриджи BB20", preview: true},
+  {type: "boilernaya-softener-card", name: "Бойлерная: умягчитель", description: "Умягчитель: остаток до промывки, промывка, соль", preview: true}])
+  if (!window.customCards.find(x => x.type === c.type)) window.customCards.push(c);
 console.info(`%c BOILERNAYA-CARDS %c ${BN_VERSION} `, "background:#5f8a8b;color:#fff", "");

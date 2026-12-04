@@ -246,6 +246,7 @@ async def collect() -> dict:
             "W": by_dev.get(devices.get("water_device") or "", {}),
             "S": by_dev.get(devices.get("softener_device") or "", {}), "B": own,
             "O": {"forecast_hours": str(opts.get("forecast_hours") or 3)}}   # настройки - для подписей на панелях
+    sync_cards_entities(maps)
     inactive = {int(z) for z in (opts.get("inactive_zones") or []) if str(z).isdigit()}
     znames = {int(k): v for k, v in (opts.get("zone_names") or {}).items() if str(k).isdigit() and v}
     groups = {}
@@ -1179,7 +1180,7 @@ async def api_press(req):
 # ---------- карточки водоочистки (custom:boilernaya-valve-card) ----------
 CARDS_DIR = "/homeassistant/www/boilernaya"
 CARDS_JS = "boilernaya-cards.js"
-CARD_STYLES = ("ring", "tile", "list")
+CARD_STYLES = ("ring", "tile", "thermostat")
 
 
 def cards_version() -> str:
@@ -1192,15 +1193,69 @@ def cards_style() -> str:
     try:
         with open(os.path.join(CARDS_DIR, "cards.json"), encoding="utf-8") as fh:
             st = json.load(fh).get("style")
-        return st if st in CARD_STYLES else "ring"
+        return "thermostat" if st == "list" else st if st in CARD_STYLES else "ring"
     except (OSError, ValueError):
         return "ring"
 
 
-def set_cards_style(style: str) -> None:
+def _cards_file() -> dict:
+    try:
+        with open(os.path.join(CARDS_DIR, "cards.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_cards_file(data: dict) -> None:
     os.makedirs(CARDS_DIR, exist_ok=True)
     with open(os.path.join(CARDS_DIR, "cards.json"), "w", encoding="utf-8") as fh:
-        json.dump({"style": style}, fh)
+        json.dump(data, fh, ensure_ascii=False)
+
+
+def set_cards_style(style: str) -> None:
+    d = _cards_file()
+    d["style"] = style
+    _write_cards_file(d)
+
+
+VALVE_KEYS = {
+    "oxidizer": ("W", "Обезжелезивание", {
+        "resource": ("W", "sensor/Oxidizer resource"), "capacity": ("W", "sensor/Oxidizer capacity"),
+        "days": ("W", "sensor/Oxidizer days to regeneration"), "next": ("W", "text_sensor/Oxidizer next regeneration"),
+        "flow": ("W", "sensor/Flow rate"), "used24": ("W", "sensor/Oxidizer used 24h"),
+        "regenerating": ("W", "binary_sensor/Regenerating"), "stage": ("W", "text_sensor/Regeneration stage"),
+        "stage_left": ("W", "sensor/Stage remaining"), "regen_progress": ("W", "sensor/Oxidizer regeneration progress"),
+        "regen_left": ("W", "sensor/Oxidizer regeneration left"), "link": ("W", "binary_sensor/Valve link"),
+        "bb_in": ("W", "sensor/BB20 in resource"), "bb_in_days": ("W", "sensor/BB20 in days left"),
+        "bb_out": ("W", "sensor/BB20 out resource"), "bb_out_days": ("W", "sensor/BB20 out days left")}),
+    "softener": ("S", "Умягчитель", {
+        "resource": ("W", "sensor/Softener resource"), "capacity": ("W", "sensor/Softener capacity"),
+        "days": ("W", "sensor/Softener days to regeneration"), "next": ("W", "text_sensor/Softener next regeneration"),
+        "flow": ("S", "sensor/Flow rate"), "used24": ("W", "sensor/Softener used 24h"),
+        "regenerating": ("S", "binary_sensor/Regenerating"), "stage": ("S", "text_sensor/Regeneration stage"),
+        "stage_left": ("S", "sensor/Stage remaining"), "regen_progress": ("W", "sensor/Softener regeneration progress"),
+        "regen_left": ("W", "sensor/Softener regeneration left"), "link": ("S", "binary_sensor/Valve link"),
+        "salt": ("W", "sensor/Salt level"), "salt_kg": ("W", "sensor/Salt in tank"), "salt_enough": ("W", "sensor/Salt enough for")}),
+}
+
+
+def sync_cards_entities(maps: dict) -> None:
+    """Записать в cards.json, какие сущности показывать карточкам (чтобы их можно было добавить без кода)."""
+    ents = {}
+    for kind, (mk, title, opt) in VALVE_KEYS.items():
+        main = (maps.get(mk) or {}).get("sensor/Remaining volume")
+        if not main:
+            continue
+        ents[kind] = {"title": title, "entity": main,
+                      "optional": {k: maps[m][key] for k, (m, key) in opt.items() if (maps.get(m) or {}).get(key)}}
+    d = _cards_file()
+    if d.get("entities") != ents:
+        d["entities"] = ents
+        d.setdefault("style", "ring")
+        try:
+            _write_cards_file(d)
+        except OSError:
+            LOG.warning("Не удалось записать cards.json")
 
 
 async def install_cards() -> str:

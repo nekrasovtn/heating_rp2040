@@ -14,7 +14,7 @@
 | `app/generator.py` | собирает панели (дашборды) из шаблонов под конкретный дом |
 | `app/templates/*.json.gz` | шаблоны панелей «Отопление» и «Водоочистка» с метками `⟦H:…⟧`, `⟦W:…⟧` |
 | `app/static/index.html` | весь интерфейс (одна страница, без сборки): вкладки, мастер, редактор текстов |
-| `app/www/boilernaya-cards.js` | карточка панели `custom:boilernaya-valve-card` (оксидайзер/умягчитель, стили ring/tile/list). При старте приложение копирует её в `/config/www/boilernaya/` и регистрирует как ресурс панелей; стиль для всех карточек — `/config/www/boilernaya/cards.json`, меняется на вкладке «Панели» |
+| `app/www/boilernaya-cards.js` | карточки панели `custom:boilernaya-oxidizer-card` / `custom:boilernaya-softener-card` (добавляются без кода, сущности берут из `cards.json`, который приложение обновляет в `sync_cards_entities`; стили ring/tile/thermostat). При старте приложение копирует её в `/config/www/boilernaya/` и регистрирует как ресурс панелей; стиль для всех карточек — `/config/www/boilernaya/cards.json`, меняется на вкладке «Панели» |
 | `app/integration/` | копия компонента, которую приложение ставит в `/config/custom_components` |
 
 ## server.py по разделам
