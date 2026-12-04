@@ -527,7 +527,7 @@ async def esp_versions(force: bool = False) -> dict | None:
     if not force and _versions_cache["data"] and _t.time() - _versions_cache["t"] < 3600:
         return _versions_cache["data"]
     try:
-        async with ha.session.get(ESP_REPO + "versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
+        async with ha.session.get(f"{ESP_REPO}versions.json?t={int(_t.time())}", timeout=aiohttp.ClientTimeout(total=20)) as r:
             if r.status == 200:
                 _versions_cache.update(t=_t.time(), data=json.loads(await r.text()))
     except Exception as err:  # noqa: BLE001
@@ -699,7 +699,8 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         raise HAError("github", "Не удалось скачать описание прошивок с GitHub")
     files = {}
     for rel in ver.get("files", []):
-        async with ha.session.get(ESP_REPO + rel, timeout=aiohttp.ClientTimeout(total=60)) as r:
+        async with ha.session.get(f"{ESP_REPO}{rel}?t={int(_t.time())}",   # ?t= - мимо кеша GitHub
+                                  timeout=aiohttp.ClientTimeout(total=60)) as r:
             if r.status != 200:
                 raise HAError("github", f"Не удалось скачать {rel} (HTTP {r.status})")
             files[rel] = await r.read()
