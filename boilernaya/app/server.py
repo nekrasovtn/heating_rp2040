@@ -1072,7 +1072,7 @@ async def api_esp(_req):
 
 
 # ---------------------------------------------------------------- сканер кнопок клапана
-KS_KEYS = ("status", "DATA", "K1", "K2", "K3", "high", "low", "odd", "analog")
+KS_KEYS = ("status", "DATA", "K1", "K2", "K3", "high", "low", "odd", "analog", "trace 1", "trace 2")
 
 
 async def _ks_device(dev: str):

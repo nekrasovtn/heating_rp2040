@@ -704,8 +704,8 @@ const KEY_STEPS = [
   ["down", "Нажмите и отпустите ▼ (вниз) 2–3 раза", "", 6],
   ["menu", "Нажмите «Меню» один раз", "Если меню открылось — ничего не меняйте, оно закроется само (или нажмите «Меню» ещё раз).", 6],
   ["ok", "Коротко нажмите ✓ (подтвердить) 2 раза", "Кнопки сейчас заблокированы (на экране замок), поэтому промывка не запустится. Если замка нет — подождите минуту, пока клапан заблокируется сам.", 6],
-  ["hold_ok", "Нажмите и держите ✓ (подтвердить)", "Держите до конца отсчёта. Пока кнопки заблокированы — это безопасно.", 6],
-  ["unlock", "Зажмите ▲ и ▼ одновременно и держите", "Держите до конца отсчёта — так клапан разблокируется. После этого ничего не нажимайте: блокировка включится сама.", 7]];
+  ["hold_ok", "Нажмите и держите ✓ (подтвердить)", "Нажмите, когда появится «ЗАПИСЬ», и держите до конца отсчёта. Пока кнопки заблокированы — это безопасно.", 7],
+  ["unlock", "Зажмите ▲ и ▼ одновременно и держите", "Зажмите, когда появится «ЗАПИСЬ», и держите до конца отсчёта — так клапан разблокируется. После этого ничего не нажимайте: блокировка включится сама.", 8]];
 const SCR_STEPS = [
   ["scr_main", "Основной экран", "Не нажимайте кнопки — на экране обычный режим.", 3],
   ["scr_vol", "Остаток до промывки", "Кнопками ▲/▼ выведите на экран остаток воды до промывки (м³). Если не листается — разблокируйте (▲+▼).", 3],
@@ -742,7 +742,6 @@ async function keyscanWizard(dev) {
       <div class="opts"><div class="radio on" data-what="all"><input type="radio" checked><span><b>Экран и кнопки</b><small>${SCR_STEPS.length + KEY_STEPS.length} шагов</small></span></div>
         <div class="radio" data-what="scr"><input type="radio"><span><b>Только экран</b><small>${SCR_STEPS.length} шага</small></span></div>
         <div class="radio" data-what="keys"><input type="radio"><span><b>Только кнопки</b><small>${KEY_STEPS.length} шагов</small></span></div></div>
-      <div class="dash" style="margin-top:10px"><b>Перемычка для кнопок</b><div class="hint">Кнопки клапана, похоже, меняют напряжение на линии DATA, а не посылают импульсы. Чтобы плата это измерила, соедините проводком <b>вывод DATA платы</b> (${esc(ADC_PIN[(ESP?.wrappers || []).find(x => x.role === role)?.board]?.[0] || "вход DATA")}, туда, где уже подходит делитель) с <b>аналоговым входом ${esc(ADC_PIN[(ESP?.wrappers || []).find(x => x.role === role)?.board]?.[1] || "")}</b>. Больше ничего не нужно, можно не отключая клапан.</div></div>
       <label class="switch" style="margin-top:8px"><span>Кнопки на отдельных проводах<small>только для клапанов, где кнопки не на проводе DATA: подключите их к K1–K3 через делители 47к/100к</small></span><span class="toggle"><input type="checkbox" data-probes><i></i></span></label>
       <div class="row" style="margin-top:12px"><button data-go>Начать</button></div>`;
     let what = "all";
@@ -754,12 +753,12 @@ async function keyscanWizard(dev) {
       try { const r = await api("api/keyscan?dev=" + dev); if (r.status === "done:" + step) return r; } catch (e) {} }
     throw new Error("плата не ответила — проверьте, что она на связи и прошивка обновлена"); };
   const norm = t => String(t || "").toLowerCase().replace(/[\s:]/g, "").replace(/,/g, ".").replace(/м³\/ч|m³\/h|м3\/ч|м³|m³|м3/g, "");
-  const KS_LBL = {DATA: "DATA", K1: "K1", K2: "K2", K3: "K3", high: "HIGH, мкс", low: "LOW, мкс", odd: "Необычные", analog: "Аналог"};
-  const lines = r => ["DATA", "high", "low", "odd", "analog", ...(probes ? ["K1", "K2", "K3"] : [])].filter(k => r[k] != null).map(k => `${KS_LBL[k]}: ${String(r[k] || "—").replace(/^[^|]*\|/, "")}`).join("\n");
+  const KS_LBL = {DATA: "DATA", K1: "K1", K2: "K2", K3: "K3", high: "HIGH, мкс", low: "LOW, мкс", odd: "Необычные", analog: "Аналог", "trace 1": "Осциллограмма 1", "trace 2": "Осциллограмма 2"};
+  const lines = r => ["DATA", "high", "low", "odd", "analog", "trace 1", "trace 2", ...(probes ? ["K1", "K2", "K3"] : [])].filter(k => r[k] != null).map(k => `${KS_LBL[k]}: ${String(r[k] || "—").replace(/^[^|]*\|/, "")}`).join("\n");
   const run = async i => {
     if (i >= steps.length) return finish();
     const [step, title, hint, sec, scr] = steps[i];
-    body.innerHTML = `<div class="hint">Шаг ${i + 1} из ${steps.length} · ${scr ? "экран" : "кнопки"}</div><h2 style="margin:6px 0">${esc(title)}</h2><div class="hint">${esc(hint)}</div>
+    body.innerHTML = `<div class="hint">Шаг ${i + 1} из ${steps.length} · ${scr ? "экран" : "кнопки — нажимайте только когда появится «ЗАПИСЬ»"}</div><h2 style="margin:6px 0">${esc(title)}</h2><div class="hint">${esc(hint)}</div>
       ${scr ? `<label class="field" style="margin-top:10px"><span>Что сейчас на экране клапана? (например 2.35 или 14:52)</span><input type="text" data-typed></label><div class="row" style="margin-top:8px"><button data-rec>Записать</button></div>` : ""}
       <div class="mstat" style="margin-top:12px;${scr ? "display:none" : ""}" data-st><span class="sp"></span><span data-t>Приготовьтесь… запись начнётся через 3</span></div><div data-res></div>`;
     const st = body.querySelector("[data-t]"), stw = body.querySelector("[data-st]");
@@ -772,7 +771,7 @@ async function keyscanWizard(dev) {
         await api("api/keyscan", {dev, step, seconds: sec});
         const t0 = Date.now(), tick = setInterval(() => { const left = Math.max(0, sec - Math.floor((Date.now() - t0) / 1000)); st.textContent = left ? `ЗАПИСЬ — ${title.toLowerCase()} · ещё ${left} с` : "Обрабатываю…"; }, 250);
         const r = await poll(step, sec * 1000); clearInterval(tick);
-        const res = {step, title, kind: scr ? "screen" : "key", typed, display: r.display, DATA: r.DATA, high: r.high, low: r.low, odd: r.odd, analog: r.analog, ...(probes ? {K1: r.K1, K2: r.K2, K3: r.K3} : {})};
+        const res = {step, title, kind: scr ? "screen" : "key", typed, display: r.display, DATA: r.DATA, high: r.high, low: r.low, odd: r.odd, analog: r.analog, trace1: r["trace 1"], trace2: r["trace 2"], ...(probes ? {K1: r.K1, K2: r.K2, K3: r.K3} : {})};
         results.push(res);
         const okScr = scr && norm(r.display) === norm(typed);
         stw.className = "mstat ok"; st.textContent = scr ? (okScr ? `✓ Записано. Прошивка видит то же: «${r.display}» — экран распознаётся верно` : `✓ Записано. Прошивка видит «${r.display || "—"}» — это пойдёт в обучение`) : "✓ Записано";
