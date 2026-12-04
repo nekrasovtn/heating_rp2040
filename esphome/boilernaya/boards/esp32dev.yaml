@@ -1,0 +1,10 @@
+# Плата: ESP32 DevKit (ESP32-WROOM-32, 30/38 выводов), 4 МБ flash.
+substitutions:
+  rs485_tx: GPIO17     # -> DI/TXD модуля RS-485 (к RP2040)
+  rs485_rx: GPIO16     # <- RO/RXD модуля RS-485
+  runxin_pin: GPIO27   # <- линия данных дисплея клапана Runxin (через делитель 47k/100k)
+
+esp32:
+  board: esp32dev
+  framework:
+    type: ${esp_framework}

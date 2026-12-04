@@ -6,7 +6,7 @@
     # Runxin F63P3 -> Home Assistant (ESPHome)
 #
 # Подключение:
-#   линия данных шлейфа дисплея --47k--+-- D5 (GPIO14)
+#   линия данных шлейфа дисплея --47k--+-- вход платы (D1 mini: D5)
 #                                      |
 #                                    100k
 #                                      |
@@ -20,10 +20,10 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_softener
-    version: "1.0.0"
+    version: "1.1.0"
 
-esp8266:
-  board: d1_mini
+substitutions:
+  esp_framework: esp-idf   # для плат ESP32; чип и выводы - в boards/<плата>.yaml
 
 api:
   reboot_timeout: 0s   # не перезагружаться, если HA недоступен: логика работает без HA
@@ -72,7 +72,7 @@ external_components:
 # в HA: открыть сущность -> шестерёнка -> Название (entity_id не изменится).
 runxin:
   id: runxin_valve
-  pin: GPIO14
+  pin: ${runxin_pin}
  
   # основное
   remaining_volume:

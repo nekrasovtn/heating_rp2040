@@ -209,6 +209,7 @@ async def collect() -> dict:
     entry = entries[0] if entries else None
     dev_name = {d["id"]: d.get("name_by_user") or d.get("name") for d in devs}
     dev_sw = {d["id"]: d.get("sw_version") for d in devs}
+    dev_orig = {d["id"]: d.get("name") for d in devs}   # имя из прошивки (без переименования в HA)
     found: dict[str, str] = {}
     by_dev: dict[str, dict[str, str]] = {}
     esphome_devs: dict[str, str] = {}
@@ -259,17 +260,27 @@ async def collect() -> dict:
                and e.get("disabled_by") is None
                and (e.get("device_id") in our_devs or e.get("platform") == DOMAIN)]
     want |= set(updates)
+    import re as _re
+    want |= {e for k, e in maps["H"].items() if _re.search(r"/(K\d+ |Ветер|Прогноз|HA \d)", k)}
+    want |= {s["entity_id"] for s in states if s["entity_id"].startswith("weather.") or s["entity_id"] == "sun.sun"}
     ATTRS = ("friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
              "installed_version", "latest_version", "in_progress", "update_percentage", "title",
-             "device_class", "release_url")
-    cand = {"energy": [], "power": [], "media_player": [], "weather": []}
+             "device_class", "release_url", "temperature", "humidity", "cloud_coverage", "wind_speed",
+             "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution")
+    cand = {"energy": [], "power": [], "media_player": [], "weather": [],
+            "temperature": [], "illuminance": [], "wind": [], "percent": []}
     for s in states:
         a = s.get("attributes", {})
         dom = s["entity_id"].split(".")[0]
         row = {"entity_id": s["entity_id"], "name": a.get("friendly_name", s["entity_id"]),
                "state": s.get("state"), "unit": a.get("unit_of_measurement")}
-        if dom == "sensor" and a.get("device_class") in ("energy", "power"):
+        if dom == "sensor" and a.get("device_class") in ("energy", "power", "temperature", "illuminance"):
             cand[a["device_class"]].append(row)
+        elif dom == "sensor" and (a.get("device_class") == "wind_speed"
+                                  or a.get("unit_of_measurement") in ("m/s", "km/h", "mph")):
+            cand["wind"].append(row)
+        elif dom == "sensor" and a.get("unit_of_measurement") == "%" and a.get("device_class") in (None, ""):
+            cand["percent"].append(row)
         elif dom in ("media_player", "weather"):
             cand[dom].append(row)
     services = await ha.call({"type": "get_services"})
@@ -283,7 +294,7 @@ async def collect() -> dict:
         "esphome_devices": [{"id": k, "name": v} for k, v in sorted(esphome_devs.items(), key=lambda x: x[1])],
         "maps": maps,
         "groups": groups,
-        "esp": {role: {"device_id": d, "name": esphome_devs.get(d), "sw": dev_sw.get(d)}
+        "esp": {role: {"device_id": d, "name": esphome_devs.get(d), "orig": dev_orig.get(d), "sw": dev_sw.get(d)}
                 for role, d in devices.items() if d},
         "updates": updates,
         "states": {k: {"state": v["state"], "name": v["attributes"].get("friendly_name"),
@@ -499,9 +510,11 @@ PKG_DIR = ESP_DIR + "/boilernaya"
 ESP_REPO = "https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/main/esphome/boilernaya/"
 ROLE_KEYS = {"heating": "boilernaya_heating_api_key", "water-filter": "boilernaya_filter_api_key",
              "water-softener": "boilernaya_softener_api_key"}
-ROLE_DEFAULTS = {"heating": ("boilernaya-heating", "Котельная"),
-                 "water-filter": ("water-filter", "Фильтр воды"),
+ROLE_DEFAULTS = {"heating": ("boilernaya-heating", "Контроллер отопления"),
+                 "water-filter": ("water-filter", "Обезжелезивание (Оксидайзер)"),
                  "water-softener": ("water-softener", "Умягчитель")}
+# плата по умолчанию, если в versions.json нет раздела boards (старые версии)
+ROLE_BOARD = {"heating": "esp32s3_supermini", "water-filter": "esp32dev", "water-softener": "d1_mini"}
 DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener"}
 _versions_cache: dict = {"t": 0, "data": None}
 
@@ -560,8 +573,54 @@ def _old_value(text: str, pattern: str) -> str | None:
     return m.group(1) if m else None
 
 
+def role_boards(ver: dict, role: str) -> tuple[list[str], str]:
+    """Какие платы подходят контроллеру и какая по умолчанию (из versions.json)."""
+    r = ver.get(role, {})
+    allowed = [b["id"] for b in r.get("boards", [])] or [ROLE_BOARD[role]]
+    return allowed, r.get("board_default") or ROLE_BOARD[role]
+
+
+def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, board: str,
+                 rp_url: str | None) -> str:
+    return ("# Файл устройства создан приложением «Бойлерная». Сама прошивка - в папке boilernaya/\n"
+            "# (обновляется с GitHub). Здесь только имя устройства, плата и адреса.\n"
+            "substitutions:\n"
+            f"  device_name: {device_name}\n"
+            f"  friendly_name: {json.dumps(friendly_name, ensure_ascii=False)}\n"
+            + (f"  rp_fw_url: {json.dumps(rp_url)}\n" if role == "heating" and rp_url else "")
+            + "packages:\n"
+            f"  board: !include boilernaya/boards/{board}.yaml\n"
+            f"  boilernaya: !include boilernaya/{ver[role]['file']}\n")
+
+
+def upgrade_wrappers(ver: dict) -> list[str]:
+    """Файлы устройств старого вида (без платы) дополнить строкой платы по умолчанию,
+    иначе после обновления пакета они перестанут собираться."""
+    import re
+    done = []
+    file_role = {v["file"]: k for k, v in ver.items() if isinstance(v, dict) and v.get("file")}
+    for f in sorted(os.listdir(ESP_DIR)):
+        if not f.endswith(".yaml") or f == "secrets.yaml":
+            continue
+        path = os.path.join(ESP_DIR, f)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                txt = fh.read()
+        except OSError:
+            continue
+        m = re.search(r"\n(\s+)boilernaya: !include boilernaya/([\w.-]+\.yaml)", txt)
+        if not m or "boilernaya/boards/" in txt or m.group(2) not in file_role:
+            continue
+        board = role_boards(ver, file_role[m.group(2)])[1]
+        txt = txt.replace(m.group(0), f"\n{m.group(1)}board: !include boilernaya/boards/{board}.yaml{m.group(0)}", 1)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(txt)
+        done.append(f)
+    return done
+
+
 async def esp_prepare(role: str, config: str | None, device_name: str | None,
-                      friendly_name: str | None, wifi: dict | None) -> dict:
+                      friendly_name: str | None, wifi: dict | None, board: str | None = None) -> dict:
     """Скачать пакет с GitHub, подготовить секреты и файл устройства. Компиляцию запускает интерфейс."""
     import re
     import time as _t
@@ -590,6 +649,7 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
                 fh.write(data)
             os.replace(dst + ".tmp", dst)
     await asyncio.get_running_loop().run_in_executor(None, write_pkg)
+    await asyncio.get_running_loop().run_in_executor(None, upgrade_wrappers, ver)
 
     dn, fn = ROLE_DEFAULTS[role]
     device_name = re.sub(r"[^a-z0-9-]", "-", (device_name or dn).lower()).strip("-") or dn
@@ -604,6 +664,11 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         with open(path, encoding="utf-8") as fh:
             old = fh.read()
     is_wrapper = "boilernaya/" in old and "packages:" in old
+    allowed, board_def = role_boards(ver, role)
+    if not board:
+        board = _old_value(old, r"boilernaya/boards/([\w-]+)\.yaml") or board_def
+    if board not in allowed:
+        raise HAError("board", "Эта плата не подходит для выбранного контроллера")
     rp_url = None
     if old and not is_wrapper:
         # переход на пакет: ключ API и имя берём из старого файла - устройство останется тем же
@@ -640,18 +705,11 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
     if role == "heating" and not rp_url:
         base = (await ha.rest("GET", "/config")).get("internal_url") or "http://homeassistant.local:8123"
         rp_url = base.rstrip("/") + "/local/rp2040/"
-    wrapper = ("# Файл устройства создан приложением «Бойлерная». Сама прошивка - в папке boilernaya/\n"
-               "# (обновляется с GitHub). Здесь только имя устройства и адреса.\n"
-               "substitutions:\n"
-               f"  device_name: {device_name}\n"
-               f"  friendly_name: {json.dumps(friendly_name, ensure_ascii=False)}\n"
-               + (f"  rp_fw_url: {json.dumps(rp_url)}\n" if role == "heating" else "")
-               + "packages:\n"
-               f"  boilernaya: !include boilernaya/{ver[role]['file']}\n")
+    wrapper = wrapper_text(role, ver, device_name, friendly_name, board, rp_url)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(wrapper)
     return {"config": config, "device_name": device_name, "version": ver[role]["version"],
-            "api_key": api_key}
+            "api_key": api_key, "board": board}
 
 
 async def esp_adopt(device_name: str, api_key: str) -> dict:
@@ -827,7 +885,7 @@ async def api_esp_prepare(req):
     b = await req.json()
     try:
         return ok(await esp_prepare(b.get("role"), b.get("config"), b.get("device_name"),
-                                    b.get("friendly_name"), b.get("wifi")))
+                                    b.get("friendly_name"), b.get("wifi"), b.get("board")))
     except HAError as err:
         return fail(err.message)
     except OSError as err:

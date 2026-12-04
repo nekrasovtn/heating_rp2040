@@ -2,11 +2,13 @@
 #  Бойлерная: контроллер отопления (ESP32-S3 + RP2040 по Modbus RTU)
 #  Пакет подключается из файла устройства, который создаёт приложение «Бойлерная»:
 #     substitutions: {device_name: termo2, friendly_name: Termo2}
-#     packages: {boilernaya: !include boilernaya/heating.yaml}
+#     packages: {board: !include boilernaya/boards/esp32s3_supermini.yaml,
+#                boilernaya: !include boilernaya/heating.yaml}
 #  Секреты (secrets.yaml): wifi_ssid, wifi_password, boilernaya_heating_api_key,
 #  boilernaya_ap_password. Подробно: docs/04-esp-heating.md в репозитории.
 # =============================================================================
 substitutions:
+  esp_framework: arduino   # чип и выводы - в boards/<плата>.yaml
   rp_fw_url: "http://homeassistant.local:8123/local/rp2040/"   # откуда ESP берёт прошивку RP2040
 
 # v3.4 (климат): уличный датчик, упреждение, обучение, вход освещённости,
@@ -23,18 +25,11 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.10.0"
-
-esp32:
-  variant: esp32s3
-  framework:
-    type: arduino
-  flash_size: 4MB
+    version: "3.11.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
   baud_rate: 0
-  hardware_uart: USB_SERIAL_JTAG
 
 api:
   encryption:
@@ -56,8 +51,8 @@ debug:
 
 uart:
   id: uart_modbus_server
-  tx_pin: GPIO4
-  rx_pin: GPIO5
+  tx_pin: ${rs485_tx}   # номер вывода задаёт файл платы (boards/*.yaml)
+  rx_pin: ${rs485_rx}
   baud_rate: 9600
 
 modbus:
@@ -506,6 +501,13 @@ globals:
   - id: g_ha_solar_ahead
     type: float
     initial_value: 'NAN'
+  # v3.11: когда HA последний раз прислал значение (старше 3 ч - не используем)
+  - id: g_ha_outdoor_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: g_ha_solar_ms
+    type: uint32_t
+    initial_value: '0'
   # телеметрия климата от RP
   - id: g_clim_outdoor
     type: float
@@ -834,16 +836,16 @@ modbus_server:
         read_lambda: 'return (uint16_t)(id(g_clim_reset_counter) & 0xFFFF);'
       - address: 0x0046
         value_type: S_WORD
-        read_lambda: 'float v = id(g_ha_outdoor); if (isnan(v) || v < -60 || v > 60) return (int16_t)0x7FFF; return (int16_t)lroundf(v * 10.0f);'
+        read_lambda: 'float v = id(g_ha_outdoor); if (isnan(v) || v < -60 || v > 60 || millis() - id(g_ha_outdoor_ms) > 10800000UL) return (int16_t)0x7FFF; return (int16_t)lroundf(v * 10.0f);'
       - address: 0x0047
         value_type: U_WORD
-        read_lambda: 'float v = id(g_ha_solar); if (isnan(v)) return (uint16_t)0xFFFF; return (uint16_t)lroundf(constrain(v, 0.0f, 100.0f) * 10.0f);'
+        read_lambda: 'float v = id(g_ha_solar); if (isnan(v) || millis() - id(g_ha_solar_ms) > 10800000UL) return (uint16_t)0xFFFF; return (uint16_t)lroundf(constrain(v, 0.0f, 100.0f) * 10.0f);'
       - address: 0x0048
         value_type: U_WORD
         read_lambda: 'return id(g_clim_valid) ? 1 : 0;'
       - address: 0x0049
         value_type: U_WORD
-        read_lambda: 'float v = id(g_ha_solar_ahead); if (isnan(v)) return (uint16_t)0xFFFF; return (uint16_t)lroundf(constrain(v, 0.0f, 100.0f) * 10.0f);'
+        read_lambda: 'float v = id(g_ha_solar_ahead); if (isnan(v) || millis() - id(g_ha_solar_ms) > 10800000UL) return (uint16_t)0xFFFF; return (uint16_t)lroundf(constrain(v, 0.0f, 100.0f) * 10.0f);'
       # v3.5: ограничение ГВС (1/0). 0xFFFF, пока ESP не подтянул эхо с RP - RP такое значение игнорирует.
       - address: 0x004A
         value_type: U_WORD
@@ -2483,34 +2485,10 @@ sensor:
     accuracy_decimals: 2
     update_interval: 10s
 
-  # ==== v3.4: входы из Home Assistant (внутренние, в HA не дублируются) ====
-  # Температура на улице по погоде HA - запасной вариант, если уличный датчик
-  # на RP пропал. Entity погоды при необходимости поменяйте на свою.
-  - platform: homeassistant
-    id: ha_weather_temp
-    entity_id: weather.forecast_home_assistant
-    attribute: temperature
-    internal: true
-    on_value:
-      then:
-        - lambda: 'id(g_ha_outdoor) = x;'
-  # Индекс солнца 0..100 (создан в HA как шаблонный датчик "Солнечный индекс":
-  # высота солнца x облачность; при желании в нём можно подставить реальный
-  # датчик освещённости - ничего перепрошивать не нужно).
-  - platform: homeassistant
-    id: ha_solar_index
-    entity_id: sensor.solnechnyi_indeks
-    internal: true
-    on_value:
-      then:
-        - lambda: 'id(g_ha_solar) = x;'
-  - platform: homeassistant
-    id: ha_solar_index_ahead
-    entity_id: sensor.solnechnyi_indeks_cherez_chas
-    internal: true
-    on_value:
-      then:
-        - lambda: 'id(g_ha_solar_ahead) = x;'
+  # v3.11: улица по погоде и индекс солнца больше не читаются из конкретных сущностей HA -
+  # их присылает компонент «Бойлерная» в числа «HA 1..3» (см. number: ниже). Источник
+  # (какая погода, датчик освещённости или расчёт по солнцу и облачности) выбирается в
+  # приложении на вкладке «Погода», перепрошивать ничего не нужно.
 
   # ==== v3.4: климат - телеметрия ====
   - platform: template
@@ -3225,6 +3203,41 @@ select:
     initial_option: "Воскресенье"
 
 number:
+  # v3.11: входы из HA для RP2040 - их пишет компонент «Бойлерная» (вкладка «Погода»).
+  # Значение старше 3 ч считается устаревшим (см. регистры 0x0046/0x0047/0x0049).
+  - platform: template
+    name: "HA 1: улица по погоде"
+    id: ha_outdoor_number
+    min_value: -60
+    max_value: 60
+    step: 0.1
+    optimistic: true
+    unit_of_measurement: "°C"
+    entity_category: config
+    set_action:
+      - lambda: 'id(g_ha_outdoor) = x; id(g_ha_outdoor_ms) = millis();'
+  - platform: template
+    name: "HA 2: солнце сейчас"
+    id: ha_solar_number
+    min_value: 0
+    max_value: 100
+    step: 1
+    optimistic: true
+    unit_of_measurement: "%"
+    entity_category: config
+    set_action:
+      - lambda: 'id(g_ha_solar) = x; id(g_ha_solar_ms) = millis();'
+  - platform: template
+    name: "HA 3: солнце через час"
+    id: ha_solar_ahead_number
+    min_value: 0
+    max_value: 100
+    step: 1
+    optimistic: true
+    unit_of_measurement: "%"
+    entity_category: config
+    set_action:
+      - lambda: 'id(g_ha_solar_ahead) = x; id(g_ha_solar_ms) = millis();'
   # v6.5: ветер - HA пишет текущий и ожидаемый (через 2-5 ч), м/с; поправка - °C эффективной температуры на 1 м/с сверх обычного ветра
   - platform: template
     name: "Ветер 1: сейчас"

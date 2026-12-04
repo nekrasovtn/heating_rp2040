@@ -58,6 +58,55 @@ def heating_on(demand_on: bool, dhw_charging: bool) -> bool:
 WIND_TO_MS = {"m/s": 1.0, "km/h": 1 / 3.6, "mph": 0.44704, "kn": 0.514444, "ft/s": 0.3048}
 
 
+PRESSURE_TO_HPA = {"hPa": 1.0, "mbar": 1.0, "Pa": 0.01, "kPa": 10.0, "inHg": 33.8639, "mmHg": 1.33322, "psi": 68.9476}
+
+
+def sun_elevation(lat: float, lon: float, when: datetime) -> float:
+    """Высота солнца над горизонтом, градусы (упрощённые формулы NOAA, точность ~0,5°)."""
+    import math
+    jd = when.timestamp() / 86400.0 + 2440587.5
+    d = jd - 2451545.0
+    g = math.radians((357.529 + 0.98560028 * d) % 360)
+    q = (280.459 + 0.98564736 * d) % 360
+    lam = math.radians(q + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    eps = math.radians(23.439 - 0.00000036 * d)
+    ra = math.degrees(math.atan2(math.cos(eps) * math.sin(lam), math.cos(lam)))
+    dec = math.asin(math.sin(eps) * math.sin(lam))
+    gmst = (18.697374558 + 24.06570982441908 * d) % 24
+    ha = math.radians((gmst * 15 + lon - ra) % 360)
+    la = math.radians(lat)
+    return math.degrees(math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha)))
+
+
+def solar_index(elevation: float, cloud_pct: float | None) -> float:
+    """Индекс солнца 0..100 %: высота солнца (100 % при 50° и выше) × прозрачность неба.
+    Облачность учитывается по формуле Кастена: 100 % облаков = 25 % солнца."""
+    import math
+    clear = max(0.0, min(1.0, math.sin(math.radians(elevation)) / math.sin(math.radians(50))))
+    c = 0.0 if cloud_pct is None else max(0.0, min(100.0, float(cloud_pct))) / 100
+    return round(100 * clear * (1 - 0.75 * c ** 3.4), 1)
+
+
+def lux_index(lux: float, full: float) -> float:
+    """Освещённость (лк) -> индекс солнца 0..100 % (full лк = 100 %)."""
+    return round(max(0.0, min(100.0, 100 * float(lux) / max(1.0, float(full)))), 1)
+
+
+def forecast_at(forecast: list[dict[str, Any]], now: datetime, hours: float, field: str) -> float | None:
+    """Значение поля прогноза на момент now+hours (ближайший час прогноза в пределах 1 ч)."""
+    best, bd = None, 1.01
+    for item in forecast:
+        try:
+            t = datetime.fromisoformat(str(item["datetime"]).replace("Z", "+00:00"))
+        except (KeyError, ValueError):
+            continue
+        dd = abs((t - now).total_seconds() / 3600 - hours)
+        v = item.get(field)
+        if dd < bd and isinstance(v, (int, float)):
+            best, bd = float(v), dd
+    return best
+
+
 def forecast_inputs(forecast: list[dict[str, Any]], now: datetime, wind_unit: str = "km/h"
                     ) -> tuple[float | None, float | None]:
     """(ожидаемое изменение улицы через 2–5 ч, ветер через 2–5 ч в м/с).

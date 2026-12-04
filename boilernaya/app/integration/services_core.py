@@ -36,7 +36,6 @@ from .logic import (
     PeriodBase,
     StageDetector,
     count_recent,
-    forecast_inputs,
     heating_on,
 )
 
@@ -351,43 +350,6 @@ class BoilerPower:
             _LOGGER.info("Ступень котла по счётчикам: %s (было %s)", want, st.state)
             await self.hass.services.async_call("select", "select_option",
                                                 {"entity_id": sel, "option": want})
-
-
-class ForecastFeeder:
-    """Раз в 30 минут передаёт на контроллер ожидаемое изменение улицы и ветер."""
-
-    def __init__(self, hub: Hub) -> None:
-        self.hub = hub
-        self.hass = hub.hass
-        self.last: dict[str, Any] = {}
-
-    async def async_start(self) -> None:
-        self.hub.unsubs.append(async_track_time_interval(self.hass, self.run, timedelta(minutes=30)))
-        self.hass.async_create_task(self.run())
-
-    async def run(self, _now=None) -> None:
-        o = self.hub.opts
-        weather = o.get(CONF_WEATHER)
-        if not o.get(CONF_FORECAST) or not weather or not self.hass.states.get(weather):
-            return
-        try:
-            resp = await self.hass.services.async_call(
-                "weather", "get_forecasts", {"type": "hourly"},
-                target={"entity_id": weather}, blocking=True, return_response=True)
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Прогноз недоступен: %s", err)
-            return
-        fc = (resp or {}).get(weather, {}).get("forecast") or []
-        unit = self.hass.states.get(weather).attributes.get("wind_speed_unit", "km/h")
-        delta, wind_ahead = forecast_inputs(fc, dt_util.now(), unit)
-        ws = self.hass.states.get(weather).attributes.get("wind_speed")
-        from .logic import WIND_TO_MS
-        wind_now = round(float(ws) * WIND_TO_MS.get(unit, 1.0), 1) if isinstance(ws, (int, float)) else None
-        self.last = {"delta": delta, "wind_now": wind_now, "wind_ahead": wind_ahead}
-        for key, val in (("fc_delta", delta), ("wind_now", wind_now), ("wind_ahead", wind_ahead)):
-            eid = self.hub.h(key)
-            if eid and val is not None:
-                await self.hass.services.async_call("number", "set_value", {"entity_id": eid, "value": val})
 
 
 class PeriodTracker:

@@ -1,23 +1,83 @@
 {
   "heating": {
-    "version": "3.10.0",
+    "version": "3.11.0",
     "file": "heating.yaml",
-    "title": "Контроллер отопления (ESP32-S3)",
-    "board": "esp32s3"
+    "title": "Контроллер отопления",
+    "board_default": "esp32s3_supermini",
+    "boards": [
+      {
+        "id": "esp32s3_supermini",
+        "title": "ESP32-S3 Supermini",
+        "tested": true
+      },
+      {
+        "id": "esp32dev",
+        "title": "ESP32 DevKit (WROOM-32)",
+        "tested": false
+      },
+      {
+        "id": "esp32c3_supermini",
+        "title": "ESP32-C3 Supermini",
+        "tested": false
+      }
+    ]
   },
   "water-filter": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "file": "water-filter.yaml",
-    "title": "Плата оксидайзера (ESP32)",
-    "board": "esp32dev"
+    "title": "Обезжелезивание (Оксидайзер)",
+    "board_default": "esp32dev",
+    "boards": [
+      {
+        "id": "esp32dev",
+        "title": "ESP32 DevKit (WROOM-32)",
+        "tested": true
+      },
+      {
+        "id": "esp32s3_supermini",
+        "title": "ESP32-S3 Supermini",
+        "tested": false
+      },
+      {
+        "id": "esp32c3_supermini",
+        "title": "ESP32-C3 Supermini",
+        "tested": false
+      }
+    ]
   },
   "water-softener": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "file": "water-softener.yaml",
-    "title": "Плата умягчителя (Wemos D1 mini)",
-    "board": "d1_mini"
+    "title": "Умягчитель",
+    "board_default": "d1_mini",
+    "boards": [
+      {
+        "id": "d1_mini",
+        "title": "Wemos D1 mini (ESP8266)",
+        "tested": true
+      },
+      {
+        "id": "esp32dev",
+        "title": "ESP32 DevKit (WROOM-32)",
+        "tested": false
+      },
+      {
+        "id": "esp32s3_supermini",
+        "title": "ESP32-S3 Supermini",
+        "tested": false
+      },
+      {
+        "id": "esp32c3_supermini",
+        "title": "ESP32-C3 Supermini",
+        "tested": false
+      }
+    ]
   },
   "files": [
+    "boards/d1_mini.yaml",
+    "boards/esp32c3_supermini.yaml",
+    "boards/esp32dev.yaml",
+    "boards/esp32s3_supermini.yaml",
     "components/runxin/__init__.py",
     "components/runxin/runxin.cpp",
     "components/runxin/runxin.h",

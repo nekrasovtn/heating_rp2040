@@ -1,0 +1,11 @@
+# Плата: ESP32-C3 Supermini, 4 МБ flash.
+substitutions:
+  rs485_tx: GPIO21     # -> DI/TXD модуля RS-485 (к RP2040)
+  rs485_rx: GPIO20     # <- RO/RXD модуля RS-485
+  runxin_pin: GPIO4    # <- линия данных дисплея клапана Runxin (через делитель 47k/100k)
+
+esp32:
+  variant: esp32c3
+  flash_size: 4MB
+  framework:
+    type: ${esp_framework}

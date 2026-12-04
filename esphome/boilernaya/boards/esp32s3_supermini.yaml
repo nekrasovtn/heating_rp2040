@@ -1,0 +1,14 @@
+# Плата: ESP32-S3 Supermini (TENSTAR ROBOT и аналоги), 4 МБ flash.
+# Подключается файлом устройства (его пишет приложение «Бойлерная»):
+#   packages: {board: !include boilernaya/boards/esp32s3_supermini.yaml, ...}
+# Здесь только то, что зависит от платы: чип, фреймворк и номера выводов.
+substitutions:
+  rs485_tx: GPIO4      # -> DI/TXD модуля RS-485 (к RP2040)
+  rs485_rx: GPIO5      # <- RO/RXD модуля RS-485
+  runxin_pin: GPIO6    # <- линия данных дисплея клапана Runxin (через делитель 47k/100k)
+
+esp32:
+  variant: esp32s3
+  flash_size: 4MB
+  framework:
+    type: ${esp_framework}

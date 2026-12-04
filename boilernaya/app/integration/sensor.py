@@ -114,6 +114,25 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
                     device_class=SensorDeviceClass.MONETARY, state_class=SensorStateClass.TOTAL_INCREASING,
                     precision=0, icon="mdi:cash"),
     ]
+    wf = s.get("forecast")
+    if wf is not None:
+        T = SensorDeviceClass.TEMPERATURE
+        for key, name, unit, dc, icon, prec in (
+            ("outdoor", "Погода: улица (для контроллера)", "°C", T, None, 1),
+            ("delta", "Погода: изменение улицы через 2–5 ч", "°C", None, "mdi:thermometer-chevron-down", 1),
+            ("wind_now", "Погода: ветер сейчас", "m/s", SensorDeviceClass.WIND_SPEED, None, 1),
+            ("wind_ahead", "Погода: ветер через 2–5 ч", "m/s", SensorDeviceClass.WIND_SPEED, None, 1),
+            ("cloud", "Погода: облачность", PERCENTAGE, None, "mdi:weather-cloudy", 0),
+            ("humidity", "Погода: влажность", PERCENTAGE, SensorDeviceClass.HUMIDITY, None, 0),
+            ("pressure", "Погода: давление", "hPa", SensorDeviceClass.ATMOSPHERIC_PRESSURE, None, 0),
+            ("solar", "Погода: солнце сейчас", PERCENTAGE, None, "mdi:white-balance-sunny", 0),
+            ("solar_ahead", "Погода: солнце через час", PERCENTAGE, None, "mdi:weather-sunset-up", 0),
+            ("sun_elevation", "Погода: высота солнца", "°", None, "mdi:angle-acute", 1),
+        ):
+            out.append(ValueSensor(hub, f"wx_{key}", name, "heating", lambda k=key: wf.v.get(k),
+                                   [wf.listeners], unit=unit, device_class=dc, precision=prec, icon=icon,
+                                   attrs_fn=(lambda: {"обновлено": wf.v.get("updated"),
+                                                      "погода": wf.v.get("condition")}) if key == "outdoor" else None))
     bp = s.get("boiler_power")
     if bp and bp.entities:
         out.append(ValueSensor(hub, "boiler_power", "Котёл: мощность сейчас", "heating", bp.power,

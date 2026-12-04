@@ -20,10 +20,10 @@ from .api import async_register as async_register_api
 from .const import DOMAIN, LIVE_OPTIONS, PLATFORMS
 from .hub import Hub
 from .notifier import Notifier
+from .weather import WeatherFeeder
 from .services_core import (
     BoilerPower,
     EnergyCounter,
-    ForecastFeeder,
     HouseMeter,
     LoadTracker,
     PeriodTracker,
@@ -59,7 +59,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "load": LoadTracker(hub),
             "energy": energy,
             "costs": PeriodTracker(hub, "costs", lambda: _sum(energy.values()), energy.stat_ids),
-            "forecast": ForecastFeeder(hub),
+            "forecast": WeatherFeeder(hub),
             "boiler_power": BoilerPower(hub),
         })
         house = HouseMeter(hub)

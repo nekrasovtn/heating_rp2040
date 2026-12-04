@@ -156,3 +156,23 @@ def test_water_alert_parse():
     assert L.parse_water_alert("✅ Регенерация умягчителя завершена", "Длительность 47 мин.") == \
         ("water_regen_end_so", {"minutes": "47"})
     assert L.parse_water_alert("x", "y")[0] == "water"
+
+
+def test_sun_and_solar_index():
+    from datetime import datetime, timezone
+    sun_elevation, solar_index, lux_index, forecast_at = L.sun_elevation, L.solar_index, L.lux_index, L.forecast_at
+    # Москва, летнее солнцестояние, ~истинный полдень: ~57,7°
+    e = sun_elevation(55.75, 37.62, datetime(2026, 6, 21, 9, 30, tzinfo=timezone.utc))
+    assert 56.5 < e < 58.5
+    # ночь
+    assert sun_elevation(55.75, 37.62, datetime(2026, 12, 4, 22, 0, tzinfo=timezone.utc)) < 0
+    assert solar_index(-5, 0) == 0
+    assert solar_index(60, 0) == 100
+    assert solar_index(60, 100) == 25
+    assert 0 < solar_index(20, 50) < 50
+    assert lux_index(30000, 60000) == 50 and lux_index(90000, 60000) == 100
+    fc = [{"datetime": "2026-12-04T10:00:00+00:00", "cloud_coverage": 80},
+          {"datetime": "2026-12-04T11:00:00+00:00", "cloud_coverage": 20}]
+    now = datetime(2026, 12, 4, 10, 5, tzinfo=timezone.utc)
+    assert forecast_at(fc, now, 0, "cloud_coverage") == 80
+    assert forecast_at(fc, now, 1, "cloud_coverage") == 20

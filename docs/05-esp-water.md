@@ -4,6 +4,7 @@
 
 | Файл | Что это |
 |---|---|
+| `boards/*.yaml` | платы: чип и вывод `runxin_pin` (D1 mini — D5, ESP32 DevKit — GPIO27, S3/C3 Supermini — GPIO6/GPIO4) |
 | `water-filter.yaml` | плата **оксидайзера** (ESP32): связь, Wi-Fi, компонент `runxin`, подключает `voda/oksidaizer.yaml` |
 | `water-softener.yaml` | плата **умягчителя** (Wemos D1 mini): то же, подключает `voda/umiagchitel.yaml` |
 | `voda/oksidaizer.yaml` | логика водоподготовки на ESPHome: датчики, кнопки, числа, интервал 5 с, обмен с умягчителем |

@@ -1,7 +1,8 @@
 # 4. ESP32-S3 «termo2» — мост RP2040 ↔ Home Assistant
 
 Файл: [`esphome/boilernaya/heating.yaml`](../esphome/boilernaya/heating.yaml) (≈4400 строк).
-Плата: TENSTAR ESP32-S3 Supermini, ESPHome, фреймворк Arduino.
+Платы: ESP32-S3 Supermini (проверена), ESP32 DevKit, ESP32-C3 Supermini — чип и номера выводов
+задаёт файл платы `boards/<плата>.yaml`. ESPHome, фреймворк Arduino.
 Все сущности и регистры со ссылками на строки — [reference/esphome.md](reference/esphome.md#esphomeboilernayaheatingyaml).
 
 ## Как подключается
@@ -13,8 +14,13 @@ substitutions:
   friendly_name: Termo2      # имя в HA
   rp_fw_url: "http://homeassistant.local:8123/local/rp2040/"
 packages:
+  board: !include boilernaya/boards/esp32s3_supermini.yaml   # какая плата (выбирается в мастере)
   boilernaya: !include boilernaya/heating.yaml
 ```
+
+Файл платы содержит только чип/фреймворк и выводы (`rs485_tx`, `rs485_rx`, `runxin_pin`).
+Чтобы добавить новую плату: создать `boards/<id>.yaml`, добавить её в `versions.json` (раздел `boards`
+нужного контроллера) и в `BOARD_PINS`/`BOARD_PIC` в `boilernaya/app/static/index.html` (схема подключения).
 
 а сам пакет скачивает с GitHub в `/homeassistant/esphome/boilernaya/`. Поэтому обновление —
 это просто замена файлов пакета и пересборка. Ключ API и пароли берутся из `secrets.yaml`
@@ -31,6 +37,7 @@ packages:
 | `uart`, `modbus` | RS-485 к RP2040 |
 | `http_request` | скачивание прошивки RP2040 кусками из HA |
 | `time` | время из HA → регистр текущей минуты для RP (расписания) |
+| `number: HA 1..3` | улица по погоде и индекс солнца сейчас/через час — их пишет компонент (`weather.py`), старше 3 ч не используются |
 | `globals` | внутренние переменные: эхо настроек от RP, флаги синхронизации, буфер обновления RP |
 | `modbus_server` | **все регистры** (см. [03-modbus-map.md](03-modbus-map.md)): `read_lambda` — отдать RP, `write_lambda` — принять от RP |
 | `sensor` | температуры зон, подачи/обратки/бойлера, скважности, кВт·ч, климат, прогресс обновления RP |

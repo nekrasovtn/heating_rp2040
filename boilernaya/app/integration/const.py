@@ -3,7 +3,7 @@ from __future__ import annotations
 
 DOMAIN = "boilernaya"
 PLATFORMS = ["sensor", "binary_sensor", "update", "switch", "number", "time", "button"]
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 # --- данные записи (мастер) ---
 CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство контроллера отопления (termo2)
@@ -23,6 +23,12 @@ CONF_NOTIFY_LOAD = "notify_load"
 CONF_LOAD_THRESHOLD = "load_threshold"     # % загрузки котла за 24 ч
 CONF_WEATHER = "weather_entity"
 CONF_FORECAST = "forecast_enabled"
+CONF_WEATHER_INTERVAL = "weather_interval"   # как часто запрашивать прогноз, мин
+CONF_WIND_SENSOR = "wind_sensor"             # свой датчик ветра (пусто = из прогноза)
+CONF_OUTDOOR_HA = "outdoor_ha_sensor"        # запасная улица для RP (пусто = температура из прогноза)
+CONF_SOLAR_SOURCE = "solar_source"           # auto | lux | percent | off
+CONF_SOLAR_SENSOR = "solar_sensor"           # датчик освещённости (лк) или индекса (%)
+CONF_SOLAR_LUX_FULL = "solar_lux_full"       # сколько люкс = 100 % солнца
 CONF_ENERGY_SOURCE = "energy_source"       # rp | ha | rs485
 CONF_ENERGY_ENTITY = "energy_entity"       # счётчик кВт·ч из HA (для ha / rs485)
 CONF_TARIFF = "tariff"                     # ₽ за кВт·ч
@@ -56,6 +62,12 @@ DEFAULT_OPTIONS = {
     CONF_LOAD_THRESHOLD: 70,
     CONF_WEATHER: "",
     CONF_FORECAST: True,
+    CONF_WEATHER_INTERVAL: 30,
+    CONF_WIND_SENSOR: "",
+    CONF_OUTDOOR_HA: "",
+    CONF_SOLAR_SOURCE: "auto",
+    CONF_SOLAR_SENSOR: "",
+    CONF_SOLAR_LUX_FULL: 60000,
     CONF_ENERGY_SOURCE: ENERGY_RP,
     CONF_ENERGY_ENTITY: "",
     CONF_TARIFF: 0.0,
@@ -78,7 +90,8 @@ DEFAULT_OPTIONS = {
 # опции, которые меняются переключателями на панелях: без перезапуска интеграции
 LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
                 CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
-                CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES,
+                CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES, CONF_WEATHER, CONF_WEATHER_INTERVAL,
+                CONF_WIND_SENSOR, CONF_OUTDOOR_HA, CONF_SOLAR_SOURCE, CONF_SOLAR_SENSOR, CONF_SOLAR_LUX_FULL,
                 "texts", "water_texts", "alice_phrases", "alice_answers"}
 
 # --- сущности устройств: ключ = "<домен>/<имя на ESP>" (часть unique_id ESPHome) ---
@@ -98,6 +111,9 @@ H = {  # отопление (termo2)
     "fc_delta": "number/Прогноз dT улицы",
     "wind_now": "number/Ветер 1: сейчас",
     "wind_ahead": "number/Ветер 2: через 2–5 ч",
+    "ha_outdoor": "number/HA 1: улица по погоде",       # прошивка ESP 3.11+
+    "ha_solar": "number/HA 2: солнце сейчас",
+    "ha_solar_ahead": "number/HA 3: солнце через час",
     "alert_water": "binary_sensor/Тревога 1: нет горячей воды",
     "alert_house": "binary_sensor/Тревога 2: дом не прогревается",
     "fw_version": "text_sensor/RP прошивка: версия",

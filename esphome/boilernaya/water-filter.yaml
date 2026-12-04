@@ -4,7 +4,7 @@
 # Runxin F63P3 -> Home Assistant (ESPHome)
 #
 # Подключение:
-#   линия данных шлейфа дисплея --47k--+-- GPIO27
+#   линия данных шлейфа дисплея --47k--+-- вход платы (см. boards/*.yaml: runxin_pin)
 #                                      |
 #                                    100k
 #                                      |
@@ -18,12 +18,10 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.0.0"
+    version: "1.1.0"
 
-esp32:
-  board: esp32dev
-  framework:
-    type: esp-idf
+substitutions:
+  esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
 
 logger:
   level: DEBUG     # после проверки можно поставить INFO
@@ -77,7 +75,7 @@ external_components:
 # в HA: открыть сущность -> шестерёнка -> Название (entity_id не изменится).
 runxin:
   id: runxin_valve
-  pin: GPIO27
+  pin: ${runxin_pin}
  
   # основное
   remaining_volume:
