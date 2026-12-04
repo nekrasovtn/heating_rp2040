@@ -1,5 +1,5 @@
 name: Бойлерная
-version: "0.12.1"
+version: "0.13.0"
 slug: boilernaya
 description: Отопление (RP2040 + ESP32) и водоочистка в одном приложении — мастер настройки, уведомления, Алиса, учёт энергии и готовые панели.
 url: https://github.com/nekrasovtn/heating_rp2040

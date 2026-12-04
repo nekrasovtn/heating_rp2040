@@ -242,10 +242,14 @@ async def collect() -> dict:
             if e.get("platform") == DOMAIN and str(e.get("unique_id", "")).startswith(pre):
                 own[e["unique_id"][len(pre):]] = e["entity_id"]
     st = {s["entity_id"]: s for s in states}
+    scheme = load_settings().get("water_scheme", "two")
     maps = {"H": by_dev.get(devices.get("heating_device") or "", {}),
             "W": by_dev.get(devices.get("water_device") or "", {}),
             "S": by_dev.get(devices.get("softener_device") or "", {}), "B": own,
             "O": {"forecast_hours": str(opts.get("forecast_hours") or 3)}}   # настройки - для подписей на панелях
+    if scheme != "two":   # один клапан: всё про умягчитель (а без соли - и про соль) на панелях не нужно
+        drop = ("Softener",) + (() if scheme == "salt" else ("Salt", "salt", "Regenerations since salt"))
+        maps["W"] = {k: v for k, v in maps["W"].items() if not any(d in k for d in drop)}
     sync_cards_entities(maps)
     inactive = {int(z) for z in (opts.get("inactive_zones") or []) if str(z).isdigit()}
     znames = {int(k): v for k, v in (opts.get("zone_names") or {}).items() if str(k).isdigit() and v}
@@ -890,6 +894,8 @@ async def api_state(_req):
             save_settings(st)
         if res["ha"].get("entry") and not _req.query.get("light"):
             res["plan"] = await dashboards_plan(res["ha"])
+            if st.get("water_scheme"):
+                asyncio.create_task(apply_water_scheme(res["ha"]))
     except Exception as err:  # noqa: BLE001
         LOG.exception("collect")
         res["error"] = str(err)
@@ -933,8 +939,27 @@ async def api_settings(req):
     s = load_settings()
     if "hide_old" in body:
         s["hide_old"] = body["hide_old"]
+    if body.get("water_scheme") in WATER_SCHEMES:
+        s["water_scheme"] = body["water_scheme"]
     save_settings(s)
+    await apply_water_scheme()
     return ok(res)
+
+
+WATER_SCHEMES = {"two": "Два клапана", "salt": "Один клапан с солью", "plain": "Один клапан без соли"}
+
+
+async def apply_water_scheme(info: dict | None = None) -> None:
+    """Передать схему водоочистки в плату оксидайзера (настройка «Water scheme», прошивка 1.2.0+)."""
+    try:
+        info = info or await collect()
+        eid = (info["maps"].get("W") or {}).get("select/Water scheme")
+        want = WATER_SCHEMES[load_settings().get("water_scheme", "two")]
+        if eid and (await ha.rest("GET", f"/states/{eid}") or {}).get("state") not in (want, "unavailable", "unknown", None):
+            await ha.call({"type": "call_service", "domain": "select", "service": "select_option",
+                           "target": {"entity_id": eid}, "service_data": {"option": want}})
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("water scheme: %s", err)
 
 
 @routes.post("/api/dashboards")
@@ -1018,8 +1043,81 @@ async def api_changelog(_req):
 async def api_esp(_req):
     ver = await esp_versions()
     return ok({"versions": ver, "addon": await esphome_addon(), "wrappers": esp_wrappers(ver),
-               "wifi_ok": bool(read_secrets().get("wifi_ssid")),
+               "wifi_ok": bool(read_secrets().get("wifi_ssid")), "wifi_ssid": read_secrets().get("wifi_ssid", ""),
                "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2"})
+
+
+@routes.post("/api/esp/wifi")
+async def api_esp_wifi(req):
+    """Сеть Wi-Fi для контроллеров (secrets.yaml ESPHome). Действует при следующей прошивке."""
+    b = await req.json()
+    ssid = (b.get("ssid") or "").strip()
+    if not ssid:
+        return fail("Укажите имя сети")
+    try:
+        set_secret("wifi_ssid", ssid)
+        if b.get("password") is not None and (b.get("password") or not read_secrets().get("wifi_password")):
+            set_secret("wifi_password", b.get("password") or "")
+    except OSError as err:
+        return fail(f"Не удалось записать: {err}")
+    return ok({"ssid": ssid})
+
+
+ROLE_GUESS = (("heating_device", ("termo", "heat", "otop", "boiler", "kotel")),
+              ("softener_device", ("soft", "umiag", "umyag")),
+              ("water_device", ("water", "fero", "filter", "oks", "oxid", "voda")))
+
+
+def guess_role(name: str) -> str:
+    n = (name or "").lower()
+    for role, keys in ROLE_GUESS:
+        if any(k in n for k in keys):
+            return role
+    return ""
+
+
+@routes.get("/api/esp/discover")
+async def api_esp_discover(_req):
+    """Контроллеры ESPHome, которые HA видит в сети, но ещё не добавил (например, после переустановки HA)."""
+    try:
+        flows = await ha.call({"type": "config_entries/flow/progress"}) or []
+    except HAError as err:
+        return fail(err.message)
+    out = []
+    for f in flows:
+        if f.get("handler") != "esphome":
+            continue
+        ctx = f.get("context") or {}
+        name = (ctx.get("title_placeholders") or {}).get("name") or ctx.get("unique_id") or "ESPHome"
+        out.append({"flow_id": f["flow_id"], "name": name, "step": f.get("step_id"), "role": guess_role(name)})
+    return ok(out)
+
+
+@routes.post("/api/esp/connect")
+async def api_esp_connect(req):
+    """Подключить найденный контроллер: ключ API пробуем из secrets.yaml, иначе - тот, что ввёл пользователь."""
+    b = await req.json()
+    fid = b.get("flow_id")
+    keys = [b["key"].strip()] if b.get("key") else []
+    sec = read_secrets()
+    keys += [sec[k] for k in ROLE_KEYS.values() if sec.get(k)]
+    try:
+        step = await ha.rest("GET", f"/config/config_entries/flow/{fid}")
+        for _ in range(6):
+            t, sid = step.get("type"), step.get("step_id")
+            if t == "create_entry":
+                return ok({"ok": True})
+            if t == "abort":
+                return ok({"ok": step.get("reason") == "already_configured", "reason": step.get("reason")})
+            if sid in ("encryption_key", "reauth_confirm") or "noise_psk" in json.dumps(step.get("data_schema") or []):
+                if not keys:
+                    return ok({"ok": False, "need_key": True})
+                step = await ha.rest("POST", f"/config/config_entries/flow/{fid}", {"noise_psk": keys.pop(0)})
+            else:
+                step = await ha.rest("POST", f"/config/config_entries/flow/{fid}", {})
+    except HAError as err:
+        return fail(err.message)
+    return ok({"ok": False, "need_key": True, "reason": step.get("errors")})
 
 
 TEST_PREFIX = "zz-bn-test-"

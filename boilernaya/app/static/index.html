@@ -146,6 +146,21 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .dash{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
 .modal .box{background:var(--card);border-radius:16px;max-width:760px;width:100%;padding:20px;max-height:90vh;display:flex;flex-direction:column;gap:10px}
+.mstat{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:10px;font-weight:600;color:var(--ink);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.mstat.ok{background:color-mix(in srgb,var(--ok) 14%,transparent)}.mstat.bad{background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.mstat .sp{width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;flex:none}
+.mstat.ok .sp,.mstat.bad .sp{display:none}
+.fsteps{margin:4px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px}
+.fsteps li{display:flex;gap:10px;align-items:flex-start}.fsteps .n{width:24px;height:24px;border-radius:50%;background:var(--chip);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.fsteps li.done .n{background:var(--ok);color:#fff}.fsteps li.cur .n{background:var(--accent);color:#fff}
+a.btn{display:inline-block;text-decoration:none;border-radius:10px;padding:9px 16px;background:var(--accent);color:#fff;font-weight:600}
+button:disabled{opacity:.6;cursor:default}
+.role{border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}.role.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.role .rh{display:flex;gap:12px;align-items:center;cursor:pointer}.role .ri{font-size:24px}.role .rh b{font-size:15px}.role .rh small{display:block;color:var(--muted);font-size:12.5px}
+.role .rb{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.seg{display:inline-flex;background:var(--chip);border-radius:10px;padding:3px;gap:3px;flex-wrap:wrap}.seg button{background:none;color:var(--ink);font-weight:600;padding:7px 12px}.seg button.on{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.found{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;background:color-mix(in srgb,var(--ok) 6%,transparent)}
+.wifibox{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
 .modal pre{background:#0d1117;color:#c9d1d9;border-radius:10px;padding:10px;font-size:12px;overflow:auto;flex:1;min-height:220px;max-height:50vh;white-space:pre-wrap;margin:0}
 .footer{display:flex;justify-content:space-between;gap:12px;margin-top:16px}
 a{color:var(--accent)}
@@ -284,13 +299,35 @@ function bindInputs(root) {
       const ports = (r || []).filter(p => p.port && p.port !== "OTA");
       sel.innerHTML = ports.length ? ports.map(p => `<option value="${esc(p.port)}">${esc(p.desc || p.port)} — ${esc(p.port)}</option>`).join("") : `<option value="">Плата не найдена — проверьте кабель</option>`;
     } catch (e) { toast("Не удалось спросить ESPHome о портах", true); } });
+  root.querySelectorAll("[data-wifi]").forEach(el => el.addEventListener("input", () => { WIFI[el.dataset.wifi] = el.value; }));
+  root.querySelectorAll("[data-wifiedit]").forEach(b => b.onclick = () => { WIFI.edit = b.dataset.wifiedit !== "0"; WIFI.ssid = ""; WIFI.pass = ""; render(); });
+  root.querySelectorAll("[data-wifisave]").forEach(b => b.onclick = async () => {
+    const ssid = (WIFI.ssid || ESP.wifi_ssid || "").trim(); if (!ssid) return toast("Укажите имя сети", true);
+    if (!ESP.wifi_ok && !WIFI.pass && !confirm("Пароль пустой — сеть без пароля?")) return;
+    try { await api("api/esp/wifi", {ssid, password: WIFI.pass || (ESP.wifi_ok ? null : "")}); ESP.wifi_ok = true; ESP.wifi_ssid = ssid; WIFI = {edit: false, ssid: "", pass: ""}; toast("Wi-Fi сохранён"); render(); } catch (e) { toast(e.message, true); } });
+  root.querySelectorAll("[data-use]").forEach(el => el.onclick = e => { e.preventDefault(); const k = el.dataset.use; draft.use[k] = !draft.use[k];
+    if (!draft.use[k]) draft.devices[k] = ""; else if (!draft.devices[k]) draft.devices[k] = S.ha?.devices?.[k]?.id || "";
+    if (!draft.use.softener_device && draft.scheme === "two") draft.scheme = "salt"; if (draft.use.softener_device) draft.scheme = "two"; render(); });
+  root.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { const k = b.dataset.mode; draft.devices[k] = b.dataset.v === "new" ? "__new__" : (S.ha?.devices?.[k]?.id || ""); render(); });
+  root.querySelectorAll("[data-scheme]").forEach(b => b.onclick = () => { draft.scheme = b.dataset.scheme; render(); });
+  root.querySelectorAll("[data-disc]").forEach(b => b.onclick = () => { DISC = "…"; render(); loadDisc(); });
+  root.querySelectorAll("[data-dkey]").forEach(el => el.addEventListener("input", () => { (DISCKEY[el.dataset.dkey] = DISCKEY[el.dataset.dkey] || {}).key = el.value.trim(); }));
+  root.querySelectorAll("[data-dconn]").forEach(b => b.onclick = async () => { const id = b.dataset.dconn, k = DISCKEY[id] = DISCKEY[id] || {};
+    k.busy = true; render();
+    try { const r = await api("api/esp/connect", {flow_id: id, key: k.key || null});
+      if (r.ok) { toast("Контроллер добавлен в Home Assistant"); delete DISCKEY[id]; await new Promise(r => setTimeout(r, 6000)); const prev = {...draft.devices}; await refresh();
+        for (const [rk] of ROLES3) if ((!prev[rk] || prev[rk] === "__new__") && S.ha.devices?.[rk]) { draft.devices[rk] = S.ha.devices[rk].id; draft.use[rk] = true; }
+        DISC = null; }
+      else { k.need = !!r.need_key; if (r.reason) toast("Не получилось: " + (typeof r.reason === "string" ? r.reason : "неверный ключ"), true); else if (k.key) toast("Ключ не подошёл", true); }
+    } catch (e) { toast(e.message, true); }
+    k.busy = false; render(); });
+  root.querySelectorAll("[data-rewiz]").forEach(b => b.onclick = () => { rewiz = true; step = 0; draft.use = null; window.scrollTo(0, 0); render(); });
   root.querySelectorAll("[data-fm]").forEach(b => b.onclick = () => { flashSel[b.dataset.fm] = b.dataset.k; render(); });
   root.querySelectorAll("[data-flash]").forEach(b => b.onclick = async () => {
     const role = b.dataset.flash, method = flashSel[role] || "ha", port = method === "ha" ? root.querySelector(`[data-port="${role}"]`)?.value : null;
     if (method === "ha" && !port) return toast("Сначала найдите плату на USB", true);
-    const wifi = root.querySelector("#wssid") ? {ssid: root.querySelector("#wssid").value.trim(), password: root.querySelector("#wpass").value} : null;
-    if (wifi && !wifi.ssid) return toast("Укажите имя Wi-Fi сети", true);
-    if (await flashEsp(role, {port, wifi, board: boardSel[role], method})) { ESP = null; await new Promise(r => setTimeout(r, 3000)); const prev = {...draft.devices}; await refresh(); draft.devices = {...prev, ...Object.fromEntries(Object.entries(S.ha.devices).filter(([k, v]) => v && prev[k] === "__new__").map(([k, v]) => [k, v.id]))}; render(); }
+    if (!ESP?.wifi_ok) return toast("Сначала укажите Wi-Fi и нажмите «Сохранить» — без него плата не подключится к сети", true);
+    if (await flashEsp(role, {port, board: boardSel[role], method})) { ESP = null; await new Promise(r => setTimeout(r, 3000)); const prev = {...draft.devices}; await refresh(); draft.devices = {...prev, ...Object.fromEntries(Object.entries(S.ha.devices).filter(([k, v]) => v && prev[k] === "__new__").map(([k, v]) => [k, v.id]))}; render(); }
   });
   root.querySelectorAll("[data-espupd]").forEach(b => b.onclick = async () => { if (!confirm("Обновить прошивку контроллера по воздуху? Займёт 3–10 минут, контроллер один раз перезагрузится.")) return; await flashEsp(b.dataset.espupd, {port: "OTA", haName: b.dataset.haname}); refresh(); });
   root.querySelectorAll("[data-cardreset]").forEach(b => b.onclick = () => { for (const sfx of ["_t", "_m"]) { const id = b.dataset.cardreset + sfx, e = ED[id]; const box = document.querySelector(`[data-edbox="${id}"]`); if (e && box) { box.innerHTML = chipsHTML(e.def, e.vars); edChanged(id); } } toast("Возвращён заводской текст — не забудьте «Сохранить»"); });
@@ -311,14 +348,50 @@ function bindInputs(root) {
 
 // ---------- разделы настроек ----------
 const C = () => S.ha?.candidates || {energy:[],power:[],notify:[],media_player:[],weather:[]};
+const ROLES3 = [["heating_device", "🔥", "Отопление", "контроллер котельной (RP2040 + ESP32)"],
+  ["water_device", "💧", "Водоочистка — основной клапан", "оксидайзер или единственный клапан (комбинированный фильтр)"],
+  ["softener_device", "🧂", "Водоочистка — умягчитель", "второй клапан, если клапанов два"]];
+const SCHEMES = [["two", "Два клапана", "оксидайзер + умягчитель"], ["salt", "Один клапан с солью", "комбинированный фильтр или только умягчитель"], ["plain", "Один клапан без соли", "только обезжелезивание"]];
+let DISC = null, DISCKEY = {}, rewiz = false, WIFI = {edit: false, ssid: "", pass: ""};
+function loadDisc() { DISC = DISC || "…"; api("api/esp/discover").then(d => { DISC = d; render(); }).catch(() => { DISC = []; render(); }); }
+function wifiBlock() {
+  if (!ESP) { loadEsp().then(render); return `<div class="wifibox muted">Wi-Fi: загрузка…</div>`; }
+  if (ESP.wifi_ok && !WIFI.edit) return `<div class="wifibox"><span style="font-size:20px">📶</span><div style="flex:1"><b>Wi-Fi для контроллеров: ${esc(ESP.wifi_ssid || "задан")}</b><div class="hint">Контроллеры подключаются к этой сети. Новая сеть начнёт действовать после перепрошивки (обновления) контроллеров.</div></div><button class="secondary" data-wifiedit>Изменить</button></div>`;
+  return `<div class="wifibox" style="align-items:flex-end"><span style="font-size:20px;align-self:center">📶</span>
+    <label class="field" style="flex:1;min-width:160px;margin:0"><span>Имя Wi-Fi сети (SSID)</span><input type="text" data-wifi="ssid" value="${esc(WIFI.ssid || ESP.wifi_ssid || "")}" autocomplete="off"></label>
+    <label class="field" style="flex:1;min-width:160px;margin:0"><span>Пароль${ESP.wifi_ok ? " (пусто — оставить прежний)" : ""}</span><input type="text" data-wifi="pass" value="${esc(WIFI.pass)}" autocomplete="off"></label>
+    <button data-wifisave>Сохранить</button>${ESP.wifi_ok ? `<button class="secondary" data-wifiedit="0">Отмена</button>` : ""}</div>`;
+}
+function discBlock() {
+  if (DISC === null) loadDisc();
+  const list = Array.isArray(DISC) ? DISC : [];
+  if (!list.length && DISC !== "…") return `<div class="row spread hint" style="margin:8px 0">В сети не найдено новых контроллеров ESPHome, которых нет в Home Assistant.<button class="ghost" data-disc>🔍 Искать ещё раз</button></div>`;
+  return `<div class="row spread" style="margin-top:14px"><b>Найдены в сети, но не добавлены в Home Assistant</b><button class="ghost" data-disc>${DISC === "…" ? "Ищу…" : "🔍 Искать ещё раз"}</button></div>
+    ${list.length ? list.map(d => { const k = DISCKEY[d.flow_id] || {};
+      return `<div class="found"><span style="font-size:20px">📡</span><div style="flex:1;min-width:160px"><b>${esc(d.name)}</b><div class="hint">контроллер ESPHome — например, после переустановки Home Assistant</div></div>
+        ${k.need ? `<input type="text" placeholder="ключ шифрования API" data-dkey="${esc(d.flow_id)}" value="${esc(k.key || "")}" style="min-width:220px">` : ""}
+        <button data-dconn="${esc(d.flow_id)}">${k.busy ? "Подключаю…" : "Подключить"}</button>
+        ${k.need ? `<div class="hint" style="flex-basis:100%">Нужен ключ шифрования, с которым плата была прошита (в старом файле secrets.yaml ESPHome: строки boilernaya_…_api_key). Если ключа нет — прошейте плату заново через USB: отметьте её ниже и выберите «Прошить новую плату».</div>` : ""}</div>`; }).join("")
+      : `<div class="hint">${DISC === "…" ? "Ищу…" : "Ничего не найдено. Если плата уже прошита и включена, но её здесь нет — проверьте, что она в той же сети, и нажмите «Искать ещё раз»."}</div>`}`;
+}
 function secDevices() {
-  const devs = [...(S.ha?.esphome_devices || []), ...(!S.ha?.entry ? [{id: "__new__", name: "➕ Нет, прошить новую плату"}] : [])];
-  return `<h2>Устройства</h2><div class="hint">Контроллеры ESPHome, с которыми работает приложение. Обычно находятся сами. Можно подключить только отопление или только водоочистку. Если платы ещё не прошиты — выберите «Прошить новую плату», на следующем шаге приложение прошьёт её через USB компьютера с Home Assistant.</div>
-  <div class="grid2">
-   <label class="field"><span>Контроллер отопления (RP2040 + ESP32)</span>${select("heating_device", draft.devices.heating_device, devs, "— нет —", "data-dev")}</label>
-   <label class="field"><span>Водоочистка: плата оксидайзера</span>${select("water_device", draft.devices.water_device, devs, "— нет —", "data-dev")}</label>
-   <label class="field"><span>Водоочистка: плата умягчителя</span>${select("softener_device", draft.devices.softener_device, devs, "— нет —", "data-dev")}</label>
-  </div>`;
+  const devs = S.ha?.esphome_devices || [], wiz = !S.ha?.entry || rewiz;
+  if (!draft.use) draft.use = Object.fromEntries(ROLES3.map(([k]) => [k, !!draft.devices[k]]));
+  if (!draft.scheme) draft.scheme = S.settings?.water_scheme || (draft.devices.softener_device || !draft.devices.water_device ? "two" : "salt");
+  const roleCard = ([k, ico, title, sub]) => { const on = draft.use[k], v = draft.devices[k], isNew = v === "__new__";
+    return `<div class="role ${on ? "on" : ""}"><div class="rh" data-use="${k}"><span class="toggle"><input type="checkbox" ${on ? "checked" : ""} tabindex="-1"><i></i></span><span class="ri">${ico}</span><div><b>${title}</b><small>${sub}</small></div>
+      ${on && v && !isNew ? `<span class="okpill" style="margin-left:auto">подключён</span>` : on && isNew ? `<span class="badpill" style="margin-left:auto;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)">прошьём</span>` : ""}</div>
+      ${on ? `<div class="rb">${wiz ? `<div class="seg"><button type="button" class="${!isNew ? "on" : ""}" data-mode="${k}" data-v="have">Плата уже работает</button><button type="button" class="${isNew ? "on" : ""}" data-mode="${k}" data-v="new">Прошить новую плату</button></div>` : ""}
+        ${isNew ? `<div class="hint" style="margin-top:8px">На следующем шаге выберете модель платы и способ прошивки.</div>`
+          : `<label class="field" style="margin-top:10px"><span>Какой это контроллер в Home Assistant</span>${select(k, v, devs, devs.length ? "— выберите —" : "— в Home Assistant нет контроллеров ESPHome —", "data-dev")}</label>
+             ${!devs.length ? `<div class="hint">Если плата прошита, но не видна — она могла не добавиться в HA (например, после переустановки). Посмотрите список «Найдены в сети» ниже или прошейте плату заново.</div>` : ""}`}</div>` : ""}</div>`; };
+  const oneValve = draft.use.water_device && !draft.use.softener_device;
+  return `<h2>Устройства</h2><div class="hint">Отметьте, что есть в доме. Можно только отопление, только водоочистку или всё сразу. Для каждой платы укажите, работает ли она уже или её нужно прошить.</div>
+    ${discBlock()}
+    ${ROLES3.map(roleCard).join("")}
+    ${oneValve ? `<div class="lbl2" style="margin-top:6px">Клапан водоочистки один — какой он?</div><div class="opts">${SCHEMES.slice(1).map(([k, t, d]) => `<div class="radio ${draft.scheme === k ? "on" : ""}" data-scheme="${k}"><input type="radio" ${draft.scheme === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>` : ""}
+    ${!wiz ? `<h3 style="margin-top:18px">Wi-Fi для контроллеров</h3>${wifiBlock()}` : ""}
+    ${!wiz ? `<div class="dash" style="margin-top:16px"><b>Добавить новое устройство</b><div class="hint">Например, сначала подключили водоочистку, а теперь появился контроллер отопления. Мастер настройки проведёт по шагам: прошивка, зоны, панели. Текущие настройки сохранятся.</div><button style="margin-top:8px" data-rewiz>➕ Запустить мастер настройки</button></div>` : ""}`;
 }
 function secZones() {
   const off = new Set((draft.options.inactive_zones || []).map(String));
@@ -977,7 +1050,7 @@ const BOARD_LOOK = {esp32s3_supermini: {w: 120, h: 150, pcb: "#1c1f24", chip: "E
 const boardSel = {};
 const flashSel = {};   // роль -> способ прошивки
 const FLASH_METHODS = [["ha", "USB к компьютеру с Home Assistant", "плата подключена к мини-ПК / Raspberry Pi, где работает HA"],
-  ["browser", "USB к этому компьютеру", "прошить прямо из браузера (Chrome или Edge)"],
+  ["browser", "USB к этому компьютеру", "прошить прямо из браузера, без лишних программ"],
   ["download", "Скачать прошивку", "получить файл и прошить самостоятельно, например через web.esphome.io"]];   // роль -> выбранная плата (мастер)
 function boardsOf(role) { const r = ESP?.versions?.[role] || {}; return {list: r.boards || [], def: r.board_default}; }
 function wirePins(role, board) {
@@ -1080,12 +1153,13 @@ let ESP = null;
 async function loadEsp() { try { ESP = await api("api/esp"); } catch (e) { ESP = {error: e.message}; } return ESP; }
 function modal(title) {
   const m = document.createElement("div"); m.className = "modal";
-  m.innerHTML = `<div class="box"><h2 style="margin:0">${esc(title)}</h2><div class="hint" data-st>Готовлю файлы…</div><pre data-log></pre><div data-act></div><div class="row spread"><span class="muted">Не закрывайте окно до конца прошивки.</span><button data-close disabled>Закрыть</button></div></div>`;
+  m.innerHTML = `<div class="box"><h2 style="margin:0">${esc(title)}</h2><div class="mstat" data-stw><span class="sp"></span><span data-st>Готовлю файлы…</span></div><div data-act></div><details data-ld><summary class="muted">Подробный журнал</summary><pre data-log></pre></details><div class="row spread"><span class="muted" data-foot>Не закрывайте окно до конца прошивки.</span><button data-close disabled>Закрыть</button></div></div>`;
   document.body.appendChild(m);
-  const log = m.querySelector("[data-log]"), st = m.querySelector("[data-st]"), cl = m.querySelector("[data-close]");
+  const log = m.querySelector("[data-log]"), st = m.querySelector("[data-st]"), stw = m.querySelector("[data-stw]"), cl = m.querySelector("[data-close]");
   cl.onclick = () => m.remove();
   return {add: t => { log.textContent = (log.textContent + t).split("\n").slice(-300).join("\n"); log.scrollTop = log.scrollHeight; },
-          status: t => st.textContent = t, done: () => { cl.disabled = false; },
+          status: (t, kind = "") => { st.textContent = t; stw.className = "mstat " + kind; }, log: open => { m.querySelector("[data-ld]").open = open; },
+          done: () => { cl.disabled = false; m.querySelector("[data-foot]").textContent = ""; },
           act: html => { const a = m.querySelector("[data-act]"); a.innerHTML = html; return a; }};
 }
 // ESPHome Device Builder: сначала сборка (compile), потом загрузка (upload).
@@ -1140,10 +1214,12 @@ async function fetchFirmware(config) {
   if (!r.ok) throw new Error("не удалось скачать прошивку (" + r.status + ")");
   return {buf: await r.arrayBuffer(), name: tok.filename || config.replace(".yaml", "") + "-" + f};
 }
-// прошивка через USB этого компьютера (Web Serial, Chrome/Edge)
+// Web Serial: в окне приложения (iframe) некоторые браузеры (Firefox) его не дают - берём у главного окна HA
+function serialApi() { if (navigator.serial) return navigator.serial; try { return window.top.navigator.serial || null; } catch (e) { return null; } }
+// прошивка через USB этого компьютера (Web Serial)
 async function serialFlash(buf, m) {
   m.status("Выберите в окне браузера порт платы (USB-Serial, CP210x, CH340, «USB JTAG»)…");
-  const port = await navigator.serial.requestPort();
+  const port = await serialApi().requestPort();
   const {ESPLoader, Transport} = await import("https://unpkg.com/esptool-js@0.5.4/bundle.js");
   const term = {clean() {}, writeLine: t => m.add(t + "\n"), write: t => m.add(t)};
   const loader = new ESPLoader({transport: new Transport(port, true), baudrate: 115200, terminal: term});
@@ -1158,11 +1234,13 @@ async function serialFlash(buf, m) {
   try { await loader.transport.disconnect(); } catch (e) {}
 }
 async function adoptEsp(p, m) {
-  m.status("Прошито. Жду, пока контроллер подключится к Wi-Fi, и добавляю его в Home Assistant…");
-  await new Promise(r => setTimeout(r, 25000));
+  const t0 = Date.now(), sec = () => Math.round((Date.now() - t0) / 1000);
+  const tick = setInterval(() => m.status(`Ищу контроллер в сети и добавляю в Home Assistant… ${sec()} с (обычно до 1–2 минут)`), 1000);
+  await new Promise(r => setTimeout(r, 20000));
   let a = {ok: false};
-  for (let i = 0; i < 6 && !a.ok; i++) { try { a = await api("api/esp/adopt", {device_name: p.device_name, api_key: p.api_key}); } catch (e) {} if (!a.ok) await new Promise(r => setTimeout(r, 15000)); }
-  m.status(a.ok ? "Готово: контроллер прошит и добавлен в Home Assistant." : "Прошито, но добавить в HA автоматически не вышло — проверьте Wi-Fi; контроллер появится в «Устройства и службы → Обнаружено».");
+  for (let i = 0; i < 8 && !a.ok; i++) { try { a = await api("api/esp/adopt", {device_name: p.device_name, api_key: p.api_key}); } catch (e) {} if (!a.ok) await new Promise(r => setTimeout(r, 12000)); }
+  clearInterval(tick);
+  m.status(a.ok ? "✓ Готово: контроллер на связи и добавлен в Home Assistant." : "Плата не нашлась в сети. Проверьте, что она включена и Wi-Fi указан верно (имя сети и пароль), затем нажмите «Искать ещё раз».", a.ok ? "ok" : "bad");
   return a.ok;
 }
 async function flashEsp(role, opts = {}) {
@@ -1175,32 +1253,37 @@ async function flashEsp(role, opts = {}) {
     const p = await buildEsp(role, opts, m);
     if (method === "ha") {
       m.status("Собрано. Загружаю прошивку в контроллер…");
-      if (!await esphomeCmd("upload", {configuration: p.config, port: opts.port}, m)) { m.status("Не получилось загрузить. Посмотрите журнал выше; старая прошивка в контроллере осталась."); m.done(); return false; }
-      if (opts.port === "OTA") m.status(`Готово: контроллер обновлён до ${p.version}.`); else await adoptEsp(p, m);
+      if (!await esphomeCmd("upload", {configuration: p.config, port: opts.port}, m)) { m.status("Не получилось загрузить. Подробности в журнале; старая прошивка в контроллере осталась.", "bad"); m.log(true); m.done(); return false; }
+      if (opts.port === "OTA") m.status(`✓ Готово: контроллер обновлён до ${p.version}.`, "ok"); else await adoptEsp(p, m);
       m.done(); return true;
     }
     m.status("Собрано. Скачиваю готовый файл прошивки…");
     const fw = await fetchFirmware(p.config);
     if (method === "download") {
       const url = URL.createObjectURL(new Blob([fw.buf], {type: "application/octet-stream"}));
-      const a = m.act(`<div class="dash"><b>Файл готов: ${esc(fw.name)}</b> (${Math.round(fw.buf.byteLength / 1024)} КБ)
-        <ol style="margin:6px 0;padding-left:20px;line-height:1.7"><li><a href="${url}" download="${esc(fw.name)}">Скачайте файл</a> на компьютер.</li>
-        <li>Откройте <a href="https://web.esphome.io" target="_blank">web.esphome.io</a> в Chrome или Edge, подключите плату к USB и нажмите «Connect».</li>
-        <li>Выберите порт, затем «Install» и укажите скачанный файл. Если плата не подключается — зажмите BOOT и нажмите RESET.</li>
-        <li>Когда прошьётся, нажмите кнопку ниже — приложение найдёт плату в сети и добавит её в Home Assistant.</li></ol>
-        <button type="button" data-adopt>Я прошил — добавить в Home Assistant</button></div>`);
-      m.status("Скачайте файл и прошейте плату (инструкция ниже).");
+      const a = m.act(`<ol class="fsteps">
+        <li class="cur" data-s1><span class="n">1</span><div><b>Скачайте файл прошивки</b><div class="hint">${esc(fw.name)}, ${Math.round(fw.buf.byteLength / 1024)} КБ</div><a class="btn" style="margin-top:6px" href="${url}" download="${esc(fw.name)}" data-dl>⬇ Скачать прошивку</a></div></li>
+        <li data-s2><span class="n">2</span><div><b>Запишите её в плату</b><div class="hint">Откройте <a href="https://web.esphome.io" target="_blank">web.esphome.io</a>, подключите плату к USB, нажмите «Connect» и выберите порт, затем «Install» и укажите скачанный файл. Если плата не подключается — зажмите BOOT и нажмите RESET.</div></div></li>
+        <li data-s3><span class="n">3</span><div><b>Добавьте плату в Home Assistant</b><div class="hint">Когда запись закончится, нажмите кнопку — приложение найдёт плату в сети (до 2 минут).</div><button type="button" style="margin-top:6px" data-adopt>Я прошил — найти плату</button></div></li></ol>`);
+      m.status("Прошивка собрана. Выполните шаги ниже.", "ok"); m.log(false);
       m.done();
-      return await new Promise(res => { a.querySelector("[data-adopt]").onclick = async () => res(await adoptEsp(p, m)); });
+      a.querySelector("[data-dl]").onclick = () => { a.querySelector("[data-s1]").className = "done"; a.querySelector("[data-s2]").className = "cur"; };
+      return await new Promise(res => { const b = a.querySelector("[data-adopt]"); b.onclick = async () => {
+        a.querySelector("[data-s1]").className = a.querySelector("[data-s2]").className = "done"; a.querySelector("[data-s3]").className = "cur";
+        b.disabled = true; b.textContent = "Ищу плату…";
+        const okk = await adoptEsp(p, m);
+        if (okk) { a.querySelector("[data-s3]").className = "done"; b.textContent = "✓ Плата добавлена"; res(true); }
+        else { b.disabled = false; b.textContent = "Искать ещё раз"; } }; });
     }
     // browser: прошить прямо отсюда через Web Serial
-    if (!navigator.serial) throw new Error("этот браузер не умеет работать с USB. Откройте приложение в Chrome или Edge на компьютере или выберите «Скачать прошивку».");
-    const a = m.act(`<div class="dash"><b>Прошивка собрана.</b> Подключите плату к USB этого компьютера и нажмите кнопку — браузер спросит, какой порт использовать.<div class="row" style="margin-top:8px"><button type="button" data-ser>Подключиться к плате и прошить</button></div></div>`);
-    return await new Promise(res => { a.querySelector("[data-ser]").onclick = async () => {
-      try { a.innerHTML = ""; await serialFlash(fw.buf, m); m.add("\nПрошивка записана.\n"); res(await adoptEsp(p, m)); }
-      catch (e) { m.status("Ошибка прошивки: " + e.message + ". Можно попробовать ещё раз или выбрать «Скачать прошивку»."); res(false); }
-      m.done(); }; });
-  } catch (e) { m.status("Ошибка: " + e.message); m.done(); return false; }
+    if (!serialApi()) throw new Error("браузер не дал доступ к USB. Откройте приложение в отдельной вкладке (кнопка «Открыть отдельно» на шаге прошивки) или выберите «Скачать прошивку».");
+    m.status("Прошивка собрана. Подключите плату к USB этого компьютера и нажмите кнопку.", "ok");
+    const a = m.act(`<div class="row"><button type="button" data-ser>Подключиться к плате и прошить</button></div>`);
+    return await new Promise(res => { const b = a.querySelector("[data-ser]"); b.onclick = async () => {
+      b.disabled = true; b.textContent = "Идёт прошивка…";
+      try { await serialFlash(fw.buf, m); m.add("\nПрошивка записана.\n"); b.textContent = "Ищу плату в сети…"; const okk = await adoptEsp(p, m); a.innerHTML = ""; res(okk); m.done(); }
+      catch (e) { m.status("Ошибка прошивки: " + e.message + ". Попробуйте ещё раз или выберите «Скачать прошивку».", "bad"); b.disabled = false; b.textContent = "Попробовать ещё раз"; m.done(); } }; });
+  } catch (e) { m.status("Ошибка: " + e.message, "bad"); m.log(true); m.done(); return false; }
 }
 function secFlash() {
   const want = Object.entries(draft.devices).filter(([, v]) => v === "__new__").map(([k]) => ROLE_OF[k]);
@@ -1209,7 +1292,7 @@ function secFlash() {
   let h = `<div class="secthead"><span class="ico">⚡</span><div><h2>Первая прошивка контроллеров</h2><div class="hint">Выберите плату и способ прошивки. Приложение скачает прошивку с GitHub и соберёт её в ESPHome Device Builder. После прошивки плата подключится к Wi-Fi и сама появится в Home Assistant.</div></div></div>`;
   if (!addon.installed) h += `<div class="card banner bad"><div><b>Нужно приложение ESPHome Device Builder</b><div class="hint">Настройки → Приложения → Магазин приложений → ESPHome Device Builder → Установить и Запустить. Потом вернитесь сюда.</div></div></div>`;
   else if (addon.state !== "started") h += `<div class="card banner"><div><b>Запустите ESPHome Device Builder</b><div class="hint">Настройки → Приложения → ESPHome Device Builder → Запустить.</div></div></div>`;
-  if (!ESP.wifi_ok) h += `<h3>Wi-Fi для контроллеров</h3><div class="grid2"><label class="field"><span>Имя сети (SSID)</span><input type="text" id="wssid"></label><label class="field"><span>Пароль</span><input type="text" id="wpass"></label></div>`;
+  h += wifiBlock();
   for (const role of want) { const B = boardsOf(role); boardSel[role] = boardSel[role] || B.def; flashSel[role] = flashSel[role] || "ha";
     h += `<div class="dash"><b>${ROLE_TITLE[role]}</b>
     <div class="lbl2">Какая у вас плата</div>
@@ -1219,7 +1302,7 @@ function secFlash() {
     <div class="lbl2">Как прошить</div>
     <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
     ${flashSel[role] === "ha" ? `<div class="row" style="margin-top:10px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div>`
-      : `<div class="row" style="margin-top:10px">${flashSel[role] === "browser" && !navigator.serial ? `<span class="badpill">этот браузер не умеет работать с USB — нужен Chrome или Edge на компьютере</span>` : ""}<button data-flash="${role}">${flashSel[role] === "browser" ? "Собрать и прошить" : "Собрать и скачать"}</button></div>`}</div>`; }
+      : `<div class="row" style="margin-top:10px">${flashSel[role] === "browser" && !serialApi() ? `<span class="badpill">браузер не дал доступ к USB в окне приложения</span><a class="btn" style="background:var(--chip);color:var(--ink)" href="${esc(location.href)}" target="_blank">Открыть отдельно ↗</a>` : ""}<button data-flash="${role}">${flashSel[role] === "browser" ? "Собрать и прошить" : "Собрать и скачать"}</button></div>`}</div>`; }
   if (!want.length) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
   return h;
 }
@@ -1234,16 +1317,17 @@ function skipStep(i) {
 const STEPS = [["Устройства", secDevices], ["Прошивка", secFlash], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
 function wizard() {
   const s = STEPS[step];
-  return `<div class="card"><div class="steps">${STEPS.map((x, i) => `<span class="step ${i === step ? "on" : i < step ? "done" : ""}">${i < step ? "✓ " : ""}${x[0]}</span>`).join("")}</div>
+  return `<div class="card"><div class="steps">${STEPS.map((x, i) => i !== step && skipStep(i) ? "" : `<span class="step ${i === step ? "on" : i < step ? "done" : ""}">${i < step ? "✓ " : ""}${x[0]}</span>`).join("")}</div>
   <div id="sec">${s[1]()}</div>
-  <div class="footer"><button class="secondary" id="back" ${step === 0 ? "disabled" : ""}>Назад</button>
+  <div class="footer"><div class="row"><button class="secondary" id="back" ${step === 0 ? "disabled" : ""}>Назад</button>${rewiz ? `<button class="ghost" id="cancelwiz">Отменить мастер</button>` : ""}</div>
   ${step < STEPS.length - 1 ? `<button id="next">Далее</button>` : `<button id="finish">Готово — применить</button>`}</div></div>`;
 }
 
 async function saveAll(withDash) {
   if (busy) return; busy = true; render();
   try {
-    await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old});
+    await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old, ...(draft.scheme ? {water_scheme: draft.use?.softener_device ? "two" : draft.scheme} : {})});
+    rewiz = false;
     if (withDash) await api("api/dashboards", {action: "apply", names: null, hide_old: draft.hide_old});
     toast(withDash ? "Готово: настройки применены, панели созданы" : "Сохранено");
     draft = null; await new Promise(r => setTimeout(r, 1500));
@@ -1260,7 +1344,7 @@ function render() {
   else if (S.settings.restart_needed) h += `<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Компонент «Бойлерная» установлен или обновлён до ${esc(f.installed)}.</div></div><button id="restart" ${busy ? "disabled" : ""}>Перезапустить</button></div>`;
   if (busy) h += `<div class="spinner"></div>`;
   else if (ha && f.installed && !S.settings.restart_needed) {
-    if (!ha.entry) h += wizard();
+    if (!ha.entry || rewiz) h += wizard();
     else {
       const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (!T.some(t => t[0] === tab)) tab = "overview";
@@ -1282,11 +1366,16 @@ function render() {
   on("restart", async () => { busy = true; render(); try { await api("api/reboot_ha", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
   on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); });
-  on("next", () => { if (step === 0 && !draft.devices.heating_device && !draft.devices.water_device) return toast("Выберите хотя бы одно устройство", true);
+  on("next", () => {
+    if (step === 0) { const u = draft.use || {};
+      if (!ROLES3.some(([k]) => u[k])) return toast("Отметьте хотя бы одно устройство", true);
+      if (u.softener_device && !u.water_device) return toast("Умягчитель работает в паре с основным клапаном. Если клапан один — отметьте «основной клапан» и выберите «Один клапан с солью»", true);
+      const miss = ROLES3.find(([k]) => u[k] && !draft.devices[k]); if (miss) return toast(`«${miss[2]}»: выберите контроллер или «Прошить новую плату»`, true); }
     if (step === 4 && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true);
     if (step === 1 && Object.values(draft.devices).includes("__new__")) return toast("Сначала прошейте новые платы (или вернитесь и выберите «— нет —»)", true);
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
+  on("cancelwiz", () => { rewiz = false; draft = null; initDraft(); tab = "devices"; render(); });
   on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(false); });
   on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
