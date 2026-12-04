@@ -208,6 +208,7 @@ async def collect() -> dict:
     entries = await ha.call({"type": "config_entries/get", "domain": DOMAIN})
     entry = entries[0] if entries else None
     dev_name = {d["id"]: d.get("name_by_user") or d.get("name") for d in devs}
+    dev_sw = {d["id"]: d.get("sw_version") for d in devs}
     found: dict[str, str] = {}
     by_dev: dict[str, dict[str, str]] = {}
     esphome_devs: dict[str, str] = {}
@@ -282,6 +283,8 @@ async def collect() -> dict:
         "esphome_devices": [{"id": k, "name": v} for k, v in sorted(esphome_devs.items(), key=lambda x: x[1])],
         "maps": maps,
         "groups": groups,
+        "esp": {role: {"device_id": d, "name": esphome_devs.get(d), "sw": dev_sw.get(d)}
+                for role, d in devices.items() if d},
         "updates": updates,
         "states": {k: {"state": v["state"], "name": v["attributes"].get("friendly_name"),
                        "attr": {a: v["attributes"][a] for a in ATTRS if a in v["attributes"]}}
@@ -490,6 +493,198 @@ async def restore_dashboard(name: str, backup_id: str) -> None:
     save_settings(st)
 
 
+# ------------------------------------------------------------------ прошивки ESP (ESPHome)
+ESP_DIR = "/homeassistant/esphome"
+PKG_DIR = ESP_DIR + "/boilernaya"
+ESP_REPO = "https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/main/esphome/boilernaya/"
+ROLE_KEYS = {"heating": "boilernaya_heating_api_key", "water-filter": "boilernaya_filter_api_key",
+             "water-softener": "boilernaya_softener_api_key"}
+ROLE_DEFAULTS = {"heating": ("boilernaya-heating", "Котельная"),
+                 "water-filter": ("water-filter", "Фильтр воды"),
+                 "water-softener": ("water-softener", "Умягчитель")}
+DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener"}
+_versions_cache: dict = {"t": 0, "data": None}
+
+
+async def esp_versions(force: bool = False) -> dict | None:
+    import time as _t
+    if not force and _versions_cache["data"] and _t.time() - _versions_cache["t"] < 3600:
+        return _versions_cache["data"]
+    try:
+        async with ha.session.get(ESP_REPO + "versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
+            if r.status == 200:
+                _versions_cache.update(t=_t.time(), data=json.loads(await r.text()))
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("versions.json: %s", err)
+    return _versions_cache["data"]
+
+
+def read_secrets() -> dict[str, str]:
+    out = {}
+    try:
+        with open(ESP_DIR + "/secrets.yaml", encoding="utf-8") as fh:
+            for line in fh:
+                if ":" in line and not line.lstrip().startswith("#") and not line.startswith(" "):
+                    k, v = line.split(":", 1)
+                    out[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return out
+
+
+def add_secrets(values: dict[str, str]) -> None:
+    cur = read_secrets()
+    new = {k: v for k, v in values.items() if v and k not in cur}
+    if not new:
+        return
+    os.makedirs(ESP_DIR, exist_ok=True)
+    with open(ESP_DIR + "/secrets.yaml", "a", encoding="utf-8") as fh:
+        fh.write("\n# добавлено приложением «Бойлерная»\n")
+        for k, v in new.items():
+            fh.write(f"{k}: {json.dumps(v, ensure_ascii=False)}\n")
+
+
+def _gen_key() -> str:
+    import base64
+    return base64.b64encode(os.urandom(32)).decode()
+
+
+def _gen_pass() -> str:
+    import secrets as _s
+    return _s.token_urlsafe(9)
+
+
+def _old_value(text: str, pattern: str) -> str | None:
+    import re
+    m = re.search(pattern, text)
+    return m.group(1) if m else None
+
+
+async def esp_prepare(role: str, config: str | None, device_name: str | None,
+                      friendly_name: str | None, wifi: dict | None) -> dict:
+    """Скачать пакет с GitHub, подготовить секреты и файл устройства. Компиляцию запускает интерфейс."""
+    import re
+    import time as _t
+    if role not in ROLE_KEYS:
+        raise HAError("role", "неизвестный контроллер")
+    ver = await esp_versions(force=True)
+    if not ver:
+        raise HAError("github", "Не удалось скачать описание прошивок с GitHub")
+    files = {}
+    for rel in ver.get("files", []):
+        async with ha.session.get(ESP_REPO + rel, timeout=aiohttp.ClientTimeout(total=60)) as r:
+            if r.status != 200:
+                raise HAError("github", f"Не удалось скачать {rel} (HTTP {r.status})")
+            files[rel] = await r.read()
+    ts = _t.strftime("%Y%m%d-%H%M%S")
+
+    def write_pkg() -> None:
+        if os.path.isdir(PKG_DIR):
+            bdir = os.path.join(ESP_DIR, ".boilernaya-backup", ts)
+            os.makedirs(os.path.dirname(bdir), exist_ok=True)
+            shutil.copytree(PKG_DIR, bdir, ignore=shutil.ignore_patterns("__pycache__"))
+        for rel, data in files.items():
+            dst = os.path.join(PKG_DIR, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst + ".tmp", "wb") as fh:
+                fh.write(data)
+            os.replace(dst + ".tmp", dst)
+    await asyncio.get_running_loop().run_in_executor(None, write_pkg)
+
+    dn, fn = ROLE_DEFAULTS[role]
+    device_name = re.sub(r"[^a-z0-9-]", "-", (device_name or dn).lower()).strip("-") or dn
+    friendly_name = friendly_name or fn
+    config = os.path.basename(config or f"{device_name}.yaml")
+    path = os.path.join(ESP_DIR, config)
+    secrets_new = {"boilernaya_ap_password": _gen_pass(), "ota_password": _gen_pass()}
+    if wifi and wifi.get("ssid"):
+        secrets_new.update(wifi_ssid=wifi["ssid"], wifi_password=wifi.get("password", ""))
+    old = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            old = fh.read()
+    is_wrapper = "boilernaya/" in old and "packages:" in old
+    rp_url = None
+    if old and not is_wrapper:
+        # переход на пакет: ключ API и имя берём из старого файла - устройство останется тем же
+        k = _old_value(old, r"encryption:\s*\n\s*key:\s*\"?([A-Za-z0-9+/=]{40,})")
+        if k:
+            secrets_new[ROLE_KEYS[role]] = k
+        device_name = _old_value(old, r"\n\s*name:\s*\"?([a-z0-9-]+)") or device_name
+        friendly_name = _old_value(old, r"friendly_name:\s*\"?([^\"\n]+)") or friendly_name
+        rp_url = _old_value(old, r"initial_value:\s*\"(http[^\"]+/rp2040/)\"")
+        shutil.copy2(path, f"{path}.bak-{ts}")
+    elif is_wrapper:
+        device_name = _old_value(old, r"device_name:\s*\"?([a-z0-9-]+)") or device_name
+        friendly_name = _old_value(old, r"friendly_name:\s*\"?([^\"\n]+)") or friendly_name
+        rp_url = _old_value(old, r"rp_fw_url:\s*\"([^\"]+)\"")
+    if role != "heating" and "boilernaya_udp_key" not in read_secrets():
+        # ключ обмена оксидайзер <-> умягчитель: одинаковый на обеих платах
+        udp = None
+        for f in ("voda/oksidaizer.yaml", "voda/umiagchitel.yaml"):
+            try:
+                with open(os.path.join(ESP_DIR, f), encoding="utf-8") as fh:
+                    udp = _old_value(fh.read(), r"encryption:\s*\"([^\"]+)\"")
+            except OSError:
+                pass
+            if udp:
+                break
+        secrets_new["boilernaya_udp_key"] = udp or _gen_pass() + _gen_pass()
+    api_key = read_secrets().get(ROLE_KEYS[role]) or secrets_new.get(ROLE_KEYS[role]) or _gen_key()
+    secrets_new[ROLE_KEYS[role]] = api_key
+    add_secrets(secrets_new)
+    sec = read_secrets()
+    missing = [k for k in ("wifi_ssid", "wifi_password") if not sec.get(k)]
+    if missing:
+        raise HAError("wifi", "Укажите имя и пароль Wi-Fi - контроллер должен подключиться к сети")
+    if role == "heating" and not rp_url:
+        base = (await ha.rest("GET", "/config")).get("internal_url") or "http://homeassistant.local:8123"
+        rp_url = base.rstrip("/") + "/local/rp2040/"
+    wrapper = ("# Файл устройства создан приложением «Бойлерная». Сама прошивка - в папке boilernaya/\n"
+               "# (обновляется с GitHub). Здесь только имя устройства и адреса.\n"
+               "substitutions:\n"
+               f"  device_name: {device_name}\n"
+               f"  friendly_name: {json.dumps(friendly_name, ensure_ascii=False)}\n"
+               + (f"  rp_fw_url: {json.dumps(rp_url)}\n" if role == "heating" else "")
+               + "packages:\n"
+               f"  boilernaya: !include boilernaya/{ver[role]['file']}\n")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(wrapper)
+    return {"config": config, "device_name": device_name, "version": ver[role]["version"],
+            "api_key": api_key}
+
+
+async def esp_adopt(device_name: str, api_key: str) -> dict:
+    """Добавить новый контроллер в HA (интеграция ESPHome) после первой прошивки."""
+    flow = await ha.rest("POST", "/config/config_entries/flow", {"handler": "esphome"})
+    step = await ha.rest("POST", f"/config/config_entries/flow/{flow['flow_id']}",
+                         {"host": f"{device_name}.local", "port": 6053})
+    for _ in range(3):
+        if step.get("type") == "create_entry":
+            return {"ok": True}
+        if step.get("type") == "abort":
+            return {"ok": step.get("reason") in ("already_configured", "already_in_progress"),
+                    "reason": step.get("reason")}
+        if step.get("step_id") == "encryption_key":
+            step = await ha.rest("POST", f"/config/config_entries/flow/{flow['flow_id']}", {"noise_psk": api_key})
+        else:
+            break
+    return {"ok": False, "reason": step.get("errors") or step.get("step_id")}
+
+
+async def esphome_addon() -> dict | None:
+    try:
+        lst = (await supervisor("GET", "/addons")).get("addons", [])
+    except Exception:  # noqa: BLE001
+        return None
+    for a in lst:
+        if a.get("slug", "").endswith("esphome") or a.get("slug", "").endswith("esphome_dev"):
+            info = await supervisor("GET", f"/addons/{a['slug']}/info")
+            return {"slug": a["slug"], "state": info.get("state"), "ingress_url": info.get("ingress_url"),
+                    "installed": True}
+    return {"installed": False}
+
+
 # ------------------------------------------------------------------ supervisor
 async def supervisor(method: str, path: str, payload: dict | None = None):
     assert ha.session
@@ -620,6 +815,34 @@ async def api_dashboards(req):
         return fail(getattr(err, "message", str(err)))
 
 
+@routes.get("/api/esp")
+async def api_esp(_req):
+    return ok({"versions": await esp_versions(), "addon": await esphome_addon(),
+               "wifi_ok": bool(read_secrets().get("wifi_ssid")),
+               "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2"})
+
+
+@routes.post("/api/esp/prepare")
+async def api_esp_prepare(req):
+    b = await req.json()
+    try:
+        return ok(await esp_prepare(b.get("role"), b.get("config"), b.get("device_name"),
+                                    b.get("friendly_name"), b.get("wifi")))
+    except HAError as err:
+        return fail(err.message)
+    except OSError as err:
+        return fail(f"Не удалось записать файлы: {err}")
+
+
+@routes.post("/api/esp/adopt")
+async def api_esp_adopt(req):
+    b = await req.json()
+    try:
+        return ok(await esp_adopt(b["device_name"], b["api_key"]))
+    except (HAError, KeyError) as err:
+        return fail(getattr(err, "message", str(err)))
+
+
 @routes.post("/api/alice_preview")
 async def api_alice_preview(req):
     body = await req.json()
@@ -673,6 +896,7 @@ async def api_check_updates(_req):
                            "target": {"entity_id": eid}}, timeout=60)
         except HAError:
             pass
+    await esp_versions(force=True)
     try:
         await supervisor("POST", "/store/reload")
     except Exception as err:  # noqa: BLE001

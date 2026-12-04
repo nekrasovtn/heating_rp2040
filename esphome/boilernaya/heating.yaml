@@ -1,0 +1,4410 @@
+# =============================================================================
+#  Бойлерная: контроллер отопления (ESP32-S3 + RP2040 по Modbus RTU)
+#  Пакет подключается из файла устройства, который создаёт приложение «Бойлерная»:
+#     substitutions: {device_name: termo2, friendly_name: Termo2}
+#     packages: {boilernaya: !include boilernaya/heating.yaml}
+#  Секреты (secrets.yaml): wifi_ssid, wifi_password, boilernaya_heating_api_key,
+#  boilernaya_ap_password. Подробно: docs/04-esp-heating.md в репозитории.
+# =============================================================================
+substitutions:
+  rp_fw_url: "http://homeassistant.local:8123/local/rp2040/"   # откуда ESP берёт прошивку RP2040
+
+# v3.4 (климат): уличный датчик, упреждение, обучение, вход освещённости,
+# теплопотери. Дополнение к v3.3 - всё, что было, осталось как есть.
+# v3.5: ограничитель ГВС (бойлер уступает отоплению, только если дому не хватает тепла) -
+# переключатель, состояние, доля времени ГВС. Дополнение к v3.4.
+# v3.6: еженедельная стерилизация бойлера: расписание (день недели + время), кнопки
+# "запустить сейчас"/"отменить", статус. Дополнение к v3.5.
+# Board: TENSTAR ROBOT ESP32-S3 Supermini
+# Definition: definitions/boards/tenstar_robot_esp32_s3_supermini/manifest.yaml
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  project:
+    name: nekrasovtn.boilernaya_heating
+    version: "3.10.0"
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: arduino
+  flash_size: 4MB
+
+logger:
+  # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
+  baud_rate: 0
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    key: !secret boilernaya_heating_api_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: NONE
+  ap:
+    ssid: ${device_name}-fallback
+    password: !secret boilernaya_ap_password
+
+debug:
+  update_interval: 60s
+
+uart:
+  id: uart_modbus_server
+  tx_pin: GPIO4
+  rx_pin: GPIO5
+  baud_rate: 9600
+
+modbus:
+  id: modbus_bus
+  uart_id: uart_modbus_server
+  role: server
+
+# Реальное время от Home Assistant - нужно RP2040 для расписания
+# рециркуляции (без этого расписание работать не может).
+# v3.9: скачивание прошивки RP2040 из HA (/config/www/rp2040) для обновления по воздуху
+http_request:
+  id: fw_http
+  timeout: 5s
+  useragent: termo2-rp-ota
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# =========================================================================
+#  ГЛОБАЛЫ
+#
+#  ВАЖНО (архитектура): этот ESP32-S3 ничего не "хранит" в смысле
+#  настроек. Все g_zoneX_air/floor/... , g_boiler_temp и т.п. - это чистая
+#  ТЕЛЕМЕТРИЯ, которая каждый раз приходит заново от RP2040 и не должна
+#  переживать перезагрузку осмысленно (NAN/0 по умолчанию - это нормально).
+#
+#  Блок g_echo_* - это "эхо" реальных настроек, которые сейчас применены
+#  на RP2040 (и хранятся там в EEPROM). ESP подтягивает их к себе ОДИН РАЗ
+#  после (пере)подключения (см. interval "синхронизация настроек" ниже) и
+#  дальше живёт локальными сущностями (number/select/switch/climate),
+#  которые редактирует пользователь - RP2040 читает их через REG_SET_*.
+# =========================================================================
+globals:
+  - id: g_zone1_air
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone2_air
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone3_air
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone4_air
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone5_air
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone6_air
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone7_air
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone1_floor
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone2_floor
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone3_floor
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone4_floor
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone5_floor
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone6_floor
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone7_floor
+    type: float
+    initial_value: 'NAN'
+  - id: g_boiler_temp
+    type: float
+    initial_value: 'NAN'
+  - id: g_supply_temp
+    type: float
+    initial_value: 'NAN'
+  - id: g_return_temp
+    type: float
+    initial_value: 'NAN'
+  - id: g_valve_mask
+    type: int
+    initial_value: '0'
+  - id: g_pump_mask
+    type: int
+    initial_value: '0'
+  - id: g_valve3w_pos
+    type: int
+    initial_value: '2'
+  - id: g_boiler_flags
+    type: int
+    initial_value: '0'
+  - id: g_fault_low
+    type: int
+    initial_value: '0'
+  - id: g_fault_high
+    type: int
+    initial_value: '0'
+  - id: g_uptime
+    type: int
+    initial_value: '0'
+  - id: g_zone1_ctrl
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone2_ctrl
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone3_ctrl
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone4_ctrl
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone5_ctrl
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone6_ctrl
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone7_ctrl
+    type: float
+    initial_value: 'NAN'
+  - id: g_zone_mode_packed
+    type: int
+    initial_value: '0'
+  - id: g_zone_sensor_mask
+    type: int
+    initial_value: '0'
+  # НОВОЕ: скважность ПИД по зонам, 0..100% ("на сколько % сейчас греет")
+  - id: g_zone_duty_pct
+    type: 'float[7]'
+    initial_value: '{0,0,0,0,0,0,0}'
+
+  # ---- НОВОЕ: эхо реальных настроек с RP2040 + флаги синхронизации ----
+  - id: g_settings_echo_received
+    type: bool
+    initial_value: 'false'
+  - id: g_settings_synced
+    type: bool
+    initial_value: 'false'
+  - id: g_echo_zone_setpoint
+    type: 'float[7]'
+    initial_value: '{21,21,21,21,21,21,21}'
+  - id: g_echo_zone_mode
+    type: 'int[7]'
+    initial_value: '{0,0,0,0,0,0,0}'
+  - id: g_echo_boiler_setpoint
+    type: float
+    initial_value: '55'
+  - id: g_echo_boiler_hyst
+    type: float
+    initial_value: '3'
+  - id: g_echo_recirc_mode
+    type: int
+    initial_value: '0'
+  - id: g_echo_recirc_on_sec
+    type: int
+    initial_value: '60'
+  - id: g_echo_recirc_period_min
+    type: int
+    initial_value: '30'
+  - id: g_echo_recirc_sched_start
+    type: int
+    initial_value: '360'
+  - id: g_echo_recirc_sched_stop
+    type: int
+    initial_value: '1380'
+  - id: g_echo_heating_enable
+    type: bool
+    initial_value: 'true'
+  - id: g_echo_system_mode
+    type: int
+    initial_value: '0'
+  - id: g_echo_diagnostics_en
+    type: bool
+    initial_value: 'true'
+  - id: g_echo_boiler_mode
+    type: int
+    initial_value: '0'
+  - id: g_echo_pid_kp
+    type: float
+    initial_value: '10.0'
+  - id: g_echo_pid_ki
+    type: float
+    initial_value: '0.01'
+  - id: g_echo_pid_kd
+    type: float
+    initial_value: '0.0'
+  - id: g_echo_pid_min_duty
+    type: float
+    initial_value: '10.0'
+
+  # ---- НОВОЕ: косвенный счётчик электроэнергии ----
+  - id: g_echo_boiler_power_level
+    type: int
+    initial_value: '0'
+  - id: g_echo_energy_price
+    type: float
+    initial_value: '5.0'
+  # Счётчик нажатий кнопки "сбросить" - НЕ persist (стартует с 0 при
+  # каждой перезагрузке ESP), RP2040 сам умеет отличить реальное нажатие
+  # от "ESP просто перезагрузился" - см. EnergyMeter::handleResetRequest.
+  - id: g_energy_reset_counter
+    type: int
+    initial_value: '0'
+  # Накопленная энергия, кВт·ч*10, пришедшая от RP2040 (32 бита через
+  # low/high регистры, как g_uptime)
+  - id: g_energy_heating_kwh_x10
+    type: int
+    initial_value: '0'
+  - id: g_energy_dhw_kwh_x10
+    type: int
+    initial_value: '0'
+
+  # ---- НОВОЕ: обнаружение и назначение датчиков (см. SensorHub на RP2040) ----
+  # Привязки "слот -> адрес датчика" хранятся ТОЛЬКО на RP2040 (/sensors.dat).
+  # Здесь - лишь телеметрия (что нашёл RP) и параметры последней команды.
+  - id: g_sens_new_count
+    type: int
+    initial_value: '0'
+  - id: g_sens_cmd_echo_seq
+    type: int
+    initial_value: '0'
+  - id: g_sens_cmd_result
+    type: int
+    initial_value: '0'
+  - id: g_sens_found_total
+    type: int
+    initial_value: '0'
+  # Новые (неназначенные) датчики: по 4 слова адреса и 1 слово температуры*10
+  - id: g_sens_new_addr
+    type: 'int[24]'
+    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
+  - id: g_sens_new_temp
+    type: 'int[6]'
+    initial_value: '{32767,32767,32767,32767,32767,32767}'
+  # Таблица "слот -> адрес": по 4 слова на слот (нули = слот пуст)
+  - id: g_sens_slot_addr
+    type: 'int[52]'
+    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
+  # Команда на RP2040: счётчик нажатий (RP исполняет, только если он вырос;
+  # при перезагрузке ESP обнуляется - RP отличает это от нажатия)
+  - id: g_sens_cmd_seq
+    type: int
+    initial_value: '0'
+  - id: g_sens_cmd_action
+    type: int
+    initial_value: '0'
+  - id: g_sens_cmd_slot
+    type: int
+    initial_value: '0'
+  - id: g_sens_cmd_addr
+    type: 'int[4]'
+    initial_value: '{0,0,0,0}'
+
+  # ==== v3.4: КЛИМАТ (см. climate.h на RP2040) ====
+  # Настройки климата живут на RP2040 (/climate.dat). Здесь - эхо, которое
+  # RP присылает в REG_CLIM_*, и признак "я подтянул эхо в сущности".
+  - id: g_clim_echo_received
+    type: bool
+    initial_value: 'false'
+  - id: g_clim_valid
+    type: bool
+    initial_value: 'false'
+  - id: g_clim_reset_counter
+    type: int
+    initial_value: '0'
+  - id: g_clim_echo_mode
+    type: int
+    initial_value: '2'
+  - id: g_clim_echo_lookahead
+    type: int
+    initial_value: '60'
+  - id: g_clim_echo_src
+    type: int
+    initial_value: '0'
+  - id: g_clim_echo_heads
+    type: int
+    initial_value: '0'
+  # ==== v3.5: ограничитель ГВС ====
+  - id: g_clim2_received
+    type: bool
+    initial_value: 'false'
+  - id: g_clim2_valid
+    type: bool
+    initial_value: 'false'
+  - id: g_clim2_echo_limit
+    type: int
+    initial_value: '1'
+  - id: g_clim2_state
+    type: int
+    initial_value: '1'
+  - id: g_clim2_share
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim2_yields
+    type: int
+    initial_value: '0'
+  # v6.5: прогноз и тревоги
+  - id: g_fc_delta
+    type: float
+    initial_value: '0'
+  - id: g_fc_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: g_fc_have
+    type: bool
+    initial_value: 'false'
+  - id: g_alert_bits
+    type: int
+    initial_value: '0'
+  # v3.9: обновление прошивки RP2040 по воздуху
+  - id: g_fw_cmd
+    type: int
+    initial_value: '0'
+  - id: g_fw_session
+    type: int
+    initial_value: '0'
+  - id: g_fw_size
+    type: uint32_t
+    initial_value: '0'
+  - id: g_fw_md5
+    type: std::string
+    initial_value: ""
+  - id: g_fw_avail_ver
+    type: int
+    initial_value: '0'
+  - id: g_fw_buf
+    type: std::vector<uint8_t>
+  - id: g_fw_buf_off
+    type: uint32_t
+    initial_value: '0'
+  - id: g_fw_ch_off
+    type: uint32_t
+    initial_value: '0'
+  - id: g_fw_ch_len
+    type: int
+    initial_value: '0'
+  - id: g_fw_ch_ses
+    type: int
+    initial_value: '0'
+  - id: g_fw_req
+    type: uint32_t
+    initial_value: '0'
+  - id: g_fw_rp_state
+    type: int
+    initial_value: '0'
+  - id: g_fw_rp_err
+    type: int
+    initial_value: '0'
+  - id: g_fw_rp_prog
+    type: int
+    initial_value: '0'
+  - id: g_fw_rp_session
+    type: int
+    initial_value: '0'
+  - id: g_fw_rp_ver
+    type: int
+    initial_value: '0'
+  - id: g_fw_esp_err
+    type: int
+    initial_value: '0'
+  - id: g_fw_start_ms
+    type: uint32_t
+    initial_value: '0'
+  # v6.5: ветер, обучение доверия, общая мощность
+  - id: g_wind_now
+    type: float
+    initial_value: '0'
+  - id: g_wind_now_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: g_wind_now_have
+    type: bool
+    initial_value: 'false'
+  - id: g_wind_ahead
+    type: float
+    initial_value: '0'
+  - id: g_wind_ahead_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: g_wind_ahead_have
+    type: bool
+    initial_value: 'false'
+  - id: g_fc_trust
+    type: int
+    initial_value: '0'
+  - id: g_total_duty
+    type: int
+    initial_value: '0'
+  - id: g_teff_shift
+    type: int
+    initial_value: '0'
+  - id: g_fc_learn_n
+    type: int
+    initial_value: '0'
+  # ==== v3.6: стерилизация бойлера (настройки живут на RP2040, здесь эхо) ====
+  - id: g_ster_received
+    type: bool
+    initial_value: 'false'
+  - id: g_ster_valid
+    type: bool
+    initial_value: 'false'
+  - id: g_ster_echo_enable
+    type: int
+    initial_value: '1'
+  - id: g_ster_echo_dow
+    type: int
+    initial_value: '6'
+  - id: g_ster_echo_minute
+    type: int
+    initial_value: '180'
+  - id: g_ster_phase
+    type: int
+    initial_value: '0'
+  - id: g_ster_last_result
+    type: int
+    initial_value: '0'
+  - id: g_ster_days_since
+    type: float
+    initial_value: 'NAN'
+  - id: g_ster_hold_min
+    type: int
+    initial_value: '0'
+  - id: g_ster_force_ctr
+    type: int
+    initial_value: '0'
+  - id: g_ster_cancel_ctr
+    type: int
+    initial_value: '0'
+  - id: g_clim_echo_ff
+    type: int
+    initial_value: '80'
+  # входы из HA -> RP (живые значения)
+  - id: g_ha_outdoor
+    type: float
+    initial_value: 'NAN'
+  - id: g_ha_solar
+    type: float
+    initial_value: 'NAN'
+  - id: g_ha_solar_ahead
+    type: float
+    initial_value: 'NAN'
+  # телеметрия климата от RP
+  - id: g_clim_outdoor
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim_outdoor_src
+    type: int
+    initial_value: '0'
+  - id: g_clim_solar
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim_solar_src
+    type: int
+    initial_value: '0'
+  - id: g_clim_lux
+    type: int
+    initial_value: '0'
+  - id: g_clim_loss_now
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim_ua
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim_loss24
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim_heat24
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim_indoor
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim_loss_status
+    type: int
+    initial_value: '0'
+  - id: g_clim_progress
+    type: float
+    initial_value: 'NAN'
+  - id: g_clim_zone_slope
+    type: 'float[7]'
+    initial_value: '{NAN,NAN,NAN,NAN,NAN,NAN,NAN}'
+  - id: g_clim_zone_pred
+    type: 'float[7]'
+    initial_value: '{NAN,NAN,NAN,NAN,NAN,NAN,NAN}'
+  - id: g_clim_zone_ff
+    type: 'float[7]'
+    initial_value: '{0,0,0,0,0,0,0}'
+  - id: g_clim_zone_sun
+    type: 'float[7]'
+    initial_value: '{0,0,0,0,0,0,0}'
+  - id: g_clim_zone_learn
+    type: 'float[7]'
+    initial_value: '{0,0,0,0,0,0,0}'
+
+modbus_server:
+  - modbus_id: modbus_bus
+    address: 0x10
+    registers:
+      # ---- Уставки зон (читает RP2040) ----
+      - address: 0x0000
+        value_type: S_WORD
+        read_lambda: |-
+          float t = id(zone1_climate).target_temperature;
+          if (isnan(t)) t = id(zone1_climate).target_temperature_low;
+          if (isnan(t)) return (int16_t)0x7FFF;
+          return (int16_t)(t * 10);
+      - address: 0x0001
+        value_type: S_WORD
+        read_lambda: |-
+          float t = id(zone2_climate).target_temperature;
+          if (isnan(t)) t = id(zone2_climate).target_temperature_low;
+          if (isnan(t)) return (int16_t)0x7FFF;
+          return (int16_t)(t * 10);
+      - address: 0x0002
+        value_type: S_WORD
+        read_lambda: |-
+          float t = id(zone3_climate).target_temperature;
+          if (isnan(t)) t = id(zone3_climate).target_temperature_low;
+          if (isnan(t)) return (int16_t)0x7FFF;
+          return (int16_t)(t * 10);
+      - address: 0x0003
+        value_type: S_WORD
+        read_lambda: |-
+          float t = id(zone4_climate).target_temperature;
+          if (isnan(t)) t = id(zone4_climate).target_temperature_low;
+          if (isnan(t)) return (int16_t)0x7FFF;
+          return (int16_t)(t * 10);
+      - address: 0x0004
+        value_type: S_WORD
+        read_lambda: |-
+          float t = id(zone5_climate).target_temperature;
+          if (isnan(t)) t = id(zone5_climate).target_temperature_low;
+          if (isnan(t)) return (int16_t)0x7FFF;
+          return (int16_t)(t * 10);
+      - address: 0x0005
+        value_type: S_WORD
+        read_lambda: |-
+          float t = id(zone6_climate).target_temperature;
+          if (isnan(t)) t = id(zone6_climate).target_temperature_low;
+          if (isnan(t)) return (int16_t)0x7FFF;
+          return (int16_t)(t * 10);
+      - address: 0x0006
+        value_type: S_WORD
+        read_lambda: |-
+          float t = id(zone7_climate).target_temperature;
+          if (isnan(t)) t = id(zone7_climate).target_temperature_low;
+          if (isnan(t)) return (int16_t)0x7FFF;
+          return (int16_t)(t * 10);
+      # Уставка бойлера / гистерезис (ОТКАЧЕНО обратно на одиночную уставку
+      # + отдельный number - двухточечный target_temperature_low/high не
+      # подошёл: HA показывает диапазонный слайдер ТОЛЬКО в режиме
+      # heat_cool, а наш термостат чисто HEAT - в итоге ни диапазона, ни
+      # обычной уставки не было видно вообще, плюс вылезал лишний пункт
+      # "охлаждение" в селекторе режима. См. number: "Бойлер: гистерезис" ниже.
+      - address: 0x0007
+        value_type: S_WORD
+        read_lambda: |-
+          float t = id(boiler_climate).target_temperature;
+          if (isnan(t)) t = id(boiler_climate).target_temperature_low;
+          if (isnan(t)) return (int16_t)0x7FFF;
+          return (int16_t)(t * 10);
+      - address: 0x0008
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(id(boiler_hysteresis_number).state * 10);'
+      # Режим рециркуляции
+      - address: 0x0009
+        value_type: U_WORD
+        read_lambda: 'return (int)id(recirc_mode_select).active_index().value_or(0);'
+      # Импульсы рециркуляции
+      - address: 0x000A
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(recirc_on_sec_number).state;'
+      - address: 0x000B
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(recirc_period_min_number).state;'
+      # Расписание рециркуляции (часы*60 + минуты)
+      - address: 0x000C
+        value_type: U_WORD
+        read_lambda: |-
+          return (uint16_t)(id(recirc_start_time).hour * 60 + id(recirc_start_time).minute);
+      - address: 0x000D
+        value_type: U_WORD
+        read_lambda: |-
+          return (uint16_t)(id(recirc_stop_time).hour * 60 + id(recirc_stop_time).minute);
+      # Включение отопления
+      - address: 0x000E
+        value_type: U_WORD
+        read_lambda: 'return id(heating_enable_switch).state ? 1 : 0;'
+      # Сценарий
+      - address: 0x000F
+        value_type: U_WORD
+        read_lambda: 'return (int)id(system_mode_select).active_index().value_or(0);'
+      # Диагностика
+      - address: 0x0010
+        value_type: U_WORD
+        read_lambda: 'return id(diagnostics_enable_switch).state ? 1 : 0;'
+      # Режим бойлера (из preset)
+      - address: 0x0011
+        value_type: U_WORD
+        read_lambda: |-
+          auto p = id(boiler_climate).get_custom_preset();
+          if (p.c_str() != nullptr) {
+            std::string name(p.c_str());
+            if (name == "Стерилизация") return 1;
+            if (name == "Эко") return 2;
+          }
+          return 0;
+      # Режим регулирования по зонам (0=Воздух,1=Пол,2=Комбинированный)
+      - address: 0x0012
+        value_type: U_WORD
+        read_lambda: |-
+          uint16_t off = (id(zone1_climate).mode == climate::CLIMATE_MODE_OFF) ? 0x10 : 0;   // v6.8: зона неактивна
+          auto p = id(zone1_climate).get_custom_preset();
+          if (p.c_str() != nullptr) {
+            std::string name(p.c_str());
+            if (name == "Пол") return 1 | off;
+            if (name == "Комбинированный") return 2 | off;
+          }
+          return 0 | off;
+      - address: 0x0013
+        value_type: U_WORD
+        read_lambda: |-
+          uint16_t off = (id(zone2_climate).mode == climate::CLIMATE_MODE_OFF) ? 0x10 : 0;   // v6.8: зона неактивна
+          auto p = id(zone2_climate).get_custom_preset();
+          if (p.c_str() != nullptr) {
+            std::string name(p.c_str());
+            if (name == "Пол") return 1 | off;
+            if (name == "Комбинированный") return 2 | off;
+          }
+          return 0 | off;
+      - address: 0x0014
+        value_type: U_WORD
+        read_lambda: |-
+          uint16_t off = (id(zone3_climate).mode == climate::CLIMATE_MODE_OFF) ? 0x10 : 0;   // v6.8: зона неактивна
+          auto p = id(zone3_climate).get_custom_preset();
+          if (p.c_str() != nullptr) {
+            std::string name(p.c_str());
+            if (name == "Пол") return 1 | off;
+            if (name == "Комбинированный") return 2 | off;
+          }
+          return 0 | off;
+      - address: 0x0015
+        value_type: U_WORD
+        read_lambda: |-
+          uint16_t off = (id(zone4_climate).mode == climate::CLIMATE_MODE_OFF) ? 0x10 : 0;   // v6.8: зона неактивна
+          auto p = id(zone4_climate).get_custom_preset();
+          if (p.c_str() != nullptr) {
+            std::string name(p.c_str());
+            if (name == "Пол") return 1 | off;
+            if (name == "Комбинированный") return 2 | off;
+          }
+          return 0 | off;
+      - address: 0x0016
+        value_type: U_WORD
+        read_lambda: |-
+          uint16_t off = (id(zone5_climate).mode == climate::CLIMATE_MODE_OFF) ? 0x10 : 0;   // v6.8: зона неактивна
+          auto p = id(zone5_climate).get_custom_preset();
+          if (p.c_str() != nullptr) {
+            std::string name(p.c_str());
+            if (name == "Пол") return 1 | off;
+            if (name == "Комбинированный") return 2 | off;
+          }
+          return 0 | off;
+      - address: 0x0017
+        value_type: U_WORD
+        read_lambda: |-
+          uint16_t off = (id(zone6_climate).mode == climate::CLIMATE_MODE_OFF) ? 0x10 : 0;   // v6.8: зона неактивна
+          auto p = id(zone6_climate).get_custom_preset();
+          if (p.c_str() != nullptr) {
+            std::string name(p.c_str());
+            if (name == "Пол") return 1 | off;
+            if (name == "Комбинированный") return 2 | off;
+          }
+          return 0 | off;
+      - address: 0x0018
+        value_type: U_WORD
+        read_lambda: |-
+          uint16_t off = (id(zone7_climate).mode == climate::CLIMATE_MODE_OFF) ? 0x10 : 0;   // v6.8: зона неактивна
+          auto p = id(zone7_climate).get_custom_preset();
+          if (p.c_str() != nullptr) {
+            std::string name(p.c_str());
+            if (name == "Пол") return 1 | off;
+            if (name == "Комбинированный") return 2 | off;
+          }
+          return 0 | off;
+      # Текущее время от HA, минуты от полуночи (0..1439); 0xFFFF - нет времени
+      - address: 0x0019
+        value_type: U_WORD
+        read_lambda: |-
+          if (!id(ha_time).now().is_valid()) return (uint16_t)0xFFFF;
+          auto t = id(ha_time).now();
+          return (uint16_t)(t.hour * 60 + t.minute);
+
+      # ==== НОВОЕ: флаг синхронизации + ПИД зон ====
+      # 0/1 - "я (ESP) подтянул к себе реальные настройки с RP2040, блоку
+      # REG_SET_* выше можно доверять". См. пояснение в шапке globals и в
+      # interval "синхронизация настроек" ниже.
+      - address: 0x001A
+        value_type: U_WORD
+        read_lambda: 'return id(g_settings_synced) ? 1 : 0;'
+      - address: 0x001B
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(pid_kp_number).state * 100.0f);'
+      - address: 0x001C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(pid_ki_number).state * 1000.0f);'
+      - address: 0x001D
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(pid_kd_number).state * 100.0f);'
+      - address: 0x001E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(pid_min_duty_number).state * 10.0f);'
+
+      # ==== НОВОЕ: косвенный счётчик энергии - что читает RP2040 ====
+      - address: 0x001F
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(boiler_power_select).active_index().value_or(0);'
+      - address: 0x0020
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(energy_price_number).state * 100.0f);'
+      - address: 0x0021
+        value_type: U_WORD
+        read_lambda: 'return id(g_energy_reset_counter);'
+
+      # ==== НОВОЕ: команда назначения датчика - что читает RP2040 ====
+      - address: 0x0022
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_sens_cmd_seq) & 0xFFFF);'
+      - address: 0x0023
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_cmd_action);'
+      - address: 0x0024
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_cmd_slot);'
+      - address: 0x0025
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_cmd_addr)[0];'
+      - address: 0x0026
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_cmd_addr)[1];'
+      - address: 0x0027
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_cmd_addr)[2];'
+      - address: 0x0028
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_cmd_addr)[3];'
+
+
+      # ==== v3.4: КЛИМАТ - что читает RP2040 (REG_CSET_*, 0x0040..0x0049) ====
+      - address: 0x0040
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(clim_mode_select).active_index().value_or(2);'
+      - address: 0x0041
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(isnan(id(clim_lookahead_number).state) ? 60.0f : id(clim_lookahead_number).state);'
+      - address: 0x0042
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(solar_source_select).active_index().value_or(0);'
+      - address: 0x0043
+        value_type: U_WORD
+        read_lambda: 'return id(heads_switch).state ? 1 : 0;'
+      - address: 0x0044
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(isnan(id(clim_ff_number).state) ? 80.0f : id(clim_ff_number).state);'
+      - address: 0x0045
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_clim_reset_counter) & 0xFFFF);'
+      - address: 0x0046
+        value_type: S_WORD
+        read_lambda: 'float v = id(g_ha_outdoor); if (isnan(v) || v < -60 || v > 60) return (int16_t)0x7FFF; return (int16_t)lroundf(v * 10.0f);'
+      - address: 0x0047
+        value_type: U_WORD
+        read_lambda: 'float v = id(g_ha_solar); if (isnan(v)) return (uint16_t)0xFFFF; return (uint16_t)lroundf(constrain(v, 0.0f, 100.0f) * 10.0f);'
+      - address: 0x0048
+        value_type: U_WORD
+        read_lambda: 'return id(g_clim_valid) ? 1 : 0;'
+      - address: 0x0049
+        value_type: U_WORD
+        read_lambda: 'float v = id(g_ha_solar_ahead); if (isnan(v)) return (uint16_t)0xFFFF; return (uint16_t)lroundf(constrain(v, 0.0f, 100.0f) * 10.0f);'
+      # v3.5: ограничение ГВС (1/0). 0xFFFF, пока ESP не подтянул эхо с RP - RP такое значение игнорирует.
+      - address: 0x004A
+        value_type: U_WORD
+        read_lambda: 'if (!id(g_clim2_valid)) return (uint16_t)0xFFFF; return id(dhw_limit_switch).state ? 1 : 0;'
+      # v6.5: прогноз - изменение уличной T, °C*10 (знаковое). 0x7FFF = нет/устарел.
+      - address: 0x004B
+        value_type: U_WORD
+        read_lambda: 'if (!id(g_fc_have) || (uint32_t)(millis() - id(g_fc_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)(int16_t)lroundf(constrain(id(g_fc_delta), -20.0f, 20.0f) * 10.0f);'
+      # v6.5: ветер из HA: 0x0052 сейчас, 0x0053 через 2-5 ч (м/с*10, 0x7FFF = нет/устарел), 0x0054 поправка, °C на м/с *100
+      - address: 0x0052
+        value_type: U_WORD
+        read_lambda: 'if (!id(g_wind_now_have) || (uint32_t)(millis() - id(g_wind_now_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)lroundf(constrain(id(g_wind_now), 0.0f, 60.0f) * 10.0f);'
+      - address: 0x0053
+        value_type: U_WORD
+        read_lambda: 'if (!id(g_wind_ahead_have) || (uint32_t)(millis() - id(g_wind_ahead_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)lroundf(constrain(id(g_wind_ahead), 0.0f, 60.0f) * 10.0f);'
+      - address: 0x0054
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(id(wind_coef_number).state * 100.0f);'
+      # ==== v3.9: обновление прошивки RP2040 по воздуху ====
+      # Кусок файла (RP читает): 0x0500 session, 0x0501-02 смещение, 0x0503 длина, 0x0504.. данные (64 слова)
+      - address: 0x0500
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_ch_ses);'
+      - address: 0x0501
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_fw_ch_off) >> 16);'
+      - address: 0x0502
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_fw_ch_off) & 0xFFFF);'
+      - address: 0x0503
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_ch_len);'
+      - address: 0x0504
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 0; int L = id(g_fw_ch_len); uint16_t hi = (0 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (1 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0505
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 2; int L = id(g_fw_ch_len); uint16_t hi = (2 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (3 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0506
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 4; int L = id(g_fw_ch_len); uint16_t hi = (4 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (5 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0507
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 6; int L = id(g_fw_ch_len); uint16_t hi = (6 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (7 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0508
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 8; int L = id(g_fw_ch_len); uint16_t hi = (8 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (9 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0509
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 10; int L = id(g_fw_ch_len); uint16_t hi = (10 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (11 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x050A
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 12; int L = id(g_fw_ch_len); uint16_t hi = (12 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (13 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x050B
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 14; int L = id(g_fw_ch_len); uint16_t hi = (14 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (15 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x050C
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 16; int L = id(g_fw_ch_len); uint16_t hi = (16 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (17 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x050D
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 18; int L = id(g_fw_ch_len); uint16_t hi = (18 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (19 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x050E
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 20; int L = id(g_fw_ch_len); uint16_t hi = (20 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (21 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x050F
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 22; int L = id(g_fw_ch_len); uint16_t hi = (22 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (23 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0510
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 24; int L = id(g_fw_ch_len); uint16_t hi = (24 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (25 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0511
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 26; int L = id(g_fw_ch_len); uint16_t hi = (26 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (27 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0512
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 28; int L = id(g_fw_ch_len); uint16_t hi = (28 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (29 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0513
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 30; int L = id(g_fw_ch_len); uint16_t hi = (30 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (31 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0514
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 32; int L = id(g_fw_ch_len); uint16_t hi = (32 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (33 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0515
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 34; int L = id(g_fw_ch_len); uint16_t hi = (34 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (35 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0516
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 36; int L = id(g_fw_ch_len); uint16_t hi = (36 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (37 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0517
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 38; int L = id(g_fw_ch_len); uint16_t hi = (38 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (39 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0518
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 40; int L = id(g_fw_ch_len); uint16_t hi = (40 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (41 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0519
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 42; int L = id(g_fw_ch_len); uint16_t hi = (42 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (43 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x051A
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 44; int L = id(g_fw_ch_len); uint16_t hi = (44 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (45 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x051B
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 46; int L = id(g_fw_ch_len); uint16_t hi = (46 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (47 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x051C
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 48; int L = id(g_fw_ch_len); uint16_t hi = (48 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (49 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x051D
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 50; int L = id(g_fw_ch_len); uint16_t hi = (50 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (51 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x051E
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 52; int L = id(g_fw_ch_len); uint16_t hi = (52 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (53 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x051F
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 54; int L = id(g_fw_ch_len); uint16_t hi = (54 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (55 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0520
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 56; int L = id(g_fw_ch_len); uint16_t hi = (56 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (57 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0521
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 58; int L = id(g_fw_ch_len); uint16_t hi = (58 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (59 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0522
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 60; int L = id(g_fw_ch_len); uint16_t hi = (60 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (61 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0523
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 62; int L = id(g_fw_ch_len); uint16_t hi = (62 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (63 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0524
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 64; int L = id(g_fw_ch_len); uint16_t hi = (64 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (65 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0525
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 66; int L = id(g_fw_ch_len); uint16_t hi = (66 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (67 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0526
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 68; int L = id(g_fw_ch_len); uint16_t hi = (68 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (69 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0527
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 70; int L = id(g_fw_ch_len); uint16_t hi = (70 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (71 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0528
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 72; int L = id(g_fw_ch_len); uint16_t hi = (72 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (73 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0529
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 74; int L = id(g_fw_ch_len); uint16_t hi = (74 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (75 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x052A
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 76; int L = id(g_fw_ch_len); uint16_t hi = (76 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (77 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x052B
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 78; int L = id(g_fw_ch_len); uint16_t hi = (78 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (79 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x052C
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 80; int L = id(g_fw_ch_len); uint16_t hi = (80 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (81 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x052D
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 82; int L = id(g_fw_ch_len); uint16_t hi = (82 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (83 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x052E
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 84; int L = id(g_fw_ch_len); uint16_t hi = (84 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (85 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x052F
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 86; int L = id(g_fw_ch_len); uint16_t hi = (86 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (87 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0530
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 88; int L = id(g_fw_ch_len); uint16_t hi = (88 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (89 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0531
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 90; int L = id(g_fw_ch_len); uint16_t hi = (90 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (91 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0532
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 92; int L = id(g_fw_ch_len); uint16_t hi = (92 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (93 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0533
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 94; int L = id(g_fw_ch_len); uint16_t hi = (94 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (95 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0534
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 96; int L = id(g_fw_ch_len); uint16_t hi = (96 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (97 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0535
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 98; int L = id(g_fw_ch_len); uint16_t hi = (98 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (99 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0536
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 100; int L = id(g_fw_ch_len); uint16_t hi = (100 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (101 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0537
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 102; int L = id(g_fw_ch_len); uint16_t hi = (102 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (103 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0538
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 104; int L = id(g_fw_ch_len); uint16_t hi = (104 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (105 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0539
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 106; int L = id(g_fw_ch_len); uint16_t hi = (106 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (107 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x053A
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 108; int L = id(g_fw_ch_len); uint16_t hi = (108 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (109 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x053B
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 110; int L = id(g_fw_ch_len); uint16_t hi = (110 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (111 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x053C
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 112; int L = id(g_fw_ch_len); uint16_t hi = (112 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (113 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x053D
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 114; int L = id(g_fw_ch_len); uint16_t hi = (114 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (115 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x053E
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 116; int L = id(g_fw_ch_len); uint16_t hi = (116 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (117 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x053F
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 118; int L = id(g_fw_ch_len); uint16_t hi = (118 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (119 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0540
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 120; int L = id(g_fw_ch_len); uint16_t hi = (120 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (121 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0541
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 122; int L = id(g_fw_ch_len); uint16_t hi = (122 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (123 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0542
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 124; int L = id(g_fw_ch_len); uint16_t hi = (124 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (125 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      - address: 0x0543
+        value_type: U_WORD
+        read_lambda: 'auto &b = id(g_fw_buf); int32_t i = (int32_t)(id(g_fw_ch_off) - id(g_fw_buf_off)) + 126; int L = id(g_fw_ch_len); uint16_t hi = (126 < L && i >= 0 && i < (int32_t)b.size()) ? b[i] : 0; uint16_t lo = (127 < L && i + 1 < (int32_t)b.size()) ? b[i + 1] : 0; return (uint16_t)((hi << 8) | lo);'
+      # Команда (RP читает): 0x0580 cmd (1=обновить, 2=отмена), 0x0581 session, 0x0582-83 размер, 0x0584-8B MD5
+      - address: 0x0580
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_cmd);'
+      - address: 0x0581
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_session);'
+      - address: 0x0582
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_fw_size) >> 16);'
+      - address: 0x0583
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_fw_size) & 0xFFFF);'
+      - address: 0x0584
+        value_type: U_WORD
+        read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(0, 4).c_str(), nullptr, 16);'
+      - address: 0x0585
+        value_type: U_WORD
+        read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(4, 4).c_str(), nullptr, 16);'
+      - address: 0x0586
+        value_type: U_WORD
+        read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(8, 4).c_str(), nullptr, 16);'
+      - address: 0x0587
+        value_type: U_WORD
+        read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(12, 4).c_str(), nullptr, 16);'
+      - address: 0x0588
+        value_type: U_WORD
+        read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(16, 4).c_str(), nullptr, 16);'
+      - address: 0x0589
+        value_type: U_WORD
+        read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(20, 4).c_str(), nullptr, 16);'
+      - address: 0x058A
+        value_type: U_WORD
+        read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(24, 4).c_str(), nullptr, 16);'
+      - address: 0x058B
+        value_type: U_WORD
+        read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(28, 4).c_str(), nullptr, 16);'
+      # Статус от RP (RP пишет): 0x0590-91 нужное смещение, 0x0592 состояние, 0x0593 ошибка, 0x0594 прогресс ‰, 0x0595 session, 0x0596 версия
+      - address: 0x0590
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_fw_req) >> 16);'
+        write_lambda: 'id(g_fw_req) = (id(g_fw_req) & 0xFFFFu) | ((uint32_t)x << 16); return true;'
+      - address: 0x0591
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_fw_req) & 0xFFFF);'
+        write_lambda: |-
+          id(g_fw_req) = (id(g_fw_req) & 0xFFFF0000u) | x;
+          // сразу выложить кусок, если он уже в буфере (без ожидания interval) - ускоряет передачу
+          uint32_t req = id(g_fw_req), size = id(g_fw_size);
+          if (id(g_fw_cmd) == 1 && req < size) {
+            uint32_t want = std::min<uint32_t>(128, size - req);
+            if (req >= id(g_fw_buf_off) && req + want <= id(g_fw_buf_off) + id(g_fw_buf).size()) {
+              id(g_fw_ch_off) = req; id(g_fw_ch_len) = want; id(g_fw_ch_ses) = id(g_fw_session);
+            }
+          }
+          return true;
+      - address: 0x0592
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_rp_state);'
+        write_lambda: 'id(g_fw_rp_state) = x; return true;'
+      - address: 0x0593
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_rp_err);'
+        write_lambda: 'id(g_fw_rp_err) = x; return true;'
+      - address: 0x0594
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_rp_prog);'
+        write_lambda: 'id(g_fw_rp_prog) = x; return true;'
+      - address: 0x0595
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_rp_session);'
+        write_lambda: 'id(g_fw_rp_session) = x; return true;'
+      - address: 0x0596
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_rp_ver);'
+        write_lambda: 'id(g_fw_rp_ver) = x; return true;'
+      # v6.5: настройки прогноза/тревог из HA (хранятся на ESP), RP читает одним блоком
+      - address: 0x004C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(id(fc_weight_number).state);'
+      - address: 0x004D
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(id(fc_maxdelta_number).state * 10.0f);'
+      - address: 0x004E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(id(al_boiler_cold_number).state * 10.0f);'
+      - address: 0x004F
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(id(al_boiler_min_number).state);'
+      - address: 0x0050
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(id(al_house_cold_number).state * 10.0f);'
+      - address: 0x0051
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)lroundf(id(al_house_min_number).state);'
+      # ==== v3.6: стерилизация - что читает RP2040 (REG_CSET3_*, 0x0060..0x0065) ====
+      # Номер дня (дней с 1970-01-01, по местному времени HA) - RP считает по нему день недели.
+      - address: 0x0060
+        value_type: U_WORD
+        read_lambda: |-
+          if (!id(ha_time).now().is_valid()) return (uint16_t)0xFFFF;
+          auto t = id(ha_time).now();
+          int y = t.year, m = t.month, d = t.day_of_month;
+          y -= (m <= 2);
+          int era = (y >= 0 ? y : y - 399) / 400;
+          int yoe = y - era * 400;
+          int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+          int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+          return (uint16_t)(era * 146097 + doe - 719468);
+      # 0xFFFF, пока ESP не подтянул эхо с RP - RP такое значение игнорирует
+      - address: 0x0061
+        value_type: U_WORD
+        read_lambda: 'if (!id(g_ster_valid)) return (uint16_t)0xFFFF; return id(ster_enable_switch).state ? 1 : 0;'
+      - address: 0x0062
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(ster_dow_select).active_index().value_or(6);'
+      - address: 0x0063
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(ster_time).hour * 60 + id(ster_time).minute);'
+      - address: 0x0064
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_ster_force_ctr) & 0xFFFF);'
+      - address: 0x0065
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_ster_cancel_ctr) & 0xFFFF);'
+
+      # ---- Статус: температуры (пишет RP2040) ----
+      - address: 0x0100
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone1_air)) ? 0x7FFF : id(g_zone1_air) * 10);'
+        write_lambda: 'id(g_zone1_air) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0101
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone2_air)) ? 0x7FFF : id(g_zone2_air) * 10);'
+        write_lambda: 'id(g_zone2_air) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0102
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone3_air)) ? 0x7FFF : id(g_zone3_air) * 10);'
+        write_lambda: 'id(g_zone3_air) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0103
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone4_air)) ? 0x7FFF : id(g_zone4_air) * 10);'
+        write_lambda: 'id(g_zone4_air) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0104
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone5_air)) ? 0x7FFF : id(g_zone5_air) * 10);'
+        write_lambda: 'id(g_zone5_air) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0105
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone6_air)) ? 0x7FFF : id(g_zone6_air) * 10);'
+        write_lambda: 'id(g_zone6_air) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0106
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone7_air)) ? 0x7FFF : id(g_zone7_air) * 10);'
+        write_lambda: 'id(g_zone7_air) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0107
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone1_floor)) ? 0x7FFF : id(g_zone1_floor) * 10);'
+        write_lambda: 'id(g_zone1_floor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0108
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone2_floor)) ? 0x7FFF : id(g_zone2_floor) * 10);'
+        write_lambda: 'id(g_zone2_floor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0109
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone3_floor)) ? 0x7FFF : id(g_zone3_floor) * 10);'
+        write_lambda: 'id(g_zone3_floor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x010A
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone4_floor)) ? 0x7FFF : id(g_zone4_floor) * 10);'
+        write_lambda: 'id(g_zone4_floor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x010B
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone5_floor)) ? 0x7FFF : id(g_zone5_floor) * 10);'
+        write_lambda: 'id(g_zone5_floor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x010C
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone6_floor)) ? 0x7FFF : id(g_zone6_floor) * 10);'
+        write_lambda: 'id(g_zone6_floor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x010D
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone7_floor)) ? 0x7FFF : id(g_zone7_floor) * 10);'
+        write_lambda: 'id(g_zone7_floor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x010E
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_boiler_temp)) ? 0x7FFF : id(g_boiler_temp) * 10);'
+        write_lambda: 'id(g_boiler_temp) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x010F
+        value_type: U_WORD
+        read_lambda: 'return id(g_valve_mask);'
+        write_lambda: 'id(g_valve_mask) = x; return true;'
+      - address: 0x0110
+        value_type: U_WORD
+        read_lambda: 'return id(g_pump_mask);'
+        write_lambda: 'id(g_pump_mask) = x; return true;'
+      - address: 0x0111
+        value_type: U_WORD
+        read_lambda: 'return id(g_valve3w_pos);'
+        write_lambda: 'id(g_valve3w_pos) = x; return true;'
+      - address: 0x0112
+        value_type: U_WORD
+        read_lambda: 'return id(g_boiler_flags);'
+        write_lambda: 'id(g_boiler_flags) = x; return true;'
+      - address: 0x0113
+        value_type: U_WORD
+        read_lambda: 'return id(g_fault_low);'
+        write_lambda: 'id(g_fault_low) = x; return true;'
+      - address: 0x0114
+        value_type: U_WORD
+        read_lambda: 'return id(g_fault_high);'
+        write_lambda: 'id(g_fault_high) = x; return true;'
+      - address: 0x0115
+        value_type: U_WORD
+        read_lambda: 'return id(g_uptime) & 0xFFFF;'
+        write_lambda: 'id(g_uptime) = (id(g_uptime) & 0xFFFF0000) | x; return true;'
+      - address: 0x0116
+        value_type: U_WORD
+        read_lambda: 'return (id(g_uptime) >> 16) & 0xFFFF;'
+        write_lambda: 'id(g_uptime) = (id(g_uptime) & 0xFFFF) | (x << 16); return true;'
+      - address: 0x0117
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_supply_temp)) ? 0x7FFF : id(g_supply_temp) * 10);'
+        write_lambda: 'id(g_supply_temp) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0118
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_return_temp)) ? 0x7FFF : id(g_return_temp) * 10);'
+        write_lambda: 'id(g_return_temp) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0119
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone1_ctrl)) ? 0x7FFF : id(g_zone1_ctrl) * 10);'
+        write_lambda: 'id(g_zone1_ctrl) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x011A
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone2_ctrl)) ? 0x7FFF : id(g_zone2_ctrl) * 10);'
+        write_lambda: 'id(g_zone2_ctrl) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x011B
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone3_ctrl)) ? 0x7FFF : id(g_zone3_ctrl) * 10);'
+        write_lambda: 'id(g_zone3_ctrl) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x011C
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone4_ctrl)) ? 0x7FFF : id(g_zone4_ctrl) * 10);'
+        write_lambda: 'id(g_zone4_ctrl) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x011D
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone5_ctrl)) ? 0x7FFF : id(g_zone5_ctrl) * 10);'
+        write_lambda: 'id(g_zone5_ctrl) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x011E
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone6_ctrl)) ? 0x7FFF : id(g_zone6_ctrl) * 10);'
+        write_lambda: 'id(g_zone6_ctrl) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x011F
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_zone7_ctrl)) ? 0x7FFF : id(g_zone7_ctrl) * 10);'
+        write_lambda: 'id(g_zone7_ctrl) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0120
+        value_type: U_WORD
+        read_lambda: 'return id(g_zone_mode_packed);'
+        write_lambda: 'id(g_zone_mode_packed) = x; return true;'
+      - address: 0x0121
+        value_type: U_WORD
+        read_lambda: 'return id(g_zone_sensor_mask);'
+        write_lambda: 'id(g_zone_sensor_mask) = x; return true;'
+
+      # ==== НОВОЕ: скважность ПИД по зонам (%*10) ====
+      - address: 0x0122
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_zone_duty_pct)[0] * 10.0f);'
+        write_lambda: 'id(g_zone_duty_pct)[0] = x / 10.0f; return true;'
+      - address: 0x0123
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_zone_duty_pct)[1] * 10.0f);'
+        write_lambda: 'id(g_zone_duty_pct)[1] = x / 10.0f; return true;'
+      - address: 0x0124
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_zone_duty_pct)[2] * 10.0f);'
+        write_lambda: 'id(g_zone_duty_pct)[2] = x / 10.0f; return true;'
+      - address: 0x0125
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_zone_duty_pct)[3] * 10.0f);'
+        write_lambda: 'id(g_zone_duty_pct)[3] = x / 10.0f; return true;'
+      - address: 0x0126
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_zone_duty_pct)[4] * 10.0f);'
+        write_lambda: 'id(g_zone_duty_pct)[4] = x / 10.0f; return true;'
+      - address: 0x0127
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_zone_duty_pct)[5] * 10.0f);'
+        write_lambda: 'id(g_zone_duty_pct)[5] = x / 10.0f; return true;'
+      - address: 0x0128
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_zone_duty_pct)[6] * 10.0f);'
+        write_lambda: 'id(g_zone_duty_pct)[6] = x / 10.0f; return true;'
+
+      # ==== НОВОЕ: эхо реально применённых настроек с RP2040 ====
+      - address: 0x0129
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_zone_setpoint)[0]) ? 0x7FFF : id(g_echo_zone_setpoint)[0] * 10);'
+        write_lambda: 'id(g_echo_zone_setpoint)[0] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x012A
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_zone_setpoint)[1]) ? 0x7FFF : id(g_echo_zone_setpoint)[1] * 10);'
+        write_lambda: 'id(g_echo_zone_setpoint)[1] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x012B
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_zone_setpoint)[2]) ? 0x7FFF : id(g_echo_zone_setpoint)[2] * 10);'
+        write_lambda: 'id(g_echo_zone_setpoint)[2] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x012C
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_zone_setpoint)[3]) ? 0x7FFF : id(g_echo_zone_setpoint)[3] * 10);'
+        write_lambda: 'id(g_echo_zone_setpoint)[3] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x012D
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_zone_setpoint)[4]) ? 0x7FFF : id(g_echo_zone_setpoint)[4] * 10);'
+        write_lambda: 'id(g_echo_zone_setpoint)[4] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x012E
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_zone_setpoint)[5]) ? 0x7FFF : id(g_echo_zone_setpoint)[5] * 10);'
+        write_lambda: 'id(g_echo_zone_setpoint)[5] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x012F
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_zone_setpoint)[6]) ? 0x7FFF : id(g_echo_zone_setpoint)[6] * 10);'
+        write_lambda: 'id(g_echo_zone_setpoint)[6] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0130
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_boiler_setpoint)) ? 0x7FFF : id(g_echo_boiler_setpoint) * 10);'
+        write_lambda: 'id(g_echo_boiler_setpoint) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0131
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_echo_boiler_hyst)) ? 0x7FFF : id(g_echo_boiler_hyst) * 10);'
+        write_lambda: 'id(g_echo_boiler_hyst) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0132
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_recirc_mode);'
+        write_lambda: 'id(g_echo_recirc_mode) = x; return true;'
+      - address: 0x0133
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_recirc_on_sec);'
+        write_lambda: 'id(g_echo_recirc_on_sec) = x; return true;'
+      - address: 0x0134
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_recirc_period_min);'
+        write_lambda: 'id(g_echo_recirc_period_min) = x; return true;'
+      - address: 0x0135
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_recirc_sched_start);'
+        write_lambda: 'id(g_echo_recirc_sched_start) = x; return true;'
+      - address: 0x0136
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_recirc_sched_stop);'
+        write_lambda: 'id(g_echo_recirc_sched_stop) = x; return true;'
+      - address: 0x0137
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_heating_enable) ? 1 : 0;'
+        write_lambda: 'id(g_echo_heating_enable) = (x != 0); return true;'
+      - address: 0x0138
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_system_mode);'
+        write_lambda: 'id(g_echo_system_mode) = x; return true;'
+      - address: 0x0139
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_diagnostics_en) ? 1 : 0;'
+        write_lambda: 'id(g_echo_diagnostics_en) = (x != 0); return true;'
+      - address: 0x013A
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_boiler_mode);'
+        write_lambda: 'id(g_echo_boiler_mode) = x; return true;'
+      - address: 0x013B
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_zone_mode)[0];'
+        write_lambda: 'id(g_echo_zone_mode)[0] = x; return true;'
+      - address: 0x013C
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_zone_mode)[1];'
+        write_lambda: 'id(g_echo_zone_mode)[1] = x; return true;'
+      - address: 0x013D
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_zone_mode)[2];'
+        write_lambda: 'id(g_echo_zone_mode)[2] = x; return true;'
+      - address: 0x013E
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_zone_mode)[3];'
+        write_lambda: 'id(g_echo_zone_mode)[3] = x; return true;'
+      - address: 0x013F
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_zone_mode)[4];'
+        write_lambda: 'id(g_echo_zone_mode)[4] = x; return true;'
+      - address: 0x0140
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_zone_mode)[5];'
+        write_lambda: 'id(g_echo_zone_mode)[5] = x; return true;'
+      - address: 0x0141
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_zone_mode)[6];'
+        write_lambda: 'id(g_echo_zone_mode)[6] = x; return true;'
+      - address: 0x0142
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_echo_pid_kp) * 100.0f);'
+        write_lambda: 'id(g_echo_pid_kp) = x / 100.0f; return true;'
+      - address: 0x0143
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_echo_pid_ki) * 1000.0f);'
+        write_lambda: 'id(g_echo_pid_ki) = x / 1000.0f; return true;'
+      - address: 0x0144
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_echo_pid_kd) * 100.0f);'
+        write_lambda: 'id(g_echo_pid_kd) = x / 100.0f; return true;'
+      - address: 0x0145
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_echo_pid_min_duty) * 10.0f);'
+        write_lambda: 'id(g_echo_pid_min_duty) = x / 10.0f; return true;'
+
+      # ==== НОВОЕ: эхо настроек счётчика энергии + сами накопленные
+      # значения (кВт·ч*10, 32 бита через low/high - как g_uptime) ====
+      - address: 0x0146
+        value_type: U_WORD
+        read_lambda: 'return id(g_echo_boiler_power_level);'
+        write_lambda: 'id(g_echo_boiler_power_level) = x; return true;'
+      - address: 0x0147
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_echo_energy_price) * 100.0f);'
+        write_lambda: 'id(g_echo_energy_price) = x / 100.0f; return true;'
+      - address: 0x0148
+        value_type: U_WORD
+        read_lambda: 'return id(g_energy_heating_kwh_x10) & 0xFFFF;'
+        write_lambda: 'id(g_energy_heating_kwh_x10) = (id(g_energy_heating_kwh_x10) & 0xFFFF0000) | x; return true;'
+      - address: 0x0149
+        value_type: U_WORD
+        read_lambda: 'return (id(g_energy_heating_kwh_x10) >> 16) & 0xFFFF;'
+        write_lambda: 'id(g_energy_heating_kwh_x10) = (id(g_energy_heating_kwh_x10) & 0xFFFF) | (x << 16); return true;'
+      - address: 0x014A
+        value_type: U_WORD
+        read_lambda: 'return id(g_energy_dhw_kwh_x10) & 0xFFFF;'
+        write_lambda: 'id(g_energy_dhw_kwh_x10) = (id(g_energy_dhw_kwh_x10) & 0xFFFF0000) | x; return true;'
+      - address: 0x014B
+        value_type: U_WORD
+        read_lambda: 'return (id(g_energy_dhw_kwh_x10) >> 16) & 0xFFFF;'
+        # Это ПОСЛЕДНИЙ регистр в блоке REG_STAT_*, который RP2040
+        # пишет одной multi-write транзакцией (см. HaLink::pushStatus) -
+        # флаг "эхо получено" сдвинут сюда вместе с концом блока (раньше
+        # был на 0x0145), чтобы гарантировать, что весь блок уже записан
+        # целиком.
+        write_lambda: |-
+          id(g_energy_dhw_kwh_x10) = (id(g_energy_dhw_kwh_x10) & 0xFFFF) | (x << 16);
+          id(g_settings_echo_received) = true;
+          return true;
+
+      # ==== НОВОЕ: блок про датчики (пишет RP2040 отдельной транзакцией
+      # раз в ~5 с или сразу после команды; 82 регистра 0x0200..0x0251) ====
+      - address: 0x0200
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_count);'
+        write_lambda: 'id(g_sens_new_count) = x; return true;'
+      - address: 0x0201
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_cmd_echo_seq);'
+        write_lambda: 'id(g_sens_cmd_echo_seq) = x; return true;'
+      - address: 0x0202
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_cmd_result);'
+        write_lambda: 'id(g_sens_cmd_result) = x; return true;'
+      - address: 0x0203
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_found_total);'
+        write_lambda: 'id(g_sens_found_total) = x; return true;'
+      - address: 0x0204
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[0];'
+        write_lambda: 'id(g_sens_new_addr)[0] = x; return true;'
+      - address: 0x0205
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[1];'
+        write_lambda: 'id(g_sens_new_addr)[1] = x; return true;'
+      - address: 0x0206
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[2];'
+        write_lambda: 'id(g_sens_new_addr)[2] = x; return true;'
+      - address: 0x0207
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[3];'
+        write_lambda: 'id(g_sens_new_addr)[3] = x; return true;'
+      - address: 0x0208
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_temp)[0];'
+        write_lambda: 'id(g_sens_new_temp)[0] = x; return true;'
+      - address: 0x0209
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[4];'
+        write_lambda: 'id(g_sens_new_addr)[4] = x; return true;'
+      - address: 0x020A
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[5];'
+        write_lambda: 'id(g_sens_new_addr)[5] = x; return true;'
+      - address: 0x020B
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[6];'
+        write_lambda: 'id(g_sens_new_addr)[6] = x; return true;'
+      - address: 0x020C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[7];'
+        write_lambda: 'id(g_sens_new_addr)[7] = x; return true;'
+      - address: 0x020D
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_temp)[1];'
+        write_lambda: 'id(g_sens_new_temp)[1] = x; return true;'
+      - address: 0x020E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[8];'
+        write_lambda: 'id(g_sens_new_addr)[8] = x; return true;'
+      - address: 0x020F
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[9];'
+        write_lambda: 'id(g_sens_new_addr)[9] = x; return true;'
+      - address: 0x0210
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[10];'
+        write_lambda: 'id(g_sens_new_addr)[10] = x; return true;'
+      - address: 0x0211
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[11];'
+        write_lambda: 'id(g_sens_new_addr)[11] = x; return true;'
+      - address: 0x0212
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_temp)[2];'
+        write_lambda: 'id(g_sens_new_temp)[2] = x; return true;'
+      - address: 0x0213
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[12];'
+        write_lambda: 'id(g_sens_new_addr)[12] = x; return true;'
+      - address: 0x0214
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[13];'
+        write_lambda: 'id(g_sens_new_addr)[13] = x; return true;'
+      - address: 0x0215
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[14];'
+        write_lambda: 'id(g_sens_new_addr)[14] = x; return true;'
+      - address: 0x0216
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[15];'
+        write_lambda: 'id(g_sens_new_addr)[15] = x; return true;'
+      - address: 0x0217
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_temp)[3];'
+        write_lambda: 'id(g_sens_new_temp)[3] = x; return true;'
+      - address: 0x0218
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[16];'
+        write_lambda: 'id(g_sens_new_addr)[16] = x; return true;'
+      - address: 0x0219
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[17];'
+        write_lambda: 'id(g_sens_new_addr)[17] = x; return true;'
+      - address: 0x021A
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[18];'
+        write_lambda: 'id(g_sens_new_addr)[18] = x; return true;'
+      - address: 0x021B
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[19];'
+        write_lambda: 'id(g_sens_new_addr)[19] = x; return true;'
+      - address: 0x021C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_temp)[4];'
+        write_lambda: 'id(g_sens_new_temp)[4] = x; return true;'
+      - address: 0x021D
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[20];'
+        write_lambda: 'id(g_sens_new_addr)[20] = x; return true;'
+      - address: 0x021E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[21];'
+        write_lambda: 'id(g_sens_new_addr)[21] = x; return true;'
+      - address: 0x021F
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[22];'
+        write_lambda: 'id(g_sens_new_addr)[22] = x; return true;'
+      - address: 0x0220
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_addr)[23];'
+        write_lambda: 'id(g_sens_new_addr)[23] = x; return true;'
+      - address: 0x0221
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_new_temp)[5];'
+        write_lambda: 'id(g_sens_new_temp)[5] = x; return true;'
+      - address: 0x0222
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[0];'
+        write_lambda: 'id(g_sens_slot_addr)[0] = x; return true;'
+      - address: 0x0223
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[1];'
+        write_lambda: 'id(g_sens_slot_addr)[1] = x; return true;'
+      - address: 0x0224
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[2];'
+        write_lambda: 'id(g_sens_slot_addr)[2] = x; return true;'
+      - address: 0x0225
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[3];'
+        write_lambda: 'id(g_sens_slot_addr)[3] = x; return true;'
+      - address: 0x0226
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[4];'
+        write_lambda: 'id(g_sens_slot_addr)[4] = x; return true;'
+      - address: 0x0227
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[5];'
+        write_lambda: 'id(g_sens_slot_addr)[5] = x; return true;'
+      - address: 0x0228
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[6];'
+        write_lambda: 'id(g_sens_slot_addr)[6] = x; return true;'
+      - address: 0x0229
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[7];'
+        write_lambda: 'id(g_sens_slot_addr)[7] = x; return true;'
+      - address: 0x022A
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[8];'
+        write_lambda: 'id(g_sens_slot_addr)[8] = x; return true;'
+      - address: 0x022B
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[9];'
+        write_lambda: 'id(g_sens_slot_addr)[9] = x; return true;'
+      - address: 0x022C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[10];'
+        write_lambda: 'id(g_sens_slot_addr)[10] = x; return true;'
+      - address: 0x022D
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[11];'
+        write_lambda: 'id(g_sens_slot_addr)[11] = x; return true;'
+      - address: 0x022E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[12];'
+        write_lambda: 'id(g_sens_slot_addr)[12] = x; return true;'
+      - address: 0x022F
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[13];'
+        write_lambda: 'id(g_sens_slot_addr)[13] = x; return true;'
+      - address: 0x0230
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[14];'
+        write_lambda: 'id(g_sens_slot_addr)[14] = x; return true;'
+      - address: 0x0231
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[15];'
+        write_lambda: 'id(g_sens_slot_addr)[15] = x; return true;'
+      - address: 0x0232
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[16];'
+        write_lambda: 'id(g_sens_slot_addr)[16] = x; return true;'
+      - address: 0x0233
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[17];'
+        write_lambda: 'id(g_sens_slot_addr)[17] = x; return true;'
+      - address: 0x0234
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[18];'
+        write_lambda: 'id(g_sens_slot_addr)[18] = x; return true;'
+      - address: 0x0235
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[19];'
+        write_lambda: 'id(g_sens_slot_addr)[19] = x; return true;'
+      - address: 0x0236
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[20];'
+        write_lambda: 'id(g_sens_slot_addr)[20] = x; return true;'
+      - address: 0x0237
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[21];'
+        write_lambda: 'id(g_sens_slot_addr)[21] = x; return true;'
+      - address: 0x0238
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[22];'
+        write_lambda: 'id(g_sens_slot_addr)[22] = x; return true;'
+      - address: 0x0239
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[23];'
+        write_lambda: 'id(g_sens_slot_addr)[23] = x; return true;'
+      - address: 0x023A
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[24];'
+        write_lambda: 'id(g_sens_slot_addr)[24] = x; return true;'
+      - address: 0x023B
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[25];'
+        write_lambda: 'id(g_sens_slot_addr)[25] = x; return true;'
+      - address: 0x023C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[26];'
+        write_lambda: 'id(g_sens_slot_addr)[26] = x; return true;'
+      - address: 0x023D
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[27];'
+        write_lambda: 'id(g_sens_slot_addr)[27] = x; return true;'
+      - address: 0x023E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[28];'
+        write_lambda: 'id(g_sens_slot_addr)[28] = x; return true;'
+      - address: 0x023F
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[29];'
+        write_lambda: 'id(g_sens_slot_addr)[29] = x; return true;'
+      - address: 0x0240
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[30];'
+        write_lambda: 'id(g_sens_slot_addr)[30] = x; return true;'
+      - address: 0x0241
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[31];'
+        write_lambda: 'id(g_sens_slot_addr)[31] = x; return true;'
+      - address: 0x0242
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[32];'
+        write_lambda: 'id(g_sens_slot_addr)[32] = x; return true;'
+      - address: 0x0243
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[33];'
+        write_lambda: 'id(g_sens_slot_addr)[33] = x; return true;'
+      - address: 0x0244
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[34];'
+        write_lambda: 'id(g_sens_slot_addr)[34] = x; return true;'
+      - address: 0x0245
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[35];'
+        write_lambda: 'id(g_sens_slot_addr)[35] = x; return true;'
+      - address: 0x0246
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[36];'
+        write_lambda: 'id(g_sens_slot_addr)[36] = x; return true;'
+      - address: 0x0247
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[37];'
+        write_lambda: 'id(g_sens_slot_addr)[37] = x; return true;'
+      - address: 0x0248
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[38];'
+        write_lambda: 'id(g_sens_slot_addr)[38] = x; return true;'
+      - address: 0x0249
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[39];'
+        write_lambda: 'id(g_sens_slot_addr)[39] = x; return true;'
+      - address: 0x024A
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[40];'
+        write_lambda: 'id(g_sens_slot_addr)[40] = x; return true;'
+      - address: 0x024B
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[41];'
+        write_lambda: 'id(g_sens_slot_addr)[41] = x; return true;'
+      - address: 0x024C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[42];'
+        write_lambda: 'id(g_sens_slot_addr)[42] = x; return true;'
+      - address: 0x024D
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[43];'
+        write_lambda: 'id(g_sens_slot_addr)[43] = x; return true;'
+      - address: 0x024E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[44];'
+        write_lambda: 'id(g_sens_slot_addr)[44] = x; return true;'
+      - address: 0x024F
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[45];'
+        write_lambda: 'id(g_sens_slot_addr)[45] = x; return true;'
+      - address: 0x0250
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[46];'
+        write_lambda: 'id(g_sens_slot_addr)[46] = x; return true;'
+      - address: 0x0251
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[47];'
+        write_lambda: 'id(g_sens_slot_addr)[47] = x; return true;'
+      - address: 0x0252
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[48];'
+        write_lambda: 'id(g_sens_slot_addr)[48] = x; return true;'
+      - address: 0x0253
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[49];'
+        write_lambda: 'id(g_sens_slot_addr)[49] = x; return true;'
+      - address: 0x0254
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[50];'
+        write_lambda: 'id(g_sens_slot_addr)[50] = x; return true;'
+      - address: 0x0255
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_sens_slot_addr)[51];'
+        write_lambda: 'id(g_sens_slot_addr)[51] = x; return true;'
+
+      # ==== v3.4: КЛИМАТ - статус от RP2040 (REG_CLIM_*, 0x0300..0x0334) ====
+      - address: 0x0300
+        value_type: U_WORD
+        read_lambda: 'return id(g_clim_echo_received) ? 0xC11A : 0;'
+        write_lambda: 'id(g_clim_echo_received) = (x == 0xC11A); return true;'
+      - address: 0x0301
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_echo_mode);'
+        write_lambda: 'id(g_clim_echo_mode) = x; return true;'
+      - address: 0x0302
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_echo_lookahead);'
+        write_lambda: 'id(g_clim_echo_lookahead) = x; return true;'
+      - address: 0x0303
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_echo_src);'
+        write_lambda: 'id(g_clim_echo_src) = x; return true;'
+      - address: 0x0304
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_echo_heads);'
+        write_lambda: 'id(g_clim_echo_heads) = x; return true;'
+      - address: 0x0305
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_echo_ff);'
+        write_lambda: 'id(g_clim_echo_ff) = x; return true;'
+      - address: 0x0306
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_outdoor)) ? 0x7FFF : id(g_clim_outdoor) * 10);'
+        write_lambda: 'id(g_clim_outdoor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0307
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_outdoor_src);'
+        write_lambda: 'id(g_clim_outdoor_src) = x; return true;'
+      - address: 0x0308
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(isnan(id(g_clim_solar)) ? 0xFFFF : id(g_clim_solar) * 10);'
+        write_lambda: 'id(g_clim_solar) = (x == 0xFFFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0309
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_solar_src);'
+        write_lambda: 'id(g_clim_solar_src) = x; return true;'
+      - address: 0x030A
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_lux);'
+        write_lambda: 'id(g_clim_lux) = x; return true;'
+      - address: 0x030B
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(isnan(id(g_clim_loss_now)) ? 0xFFFF : id(g_clim_loss_now) * 100);'
+        write_lambda: 'id(g_clim_loss_now) = (x == 0xFFFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x030C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(isnan(id(g_clim_ua)) ? 0xFFFF : id(g_clim_ua));'
+        write_lambda: 'id(g_clim_ua) = (x == 0xFFFF) ? NAN : (float)x; return true;'
+      - address: 0x030D
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(isnan(id(g_clim_loss24)) ? 0xFFFF : id(g_clim_loss24) * 100);'
+        write_lambda: 'id(g_clim_loss24) = (x == 0xFFFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x030E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(isnan(id(g_clim_heat24)) ? 0xFFFF : id(g_clim_heat24) * 10);'
+        write_lambda: 'id(g_clim_heat24) = (x == 0xFFFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x030F
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_indoor)) ? 0x7FFF : id(g_clim_indoor) * 10);'
+        write_lambda: 'id(g_clim_indoor) = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0310
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_loss_status);'
+        write_lambda: 'id(g_clim_loss_status) = x; return true;'
+      - address: 0x0311
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(isnan(id(g_clim_progress)) ? 0xFFFF : id(g_clim_progress) * 10);'
+        write_lambda: 'id(g_clim_progress) = (x == 0xFFFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0312
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_slope)[0]) ? 0x7FFF : id(g_clim_zone_slope)[0] * 100);'
+        write_lambda: 'id(g_clim_zone_slope)[0] = (x == 0x7FFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x0313
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_slope)[1]) ? 0x7FFF : id(g_clim_zone_slope)[1] * 100);'
+        write_lambda: 'id(g_clim_zone_slope)[1] = (x == 0x7FFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x0314
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_slope)[2]) ? 0x7FFF : id(g_clim_zone_slope)[2] * 100);'
+        write_lambda: 'id(g_clim_zone_slope)[2] = (x == 0x7FFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x0315
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_slope)[3]) ? 0x7FFF : id(g_clim_zone_slope)[3] * 100);'
+        write_lambda: 'id(g_clim_zone_slope)[3] = (x == 0x7FFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x0316
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_slope)[4]) ? 0x7FFF : id(g_clim_zone_slope)[4] * 100);'
+        write_lambda: 'id(g_clim_zone_slope)[4] = (x == 0x7FFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x0317
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_slope)[5]) ? 0x7FFF : id(g_clim_zone_slope)[5] * 100);'
+        write_lambda: 'id(g_clim_zone_slope)[5] = (x == 0x7FFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x0318
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_slope)[6]) ? 0x7FFF : id(g_clim_zone_slope)[6] * 100);'
+        write_lambda: 'id(g_clim_zone_slope)[6] = (x == 0x7FFF) ? NAN : x / 100.0f; return true;'
+      - address: 0x0319
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_pred)[0]) ? 0x7FFF : id(g_clim_zone_pred)[0] * 10);'
+        write_lambda: 'id(g_clim_zone_pred)[0] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x031A
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_pred)[1]) ? 0x7FFF : id(g_clim_zone_pred)[1] * 10);'
+        write_lambda: 'id(g_clim_zone_pred)[1] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x031B
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_pred)[2]) ? 0x7FFF : id(g_clim_zone_pred)[2] * 10);'
+        write_lambda: 'id(g_clim_zone_pred)[2] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x031C
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_pred)[3]) ? 0x7FFF : id(g_clim_zone_pred)[3] * 10);'
+        write_lambda: 'id(g_clim_zone_pred)[3] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x031D
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_pred)[4]) ? 0x7FFF : id(g_clim_zone_pred)[4] * 10);'
+        write_lambda: 'id(g_clim_zone_pred)[4] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x031E
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_pred)[5]) ? 0x7FFF : id(g_clim_zone_pred)[5] * 10);'
+        write_lambda: 'id(g_clim_zone_pred)[5] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x031F
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(isnan(id(g_clim_zone_pred)[6]) ? 0x7FFF : id(g_clim_zone_pred)[6] * 10);'
+        write_lambda: 'id(g_clim_zone_pred)[6] = (x == 0x7FFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0320
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_clim_zone_ff)[0] * 10);'
+        write_lambda: 'id(g_clim_zone_ff)[0] = (x == 0xFFFF) ? 0.0f : x / 10.0f; return true;'
+      - address: 0x0321
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_clim_zone_ff)[1] * 10);'
+        write_lambda: 'id(g_clim_zone_ff)[1] = (x == 0xFFFF) ? 0.0f : x / 10.0f; return true;'
+      - address: 0x0322
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_clim_zone_ff)[2] * 10);'
+        write_lambda: 'id(g_clim_zone_ff)[2] = (x == 0xFFFF) ? 0.0f : x / 10.0f; return true;'
+      - address: 0x0323
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_clim_zone_ff)[3] * 10);'
+        write_lambda: 'id(g_clim_zone_ff)[3] = (x == 0xFFFF) ? 0.0f : x / 10.0f; return true;'
+      - address: 0x0324
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_clim_zone_ff)[4] * 10);'
+        write_lambda: 'id(g_clim_zone_ff)[4] = (x == 0xFFFF) ? 0.0f : x / 10.0f; return true;'
+      - address: 0x0325
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_clim_zone_ff)[5] * 10);'
+        write_lambda: 'id(g_clim_zone_ff)[5] = (x == 0xFFFF) ? 0.0f : x / 10.0f; return true;'
+      - address: 0x0326
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(id(g_clim_zone_ff)[6] * 10);'
+        write_lambda: 'id(g_clim_zone_ff)[6] = (x == 0xFFFF) ? 0.0f : x / 10.0f; return true;'
+      - address: 0x0327
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(id(g_clim_zone_sun)[0] * 100);'
+        write_lambda: 'id(g_clim_zone_sun)[0] = (x == 0x7FFF) ? 0.0f : x / 100.0f; return true;'
+      - address: 0x0328
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(id(g_clim_zone_sun)[1] * 100);'
+        write_lambda: 'id(g_clim_zone_sun)[1] = (x == 0x7FFF) ? 0.0f : x / 100.0f; return true;'
+      - address: 0x0329
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(id(g_clim_zone_sun)[2] * 100);'
+        write_lambda: 'id(g_clim_zone_sun)[2] = (x == 0x7FFF) ? 0.0f : x / 100.0f; return true;'
+      - address: 0x032A
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(id(g_clim_zone_sun)[3] * 100);'
+        write_lambda: 'id(g_clim_zone_sun)[3] = (x == 0x7FFF) ? 0.0f : x / 100.0f; return true;'
+      - address: 0x032B
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(id(g_clim_zone_sun)[4] * 100);'
+        write_lambda: 'id(g_clim_zone_sun)[4] = (x == 0x7FFF) ? 0.0f : x / 100.0f; return true;'
+      - address: 0x032C
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(id(g_clim_zone_sun)[5] * 100);'
+        write_lambda: 'id(g_clim_zone_sun)[5] = (x == 0x7FFF) ? 0.0f : x / 100.0f; return true;'
+      - address: 0x032D
+        value_type: S_WORD
+        read_lambda: 'return (int16_t)(id(g_clim_zone_sun)[6] * 100);'
+        write_lambda: 'id(g_clim_zone_sun)[6] = (x == 0x7FFF) ? 0.0f : x / 100.0f; return true;'
+      - address: 0x032E
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_zone_learn)[0];'
+        write_lambda: 'id(g_clim_zone_learn)[0] = x; return true;'
+      - address: 0x032F
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_zone_learn)[1];'
+        write_lambda: 'id(g_clim_zone_learn)[1] = x; return true;'
+      - address: 0x0330
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_zone_learn)[2];'
+        write_lambda: 'id(g_clim_zone_learn)[2] = x; return true;'
+      - address: 0x0331
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_zone_learn)[3];'
+        write_lambda: 'id(g_clim_zone_learn)[3] = x; return true;'
+      - address: 0x0332
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_zone_learn)[4];'
+        write_lambda: 'id(g_clim_zone_learn)[4] = x; return true;'
+      - address: 0x0333
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_zone_learn)[5];'
+        write_lambda: 'id(g_clim_zone_learn)[5] = x; return true;'
+      - address: 0x0334
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim_zone_learn)[6];'
+        write_lambda: 'id(g_clim_zone_learn)[6] = x; return true;'
+
+      # ==== v3.5: статус ограничителя ГВС (REG_CLIM2_*, 0x0340..0x0344) ====
+      - address: 0x0340
+        value_type: U_WORD
+        read_lambda: 'return id(g_clim2_received) ? 0xC11B : 0;'
+        write_lambda: 'id(g_clim2_received) = (x == 0xC11B); return true;'
+      - address: 0x0341
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim2_echo_limit);'
+        write_lambda: 'id(g_clim2_echo_limit) = x; return true;'
+      - address: 0x0342
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim2_state);'
+        write_lambda: 'id(g_clim2_state) = x; return true;'
+      - address: 0x0343
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(isnan(id(g_clim2_share)) ? 0xFFFF : id(g_clim2_share) * 10);'
+        write_lambda: 'id(g_clim2_share) = (x == 0xFFFF) ? NAN : x / 10.0f; return true;'
+      - address: 0x0344
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_clim2_yields);'
+        write_lambda: 'id(g_clim2_yields) = x; return true;'
+      # v6.5: биты тревог от RP
+      - address: 0x0345
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_alert_bits);'
+        write_lambda: 'id(g_alert_bits) = x; return true;'
+      # v6.5: доверие к прогнозу %, общая мощность %*10, сдвиг Teff °C*10 (знаковый), число сравнений
+      - address: 0x0346
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fc_trust);'
+        write_lambda: 'id(g_fc_trust) = x; return true;'
+      - address: 0x0347
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_total_duty);'
+        write_lambda: 'id(g_total_duty) = x; return true;'
+      - address: 0x0348
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_teff_shift);'
+        write_lambda: 'id(g_teff_shift) = (int16_t)x; return true;'
+      - address: 0x0349
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fc_learn_n);'
+        write_lambda: 'id(g_fc_learn_n) = x; return true;'
+
+      # ==== v3.6: статус стерилизации (REG_CLIM3_*, 0x0360..0x0367) ====
+      - address: 0x0360
+        value_type: U_WORD
+        read_lambda: 'return id(g_ster_received) ? 0xC11C : 0;'
+        write_lambda: 'id(g_ster_received) = (x == 0xC11C); return true;'
+      - address: 0x0361
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_ster_echo_enable);'
+        write_lambda: 'id(g_ster_echo_enable) = x; return true;'
+      - address: 0x0362
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_ster_echo_dow);'
+        write_lambda: 'id(g_ster_echo_dow) = x; return true;'
+      - address: 0x0363
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_ster_echo_minute);'
+        write_lambda: 'id(g_ster_echo_minute) = x; return true;'
+      - address: 0x0364
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_ster_phase);'
+        write_lambda: 'id(g_ster_phase) = x; return true;'
+      - address: 0x0365
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_ster_last_result);'
+        write_lambda: 'id(g_ster_last_result) = x; return true;'
+      - address: 0x0366
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)(isnan(id(g_ster_days_since)) ? 0xFFFF : id(g_ster_days_since));'
+        write_lambda: 'id(g_ster_days_since) = (x == 0xFFFF) ? NAN : (float)x; return true;'
+      - address: 0x0367
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_ster_hold_min);'
+        write_lambda: 'id(g_ster_hold_min) = x; return true;'
+
+sensor:
+  # v3.9: обновление прошивки RP2040
+  - platform: template
+    name: "RP прошивка: прогресс обновления"
+    icon: "mdi:progress-upload"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: 'return id(g_fw_rp_prog) / 10.0f;'
+  # Температура, реально используемая термостатом зоны для регулирования
+  - platform: template
+    name: "Z1 Гостиная: температура"
+    id: zone1_temp_sensor
+    internal: true
+    lambda: 'return id(g_zone1_ctrl);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z2 Спальня 1: температура"
+    id: zone2_temp_sensor
+    internal: true
+    lambda: 'return id(g_zone2_ctrl);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z3 Спальня 2: температура"
+    id: zone3_temp_sensor
+    internal: true
+    lambda: 'return id(g_zone3_ctrl);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z4 Кухня: температура"
+    id: zone4_temp_sensor
+    internal: true
+    lambda: 'return id(g_zone4_ctrl);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z5 Санузел 1: температура"
+    id: zone5_temp_sensor
+    internal: true
+    lambda: 'return id(g_zone5_ctrl);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z6 Санузел 2: температура"
+    id: zone6_temp_sensor
+    internal: true
+    lambda: 'return id(g_zone6_ctrl);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z7 Прихожая: температура"
+    id: zone7_temp_sensor
+    internal: true
+    lambda: 'return id(g_zone7_ctrl);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z1 Гостиная: температура воздуха"
+    lambda: 'return id(g_zone1_air);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z1 Гостиная: температура пола"
+    lambda: 'return id(g_zone1_floor);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z7 Прихожая: температура воздуха"
+    lambda: 'return id(g_zone7_air);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Z7 Прихожая: температура пола"
+    lambda: 'return id(g_zone7_floor);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  # v3.8: температуры всех зон (раньше были только Z1/Z7). Пока датчик не назначен - "неизвестно".
+  - platform: template
+    name: "Z2 Спальня 1: температура воздуха"
+    lambda: 'return id(g_zone2_air);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z2 Спальня 1: температура пола"
+    lambda: 'return id(g_zone2_floor);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z3 Спальня 2: температура воздуха"
+    lambda: 'return id(g_zone3_air);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z3 Спальня 2: температура пола"
+    lambda: 'return id(g_zone3_floor);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z4 Кухня: температура воздуха"
+    lambda: 'return id(g_zone4_air);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z4 Кухня: температура пола"
+    lambda: 'return id(g_zone4_floor);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z5 Санузел 1: температура воздуха"
+    lambda: 'return id(g_zone5_air);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z5 Санузел 1: температура пола"
+    lambda: 'return id(g_zone5_floor);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z6 Санузел 2: температура воздуха"
+    lambda: 'return id(g_zone6_air);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Z6 Санузел 2: температура пола"
+    lambda: 'return id(g_zone6_floor);'
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+  - platform: template
+    name: "Boiler Бойлер: температура"
+    id: boiler_temp_sensor
+    lambda: 'return id(g_boiler_temp);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Подача (общая)"
+    lambda: 'return id(g_supply_temp);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Обратка (общая)"
+    lambda: 'return id(g_return_temp);'
+    unit_of_measurement: "°C"
+    update_interval: 5s
+  - platform: template
+    name: "Аптайм контроллера"
+    lambda: 'return id(g_uptime);'
+    unit_of_measurement: "s"
+    update_interval: 10s
+
+  # ==== НОВОЕ: диагностика самого ESP (не RP2040) - чтобы понять, ESP
+  # реально перезагружается (аптайм обнулится) или просто теряет Wi-Fi
+  # ненадолго (аптайм не сбросится, но будут видны провалы RSSI) ====
+  - platform: uptime
+    name: "ESP: аптайм"
+  - platform: wifi_signal
+    name: "ESP: уровень сигнала Wi-Fi"
+    update_interval: 30s
+  - platform: debug
+    free:
+      name: "ESP free heap"
+      entity_category: diagnostic
+    block:
+      name: "ESP max free block"
+      entity_category: diagnostic
+    loop_time:
+      name: "ESP loop time"
+      entity_category: diagnostic
+
+  # ==== НОВОЕ (п.3): скважность ПИД по зонам - "на сколько % сейчас греет" ====
+  # ВАЖНО: трейлинг-цифры в именах обязательны - иначе имя транслитерируется
+  # в ASCII построчно (кириллица -> "_") и при совпадении длины суффикса
+  # ("пола" / "нагрева" и т.п. в одной зоне) ESPHome падает на дубликате
+  # object_id. Продолжаю нумерацию, начатую в binary_sensor (1-19).
+  - platform: template
+    name: "Z1 Гостиная: мощность нагрева 20"
+    lambda: 'return id(g_zone_duty_pct)[0];'
+    unit_of_measurement: "%"
+    update_interval: 5s
+  - platform: template
+    name: "Z2 Спальня 1: мощность нагрева 21"
+    lambda: 'return id(g_zone_duty_pct)[1];'
+    unit_of_measurement: "%"
+    update_interval: 5s
+  - platform: template
+    name: "Z3 Спальня 2: мощность нагрева 22"
+    lambda: 'return id(g_zone_duty_pct)[2];'
+    unit_of_measurement: "%"
+    update_interval: 5s
+  - platform: template
+    name: "Z4 Кухня: мощность нагрева 23"
+    lambda: 'return id(g_zone_duty_pct)[3];'
+    unit_of_measurement: "%"
+    update_interval: 5s
+  - platform: template
+    name: "Z5 Санузел 1: мощность нагрева 24"
+    lambda: 'return id(g_zone_duty_pct)[4];'
+    unit_of_measurement: "%"
+    update_interval: 5s
+  - platform: template
+    name: "Z6 Санузел 2: мощность нагрева 25"
+    lambda: 'return id(g_zone_duty_pct)[5];'
+    unit_of_measurement: "%"
+    update_interval: 5s
+  - platform: template
+    name: "Z7 Прихожая: мощность нагрева 26"
+    lambda: 'return id(g_zone_duty_pct)[6];'
+    unit_of_measurement: "%"
+    update_interval: 5s
+
+  # ==== НОВОЕ: косвенный счётчик энергии - кВт·ч и стоимость ====
+  # ВАЖНО: это ОЦЕНКА по времени работы котла на выбранной вручную
+  # мощности, а не показания физического счётчика - в системе его нет.
+  # ИЗМЕНЕНО: добавлены device_class и правильная (латиницей) единица
+  # измерения - без этого HA не предлагает сенсор во вкладке "Энергия"
+  # (там жёсткая валидация: unit_of_measurement должен быть ровно "kWh"/
+  # "Wh"/"MWh", локализованная строка вроде "кВт·ч" не распознаётся).
+  # Отображаемое название сенсора ("Энергия: ...") на это не влияет -
+  # можно было оставить русский текст в name, дело было только в unit.
+  # ИЗМЕНЕНО: добавлена защита от ложного "обнуления" счётчика. Раньше
+  # лямбда сразу отдавала id(g_energy_*_kwh_x10) - а эта глобальная
+  # переменная стартует с 0 при КАЖДОЙ перезагрузке самого ESP (Wi-Fi
+  # глюк и т.п.), и настоящее накопленное значение приходит от RP2040
+  # только через долю секунды после этого. HA с state_class:
+  # total_increasing трактует любое падение значения как "счётчик
+  # физически обнулили" и НАВСЕГДА прибавляет всё, что было накоплено
+  # до падения, отдельным слагаемым к сумме на вкладке "Энергия" - то
+  # есть каждая такая микро-перезагрузка ESP давала призрачный скачок
+  # суммы, хотя сам сенсор и его история выглядели нормально. Теперь
+  # сенсор возвращает "неизвестно" (а не 0), пока не придёт первое
+  # подтверждённое значение от RP2040 - HA не путает "ещё нет данных"
+  # с "значение упало до нуля".
+  - platform: template
+    name: "Энергия: отопление, кВт·ч 27"
+    lambda: |-
+      if (!id(g_settings_echo_received)) return {};
+      return id(g_energy_heating_kwh_x10) / 10.0f;
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 1
+    update_interval: 10s
+  - platform: template
+    name: "Энергия: ГВС, кВт·ч 28"
+    lambda: |-
+      if (!id(g_settings_echo_received)) return {};
+      return id(g_energy_dhw_kwh_x10) / 10.0f;
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 1
+    update_interval: 10s
+  - platform: template
+    name: "Энергия: всего, кВт·ч 29"
+    lambda: |-
+      if (!id(g_settings_echo_received)) return {};
+      return (id(g_energy_heating_kwh_x10) + id(g_energy_dhw_kwh_x10)) / 10.0f;
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 1
+    update_interval: 10s
+  # НОВОЕ: для денежных сенсоров - device_class: monetary и код валюты
+  # ISO 4217 (RUB), а не символ "₽". ВАЖНО: state_class тут намеренно НЕ
+  # ставим - у HA сейчас (см. home-assistant/core#88457/#115692) жёсткое
+  # ограничение "monetary + total_increasing" не поддерживается и будет
+  # выдавать ошибку валидации. Для целей вкладки "Энергия" эти сенсоры и
+  # не нужны - там стоимость считается по кВт·ч-сенсору выше и цене,
+  # которую вы зададите прямо в настройках самой вкладки "Энергия".
+  - platform: template
+    name: "Стоимость: отопление 30"
+    lambda: |-
+      if (!id(g_settings_echo_received)) return {};
+      return (id(g_energy_heating_kwh_x10) / 10.0f) * id(energy_price_number).state;
+    unit_of_measurement: "RUB"
+    device_class: monetary
+    accuracy_decimals: 2
+    update_interval: 10s
+  - platform: template
+    name: "Стоимость: ГВС 31"
+    lambda: |-
+      if (!id(g_settings_echo_received)) return {};
+      return (id(g_energy_dhw_kwh_x10) / 10.0f) * id(energy_price_number).state;
+    unit_of_measurement: "RUB"
+    device_class: monetary
+    accuracy_decimals: 2
+    update_interval: 10s
+  - platform: template
+    name: "Стоимость: всего 32"
+    lambda: |-
+      if (!id(g_settings_echo_received)) return {};
+      return ((id(g_energy_heating_kwh_x10) + id(g_energy_dhw_kwh_x10)) / 10.0f) * id(energy_price_number).state;
+    unit_of_measurement: "RUB"
+    device_class: monetary
+    accuracy_decimals: 2
+    update_interval: 10s
+
+  # ==== v3.4: входы из Home Assistant (внутренние, в HA не дублируются) ====
+  # Температура на улице по погоде HA - запасной вариант, если уличный датчик
+  # на RP пропал. Entity погоды при необходимости поменяйте на свою.
+  - platform: homeassistant
+    id: ha_weather_temp
+    entity_id: weather.forecast_home_assistant
+    attribute: temperature
+    internal: true
+    on_value:
+      then:
+        - lambda: 'id(g_ha_outdoor) = x;'
+  # Индекс солнца 0..100 (создан в HA как шаблонный датчик "Солнечный индекс":
+  # высота солнца x облачность; при желании в нём можно подставить реальный
+  # датчик освещённости - ничего перепрошивать не нужно).
+  - platform: homeassistant
+    id: ha_solar_index
+    entity_id: sensor.solnechnyi_indeks
+    internal: true
+    on_value:
+      then:
+        - lambda: 'id(g_ha_solar) = x;'
+  - platform: homeassistant
+    id: ha_solar_index_ahead
+    entity_id: sensor.solnechnyi_indeks_cherez_chas
+    internal: true
+    on_value:
+      then:
+        - lambda: 'id(g_ha_solar_ahead) = x;'
+
+  # ==== v3.4: климат - телеметрия ====
+  - platform: template
+    name: "K1 Улица: температура"
+    id: clim_outdoor_sensor
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_outdoor);
+  - platform: template
+    name: "K2 Солнце: индекс"
+    icon: "mdi:white-balance-sunny"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_solar);
+  - platform: template
+    name: "K3 Солнце: освещённость"
+    icon: "mdi:brightness-5"
+    unit_of_measurement: "lx"
+    device_class: illuminance
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      if (id(g_clim_solar_src) != 2 && id(g_clim_solar_src) != 3) return {};
+      return (float)id(g_clim_lux);
+  - platform: template
+    name: "K4 Дом: теряет сейчас"
+    icon: "mdi:home-thermometer-outline"
+    unit_of_measurement: "kW"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_loss_now);
+  - platform: template
+    name: "K5 Дом: коэффициент потерь"
+    icon: "mdi:home-thermometer"
+    unit_of_measurement: "W/K"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_ua);
+  - platform: template
+    name: "K6 Дом: потери за 24 ч (средние)"
+    icon: "mdi:home-lightning-bolt-outline"
+    unit_of_measurement: "kW"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 30s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_loss24);
+  - platform: template
+    name: "K7 Дом: тепла на отопление за 24 ч"
+    icon: "mdi:counter"
+    unit_of_measurement: "kWh"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 30s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_heat24);
+  - platform: template
+    name: "K8 Дом: средняя температура"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_indoor);
+  # ==== v3.5: ограничитель ГВС ====
+  - platform: template
+    name: "K20 Бойлер: доля времени ГВС за час"
+    icon: "mdi:water-boiler"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      if (!id(g_clim2_received)) return {};
+      return id(g_clim2_share);
+  - platform: template
+    name: "K21 Бойлер: сколько раз уступил отоплению"
+    icon: "mdi:counter"
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      if (!id(g_clim2_received)) return {};
+      return (float)id(g_clim2_yields);
+  # v6.5: упреждение по прогнозу и ветру - телеметрия с RP
+  - platform: template
+    name: "Прогноз 7: доверие, %"
+    id: fc_trust_sensor
+    icon: "mdi:target"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      if (!id(g_clim2_received)) return {};
+      return (float)id(g_fc_trust);
+  - platform: template
+    name: "Прогноз 8: сравнений набрано"
+    icon: "mdi:counter"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      if (!id(g_clim2_received)) return {};
+      return (float)id(g_fc_learn_n);
+  - platform: template
+    name: "Мощность отопления 1: общая, %"
+    id: total_duty_sensor
+    icon: "mdi:radiator"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      if (!id(g_clim2_received)) return {};
+      return id(g_total_duty) / 10.0f;
+  - platform: template
+    name: "Упреждение 2: сдвиг температуры, °C"
+    icon: "mdi:thermometer-chevron-down"
+    unit_of_measurement: "°C"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 60s
+    lambda: |-
+      if (!id(g_clim2_received)) return {};
+      return id(g_teff_shift) / 10.0f;
+  # ==== v3.6: стерилизация ====
+  - platform: template
+    name: "K28 Стерилизация: дней с последней"
+    icon: "mdi:calendar-check"
+    unit_of_measurement: "d"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      if (!id(g_ster_received)) return {};
+      return id(g_ster_days_since);
+  - platform: template
+    name: "K9 Климат: обучение"
+    icon: "mdi:school-outline"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_progress);
+  - platform: template
+    name: "Z1 Гостиная: скорость изменения [dT]"
+    icon: "mdi:trending-up"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_slope)[0];
+  - platform: template
+    name: "Z1 Гостиная: прогноз температуры [Tpred]"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_pred)[0];
+  - platform: template
+    name: "Z1 Гостиная: подпитка по погоде [FF]"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_ff)[0];
+  - platform: template
+    name: "Z1 Гостиная: ожидаемый рост от солнца [SUN]"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_sun)[0];
+  - platform: template
+    name: "Z2 Спальня 1: скорость изменения [dT]"
+    icon: "mdi:trending-up"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_slope)[1];
+  - platform: template
+    name: "Z2 Спальня 1: прогноз температуры [Tpred]"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_pred)[1];
+  - platform: template
+    name: "Z2 Спальня 1: подпитка по погоде [FF]"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_ff)[1];
+  - platform: template
+    name: "Z2 Спальня 1: ожидаемый рост от солнца [SUN]"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_sun)[1];
+  - platform: template
+    name: "Z3 Спальня 2: скорость изменения [dT]"
+    icon: "mdi:trending-up"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_slope)[2];
+  - platform: template
+    name: "Z3 Спальня 2: прогноз температуры [Tpred]"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_pred)[2];
+  - platform: template
+    name: "Z3 Спальня 2: подпитка по погоде [FF]"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_ff)[2];
+  - platform: template
+    name: "Z3 Спальня 2: ожидаемый рост от солнца [SUN]"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_sun)[2];
+  - platform: template
+    name: "Z4 Кухня: скорость изменения [dT]"
+    icon: "mdi:trending-up"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_slope)[3];
+  - platform: template
+    name: "Z4 Кухня: прогноз температуры [Tpred]"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_pred)[3];
+  - platform: template
+    name: "Z4 Кухня: подпитка по погоде [FF]"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_ff)[3];
+  - platform: template
+    name: "Z4 Кухня: ожидаемый рост от солнца [SUN]"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_sun)[3];
+  - platform: template
+    name: "Z5 Санузел 1: скорость изменения [dT]"
+    icon: "mdi:trending-up"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_slope)[4];
+  - platform: template
+    name: "Z5 Санузел 1: прогноз температуры [Tpred]"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_pred)[4];
+  - platform: template
+    name: "Z5 Санузел 1: подпитка по погоде [FF]"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_ff)[4];
+  - platform: template
+    name: "Z5 Санузел 1: ожидаемый рост от солнца [SUN]"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_sun)[4];
+  - platform: template
+    name: "Z6 Санузел 2: скорость изменения [dT]"
+    icon: "mdi:trending-up"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_slope)[5];
+  - platform: template
+    name: "Z6 Санузел 2: прогноз температуры [Tpred]"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_pred)[5];
+  - platform: template
+    name: "Z6 Санузел 2: подпитка по погоде [FF]"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_ff)[5];
+  - platform: template
+    name: "Z6 Санузел 2: ожидаемый рост от солнца [SUN]"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_sun)[5];
+  - platform: template
+    name: "Z7 Прихожая: скорость изменения [dT]"
+    icon: "mdi:trending-up"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_slope)[6];
+  - platform: template
+    name: "Z7 Прихожая: прогноз температуры [Tpred]"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_pred)[6];
+  - platform: template
+    name: "Z7 Прихожая: подпитка по погоде [FF]"
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_ff)[6];
+  - platform: template
+    name: "Z7 Прихожая: ожидаемый рост от солнца [SUN]"
+    unit_of_measurement: "°C/h"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      return id(g_clim_zone_sun)[6];
+
+climate:
+  - platform: thermostat
+    name: "Z1 Гостиная"
+    id: zone1_climate
+    sensor: zone1_temp_sensor
+    min_heating_off_time: 60s
+    min_heating_run_time: 60s
+    min_idle_time: 30s
+    heat_action: {lambda: 'return;'}
+    idle_action: {lambda: 'return;'}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    default_preset: "Комбинированный"
+    preset:
+      - name: "Воздух"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Пол"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Комбинированный"
+        default_target_temperature_low: 21
+        mode: HEAT
+  - platform: thermostat
+    name: "Z2 Спальня 1"
+    id: zone2_climate
+    sensor: zone2_temp_sensor
+    min_heating_off_time: 60s
+    min_heating_run_time: 60s
+    min_idle_time: 30s
+    heat_action: {lambda: 'return;'}
+    idle_action: {lambda: 'return;'}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    default_preset: "Воздух"
+    preset:
+      - name: "Воздух"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Пол"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Комбинированный"
+        default_target_temperature_low: 21
+        mode: HEAT
+  - platform: thermostat
+    name: "Z3 Спальня 2"
+    id: zone3_climate
+    sensor: zone3_temp_sensor
+    min_heating_off_time: 60s
+    min_heating_run_time: 60s
+    min_idle_time: 30s
+    heat_action: {lambda: 'return;'}
+    idle_action: {lambda: 'return;'}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    default_preset: "Воздух"
+    preset:
+      - name: "Воздух"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Пол"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Комбинированный"
+        default_target_temperature_low: 21
+        mode: HEAT
+  - platform: thermostat
+    name: "Z4 Кухня"
+    id: zone4_climate
+    sensor: zone4_temp_sensor
+    min_heating_off_time: 60s
+    min_heating_run_time: 60s
+    min_idle_time: 30s
+    heat_action: {lambda: 'return;'}
+    idle_action: {lambda: 'return;'}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    default_preset: "Пол"
+    preset:
+      - name: "Воздух"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Пол"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Комбинированный"
+        default_target_temperature_low: 21
+        mode: HEAT
+  - platform: thermostat
+    name: "Z5 Санузел 1"
+    id: zone5_climate
+    sensor: zone5_temp_sensor
+    min_heating_off_time: 60s
+    min_heating_run_time: 60s
+    min_idle_time: 30s
+    heat_action: {lambda: 'return;'}
+    idle_action: {lambda: 'return;'}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    default_preset: "Пол"
+    preset:
+      - name: "Воздух"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Пол"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Комбинированный"
+        default_target_temperature_low: 21
+        mode: HEAT
+  - platform: thermostat
+    name: "Z6 Санузел 2"
+    id: zone6_climate
+    sensor: zone6_temp_sensor
+    min_heating_off_time: 60s
+    min_heating_run_time: 60s
+    min_idle_time: 30s
+    heat_action: {lambda: 'return;'}
+    idle_action: {lambda: 'return;'}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    default_preset: "Пол"
+    preset:
+      - name: "Воздух"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Пол"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Комбинированный"
+        default_target_temperature_low: 21
+        mode: HEAT
+  - platform: thermostat
+    name: "Z7 Прихожая"
+    id: zone7_climate
+    sensor: zone7_temp_sensor
+    min_heating_off_time: 60s
+    min_heating_run_time: 60s
+    min_idle_time: 30s
+    heat_action: {lambda: 'return;'}
+    idle_action: {lambda: 'return;'}
+    visual: {min_temperature: 15, max_temperature: 32, temperature_step: 0.5}
+    default_preset: "Комбинированный"
+    preset:
+      - name: "Воздух"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Пол"
+        default_target_temperature_low: 21
+        mode: HEAT
+      - name: "Комбинированный"
+        default_target_temperature_low: 21
+        mode: HEAT
+
+  # ==== Бойлер ====
+  # Гистерезис - через отдельный number "Бойлер: гистерезис" (см. number:
+  # ниже). Двухточечный target_temperature_low/high пробовали (см. историю
+  # чата) - откатили: HA рисует диапазонный слайдер только в режиме
+  # heat_cool, а в чистом HEAT ни диапазон, ни обычная уставка не
+  # отображались вообще, плюс вылезал лишний пункт "охлаждение".
+  - platform: thermostat
+    name: "Boiler Бойлер"
+    id: boiler_climate
+    sensor: boiler_temp_sensor
+    min_heating_off_time: 60s
+    min_heating_run_time: 60s
+    min_idle_time: 30s
+    heat_action: {lambda: 'return;'}
+    idle_action: {lambda: 'return;'}
+    visual: {min_temperature: 35, max_temperature: 70, temperature_step: 0.5}
+    default_preset: "Норма"
+    preset:
+      - name: "Норма"
+        default_target_temperature_low: 55
+        mode: HEAT
+      - name: "Стерилизация"
+        default_target_temperature_low: 65
+        mode: HEAT
+      - name: "Эко"
+        default_target_temperature_low: 45
+        mode: HEAT
+
+select:
+  - platform: template
+    name: "Рециркуляция: режим"
+    id: recirc_mode_select
+    optimistic: true
+    options:
+      - "Выключено"
+      - "Расписание"
+      - "Импульсный"
+      - "Расписание + импульсы"
+      - "Всегда включено"
+    initial_option: "Выключено"
+  - platform: template
+    name: "Сценарий отопления"
+    id: system_mode_select
+    optimistic: true
+    options:
+      - "Дома / Зима"
+      - "Вне дома"
+      - "Отпуск"
+      - "Лето"
+    initial_option: "Дома / Зима"
+  # НОВОЕ: косвенный счётчик энергии - мощность котла (влияет на расчёт,
+  # физического счётчика в системе нет)
+  - platform: template
+    name: "Счётчик энергии: мощность котла"
+    id: boiler_power_select
+    optimistic: true
+    options:
+      - "3 кВт"
+      - "6 кВт"
+      - "9 кВт"
+    initial_option: "3 кВт"
+  # ==== НОВОЕ: назначение найденных датчиков на слоты (см. SensorHub на RP2040) ====
+  - platform: template
+    name: "SN Выбрать новый датчик"
+    id: sens_pick_select
+    optimistic: true
+    options:
+      - "Новый 1"
+      - "Новый 2"
+      - "Новый 3"
+      - "Новый 4"
+      - "Новый 5"
+      - "Новый 6"
+    initial_option: "Новый 1"
+  - platform: template
+    name: "SN Назначить на слот"
+    id: sens_slot_select
+    optimistic: true
+    options:
+      - "Гостиная: воздух"
+      - "Гостиная: пол"
+      - "Спальня 1: воздух"
+      - "Спальня 2: воздух"
+      - "Кухня: пол"
+      - "Санузел 1: пол"
+      - "Санузел 2: пол"
+      - "Прихожая: воздух"
+      - "Прихожая: пол"
+      - "Бойлер"
+      - "Подача"
+      - "Обратка"
+      - "Улица"
+    initial_option: "Гостиная: воздух"
+  # ==== v3.4: климат - настройки (хранятся на RP2040, см. REG_CSET_*) ====
+  - platform: template
+    name: "K10 Климат: режим"
+    id: clim_mode_select
+    optimistic: true
+    options:
+      - "Выкл (как раньше)"
+      - "Упреждение"
+      - "Упреждение + обучение"
+    initial_option: "Упреждение + обучение"
+  - platform: template
+    name: "K11 Солнце: источник"
+    id: solar_source_select
+    optimistic: true
+    options:
+      - "Из Home Assistant"
+      - "Датчик на RP (I2C)"
+      - "Аналоговый вход RP"
+      - "Не использовать"
+    initial_option: "Из Home Assistant"
+  - platform: template
+    name: "K24 Стерилизация: день недели"
+    id: ster_dow_select
+    optimistic: true
+    options:
+      - "Понедельник"
+      - "Вторник"
+      - "Среда"
+      - "Четверг"
+      - "Пятница"
+      - "Суббота"
+      - "Воскресенье"
+    initial_option: "Воскресенье"
+
+number:
+  # v6.5: ветер - HA пишет текущий и ожидаемый (через 2-5 ч), м/с; поправка - °C эффективной температуры на 1 м/с сверх обычного ветра
+  - platform: template
+    name: "Ветер 1: сейчас"
+    id: wind_now_number
+    min_value: 0
+    max_value: 60
+    step: 0.1
+    optimistic: true
+    unit_of_measurement: "m/s"
+    set_action:
+      - lambda: |-
+          id(g_wind_now) = x;
+          id(g_wind_now_ms) = millis();
+          id(g_wind_now_have) = true;
+  - platform: template
+    name: "Ветер 2: через 2–5 ч"
+    id: wind_ahead_number
+    min_value: 0
+    max_value: 60
+    step: 0.1
+    optimistic: true
+    unit_of_measurement: "m/s"
+    set_action:
+      - lambda: |-
+          id(g_wind_ahead) = x;
+          id(g_wind_ahead_ms) = millis();
+          id(g_wind_ahead_have) = true;
+  - platform: template
+    name: "Ветер 3: поправка температуры"
+    id: wind_coef_number
+    min_value: 0
+    max_value: 1
+    step: 0.05
+    initial_value: 0.3
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+  - platform: template
+    name: "Прогноз 1: вес, %"
+    id: fc_weight_number
+    min_value: 0
+    max_value: 100
+    step: 5
+    initial_value: 50
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "%"
+  - platform: template
+    name: "Прогноз 2: макс. изменение, °C"
+    id: fc_maxdelta_number
+    min_value: 1
+    max_value: 15
+    step: 0.5
+    initial_value: 8
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+  - platform: template
+    name: "Тревога 3: бойлер холоднее, °C"
+    id: al_boiler_cold_number
+    min_value: 20
+    max_value: 60
+    step: 1
+    initial_value: 40
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+  - platform: template
+    name: "Тревога 4: бойлер холодный дольше, мин"
+    id: al_boiler_min_number
+    min_value: 5
+    max_value: 240
+    step: 5
+    initial_value: 30
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "мин"
+  - platform: template
+    name: "Тревога 5: зона ниже уставки на, °C"
+    id: al_house_cold_number
+    min_value: 0.5
+    max_value: 10
+    step: 0.5
+    initial_value: 2
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "°C"
+  - platform: template
+    name: "Тревога 6: зона ниже уставки дольше, мин"
+    id: al_house_min_number
+    min_value: 10
+    max_value: 480
+    step: 10
+    initial_value: 120
+    optimistic: true
+    restore_value: true
+    unit_of_measurement: "мин"
+  # v6.5: прогноз погоды - HA пишет сюда ожидаемое изменение уличной T через ~2-5 ч (прогноз минус прогноз "сейчас").
+  # Через 3 часа без обновления RP получает "нет прогноза" и работает как раньше.
+  - platform: template
+    name: "Прогноз dT улицы"
+    id: forecast_delta_number
+    min_value: -20
+    max_value: 20
+    step: 0.1
+    optimistic: true
+    unit_of_measurement: "°C"
+    set_action:
+      - lambda: |-
+          id(g_fc_delta) = x;
+          id(g_fc_ms) = millis();
+          id(g_fc_have) = true;
+
+  # ВОЗВРАЩЕНО: гистерезис бойлера - отдельный number (двухточечный
+  # target_temperature_low/high на самой карточке не прижился - см.
+  # комментарий у climate: boiler_climate выше). Без restore_value -
+  # значение приходит от RP2040 при синхронизации (см. interval ниже).
+  - platform: template
+    name: "Бойлер: гистерезис"
+    id: boiler_hysteresis_number
+    min_value: 0.5
+    max_value: 10.0
+    step: 0.5
+    initial_value: 3.0
+    optimistic: true
+    unit_of_measurement: "°C"
+  - platform: template
+    name: "Рециркуляция: длительность импульса"
+    id: recirc_on_sec_number
+    min_value: 10
+    max_value: 300
+    step: 5
+    initial_value: 60
+    optimistic: true
+    unit_of_measurement: "с"
+  - platform: template
+    name: "Рециркуляция: период"
+    id: recirc_period_min_number
+    min_value: 5
+    max_value: 180
+    step: 5
+    initial_value: 30
+    optimistic: true
+    unit_of_measurement: "мин"
+  # ==== НОВОЕ (п.3): настройки ПИД зон ====
+  - platform: template
+    name: "ПИД зон: Kp"
+    id: pid_kp_number
+    min_value: 0
+    max_value: 100
+    step: 0.5
+    initial_value: 10
+    optimistic: true
+  - platform: template
+    name: "ПИД зон: Ki"
+    id: pid_ki_number
+    min_value: 0
+    max_value: 1
+    step: 0.001
+    initial_value: 0.01
+    optimistic: true
+  - platform: template
+    name: "ПИД зон: Kd"
+    id: pid_kd_number
+    min_value: 0
+    max_value: 50
+    step: 0.1
+    initial_value: 0
+    optimistic: true
+  - platform: template
+    name: "ПИД зон: мин. скважность"
+    id: pid_min_duty_number
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 10
+    unit_of_measurement: "%"
+    optimistic: true
+  # НОВОЕ: цена электроэнергии для расчёта стоимости (косвенный счётчик,
+  # физического счётчика в системе нет)
+  - platform: template
+    name: "Счётчик энергии: цена за кВт·ч"
+    id: energy_price_number
+    min_value: 0
+    max_value: 50
+    step: 0.01
+    initial_value: 5.0
+    unit_of_measurement: "₽"
+    optimistic: true
+
+  # ==== v3.4: климат ====
+  - platform: template
+    name: "K12 Климат: горизонт прогноза"
+    id: clim_lookahead_number
+    min_value: 0
+    max_value: 180
+    step: 5
+    initial_value: 60
+    unit_of_measurement: "мин"
+    optimistic: true
+  - platform: template
+    name: "K13 Климат: вес подпитки по погоде"
+    id: clim_ff_number
+    min_value: 0
+    max_value: 100
+    step: 5
+    initial_value: 80
+    unit_of_measurement: "%"
+    optimistic: true
+
+# НОВОЕ (п.2/п.4): расписание рециркуляции - обычные datetime-сущности,
+# без restore_value - см. пояснение в шапке файла: настройки хранятся
+# только на RP2040, ESP их лишь подтягивает при синхронизации.
+datetime:
+  - platform: template
+    type: time
+    name: "Рециркуляция: начало"
+    id: recirc_start_time
+    optimistic: true
+    initial_value: "23:10:00"
+  - platform: template
+    type: time
+    name: "Рециркуляция: конец"
+    id: recirc_stop_time
+    optimistic: true
+    initial_value: "06:20:00"
+  - platform: template
+    type: time
+    name: "K25 Стерилизация: время начала"
+    id: ster_time
+    optimistic: true
+    initial_value: "03:00:00"
+
+switch:
+  - platform: template
+    name: "Отопление: общий выключатель"
+    id: heating_enable_switch
+    optimistic: true
+    turn_on_action: []
+    turn_off_action: []
+  - platform: template
+    name: "Диагностика: включена"
+    id: diagnostics_enable_switch
+    optimistic: true
+    turn_on_action: []
+    turn_off_action: []
+  # v3.4: термоголовки на зонах установлены (зоны греют независимо)
+  - platform: template
+    name: "K14 Климат: термоголовки установлены"
+    id: heads_switch
+    optimistic: true
+    turn_on_action: []
+    turn_off_action: []
+  # v3.5: ограничение ГВС. Включено: бойлер уступает контур отоплению, но ТОЛЬКО если дому
+  # не хватает тепла (см. README). Выключено: приоритет ГВС как раньше.
+  - platform: template
+    name: "K19 Бойлер: ограничение ГВС"
+    id: dhw_limit_switch
+    icon: "mdi:water-boiler-alert"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action: []
+    turn_off_action: []
+  # v3.6: еженедельная стерилизация бойлера (65 C, выдержка >=60 C в течение часа)
+  - platform: template
+    name: "K23 Стерилизация: раз в неделю"
+    id: ster_enable_switch
+    icon: "mdi:bacteria-outline"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    turn_on_action: []
+    turn_off_action: []
+
+# НОВОЕ: сброс накопленной энергии. Момент нажатия просто увеличивает
+# локальный счётчик g_energy_reset_counter - RP2040 сам различает
+# "реальное нажатие" (счётчик вырос) и "ESP перезагрузился" (счётчик
+# обнулился) - см. EnergyMeter::handleResetRequest в energy_meter.cpp.
+button:
+  # ==== v3.9: обновление прошивки RP2040 по воздуху ====
+  - platform: template
+    name: "RP прошивка: обновить"
+    icon: "mdi:chip"
+    on_press:
+      - lambda: |-
+          if (id(g_fw_cmd) == 1) return;
+          std::string base = id(fw_url_text).state;
+          if (base.empty()) return;
+          if (base.back() != '/') base += "/";
+          id(g_fw_esp_err) = 0;
+          std::vector<http_request::Header> hd0;
+          auto c = id(fw_http).get(base + "manifest.txt", hd0);
+          if (!c) { id(g_fw_esp_err) = 2; return; }
+          if (c->status_code != 200) { c->end(); id(g_fw_esp_err) = 2; return; }
+          char buf[160]; int got = 0; uint32_t t0 = millis();
+          int want = c->content_length > 0 && c->content_length < 159 ? (int) c->content_length : 159;
+          while (got < want && millis() - t0 < 3000) {
+            int r = c->read((uint8_t *) buf + got, want - got);
+            if (r < 0) break;
+            if (r == 0) { delay(2); continue; }
+            got += r;
+          }
+          c->end();
+          buf[got] = 0;
+          unsigned long sz = 0; char md5[40] = {0}; int ver = 0;
+          int n = sscanf(buf, "%lu %39s %d", &sz, md5, &ver);
+          if (n < 2 || strlen(md5) != 32 || sz < 1024) { id(g_fw_esp_err) = 2; return; }
+          std::string m(md5);
+          for (auto &ch : m) ch = tolower(ch);
+          id(g_fw_size) = sz; id(g_fw_md5) = m; id(g_fw_avail_ver) = ver;
+          id(g_fw_buf).clear(); id(g_fw_buf_off) = 0;
+          id(g_fw_ch_len) = 0; id(g_fw_ch_off) = 0; id(g_fw_ch_ses) = 0; id(g_fw_req) = 0;
+          id(g_fw_rp_state) = 0; id(g_fw_rp_err) = 0; id(g_fw_rp_prog) = 0;
+          id(g_fw_session) = (id(g_fw_session) % 65000) + 1;
+          id(g_fw_start_ms) = millis();
+          id(g_fw_cmd) = 1;
+          ESP_LOGI("rp_ota", "start: size=%lu md5=%s ver=%d session=%d", sz, m.c_str(), ver, id(g_fw_session));
+  - platform: template
+    name: "RP прошивка: отменить обновление"
+    icon: "mdi:cancel"
+    on_press:
+      - lambda: |-
+          if (id(g_fw_cmd) == 1) { id(g_fw_cmd) = 2; id(g_fw_esp_err) = 5; id(g_fw_start_ms) = millis(); }
+  - platform: template
+    name: "Счётчик энергии: сбросить"
+    on_press:
+      - lambda: 'id(g_energy_reset_counter) += 1;'
+
+  # ==== НОВОЕ: назначить выбранный новый датчик на выбранный слот / освободить слот ====
+  # Нажатие только увеличивает счётчик g_sens_cmd_seq и кладёт параметры
+  # команды в регистры - исполняет RP2040 (и он же сохраняет таблицу).
+  - platform: template
+    name: "SN Назначить датчик"
+    icon: "mdi:thermometer-plus"
+    on_press:
+      - lambda: |-
+          int ni = id(sens_pick_select).active_index().value_or(0);
+          int slot = id(sens_slot_select).active_index().value_or(0);
+          if (ni < 0 || ni >= 6) ni = 0;
+          for (int k = 0; k < 4; k++) id(g_sens_cmd_addr)[k] = id(g_sens_new_addr)[ni * 4 + k];
+          id(g_sens_cmd_slot) = slot;
+          id(g_sens_cmd_action) = 1;
+          id(g_sens_cmd_seq) = (id(g_sens_cmd_seq) + 1) & 0xFFFF;
+  - platform: template
+    name: "SN Освободить слот"
+    icon: "mdi:thermometer-off"
+    on_press:
+      - lambda: |-
+          int slot = id(sens_slot_select).active_index().value_or(0);
+          for (int k = 0; k < 4; k++) id(g_sens_cmd_addr)[k] = 0;
+          id(g_sens_cmd_slot) = slot;
+          id(g_sens_cmd_action) = 2;
+          id(g_sens_cmd_seq) = (id(g_sens_cmd_seq) + 1) & 0xFFFF;
+
+  # v3.4: сбросить обученные таблицы (RP различает нажатие и перезагрузку ESP)
+  - platform: template
+    name: "K15 Климат: сбросить обучение"
+    icon: "mdi:restore"
+    on_press:
+      - lambda: 'id(g_clim_reset_counter) = (id(g_clim_reset_counter) + 1) & 0xFFFF;'
+  # v3.6: стерилизация - кнопки (RP различает нажатие и перезагрузку ESP по скачку счётчика)
+  - platform: template
+    name: "K26 Стерилизация: запустить сейчас"
+    icon: "mdi:play-circle-outline"
+    on_press:
+      - lambda: 'id(g_ster_force_ctr) = (id(g_ster_force_ctr) + 1) & 0xFFFF;'
+  - platform: template
+    name: "K27 Стерилизация: отменить"
+    icon: "mdi:stop-circle-outline"
+    on_press:
+      - lambda: 'id(g_ster_cancel_ctr) = (id(g_ster_cancel_ctr) + 1) & 0xFFFF;'
+
+
+binary_sensor:
+  # v6.5: тревоги, рассчитанные на RP (биты REG_CLIM2_ALERTS)
+  - platform: template
+    name: "Тревога 1: нет горячей воды"
+    id: alert_no_hot_water
+    device_class: problem
+    lambda: 'if (!id(g_clim2_received)) return {}; return (id(g_alert_bits) & 1) != 0;'
+  - platform: template
+    name: "Тревога 2: дом не прогревается"
+    id: alert_house_cold
+    device_class: problem
+    lambda: 'if (!id(g_clim2_received)) return {}; return (id(g_alert_bits) & 2) != 0;'
+
+  - platform: template
+    name: "Насос: тёплый пол 1"
+    id: pump_floor
+    lambda: 'return id(g_pump_mask) & (1 << 0);'
+
+  - platform: template
+    name: "Насос: бойлер 2"
+    id: pump_boiler
+    lambda: 'return id(g_pump_mask) & (1 << 1);'
+
+  - platform: template
+    name: "Насос: рециркуляция ГВС 3"
+    id: pump_dhw_recirc
+    lambda: 'return id(g_pump_mask) & (1 << 2);'
+
+  - platform: template
+    name: "Бойлер: приоритет активен 4"
+    id: boiler_priority
+    lambda: 'return id(g_boiler_flags) & (1 << 0);'
+
+  - platform: template
+    name: "Бойлер: идёт зарядка 5"
+    id: boiler_charging
+    lambda: 'return id(g_boiler_flags) & (1 << 1);'
+
+  - platform: template
+    name: "Котёл: запрос тепла 6"
+    id: boiler_heat_request
+    lambda: 'return id(g_boiler_flags) & (1 << 2);'
+
+  - platform: template
+    name: "Связь: плата гальваноразвязки 7"
+    id: fault_iso_board
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 0);'
+
+  - platform: template
+    name: "Связь: RP2040 8"
+    id: fault_rp2040
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 1);'
+
+  - platform: template
+    name: "Бойлер: датчик неисправен 9"
+    id: fault_boiler_sensor
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 2);'
+
+  - platform: template
+    name: "Датчики подача-обратка 10"
+    id: fault_flow_return
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 3);'
+
+  - platform: template
+    name: "Насос пола: неисправность 11"
+    id: fault_pump_floor
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 4);'
+
+  - platform: template
+    name: "Насос бойлера: неисправность 12"
+    id: fault_pump_boiler
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 5);'
+
+  - platform: template
+    name: "Зона 1: неисправность 13"
+    id: fault_zone_1
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 8);'
+
+  - platform: template
+    name: "Зона 2: неисправность 14"
+    id: fault_zone_2
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 9);'
+
+  - platform: template
+    name: "Зона 3: неисправность 15"
+    id: fault_zone_3
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 10);'
+
+  - platform: template
+    name: "Зона 4: неисправность 16"
+    id: fault_zone_4
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 11);'
+
+  - platform: template
+    name: "Зона 5: неисправность 17"
+    id: fault_zone_5
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 12);'
+
+  - platform: template
+    name: "Зона 6: неисправность 18"
+    id: fault_zone_6
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 13);'
+
+  - platform: template
+    name: "Зона 7: неисправность 19"
+    id: fault_zone_7
+    device_class: problem
+    lambda: 'return id(g_fault_low) & (1 << 14);'
+
+  # ==== НОВОЕ (п.3): реальное состояние "греет / не греет" по зонам.
+  # Именно на эти сущности (а не на бейдж "Нагрев/Бездействие" климат-
+  # карточки, который считает сам ESPHome-термостат по своей внутренней
+  # логике) стоит ориентироваться, если нужно знать, что реально
+  # происходит на реле - см. пояснение в чате про п.3 первого сообщения.
+  # Цифры в конце - продолжение нумерации object_id (см. коммент выше
+  # про "мощность нагрева"), чтобы гарантированно не столкнуться с
+  # другими binary_sensor при совпадении длины кириллического суффикса. ====
+  - platform: template
+    name: "Z1 Гостиная: реально греет 27"
+    lambda: 'return id(g_valve_mask) & (1 << 0);'
+  - platform: template
+    name: "Z2 Спальня 1: реально греет 28"
+    lambda: 'return id(g_valve_mask) & (1 << 1);'
+  - platform: template
+    name: "Z3 Спальня 2: реально греет 29"
+    lambda: 'return id(g_valve_mask) & (1 << 2);'
+  - platform: template
+    name: "Z4 Кухня: реально греет 30"
+    lambda: 'return id(g_valve_mask) & (1 << 3);'
+  - platform: template
+    name: "Z5 Санузел 1: реально греет 31"
+    lambda: 'return id(g_valve_mask) & (1 << 4);'
+  - platform: template
+    name: "Z6 Санузел 2: реально греет 32"
+    lambda: 'return id(g_valve_mask) & (1 << 5);'
+  - platform: template
+    name: "Z7 Прихожая: реально греет 33"
+    lambda: 'return id(g_valve_mask) & (1 << 6);'
+
+  # ==== НОВОЕ: диагностика синхронизации настроек с RP2040 ====
+  # Помогают понять, ГДЕ рвётся, если после перезагрузки настройки не
+  # восстанавливаются:
+  # - "получено" = ESP хоть раз получил от RP2040 весь блок эхо-настроек
+  #   (REG_STAT_SET_*). Если после перезагрузки ESP это долго остаётся
+  #   выключенным - проблема в modbus-связи ESP<->RP2040 или в порядке
+  #   обработки регистров на стороне ESP.
+  # - "применено" = ESP применил эхо к своим локальным сущностям (обычно
+  #   загорается на секунду позже "получено"). Если "получено" уже
+  #   включено, а "применено" - нет и не загорается, ищите ошибку в самой
+  #   lambda синхронизации (см. interval ниже, компиляция могла молча
+  #   не выполнить часть вызовов).
+  # Если ОБА загораются быстро после перезагрузки ESP, а настройки в HA
+  # всё равно не совпадают с реальными - значит проблема не в ESP, а в
+  # том, что сам RP2040 не восстановил их из своей EEPROM (settings_store
+  # на стороне RP2040) - тогда echo с самого начала несёт "дефолтные",
+  # а не реальные прежние значения.
+  - platform: template
+    name: "Настройки: эхо от RP2040 получено 34"
+    lambda: 'return id(g_settings_echo_received);'
+  - platform: template
+    name: "Настройки: применены на ESP 35"
+    lambda: 'return id(g_settings_synced);'
+
+# НОВОЕ: "блокировка" выбора режима зоны, если физически доступен только
+# один из двух датчиков (воздух ИЛИ пол).
+interval:
+  # v3.9: подкачка кусков прошивки RP2040 из HA (работает только во время обновления)
+  - interval: 100ms
+    then:
+      - lambda: |-
+          uint32_t now = millis();
+          if (id(g_fw_cmd) == 2) { if (now - id(g_fw_start_ms) > 10000) id(g_fw_cmd) = 0; return; }
+          if (id(g_fw_cmd) != 1) return;
+          bool cur = id(g_fw_rp_session) == id(g_fw_session);
+          if (cur && (id(g_fw_rp_state) == 3 || id(g_fw_rp_state) == 4)) { id(g_fw_cmd) = 0; return; }
+          if (!cur || id(g_fw_rp_state) == 0) {
+            if (now - id(g_fw_start_ms) > 30000) { id(g_fw_esp_err) = 3; id(g_fw_cmd) = 0; }
+            return;
+          }
+          if (id(g_fw_rp_state) != 1) return;   // проверка/перезагрузка - просто ждём
+          uint32_t req = id(g_fw_req), size = id(g_fw_size);
+          if (req >= size) return;
+          if (id(g_fw_ch_ses) == id(g_fw_session) && id(g_fw_ch_off) == req && id(g_fw_ch_len) > 0) return;
+          uint32_t want = std::min<uint32_t>(128, size - req);
+          auto &b = id(g_fw_buf);
+          if (!(req >= id(g_fw_buf_off) && req + want <= id(g_fw_buf_off) + b.size())) {
+            uint32_t n = std::min<uint32_t>(4096, size - req);
+            std::string base = id(fw_url_text).state;
+            if (!base.empty() && base.back() != '/') base += "/";
+            std::string rng = "bytes=" + to_string(req) + "-" + to_string(req + n - 1);
+            std::vector<http_request::Header> hd;
+            http_request::Header rh; rh.name = "Range"; rh.value = rng; hd.push_back(rh);
+            auto c = id(fw_http).get(base + "firmware.bin.gz", hd);
+            if (!c) { id(g_fw_esp_err) = 1; return; }
+            if (!(c->status_code == 206 || (c->status_code == 200 && req == 0))) { c->end(); id(g_fw_esp_err) = 1; return; }
+            std::vector<uint8_t> tmp(n);
+            uint32_t got = 0, t0 = millis();
+            while (got < n && millis() - t0 < 4000) {
+              int r = c->read(tmp.data() + got, n - got);
+              if (r < 0) break;
+              if (r == 0) { delay(2); continue; }
+              got += r;
+            }
+            c->end();
+            if (got < want) { id(g_fw_esp_err) = 1; return; }
+            tmp.resize(got);
+            b.swap(tmp);
+            id(g_fw_buf_off) = req;
+            id(g_fw_esp_err) = 0;
+          }
+          id(g_fw_ch_off) = req; id(g_fw_ch_len) = want; id(g_fw_ch_ses) = id(g_fw_session);
+  - interval: 5s
+    then:
+      - lambda: |-
+          auto lockZone = [](esphome::climate::Climate *clim, uint16_t mask, uint8_t bit) {
+            bool airOk   = mask & (1u << bit);
+            bool floorOk = mask & (0x100u << bit);
+            const char *forced = nullptr;
+
+            if (airOk && !floorOk) forced = "Воздух";
+            else if (floorOk && !airOk) forced = "Пол";
+
+            if (forced == nullptr) return;
+
+            auto cur = clim->get_custom_preset();
+            if (cur.c_str() != nullptr && std::string(cur.c_str()) == forced) return;
+
+            clim->make_call().set_preset(forced).perform();
+          };
+
+          uint16_t mask = id(g_zone_sensor_mask);
+          lockZone(id(zone1_climate), mask, 0);
+          lockZone(id(zone2_climate), mask, 1);
+          lockZone(id(zone3_climate), mask, 2);
+          lockZone(id(zone4_climate), mask, 3);
+          lockZone(id(zone5_climate), mask, 4);
+          lockZone(id(zone6_climate), mask, 5);
+          lockZone(id(zone7_climate), mask, 6);
+
+  # ==== НОВОЕ (п.2/п.4): синхронизация настроек с RP2040 ====
+  # Срабатывает РОВНО ОДИН РАЗ после (пере)подключения ESP - переносит
+  # реальные настройки, полученные от RP2040 (эхо REG_STAT_SET_*), в
+  # локальные HA-сущности. После этого локальные сущности становятся
+  # "живым" значением, которое дальше редактирует пользователь, а этот
+  # блок больше их не трогает (иначе будет выдёргивать значение из-под
+  # пальцев при перетаскивании слайдера).
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(g_settings_synced) || !id(g_settings_echo_received)) return;
+
+          auto zoneModeName = [](int m) -> const char* {
+            if (m == 1) return "Пол";
+            if (m == 2) return "Комбинированный";
+            return "Воздух";
+          };
+
+          id(zone1_climate).make_call().set_preset(zoneModeName(id(g_echo_zone_mode)[0] & 0x0F)).set_mode((id(g_echo_zone_mode)[0] & 0x10) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT).set_target_temperature(id(g_echo_zone_setpoint)[0]).perform();
+          id(zone2_climate).make_call().set_preset(zoneModeName(id(g_echo_zone_mode)[1] & 0x0F)).set_mode((id(g_echo_zone_mode)[1] & 0x10) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT).set_target_temperature(id(g_echo_zone_setpoint)[1]).perform();
+          id(zone3_climate).make_call().set_preset(zoneModeName(id(g_echo_zone_mode)[2] & 0x0F)).set_mode((id(g_echo_zone_mode)[2] & 0x10) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT).set_target_temperature(id(g_echo_zone_setpoint)[2]).perform();
+          id(zone4_climate).make_call().set_preset(zoneModeName(id(g_echo_zone_mode)[3] & 0x0F)).set_mode((id(g_echo_zone_mode)[3] & 0x10) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT).set_target_temperature(id(g_echo_zone_setpoint)[3]).perform();
+          id(zone5_climate).make_call().set_preset(zoneModeName(id(g_echo_zone_mode)[4] & 0x0F)).set_mode((id(g_echo_zone_mode)[4] & 0x10) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT).set_target_temperature(id(g_echo_zone_setpoint)[4]).perform();
+          id(zone6_climate).make_call().set_preset(zoneModeName(id(g_echo_zone_mode)[5] & 0x0F)).set_mode((id(g_echo_zone_mode)[5] & 0x10) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT).set_target_temperature(id(g_echo_zone_setpoint)[5]).perform();
+          id(zone7_climate).make_call().set_preset(zoneModeName(id(g_echo_zone_mode)[6] & 0x0F)).set_mode((id(g_echo_zone_mode)[6] & 0x10) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT).set_target_temperature(id(g_echo_zone_setpoint)[6]).perform();
+
+          const char* boilerPresetName = "Норма";
+          if (id(g_echo_boiler_mode) == 1) boilerPresetName = "Стерилизация";
+          else if (id(g_echo_boiler_mode) == 2) boilerPresetName = "Эко";
+          id(boiler_climate).make_call()
+            .set_preset(boilerPresetName)
+            .set_target_temperature(id(g_echo_boiler_setpoint))
+            .perform();
+          id(boiler_hysteresis_number).make_call().set_value(id(g_echo_boiler_hyst)).perform();
+
+          auto recircOpt = id(recirc_mode_select).at(id(g_echo_recirc_mode));
+          if (recircOpt.has_value()) id(recirc_mode_select).publish_state(*recircOpt);
+          auto sysModeOpt = id(system_mode_select).at(id(g_echo_system_mode));
+          if (sysModeOpt.has_value()) id(system_mode_select).publish_state(*sysModeOpt);
+
+          id(recirc_on_sec_number).make_call().set_value(id(g_echo_recirc_on_sec)).perform();
+          id(recirc_period_min_number).make_call().set_value(id(g_echo_recirc_period_min)).perform();
+          id(pid_kp_number).make_call().set_value(id(g_echo_pid_kp)).perform();
+          id(pid_ki_number).make_call().set_value(id(g_echo_pid_ki)).perform();
+          id(pid_kd_number).make_call().set_value(id(g_echo_pid_kd)).perform();
+          id(pid_min_duty_number).make_call().set_value(id(g_echo_pid_min_duty)).perform();
+
+          // НОВОЕ: счётчик энергии - этих двух строк не хватало, из-за
+          // чего мощность котла/цена откатывались на заводские значения
+          // YAML при каждой перезагрузке ESP (сами сущности синхронизации
+          // не получали, а RP2040 послушно читал и сохранял их "как есть").
+          id(energy_price_number).make_call().set_value(id(g_echo_energy_price)).perform();
+          auto boilerPowerOpt = id(boiler_power_select).at(id(g_echo_boiler_power_level));
+          if (boilerPowerOpt.has_value()) id(boiler_power_select).publish_state(*boilerPowerOpt);
+
+          id(recirc_start_time).make_call()
+            .set_hour(id(g_echo_recirc_sched_start) / 60)
+            .set_minute(id(g_echo_recirc_sched_start) % 60)
+            .set_second(0)
+            .perform();
+          id(recirc_stop_time).make_call()
+            .set_hour(id(g_echo_recirc_sched_stop) / 60)
+            .set_minute(id(g_echo_recirc_sched_stop) % 60)
+            .set_second(0)
+            .perform();
+
+          if (id(g_echo_heating_enable)) id(heating_enable_switch).turn_on();
+          else id(heating_enable_switch).turn_off();
+          if (id(g_echo_diagnostics_en)) id(diagnostics_enable_switch).turn_on();
+          else id(diagnostics_enable_switch).turn_off();
+
+          id(g_settings_synced) = true;
+
+  # ==== v3.4: климат - РОВНО ОДИН РАЗ подтянуть эхо настроек с RP2040 ====
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(g_clim_valid) || !id(g_clim_echo_received)) return;
+          auto m = id(clim_mode_select).at(id(g_clim_echo_mode));
+          if (m.has_value()) id(clim_mode_select).publish_state(*m);
+          auto sr = id(solar_source_select).at(id(g_clim_echo_src));
+          if (sr.has_value()) id(solar_source_select).publish_state(*sr);
+          id(clim_lookahead_number).make_call().set_value(id(g_clim_echo_lookahead)).perform();
+          id(clim_ff_number).make_call().set_value(id(g_clim_echo_ff)).perform();
+          if (id(g_clim_echo_heads)) id(heads_switch).turn_on();
+          else id(heads_switch).turn_off();
+          id(g_clim_valid) = true;
+
+  # ==== v3.5: ограничитель ГВС - РОВНО ОДИН РАЗ подтянуть эхо настройки с RP2040 ====
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(g_clim2_valid) || !id(g_clim2_received)) return;
+          if (id(g_clim2_echo_limit)) id(dhw_limit_switch).turn_on();
+          else id(dhw_limit_switch).turn_off();
+          id(g_clim2_valid) = true;
+
+  # ==== v3.6: стерилизация - РОВНО ОДИН РАЗ подтянуть эхо расписания с RP2040 ====
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(g_ster_valid) || !id(g_ster_received)) return;
+          if (id(g_ster_echo_enable)) id(ster_enable_switch).turn_on();
+          else id(ster_enable_switch).turn_off();
+          auto d = id(ster_dow_select).at(id(g_ster_echo_dow));
+          if (d.has_value()) id(ster_dow_select).publish_state(*d);
+          id(ster_time).make_call()
+            .set_hour(id(g_ster_echo_minute) / 60)
+            .set_minute(id(g_ster_echo_minute) % 60)
+            .set_second(0)
+            .perform();
+          id(g_ster_valid) = true;
+
+# НОВОЕ: наглядный индикатор фактически применённого режима по зоне
+text_sensor:
+  # v3.9: обновление прошивки RP2040
+  - platform: template
+    name: "RP прошивка: версия"
+    icon: "mdi:chip"
+    update_interval: 10s
+    lambda: |-
+      auto vs = [](int v) -> std::string { char b[20]; if (v % 10) snprintf(b, sizeof(b), "%d.%d.%d", v / 100, (v / 10) % 10, v % 10); else snprintf(b, sizeof(b), "%d.%d", v / 100, (v / 10) % 10); return std::string(b); };
+      if (id(g_fw_rp_ver) == 0) return std::string("нет данных (до v6.6)");
+      return vs(id(g_fw_rp_ver));
+  - platform: template
+    name: "RP прошивка: файл в HA"
+    icon: "mdi:file-download-outline"
+    update_interval: 10s
+    lambda: |-
+      auto vs = [](int v) -> std::string { char b[20]; if (v % 10) snprintf(b, sizeof(b), "%d.%d.%d", v / 100, (v / 10) % 10, v % 10); else snprintf(b, sizeof(b), "%d.%d", v / 100, (v / 10) % 10); return std::string(b); };
+      if (id(g_fw_avail_ver) == 0) return std::string("не проверялся");
+      return vs(id(g_fw_avail_ver));
+  - platform: template
+    name: "RP прошивка: статус обновления"
+    icon: "mdi:progress-upload"
+    update_interval: 2s
+    lambda: |-
+      auto vs = [](int v) -> std::string { char b[20]; if (v % 10) snprintf(b, sizeof(b), "%d.%d.%d", v / 100, (v / 10) % 10, v % 10); else snprintf(b, sizeof(b), "%d.%d", v / 100, (v / 10) % 10); return std::string(b); };
+      int e = id(g_fw_esp_err);
+      bool cur = id(g_fw_session) != 0 && id(g_fw_rp_session) == id(g_fw_session);
+      int s = cur ? id(g_fw_rp_state) : 0;
+      if (s == 1) return "передача " + to_string(id(g_fw_rp_prog) / 10) + " %" + std::string(e == 1 ? " (повтор скачивания)" : "");
+      if (s == 2) return std::string("проверка файла");
+      if (s == 3) return std::string("файл принят, RP перезагружается");
+      if (s == 4) {
+        switch (id(g_fw_rp_err)) {
+          case 1: return std::string("ошибка: не хватило места на RP");
+          case 2: return std::string("ошибка записи на RP");
+          case 3: return std::string("ошибка: передача остановилась");
+          case 4: return std::string("ошибка: файл повреждён (MD5), осталась старая прошивка");
+          case 5: return std::string("отменено");
+          case 6: return std::string("ошибка: неверный размер файла");
+          default: return std::string("ошибка");
+        }
+      }
+      if (e == 2) return std::string("нет файла прошивки в HA");
+      if (e == 3) return std::string("RP не начал приём (нужна v6.6, прошитая по USB)");
+      if (e == 5) return std::string("отменено");
+      if (id(g_fw_cmd) == 1) return std::string("ожидание RP");
+      if (cur && id(g_fw_avail_ver) != 0 && id(g_fw_rp_ver) == id(g_fw_avail_ver)) return "обновлено до " + vs(id(g_fw_rp_ver));
+      return std::string("готово");
+  # v3.7 диагностика перезагрузок ESP: причина (watchdog/brownout/питание), память, время цикла
+  - platform: debug
+    reset_reason:
+      name: "ESP reset reason"
+      entity_category: diagnostic
+  - platform: template
+    name: "Z1 Гостиная: применённый режим"
+    lambda: |-
+      uint8_t m = (id(g_zone_mode_packed) >> (2 * 0)) & 0x3;
+      return std::string(m == 1 ? "Пол" : (m == 2 ? "Комбинированный" : "Воздух"));
+    update_interval: 5s
+  - platform: template
+    name: "Z2 Спальня 1: применённый режим"
+    lambda: |-
+      uint8_t m = (id(g_zone_mode_packed) >> (2 * 1)) & 0x3;
+      return std::string(m == 1 ? "Пол" : (m == 2 ? "Комбинированный" : "Воздух"));
+    update_interval: 5s
+  - platform: template
+    name: "Z3 Спальня 2: применённый режим"
+    lambda: |-
+      uint8_t m = (id(g_zone_mode_packed) >> (2 * 2)) & 0x3;
+      return std::string(m == 1 ? "Пол" : (m == 2 ? "Комбинированный" : "Воздух"));
+    update_interval: 5s
+  - platform: template
+    name: "Z4 Кухня: применённый режим"
+    lambda: |-
+      uint8_t m = (id(g_zone_mode_packed) >> (2 * 3)) & 0x3;
+      return std::string(m == 1 ? "Пол" : (m == 2 ? "Комбинированный" : "Воздух"));
+    update_interval: 5s
+  - platform: template
+    name: "Z5 Санузел 1: применённый режим"
+    lambda: |-
+      uint8_t m = (id(g_zone_mode_packed) >> (2 * 4)) & 0x3;
+      return std::string(m == 1 ? "Пол" : (m == 2 ? "Комбинированный" : "Воздух"));
+    update_interval: 5s
+  - platform: template
+    name: "Z6 Санузел 2: применённый режим"
+    lambda: |-
+      uint8_t m = (id(g_zone_mode_packed) >> (2 * 5)) & 0x3;
+      return std::string(m == 1 ? "Пол" : (m == 2 ? "Комбинированный" : "Воздух"));
+    update_interval: 5s
+  - platform: template
+    name: "Z7 Прихожая: применённый режим"
+    lambda: |-
+      uint8_t m = (id(g_zone_mode_packed) >> (2 * 6)) & 0x3;
+      return std::string(m == 1 ? "Пол" : (m == 2 ? "Комбинированный" : "Воздух"));
+    update_interval: 5s
+
+  # ==== НОВОЕ: найденные неназначенные датчики и таблица слотов ====
+  - platform: template
+    name: "SN1 Новый датчик"
+    icon: "mdi:thermometer-probe"
+    update_interval: 3s
+    lambda: |-
+      if (0 >= id(g_sens_new_count)) return std::string("нет");
+      char buf[96];
+      auto W = [&](int k) -> int { return id(g_sens_new_addr)[0 + k] & 0xFFFF; };
+      int t = (int16_t)(id(g_sens_new_temp)[0] & 0xFFFF);
+      char tb[24];
+      if (t == 0x7FFF) snprintf(tb, sizeof(tb), "-- °C"); else snprintf(tb, sizeof(tb), "%.1f °C", t / 10.0f);
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X · %s",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF, tb);
+      return std::string(buf);
+  - platform: template
+    name: "SN2 Новый датчик"
+    icon: "mdi:thermometer-probe"
+    update_interval: 3s
+    lambda: |-
+      if (1 >= id(g_sens_new_count)) return std::string("нет");
+      char buf[96];
+      auto W = [&](int k) -> int { return id(g_sens_new_addr)[4 + k] & 0xFFFF; };
+      int t = (int16_t)(id(g_sens_new_temp)[1] & 0xFFFF);
+      char tb[24];
+      if (t == 0x7FFF) snprintf(tb, sizeof(tb), "-- °C"); else snprintf(tb, sizeof(tb), "%.1f °C", t / 10.0f);
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X · %s",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF, tb);
+      return std::string(buf);
+  - platform: template
+    name: "SN3 Новый датчик"
+    icon: "mdi:thermometer-probe"
+    update_interval: 3s
+    lambda: |-
+      if (2 >= id(g_sens_new_count)) return std::string("нет");
+      char buf[96];
+      auto W = [&](int k) -> int { return id(g_sens_new_addr)[8 + k] & 0xFFFF; };
+      int t = (int16_t)(id(g_sens_new_temp)[2] & 0xFFFF);
+      char tb[24];
+      if (t == 0x7FFF) snprintf(tb, sizeof(tb), "-- °C"); else snprintf(tb, sizeof(tb), "%.1f °C", t / 10.0f);
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X · %s",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF, tb);
+      return std::string(buf);
+  - platform: template
+    name: "SN4 Новый датчик"
+    icon: "mdi:thermometer-probe"
+    update_interval: 3s
+    lambda: |-
+      if (3 >= id(g_sens_new_count)) return std::string("нет");
+      char buf[96];
+      auto W = [&](int k) -> int { return id(g_sens_new_addr)[12 + k] & 0xFFFF; };
+      int t = (int16_t)(id(g_sens_new_temp)[3] & 0xFFFF);
+      char tb[24];
+      if (t == 0x7FFF) snprintf(tb, sizeof(tb), "-- °C"); else snprintf(tb, sizeof(tb), "%.1f °C", t / 10.0f);
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X · %s",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF, tb);
+      return std::string(buf);
+  - platform: template
+    name: "SN5 Новый датчик"
+    icon: "mdi:thermometer-probe"
+    update_interval: 3s
+    lambda: |-
+      if (4 >= id(g_sens_new_count)) return std::string("нет");
+      char buf[96];
+      auto W = [&](int k) -> int { return id(g_sens_new_addr)[16 + k] & 0xFFFF; };
+      int t = (int16_t)(id(g_sens_new_temp)[4] & 0xFFFF);
+      char tb[24];
+      if (t == 0x7FFF) snprintf(tb, sizeof(tb), "-- °C"); else snprintf(tb, sizeof(tb), "%.1f °C", t / 10.0f);
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X · %s",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF, tb);
+      return std::string(buf);
+  - platform: template
+    name: "SN6 Новый датчик"
+    icon: "mdi:thermometer-probe"
+    update_interval: 3s
+    lambda: |-
+      if (5 >= id(g_sens_new_count)) return std::string("нет");
+      char buf[96];
+      auto W = [&](int k) -> int { return id(g_sens_new_addr)[20 + k] & 0xFFFF; };
+      int t = (int16_t)(id(g_sens_new_temp)[5] & 0xFFFF);
+      char tb[24];
+      if (t == 0x7FFF) snprintf(tb, sizeof(tb), "-- °C"); else snprintf(tb, sizeof(tb), "%.1f °C", t / 10.0f);
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X · %s",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF, tb);
+      return std::string(buf);
+  - platform: template
+    name: "SN Результат команды"
+    icon: "mdi:check-circle-outline"
+    update_interval: 1s
+    lambda: |-
+      int seq = id(g_sens_cmd_seq) & 0xFFFF;
+      if (seq == 0) return std::string("—");
+      if ((id(g_sens_cmd_echo_seq) & 0xFFFF) != seq) return std::string("ожидание ответа от RP...");
+      switch (id(g_sens_cmd_result)) {
+        case 1: return std::string("Назначено и сохранено");
+        case 2: return std::string("Слот освобождён и сохранено");
+        case 3: return std::string("Ошибка: неверный слот");
+        case 4: return std::string("Ошибка: нет такого нового датчика (выбери «Новый N», где в списке есть датчик)");
+        case 5: return std::string("Применено, но НЕ записано во флеш RP (после перезагрузки пропадёт)");
+        case 6: return std::string("Слишком часто - повтори через секунду");
+        case 7: return std::string("Ошибка: неизвестное действие");
+        default: return std::string("—");
+      }
+  - platform: template
+    name: "SN Найдено на шине"
+    icon: "mdi:magnify"
+    update_interval: 3s
+    lambda: |-
+      char buf[48];
+      snprintf(buf, sizeof(buf), "всего %d, неназначенных %d", (int)id(g_sens_found_total), (int)id(g_sens_new_count));
+      return std::string(buf);
+  - platform: template
+    name: "SL0 Гостиная: воздух"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[0 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL1 Гостиная: пол"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[4 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL2 Спальня 1: воздух"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[8 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL3 Спальня 2: воздух"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[12 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL4 Кухня: пол"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[16 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL5 Санузел 1: пол"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[20 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL6 Санузел 2: пол"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[24 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL7 Прихожая: воздух"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[28 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL8 Прихожая: пол"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[32 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL9 Бойлер"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[36 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL10 Подача"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[40 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "SL11 Обратка"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[44 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+
+  # ==== v3.4: климат ====
+  - platform: template
+    name: "SL12 Улица"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto W = [&](int k) -> int { return id(g_sens_slot_addr)[48 + k] & 0xFFFF; };
+      if ((W(0) | W(1) | W(2) | W(3)) == 0) return std::string("не назначен");
+      char buf[40];
+      snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X",
+        (W(0) >> 8) & 0xFF, W(0) & 0xFF, (W(1) >> 8) & 0xFF, W(1) & 0xFF,
+        (W(2) >> 8) & 0xFF, W(2) & 0xFF, (W(3) >> 8) & 0xFF, W(3) & 0xFF);
+      return std::string(buf);
+  - platform: template
+    name: "K16 Улица: источник температуры"
+    icon: "mdi:thermometer-lines"
+    update_interval: 5s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      switch (id(g_clim_outdoor_src)) {
+        case 1: return std::string("датчик на RP");
+        case 2: return std::string("погода Home Assistant");
+        default: return std::string("нет данных");
+      }
+  - platform: template
+    name: "K17 Солнце: источник данных"
+    icon: "mdi:white-balance-sunny"
+    update_interval: 5s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      switch (id(g_clim_solar_src)) {
+        case 1: return std::string("Home Assistant");
+        case 2: return std::string("BH1750 (I2C)");
+        case 3: return std::string("VEML7700 (I2C)");
+        case 4: return std::string("аналоговый вход");
+        default: return std::string("нет данных");
+      }
+  - platform: template
+    name: "K18 Дом: статус оценки потерь"
+    icon: "mdi:information-outline"
+    update_interval: 30s
+    lambda: |-
+      if (!id(g_clim_echo_received)) return {};
+      switch (id(g_clim_loss_status)) {
+        case 1: return std::string("копим данные (нужно 12 ч)");
+        case 2: return std::string("оценка по последним 24 ч");
+        case 3: return std::string("значение из памяти, обновляется");
+        default: return std::string("нет данных");
+      }
+  - platform: template
+    name: "K22 Бойлер: ограничитель ГВС"
+    icon: "mdi:water-boiler-alert"
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_clim2_received)) return {};
+      switch (id(g_clim2_state)) {
+        case 0: return std::string("выключен");
+        case 2: return std::string("дому не хватает тепла");
+        case 3: return std::string("уступает отоплению");
+        default: return std::string("норма (приоритет ГВС)");
+      }
+  - platform: template
+    name: "K29 Стерилизация: статус"
+    icon: "mdi:bacteria-outline"
+    update_interval: 10s
+    lambda: |-
+      if (!id(g_ster_received)) return {};
+      if (id(g_ster_phase) == 1) return std::string("идёт: нагрев до 65 °C");
+      if (id(g_ster_phase) == 2) return std::string("идёт: выдержка ") + to_string(id(g_ster_hold_min)) + " из 60 мин";
+      switch (id(g_ster_last_result)) {
+        case 1: return std::string("последняя прошла успешно");
+        case 2: return std::string("последняя НЕ удалась (не набрали температуру)");
+        case 3: return std::string("последняя отменена");
+        default: return std::string("ещё не проводилась");
+      }
+
+# v3.9: откуда ESP берёт файлы прошивки RP2040 (HA, папка /config/www/rp2040)
+text:
+  - platform: template
+    name: "RP прошивка: адрес файлов"
+    id: fw_url_text
+    optimistic: true
+    restore_value: true
+    initial_value: "${rp_fw_url}"
+    mode: text
+    max_length: 120
+    entity_category: config
+
+captive_portal:

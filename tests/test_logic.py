@@ -144,6 +144,15 @@ def test_custom_phrases_and_answers():
     assert L.match_intent("сколько соли") == "salt"
     now = datetime(2026, 12, 4, 10, 0)
     f = {"has_water": True, "salt_level": 75, "salt_kg": 37.5, "salt_enough": 3, "outdoor": -4.8}
-    assert L.custom_answer("salt", f, now, {}) .startswith("Соли в баке 75 процентов")
-    out = L.custom_answer("salt", f, now, {"salt": "Соль: {salt_level}%. {answer} Улица {outdoor}. {нет_такого} {broken"})
-    assert out.startswith("Соль: 75%. Соли в баке") and "Улица -4,8" in out and "{" not in out and "}" not in out
+    assert L.custom_answer("salt", f, now, {}) == "Соли в баке 75 процентов, примерно 38 килограмм, хватит на 3 промывки."
+    out = L.custom_answer("salt", f, now, {"salt": "Соль: {salt_level}. Улица {outdoor}. {нет_такого} {broken"})
+    assert out == "Соль: 75 процентов. Улица -4,8 градуса. broken"
+    assert L.custom_answer("salt", {"has_water": False}, now, {}) == "Водоочистка не подключена."
+
+
+def test_water_alert_parse():
+    k, v = L.parse_water_alert("🧂 Мало соли (20%)", "В солевом баке ≈18 % (≈9.0 кг), хватит примерно на 2 рег.")
+    assert k == "water_salt_low" and v == {"pct": "18", "kg": "9,0", "regens": "2"}
+    assert L.parse_water_alert("✅ Регенерация умягчителя завершена", "Длительность 47 мин.") == \
+        ("water_regen_end_so", {"minutes": "47"})
+    assert L.parse_water_alert("x", "y")[0] == "water"

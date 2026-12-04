@@ -1,0 +1,128 @@
+# Бойлерная: плата УМЯГЧИТЕЛЯ (Runxin F63P3 + Wemos D1 mini).
+# Подключается из файла устройства:  packages: {boilernaya: !include boilernaya/water-softener.yaml}
+# Секреты: wifi_ssid, wifi_password, ota_password, boilernaya_softener_api_key, boilernaya_ap_password.
+# Board: Wemos D1 Mini (ESP8266) (Wemos)
+# Definition: definitions/boards/d1_mini/manifest.yaml
+    # Runxin F63P3 -> Home Assistant (ESPHome)
+#
+# Подключение:
+#   линия данных шлейфа дисплея --47k--+-- D5 (GPIO14)
+#                                      |
+#                                    100k
+#                                      |
+#   GND клапана -----------------------+-- GND ESP32
+#
+# ESP32 питать отдельно (USB 5 В), земли объединить.
+# Файлы пакета лежат в /config/esphome/boilernaya/ (ставит приложение «Бойлерная»).
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  project:
+    name: nekrasovtn.boilernaya_water_softener
+    version: "1.0.0"
+
+esp8266:
+  board: d1_mini
+
+api:
+  reboot_timeout: 0s   # не перезагружаться, если HA недоступен: логика работает без HA
+  encryption:
+    key: !secret boilernaya_softener_api_key
+  actions:
+    - action: set_water_total
+      variables:
+        value: float
+      then:
+        - lambda: 'id(runxin_valve).set_total(value);'
+    - action: add_water
+      variables:
+        value: float
+      then:
+        - lambda: 'id(runxin_valve).add_total(value);'
+    - action: set_external
+      variables:
+        state: bool
+      then:
+        - lambda: 'id(runxin_valve).set_external(state);'
+    
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: ${device_name}-fallback
+    password: !secret boilernaya_ap_password
+
+logger:
+  level: DEBUG     # после проверки можно поставить INFO
+  
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+external_components:
+  - source:
+      type: local
+      path: boilernaya/components
+    components: [runxin]
+ 
+# Имена на латинице: ESPHome строит из имени ASCII-идентификатор, и русские
+# имена превращаются в одинаковые "____". Русские названия можно задать
+# в HA: открыть сущность -> шестерёнка -> Название (entity_id не изменится).
+runxin:
+  id: runxin_valve
+  pin: GPIO14
+ 
+  # основное
+  remaining_volume:
+    id: so_rem
+    name: "Remaining volume"          # Остаток до регенерации
+  flow_rate:
+    name: "Flow rate"                 # Расход
+  total_used:
+    id: so_total
+    name: "Water used"                # Израсходовано воды (Энергия -> Вода)
+  valve_time:
+    name: "Valve time"                # Время клапана
+  regen_start_time:
+    id: so_start_txt
+    name: "Regeneration start time"   # Время начала регенерации
+ 
+  # регенерация
+  regenerating:
+    id: so_regen
+    name: "Regenerating"              # Регенерация
+  regen_stage:
+    name: "Regeneration stage"        # Этап регенерации
+  regen_stage_number:
+    id: so_stage_num
+    name: "Regeneration stage number" # Номер этапа
+  stage_remaining:
+    id: so_stage_rem
+    name: "Stage remaining"           # Осталось до конца этапа
+ 
+  # экран и состояние
+  display:
+    name: "Display"                   # Экран клапана
+  screen:
+    name: "Screen mode"               # Режим экрана
+  keypad_locked:
+    name: "Keypad locked"             # Блокировка кнопок
+  menu_active:
+    name: "Menu active"               # Меню открыто
+ 
+  # диагностика
+  data_ok:
+    id: so_link
+    name: "Valve link"                # Связь с клапаном
+  checksum_errors:
+    name: "Checksum errors"           # Ошибки контрольной суммы
+  raw:
+    name: "Raw display data"          # Сырые данные дисплея
+    disabled_by_default: true
+captive_portal:
+
+# обмен с платой оксидайзера (учёт при остатке 0)
+packages:
+  voda: !include voda/umiagchitel.yaml

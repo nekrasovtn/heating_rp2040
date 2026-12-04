@@ -1,0 +1,361 @@
+# ============================================================================
+#  Логика водоподготовки на плате ОКСИДАЙЗЕРА (ESP32) — "мозг" системы.
+#  Подключается в water-fero.yaml строками:
+#     packages:
+#       voda: !include voda/oksidaizer.yaml
+#  Требует, чтобы в runxin: были заданы id датчиков (см. vstavka_oksidaizer.yaml).
+# ============================================================================
+esphome:
+  includes:
+    - boilernaya/voda/voda_brain.h
+  on_boot:
+    priority: 250
+    then:
+      - lambda: 'voda_brain().setup();'
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/Moscow
+
+# ---------------------------------------------------------------- связь с умягчителем
+udp:
+  - id: voda_udp
+
+packet_transport:
+  - platform: udp
+    id: voda_bus
+    udp_id: voda_udp
+    encryption: !secret boilernaya_udp_key
+    rolling_code_enable: true
+    ping_pong_enable: true
+    update_interval: 10s
+    sensors:
+      - ox_total
+      - ox_rem
+      - bypass_now
+    binary_sensors:
+      - ox_regen
+      - ox_link
+    providers:
+      - name: water-softener
+        encryption: !secret boilernaya_udp_key
+
+sensor:
+  # ---- данные умягчителя по сети (без HA)
+  - platform: packet_transport
+    provider: water-softener
+    id: so_total
+    remote_id: so_total
+    internal: true
+    on_value:
+      - lambda: |-
+          static float prev = NAN;
+          float v = x;
+          if (std::isnan(v)) return;
+          float d = std::isnan(prev) ? 0 : v - prev;
+          prev = v;
+          auto &b = voda_brain();
+          voda::In in = b.last;
+          in.so_total = v;
+          // у оксидайзера остаток 0 — его воду считаем по умягчителю с поправкой на байпас
+          if (d > 0.0049f && d < 0.3f && voda::Brain::ox_external(in)) {
+            float bp = id(bypass_set).state / 100.0f;
+            if (bp < 0 || bp > 0.6f) bp = 0.08f;
+            id(runxin_valve).add_total(d / (1.0f - bp));
+          }
+          b.on_so_delta(d, in);
+  - platform: packet_transport
+    provider: water-softener
+    id: so_rem
+    remote_id: so_rem
+    internal: true
+  - platform: packet_transport
+    provider: water-softener
+    id: so_stage_num
+    remote_id: so_stage_num
+    internal: true
+  - platform: packet_transport
+    provider: water-softener
+    id: so_stage_rem
+    remote_id: so_stage_rem
+    internal: true
+  - platform: packet_transport
+    provider: water-softener
+    id: so_start_min
+    remote_id: so_start_min
+    internal: true
+
+  # ---- результаты (публикуются из interval ниже)
+  - { platform: template, id: salt_pct, name: "Salt level", unit_of_measurement: "%", accuracy_decimals: 0, state_class: measurement, icon: "mdi:shaker" }
+  - { platform: template, id: salt_kg, name: "Salt in tank", unit_of_measurement: "кг", accuracy_decimals: 1, state_class: measurement, icon: "mdi:shaker" }
+  - { platform: template, id: salt_regens, name: "Salt enough for", unit_of_measurement: "рег.", accuracy_decimals: 0, state_class: measurement, icon: "mdi:shaker-outline" }
+  - { platform: template, id: salt_mark, name: "Salt at last mark", unit_of_measurement: "кг", accuracy_decimals: 1, icon: "mdi:bookmark-outline" }
+  - { platform: template, id: regen_count, name: "Softener regenerations since salt", accuracy_decimals: 0, icon: "mdi:counter" }
+  - { platform: template, id: bb_in_used, name: "BB20 in used", unit_of_measurement: "m³", device_class: water, state_class: measurement, accuracy_decimals: 2, icon: "mdi:filter" }
+  - { platform: template, id: bb_in_left, name: "BB20 in left", unit_of_measurement: "m³", device_class: water, state_class: measurement, accuracy_decimals: 1, icon: "mdi:filter" }
+  - { platform: template, id: bb_in_days_left, name: "BB20 in days left", unit_of_measurement: "дн.", state_class: measurement, accuracy_decimals: 0, icon: "mdi:calendar-clock" }
+  - { platform: template, id: bb_in_pct, name: "BB20 in resource", unit_of_measurement: "%", state_class: measurement, accuracy_decimals: 0, icon: "mdi:filter" }
+  - { platform: template, id: bb_out_used, name: "BB20 out used", unit_of_measurement: "m³", device_class: water, state_class: measurement, accuracy_decimals: 2, icon: "mdi:filter" }
+  - { platform: template, id: bb_out_left, name: "BB20 out left", unit_of_measurement: "m³", device_class: water, state_class: measurement, accuracy_decimals: 1, icon: "mdi:filter" }
+  - { platform: template, id: bb_out_days_left, name: "BB20 out days left", unit_of_measurement: "дн.", state_class: measurement, accuracy_decimals: 0, icon: "mdi:calendar-clock" }
+  - { platform: template, id: bb_out_pct, name: "BB20 out resource", unit_of_measurement: "%", state_class: measurement, accuracy_decimals: 0, icon: "mdi:filter" }
+  - { platform: template, id: ox_used24, name: "Oxidizer used 24h", unit_of_measurement: "m³", device_class: water, state_class: measurement, accuracy_decimals: 2, icon: "mdi:water" }
+  - { platform: template, id: so_used24, name: "Softener used 24h", unit_of_measurement: "m³", device_class: water, state_class: measurement, accuracy_decimals: 2, icon: "mdi:water" }
+  - { platform: template, id: ox_res_pct, name: "Oxidizer resource", unit_of_measurement: "%", state_class: measurement, accuracy_decimals: 0, icon: "mdi:gauge" }
+  - { platform: template, id: so_res_pct, name: "Softener resource", unit_of_measurement: "%", state_class: measurement, accuracy_decimals: 0, icon: "mdi:gauge" }
+  - { platform: template, id: ox_cap, name: "Oxidizer capacity", unit_of_measurement: "m³", device_class: volume_storage, state_class: measurement, accuracy_decimals: 2, icon: "mdi:water-sync" }
+  - { platform: template, id: so_cap, name: "Softener capacity", unit_of_measurement: "m³", device_class: volume_storage, state_class: measurement, accuracy_decimals: 2, icon: "mdi:water-sync" }
+  - { platform: template, id: ox_days, name: "Oxidizer days to regeneration", unit_of_measurement: "дн.", state_class: measurement, accuracy_decimals: 1, icon: "mdi:calendar-clock" }
+  - { platform: template, id: so_days, name: "Softener days to regeneration", unit_of_measurement: "дн.", state_class: measurement, accuracy_decimals: 1, icon: "mdi:calendar-clock" }
+  - { platform: template, id: ox_reg_left, name: "Oxidizer regeneration left", unit_of_measurement: "мин", accuracy_decimals: 1, icon: "mdi:timer-sand" }
+  - { platform: template, id: ox_reg_prog, name: "Oxidizer regeneration progress", unit_of_measurement: "%", accuracy_decimals: 0, icon: "mdi:progress-clock" }
+  - { platform: template, id: so_reg_left, name: "Softener regeneration left", unit_of_measurement: "мин", accuracy_decimals: 1, icon: "mdi:timer-sand" }
+  - { platform: template, id: so_reg_prog, name: "Softener regeneration progress", unit_of_measurement: "%", accuracy_decimals: 0, icon: "mdi:progress-clock" }
+  - { platform: template, id: bypass_now, name: "Bypass share", unit_of_measurement: "%", state_class: measurement, accuracy_decimals: 0, icon: "mdi:valve" }
+  - { platform: template, id: bypass_24h, name: "Bypass 24h", unit_of_measurement: "m³", device_class: water, state_class: measurement, accuracy_decimals: 2, icon: "mdi:valve" }
+  - { platform: template, id: septic_total, name: "Septic total", unit_of_measurement: "L", device_class: water, state_class: total_increasing, accuracy_decimals: 0, icon: "mdi:home-flood" }
+  - { platform: template, id: septic_1h, name: "Septic 1h", unit_of_measurement: "L", state_class: measurement, accuracy_decimals: 0, icon: "mdi:home-flood" }
+  - { platform: template, id: septic_24h, name: "Septic 24h", unit_of_measurement: "L", state_class: measurement, accuracy_decimals: 0, icon: "mdi:home-flood" }
+  - { platform: template, id: septic_today, name: "Septic today", unit_of_measurement: "L", state_class: measurement, accuracy_decimals: 0, icon: "mdi:home-flood" }
+
+binary_sensor:
+  - platform: packet_transport
+    provider: water-softener
+    id: so_regen
+    remote_id: so_regen
+    internal: true
+  - platform: packet_transport
+    provider: water-softener
+    id: so_link_remote
+    remote_id: so_link
+    internal: true
+  - platform: packet_transport
+    provider: water-softener
+    id: so_peer
+    type: status
+    name: "Softener board link"
+    device_class: connectivity
+    entity_category: diagnostic
+
+text_sensor:
+  - { platform: template, id: ox_next, name: "Oxidizer next regeneration", device_class: timestamp, icon: "mdi:calendar-sync" }
+  - { platform: template, id: so_next, name: "Softener next regeneration", device_class: timestamp, icon: "mdi:calendar-sync" }
+  - { platform: template, id: bb_in_date, name: "BB20 in replaced on", icon: "mdi:calendar-check" }
+  - { platform: template, id: bb_out_date, name: "BB20 out replaced on", icon: "mdi:calendar-check" }
+  - { platform: template, id: voda_alert, name: "Alert", icon: "mdi:bell-ring", entity_category: diagnostic }
+
+# ---------------------------------------------------------------- настройки (хранятся на плате)
+number:
+  - { platform: template, id: salt_full, name: "Salt full tank", min_value: 5, max_value: 300, step: 1, initial_value: 50, unit_of_measurement: "кг", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:shaker" }
+  - { platform: template, id: salt_per, name: "Salt per regeneration", min_value: 0.1, max_value: 20, step: 0.1, initial_value: 2, unit_of_measurement: "кг", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:shaker-outline" }
+  - platform: template
+    id: salt_set_now
+    name: "Salt set now"
+    min_value: 0
+    max_value: 300
+    step: 0.5
+    unit_of_measurement: "кг"
+    mode: box
+    entity_category: config
+    icon: "mdi:pencil"
+    optimistic: true
+    set_action:
+      - lambda: 'voda_brain().salt_set_now(x);'
+  - { platform: template, id: bb_in_res, name: "BB20 in resource m3", min_value: 1, max_value: 500, step: 1, initial_value: 30, unit_of_measurement: "m³", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:filter" }
+  - { platform: template, id: bb_in_days, name: "BB20 in resource days", min_value: 7, max_value: 730, step: 1, initial_value: 90, unit_of_measurement: "дн.", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:calendar-clock" }
+  - { platform: template, id: bb_out_res, name: "BB20 out resource m3", min_value: 1, max_value: 500, step: 1, initial_value: 30, unit_of_measurement: "m³", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:filter" }
+  - { platform: template, id: bb_out_days, name: "BB20 out resource days", min_value: 7, max_value: 730, step: 1, initial_value: 90, unit_of_measurement: "дн.", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:calendar-clock" }
+  - platform: template
+    id: bb_in_used_set
+    name: "BB20 in set used"
+    min_value: 0
+    max_value: 1000
+    step: 0.1
+    unit_of_measurement: "m³"
+    mode: box
+    entity_category: config
+    icon: "mdi:pencil"
+    optimistic: true
+    set_action:
+      - lambda: 'voda_brain().bb_set_used(true, x, id(ox_total).state);'
+  - platform: template
+    id: bb_out_used_set
+    name: "BB20 out set used"
+    min_value: 0
+    max_value: 1000
+    step: 0.1
+    unit_of_measurement: "m³"
+    mode: box
+    entity_category: config
+    icon: "mdi:pencil"
+    optimistic: true
+    set_action:
+      - lambda: 'voda_brain().bb_set_used(false, x, id(ox_total).state);'
+  - platform: template
+    id: bb_in_days_set
+    name: "BB20 in set days used"
+    min_value: 0
+    max_value: 730
+    step: 1
+    unit_of_measurement: "дн."
+    mode: box
+    entity_category: config
+    icon: "mdi:pencil"
+    optimistic: true
+    set_action:
+      - lambda: 'if (id(sntp_time).now().is_valid()) voda_brain().bb_set_days(true, x, id(sntp_time).now().timestamp);'
+  - platform: template
+    id: bb_out_days_set
+    name: "BB20 out set days used"
+    min_value: 0
+    max_value: 730
+    step: 1
+    unit_of_measurement: "дн."
+    mode: box
+    entity_category: config
+    icon: "mdi:pencil"
+    optimistic: true
+    set_action:
+      - lambda: 'if (id(sntp_time).now().is_valid()) voda_brain().bb_set_days(false, x, id(sntp_time).now().timestamp);'
+  - { platform: template, id: ox_st2, name: "Oxidizer stage 2", min_value: 0, max_value: 240, step: 1, initial_value: 30, unit_of_measurement: "мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:timer-cog-outline" }
+  - { platform: template, id: ox_st3, name: "Oxidizer stage 3", min_value: 0, max_value: 240, step: 1, initial_value: 10, unit_of_measurement: "мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:timer-cog-outline" }
+  - { platform: template, id: ox_st4, name: "Oxidizer stage 4", min_value: 0, max_value: 240, step: 1, initial_value: 0, unit_of_measurement: "мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:timer-cog-outline" }
+  - { platform: template, id: ox_st5, name: "Oxidizer stage 5", min_value: 0, max_value: 240, step: 1, initial_value: 10, unit_of_measurement: "мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:timer-cog-outline" }
+  - { platform: template, id: so_st2, name: "Softener stage 2", min_value: 0, max_value: 240, step: 1, initial_value: 10, unit_of_measurement: "мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:timer-cog-outline" }
+  - { platform: template, id: so_st3, name: "Softener stage 3", min_value: 0, max_value: 240, step: 1, initial_value: 60, unit_of_measurement: "мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:timer-cog-outline" }
+  - { platform: template, id: so_st4, name: "Softener stage 4", min_value: 0, max_value: 240, step: 1, initial_value: 5, unit_of_measurement: "мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:timer-cog-outline" }
+  - { platform: template, id: so_st5, name: "Softener stage 5", min_value: 0, max_value: 240, step: 1, initial_value: 10, unit_of_measurement: "мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:timer-cog-outline" }
+  - { platform: template, id: ox_drain, name: "Oxidizer drain flow", min_value: 0, max_value: 40, step: 0.5, initial_value: 7, unit_of_measurement: "л/мин", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:water-pump" }
+  - { platform: template, id: bypass_set, name: "Bypass share setting", min_value: 0, max_value: 60, step: 1, initial_value: 8, unit_of_measurement: "%", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:valve" }
+  - { platform: template, id: sep_w1, name: "Septic 1h warning", min_value: 0, max_value: 5000, step: 10, initial_value: 380, unit_of_measurement: "L", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:alert-outline" }
+  - { platform: template, id: sep_m1, name: "Septic 1h maximum", min_value: 0, max_value: 5000, step: 10, initial_value: 420, unit_of_measurement: "L", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:alert-octagon" }
+  - { platform: template, id: sep_w24, name: "Septic 24h warning", min_value: 0, max_value: 5000, step: 10, initial_value: 800, unit_of_measurement: "L", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:alert-outline" }
+  - { platform: template, id: sep_m24, name: "Septic 24h maximum", min_value: 0, max_value: 5000, step: 10, initial_value: 950, unit_of_measurement: "L", optimistic: true, restore_value: true, mode: box, entity_category: config, icon: "mdi:alert-octagon" }
+
+switch:
+  - { platform: template, id: septic_on, name: "Septic present", optimistic: true, restore_mode: RESTORE_DEFAULT_OFF, icon: "mdi:home-flood" }
+  # какие уведомления отправлять (септик включается переключателем "Septic present")
+  - { platform: template, id: notify_f, name: "Notify regeneration forecast", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+  - { platform: template, id: notify_r, name: "Notify regeneration start end", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+  - { platform: template, id: notify_s, name: "Notify salt", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+  - { platform: template, id: notify_b, name: "Notify BB20", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+  - { platform: template, id: notify_l, name: "Notify valve link", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+  - { platform: template, id: notify_z, name: "Notify resource exhausted", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+
+button:
+  - platform: template
+    name: "Salt filled"
+    icon: "mdi:shaker"
+    on_press:
+      - lambda: 'voda_brain().salt_filled(id(salt_full).state);'
+  - platform: template
+    name: "Test notification"
+    icon: "mdi:bell-check"
+    entity_category: config
+    on_press:
+      - lambda: 'voda_brain().test_alert();'
+  - platform: template
+    name: "BB20 in replaced"
+    icon: "mdi:filter-check"
+    on_press:
+      - lambda: 'if (id(sntp_time).now().is_valid()) voda_brain().bb_replaced(true, id(ox_total).state, id(sntp_time).now().timestamp);'
+  - platform: template
+    name: "BB20 out replaced"
+    icon: "mdi:filter-check"
+    on_press:
+      - lambda: 'if (id(sntp_time).now().is_valid()) voda_brain().bb_replaced(false, id(ox_total).state, id(sntp_time).now().timestamp);'
+
+# ---------------------------------------------------------------- главный цикл
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          auto &b = voda_brain();
+          voda::In in;
+          in.ox_total = id(ox_total).state;
+          in.so_total = id(so_total).state;
+          in.ox_rem = id(ox_rem).state;
+          in.so_rem = id(so_rem).state;
+          in.ox_regen = id(ox_regen).state;
+          in.so_regen = id(so_regen).state;
+          in.ox_link = id(ox_link).state;
+          in.so_link = id(so_peer).state && id(so_link_remote).state;
+          in.ox_stage = std::isnan(id(ox_stage_num).state) ? 0 : (int) id(ox_stage_num).state;
+          in.so_stage = std::isnan(id(so_stage_num).state) ? 0 : (int) id(so_stage_num).state;
+          in.ox_stage_rem = id(ox_stage_rem).state;
+          in.so_stage_rem = id(so_stage_rem).state;
+          {
+            std::string t = id(ox_start_txt).state;
+            if (t.size() == 5 && t[2] == ':') in.ox_start_min = atoi(t.substr(0, 2).c_str()) * 60 + atoi(t.substr(3, 2).c_str());
+            float sm = id(so_start_min).state;
+            if (!std::isnan(sm) && sm >= 0 && sm < 1440) in.so_start_min = (int) sm;
+          }
+          in.salt_full = id(salt_full).state;
+          in.salt_per = id(salt_per).state;
+          in.bb_in_res = id(bb_in_res).state;
+          in.bb_in_days = id(bb_in_days).state;
+          in.bb_out_res = id(bb_out_res).state;
+          in.bb_out_days = id(bb_out_days).state;
+          in.ox_st[0] = id(ox_st2).state; in.ox_st[1] = id(ox_st3).state; in.ox_st[2] = id(ox_st4).state; in.ox_st[3] = id(ox_st5).state;
+          in.so_st[0] = id(so_st2).state; in.so_st[1] = id(so_st3).state; in.so_st[2] = id(so_st4).state; in.so_st[3] = id(so_st5).state;
+          in.bypass_set = id(bypass_set).state;
+          in.ox_drain_lpm = id(ox_drain).state;
+          in.septic_on = id(septic_on).state;
+          in.sep_w1 = id(sep_w1).state; in.sep_m1 = id(sep_m1).state; in.sep_w24 = id(sep_w24).state; in.sep_m24 = id(sep_m24).state;
+          auto now = id(sntp_time).now();
+          in.tvalid = now.is_valid();
+          if (in.tvalid) { in.now = now.timestamp; in.hour = now.hour; in.minute = now.minute; }
+          b.last = in;
+
+          voda::Out o;
+          b.tick(in, o);
+
+          // у оксидайзера 0: HA больше не нужен — досчитываем по умягчителю (флаг для прошивки)
+          id(runxin_valve).set_external(voda::Brain::ox_external(in));
+
+          auto pub = [](esphome::sensor::Sensor *s, float v) {
+            if (std::isnan(v)) return;
+            if (!s->has_state() || fabsf(s->state - v) > 0.0001f) s->publish_state(v);
+          };
+          pub(id(salt_pct), o.salt_pct); pub(id(salt_kg), o.salt_kg); pub(id(salt_regens), o.salt_regens); pub(id(regen_count), o.regen_count);
+          pub(id(bb_in_used), o.bb_in_used); pub(id(bb_in_left), o.bb_in_left); pub(id(bb_in_days_left), o.bb_in_days_left); pub(id(bb_in_pct), o.bb_in_pct);
+          pub(id(bb_out_used), o.bb_out_used); pub(id(bb_out_left), o.bb_out_left); pub(id(bb_out_days_left), o.bb_out_days_left); pub(id(bb_out_pct), o.bb_out_pct);
+          pub(id(ox_used24), o.ox_used24); pub(id(so_used24), o.so_used24);
+          pub(id(ox_res_pct), o.ox_res_pct); pub(id(so_res_pct), o.so_res_pct);
+          pub(id(ox_cap), o.ox_cap); pub(id(so_cap), o.so_cap);
+          pub(id(ox_days), o.ox_days); pub(id(so_days), o.so_days);
+          pub(id(ox_reg_left), o.ox_reg_left); pub(id(ox_reg_prog), o.ox_reg_prog);
+          pub(id(so_reg_left), o.so_reg_left); pub(id(so_reg_prog), o.so_reg_prog);
+          pub(id(bypass_now), o.bypass_pct); pub(id(bypass_24h), o.bypass_24h);
+          pub(id(septic_total), o.septic_total); pub(id(septic_1h), o.septic_1h); pub(id(septic_24h), o.septic_24h); pub(id(septic_today), o.septic_today);
+          pub(id(salt_mark), o.salt_mark);
+          if (!o.bb_in_date.empty() && id(bb_in_date).state != o.bb_in_date) id(bb_in_date).publish_state(o.bb_in_date);
+          if (!o.bb_out_date.empty() && id(bb_out_date).state != o.bb_out_date) id(bb_out_date).publish_state(o.bb_out_date);
+          if (!o.ox_next.empty() && id(ox_next).state != o.ox_next) id(ox_next).publish_state(o.ox_next);
+          if (!o.so_next.empty() && id(so_next).state != o.so_next) id(so_next).publish_state(o.so_next);
+          if (o.bypass_learned >= 0) {
+            auto call = id(bypass_set).make_call();
+            call.set_value(o.bypass_learned);
+            call.perform();
+          }
+          // одно уведомление за проход; номер в начале — чтобы HA видел каждое
+          static uint32_t seq = 0;
+          while (!b.alerts.empty()) {
+            auto a = b.alerts.front();
+            b.alerts.pop_front();
+            bool on = true;
+            switch (a.cat) {
+              case 'f': on = id(notify_f).state; break;
+              case 'r': on = id(notify_r).state; break;
+              case 's': on = id(notify_s).state; break;
+              case 'b': on = id(notify_b).state; break;
+              case 'l': on = id(notify_l).state; break;
+              case 'z': on = id(notify_z).state; break;
+              default: break;
+            }
+            if (!on) continue;  // этот вид уведомлений выключен
+            seq++;
+            id(voda_alert).publish_state(std::to_string(seq) + "|" + a.title + "|" + a.msg);
+            break;
+          }

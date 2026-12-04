@@ -1,0 +1,102 @@
+# ============================================================================
+#  Плата УМЯГЧИТЕЛЯ (D1 mini): обмен данными с платой оксидайзера по сети,
+#  без HA. Если у умягчителя остаток 0 — его воду считаем по оксидайзеру.
+#  Подключается в water-softener.yaml строками:
+#     packages:
+#       voda: !include voda/umiagchitel.yaml
+#  Требует, чтобы в runxin: были заданы id датчиков (см. vstavka_umiagchitel.yaml).
+# ============================================================================
+udp:
+  - id: voda_udp
+
+packet_transport:
+  - platform: udp
+    id: voda_bus
+    udp_id: voda_udp
+    encryption: !secret boilernaya_udp_key
+    rolling_code_enable: true
+    ping_pong_enable: true
+    update_interval: 10s
+    sensors:
+      - so_total
+      - so_rem
+      - so_stage_num
+      - so_stage_rem
+      - so_start_min
+    binary_sensors:
+      - so_regen
+      - so_link
+    providers:
+      - name: water-filter
+        encryption: !secret boilernaya_udp_key
+
+sensor:
+  # время регенерации из меню клапана в минутах от полуночи — для прогноза на плате оксидайзера
+  - platform: template
+    id: so_start_min
+    internal: true
+    update_interval: 30s
+    lambda: |-
+      std::string t = id(so_start_txt).state;
+      if (t.size() == 5 && t[2] == ':') return (float) (atoi(t.substr(0, 2).c_str()) * 60 + atoi(t.substr(3, 2).c_str()));
+      return {};
+  # данные оксидайзера по сети
+  - platform: packet_transport
+    provider: water-filter
+    id: ox_total_r
+    remote_id: ox_total
+    internal: true
+    on_value:
+      - lambda: |-
+          static float prev = NAN;
+          float v = x;
+          if (std::isnan(v)) return;
+          float d = std::isnan(prev) ? 0 : v - prev;
+          prev = v;
+          float so = id(so_rem).state, ox = id(ox_rem_r).state;
+          bool ok = !id(so_regen).state && !id(ox_regen_r).state && id(so_link).state && id(ox_link_r).state && id(ox_peer).state;
+          bool so_zero = !std::isnan(so) && so >= 0 && so < 0.005f;
+          bool ox_pos = !std::isnan(ox) && ox > 0.005f;
+          if (d > 0.0049f && d < 0.3f && so_zero && ox_pos && ok) {
+            float bp = id(bypass_r).state / 100.0f;
+            if (std::isnan(bp) || bp < 0 || bp > 0.6f) bp = 0.08f;
+            id(runxin_valve).add_total(d * (1.0f - bp));
+          }
+  - platform: packet_transport
+    provider: water-filter
+    id: ox_rem_r
+    remote_id: ox_rem
+    internal: true
+  - platform: packet_transport
+    provider: water-filter
+    id: bypass_r
+    remote_id: bypass_now
+    internal: true
+
+binary_sensor:
+  - platform: packet_transport
+    provider: water-filter
+    id: ox_regen_r
+    remote_id: ox_regen
+    internal: true
+  - platform: packet_transport
+    provider: water-filter
+    id: ox_link_r
+    remote_id: ox_link
+    internal: true
+  - platform: packet_transport
+    provider: water-filter
+    id: ox_peer
+    type: status
+    name: "Oxidizer board link"
+    device_class: connectivity
+    entity_category: diagnostic
+
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          float so = id(so_rem).state, ox = id(ox_rem_r).state;
+          bool ok = !id(so_regen).state && !id(ox_regen_r).state && id(so_link).state && id(ox_link_r).state && id(ox_peer).state;
+          bool ext = !std::isnan(so) && so >= 0 && so < 0.005f && !std::isnan(ox) && ox > 0.005f && ok;
+          id(runxin_valve).set_external(ext);

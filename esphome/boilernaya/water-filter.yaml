@@ -1,0 +1,133 @@
+# Бойлерная: плата ОКСИДАЙЗЕРА (Runxin F63P3 + ESP32) — «мозг» водоочистки.
+# Подключается из файла устройства:  packages: {boilernaya: !include boilernaya/water-filter.yaml}
+# Секреты: wifi_ssid, wifi_password, ota_password, boilernaya_filter_api_key, boilernaya_ap_password.
+# Runxin F63P3 -> Home Assistant (ESPHome)
+#
+# Подключение:
+#   линия данных шлейфа дисплея --47k--+-- GPIO27
+#                                      |
+#                                    100k
+#                                      |
+#   GND клапана -----------------------+-- GND ESP32
+#
+# ESP32 питать отдельно (USB 5 В), земли объединить.
+# Файлы пакета лежат в /config/esphome/boilernaya/ (ставит приложение «Бойлерная»).
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  project:
+    name: nekrasovtn.boilernaya_water_filter
+    version: "1.0.0"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG     # после проверки можно поставить INFO
+
+api:
+  reboot_timeout: 0s   # не перезагружаться, если HA недоступен: логика работает без HA
+  encryption:
+    key: !secret boilernaya_filter_api_key
+  actions:
+    - action: set_water_total
+      variables:
+        value: float
+      then:
+        - lambda: 'id(runxin_valve).set_total(value);'
+    - action: add_water
+      variables:
+        value: float
+      then:
+        - lambda: 'id(runxin_valve).add_total(value);'
+    - action: set_external
+      variables:
+        state: bool
+      then:
+        - lambda: 'id(runxin_valve).set_external(state);'
+    - action: voda_set
+      variables:
+        key: string
+        value: float
+      then:
+        - lambda: 'voda_brain().set_value(key, value);'
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: ${device_name}-fallback
+    password: !secret boilernaya_ap_password
+
+external_components:
+  - source:
+      type: local
+      path: boilernaya/components
+    components: [runxin]
+ 
+# Имена на латинице: ESPHome строит из имени ASCII-идентификатор, и русские
+# имена превращаются в одинаковые "____". Русские названия можно задать
+# в HA: открыть сущность -> шестерёнка -> Название (entity_id не изменится).
+runxin:
+  id: runxin_valve
+  pin: GPIO27
+ 
+  # основное
+  remaining_volume:
+    id: ox_rem
+    name: "Remaining volume"          # Остаток до регенерации
+  flow_rate:
+    name: "Flow rate"                 # Расход
+  total_used:
+    id: ox_total
+    name: "Water used"                # Израсходовано воды (Энергия -> Вода)
+  valve_time:
+    name: "Valve time"                # Время клапана
+  regen_start_time:
+    id: ox_start_txt
+    name: "Regeneration start time"   # Время начала регенерации
+ 
+  # регенерация
+  regenerating:
+    id: ox_regen
+    name: "Regenerating"              # Регенерация
+  regen_stage:
+    name: "Regeneration stage"        # Этап регенерации
+  regen_stage_number:
+    id: ox_stage_num
+    name: "Regeneration stage number" # Номер этапа
+  stage_remaining:
+    id: ox_stage_rem
+    name: "Stage remaining"           # Осталось до конца этапа
+ 
+  # экран и состояние
+  display:
+    name: "Display"                   # Экран клапана
+  screen:
+    name: "Screen mode"               # Режим экрана
+  keypad_locked:
+    name: "Keypad locked"             # Блокировка кнопок
+  menu_active:
+    name: "Menu active"               # Меню открыто
+ 
+  # диагностика
+  data_ok:
+    id: ox_link
+    name: "Valve link"                # Связь с клапаном
+  checksum_errors:
+    name: "Checksum errors"           # Ошибки контрольной суммы
+  raw:
+    name: "Raw display data"          # Сырые данные дисплея
+    disabled_by_default: true
+captive_portal:
+
+# логика водоподготовки (соль, BB20, прогноз, байпас, септик, уведомления)
+packages:
+  voda: !include voda/oksidaizer.yaml

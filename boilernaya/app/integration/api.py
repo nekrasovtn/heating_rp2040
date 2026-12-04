@@ -14,6 +14,7 @@ from .const import (
     DEFAULT_OPTIONS, DOMAIN, NOTIFY_TEXTS, VERSION, ZONES,
 )
 from .hub import device_entity_map, device_name, find_device_with
+from .logic import ALICE_DEFAULTS
 
 _REGISTERED = f"{DOMAIN}_ws"
 
@@ -90,7 +91,8 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
         "texts_default": NOTIFY_TEXTS,
         "water_titles": list((entry.runtime_data.services.get("_water_titles", [])
                               if entry and getattr(entry, "runtime_data", None) else [])),
-        "alice_intents": [{"intent": i, "label": l, "scenario": sc} for i, l, sc in ALICE_INTENTS],
+        "alice_intents": [{"intent": i, "label": l, "scenario": sc, "default": ALICE_DEFAULTS.get(i, "")}
+                          for i, l, sc in ALICE_INTENTS],
         "alice_vars": ALICE_VARS,
         "notify_vars": {k: [{"key": a, "label": b, "example": c} for a, b, c in v] for k, v in NOTIFY_VARS.items()},
         "water_item_vars": [{"key": a, "label": b, "example": c} for a, b, c in WATER_ITEM_VARS],

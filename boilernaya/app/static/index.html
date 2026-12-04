@@ -75,6 +75,9 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .tags{display:flex;flex-wrap:wrap;gap:6px}.tag{background:var(--chip);border-radius:999px;padding:4px 6px 4px 12px;display:inline-flex;align-items:center;gap:4px}
 .tag.fixed{padding-right:12px;color:var(--muted)}.tag button{background:none;color:var(--muted);padding:0 6px;font-size:16px;line-height:1}
 .dash{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.modal .box{background:var(--card);border-radius:16px;max-width:760px;width:100%;padding:20px;max-height:90vh;display:flex;flex-direction:column;gap:10px}
+.modal pre{background:#0d1117;color:#c9d1d9;border-radius:10px;padding:10px;font-size:12px;overflow:auto;flex:1;min-height:220px;max-height:50vh;white-space:pre-wrap;margin:0}
 .footer{display:flex;justify-content:space-between;gap:12px;margin-top:16px}
 a{color:var(--accent)}
 .spinner{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;margin:40px auto}
@@ -175,6 +178,23 @@ function bindInputs(root) {
     try { await api("api/set", {entity_id: el.dataset.set, value: v}); toast("Применено"); } catch (e) { toast(e.message, true); }
   }));
   bindEditors(root);
+  root.querySelectorAll("[data-ports]").forEach(b => b.onclick = async () => {
+    const sel = root.querySelector(`[data-port="${b.dataset.ports}"]`);
+    try { const r = await fetch(ESP.addon.ingress_url + "serial-ports").then(x => x.json());
+      const ports = (r || []).filter(p => p.port && p.port !== "OTA");
+      sel.innerHTML = ports.length ? ports.map(p => `<option value="${esc(p.port)}">${esc(p.desc || p.port)} — ${esc(p.port)}</option>`).join("") : `<option value="">Плата не найдена — проверьте кабель</option>`;
+    } catch (e) { toast("Не удалось спросить ESPHome о портах", true); } });
+  root.querySelectorAll("[data-flash]").forEach(b => b.onclick = async () => {
+    const role = b.dataset.flash, port = root.querySelector(`[data-port="${role}"]`).value;
+    if (!port) return toast("Сначала найдите плату на USB", true);
+    const wifi = root.querySelector("#wssid") ? {ssid: root.querySelector("#wssid").value.trim(), password: root.querySelector("#wpass").value} : null;
+    if (wifi && !wifi.ssid) return toast("Укажите имя Wi-Fi сети", true);
+    if (await flashEsp(role, {port, wifi})) { ESP = null; await new Promise(r => setTimeout(r, 3000)); const prev = {...draft.devices}; await refresh(); draft.devices = {...prev, ...Object.fromEntries(Object.entries(S.ha.devices).filter(([k, v]) => v && prev[k] === "__new__").map(([k, v]) => [k, v.id]))}; render(); }
+  });
+  root.querySelectorAll("[data-espupd]").forEach(b => b.onclick = async () => { if (!confirm("Обновить прошивку контроллера по воздуху? Займёт 3–10 минут, контроллер один раз перезагрузится.")) return; await flashEsp(b.dataset.espupd, {port: "OTA", haName: b.dataset.haname}); refresh(); });
+  root.querySelectorAll("[data-cardreset]").forEach(b => b.onclick = () => { for (const sfx of ["_t", "_m"]) { const id = b.dataset.cardreset + sfx, e = ED[id]; const box = document.querySelector(`[data-edbox="${id}"]`); if (e && box) { box.innerHTML = chipsHTML(e.def, e.vars); edChanged(id); } } toast("Возвращён заводской текст — не забудьте «Сохранить»"); });
+  root.querySelectorAll("[data-alreset]").forEach(b => b.onclick = () => { const n = b.dataset.alreset; draft.options.alice_phrases[n] = []; draft.options.alice_answers[n] = ""; render(); toast("Возвращено как было — не забудьте «Сохранить»"); });
+  const rat = root.querySelector("#resetalltexts"); if (rat) rat.onclick = () => { if (!confirm("Вернуть заводские тексты всех уведомлений?")) return; draft.options.texts = {}; draft.options.water_texts = {}; render(); toast("Все тексты заводские — нажмите «Сохранить»"); };
   const addTag = intent => { const inp = root.querySelector(`[data-newtag="${intent}"]`); const v = (inp.value || "").replace(/[{}]/g, "").trim();
     if (!v) return; const L = draft.options.alice_phrases[intent] = draft.options.alice_phrases[intent] || [];
     if (!L.some(x => x.toLowerCase() === v.toLowerCase())) L.push(v); render(); };
@@ -191,8 +211,8 @@ function bindInputs(root) {
 // ---------- разделы настроек ----------
 const C = () => S.ha?.candidates || {energy:[],power:[],notify:[],media_player:[],weather:[]};
 function secDevices() {
-  const devs = S.ha?.esphome_devices || [];
-  return `<h2>Устройства</h2><div class="hint">Контроллеры ESPHome, с которыми работает приложение. Обычно находятся сами. Можно подключить только отопление или только водоочистку.</div>
+  const devs = [...(S.ha?.esphome_devices || []), ...(!S.ha?.entry ? [{id: "__new__", name: "➕ Нет, прошить новую плату"}] : [])];
+  return `<h2>Устройства</h2><div class="hint">Контроллеры ESPHome, с которыми работает приложение. Обычно находятся сами. Можно подключить только отопление или только водоочистку. Если платы ещё не прошиты — выберите «Прошить новую плату», на следующем шаге приложение прошьёт её через USB компьютера с Home Assistant.</div>
   <div class="grid2">
    <label class="field"><span>Контроллер отопления (RP2040 + ESP32)</span>${select("heating_device", draft.devices.heating_device, devs, "— нет —", "data-dev")}</label>
    <label class="field"><span>Водоочистка: плата оксидайзера</span>${select("water_device", draft.devices.water_device, devs, "— нет —", "data-dev")}</label>
@@ -297,30 +317,28 @@ function fillExample(tpl, vars) {
 
 function secTexts() {
   const info = S.ha.info, T = info.texts_default || {}, V = info.notify_vars || {}, o = draft.options;
-  const heatKeys = ["fault","offline","no_hot_water","house_cold","load_high"];
-  const keys = Object.keys(T).filter(k => (hasH() || !heatKeys.includes(k)) && (hasW() || k !== "water"));
-  const card = (id, label, title, msg, defT, defM, vars, setT, setM, note) => {
+  const card = (id, label, title, msg, defT, defM, vars, setT, setM) => {
     const cur = {t: title || defT, m: msg || defM};
     const pv = () => { const el = document.querySelector(`[data-phone="${id}"]`); if (el) el.innerHTML = `<b>${esc(fillExample(cur.t, vars))}</b><span>${esc(fillExample(cur.m, vars))}</span>`; };
     return `<div class="tpl"><div class="row spread"><b>${esc(label)}</b>${title || msg ? `<span class="badge">изменено</span>` : ""}</div>
-      ${note ? `<div class="hint">${esc(note)}</div>` : ""}
       <div class="lbl2">Заголовок</div>${editor(id + "_t", title, defT, vars, {small: true, set: v => { setT(v); cur.t = v || defT; pv(); }})}
       <div class="lbl2">Текст</div>${editor(id + "_m", msg, defM, vars, {set: v => { setM(v); cur.m = v || defM; pv(); }})}
-      <div class="lbl2">Так придёт на телефон (пример)</div><div class="phone" data-phone="${id}"></div></div>`;
+      <div class="lbl2">Так придёт на телефон (пример)</div><div class="phone" data-phone="${id}"></div>
+      <div class="row" style="margin-top:8px"><button type="button" class="secondary" data-cardreset="${id}">↺ Сбросить к заводскому</button></div></div>`;
   };
-  let h = `<h3>Тексты уведомлений</h3><div class="hint">Пишите как обычный текст. Чтобы вставить значение (например, температуру), нажмите кнопку «+ …» под полем — появится серая плашка, вместо неё в уведомлении будет настоящее значение. Плашку можно удалить, как обычное слово. Кнопка «↺ Вернуть как было» восстановит стандартный текст.</div>`;
-  for (const k of keys) {
-    const own = o.texts[k] = o.texts[k] || {};
-    h += card("tx_" + k, T[k].label, own.title, own.message, T[k].title, T[k].message, V[k] || [],
-      v => own.title = v, v => own.message = v);
-  }
-  const wt = info.water_titles || [];
-  if (hasW() && wt.length) {
-    h += `<details><summary>Отдельные сообщения водоочистки (${wt.length})</summary><div class="hint">Текст этих сообщений присылает плата водоочистки. Здесь можно заменить его своим для каждого сообщения отдельно.</div>`;
-    wt.forEach((t, i) => { const own = o.water_texts[t] = o.water_texts[t] || {};
-      h += card("wt_" + i, t, own.title, own.message, "{title}", "{message}", info.water_item_vars || [], v => own.title = v, v => own.message = v); });
+  const groups = [["heating", "Отопление", hasH()], ["water", "Водоочистка", hasW()], ["all", "Общие", true]];
+  let h = `<h3>Тексты уведомлений</h3><div class="hint">Пишите как обычный текст. Чтобы вставить значение (например, температуру или сколько соли осталось), нажмите кнопку «+ …» под полем — появится голубая плашка, вместо неё в уведомлении будет настоящее значение. Плашку можно удалить, как обычное слово. «↺ Сбросить к заводскому» под каждым уведомлением возвращает исходный текст.</div>`;
+  for (const [g, title, on] of groups) {
+    const keys = Object.keys(T).filter(k => (T[k].group || "all") === g);
+    if (!on || !keys.length) continue;
+    h += `<details ${g === "heating" || (g === "water" && !hasH()) ? "open" : ""}><summary>${title} (${keys.length})</summary>`;
+    for (const k of keys) {
+      const own = o.texts[k] = o.texts[k] || {};
+      h += card("tx_" + k, T[k].label, own.title, own.message, T[k].title, T[k].message, V[k] || [], v => own.title = v, v => own.message = v);
+    }
     h += `</details>`;
   }
+  h += `<div class="row" style="margin-top:12px"><button type="button" class="ghost" id="resetalltexts">↺ Сбросить все тексты к заводским</button></div>`;
   return h;
 }
 let alicePrevTimer = {};
@@ -329,7 +347,7 @@ function secAlice() {
   const o = draft.options;
   const ints = (info.alice_intents || []).filter(i => (hasH() || !["temps","outdoor","boiler","heating","load","costs"].includes(i.intent)) && (hasW() || !["water_regen","salt","filters","water_all"].includes(i.intent)));
   const vars = (info.alice_var_list || []).filter(v => v.group === "all" || (v.group === "heat" && hasH()) || (v.group === "water" && hasW()));
-  let h = `<h3>Вопросы и ответы</h3><div class="hint">Для каждого вопроса: какими словами спрашивать и что ответит Алиса. Чтобы Алиса отвечала на фразу через колонку, в приложении «Дом с Алисой» создайте сценарий: «Если» — эта фраза, «Тогда» — колонка → «Ничего не делай». Под ответом видно, что Алиса скажет прямо сейчас.</div>`;
+  let h = `<h3>Вопросы и ответы</h3><div class="hint">Для каждого вопроса: какими словами спрашивать и что ответит Алиса. Ответ — обычный текст, а голубые плашки Алиса заменит настоящими значениями (уже со словами «градуса», «процентов», «рублей»). Под ответом видно, что Алиса скажет прямо сейчас. Чтобы Алиса отвечала на фразу через колонку, в приложении «Дом с Алисой» создайте сценарий: «Если» — эта фраза, «Тогда» — колонка → «Ничего не делай».</div>`;
   for (const i of ints) {
     const ph = o.alice_phrases[i.intent] = o.alice_phrases[i.intent] || [];
     h += `<div class="tpl"><b>${esc(i.label)}</b>
@@ -337,9 +355,10 @@ function secAlice() {
       <div class="tags" data-tags="${i.intent}"><span class="tag fixed" title="Работает всегда">${esc(i.scenario)}</span>${ph.map((p, n) => `<span class="tag">${esc(p)}<button type="button" data-deltag="${i.intent}" data-n="${n}" title="Убрать">×</button></span>`).join("")}</div>
       <div class="row" style="margin-top:6px"><input type="text" data-newtag="${i.intent}" placeholder="Добавить свою фразу, например: как там соль" style="flex:1;min-width:200px"><button type="button" class="secondary" data-addtag="${i.intent}">Добавить</button></div>
       <div class="lbl2">Что ответит Алиса</div>
-      ${editor("al_" + i.intent, o.alice_answers[i.intent], "{answer}", vars, {set: v => o.alice_answers[i.intent] = v,
+      ${editor("al_" + i.intent, o.alice_answers[i.intent], i.default, vars, {set: v => o.alice_answers[i.intent] = v,
         preview: (tpl, el) => { if (!el) return; clearTimeout(alicePrevTimer[i.intent]); el.textContent = "…";
           alicePrevTimer[i.intent] = setTimeout(async () => { try { const r = await api("api/alice_preview", {intent: i.intent, template: tpl}); el.innerHTML = `<span class="muted">Сейчас Алиса скажет:</span> «${esc(r.custom)}»`; } catch (e) { el.textContent = ""; } }, 500); }})}
+      <div class="row" style="margin-top:8px"><button type="button" class="secondary" data-alreset="${i.intent}">↺ Сбросить к заводскому</button></div>
     </div>`;
   }
   return h;
@@ -359,9 +378,11 @@ function ctl(eid, label) {
   else { const n = parseFloat(v), isNum = unit && !isNaN(n) && /^-?[0-9.]+$/.test(v); c = `<span class="ro">${esc(isNum ? (Math.round(n * 10) / 10).toLocaleString("ru") + unit : (v === "on" ? "да" : v === "off" ? "нет" : v === "unknown" ? "—" : v))}</span>`; }
   return `<div class="item-row"><span class="lbl">${esc(label || st.name || eid)}</span><span class="ctl">${c}</span></div>`;
 }
-function secControllers() {
+function secCtrlH() { return secControllers("heating"); }
+function secCtrlW() { return secControllers("water"); }
+function secControllers(only) {
   const G = S.ha.groups || {}, parts = [];
-  for (const [k, title] of [["heating", "Отопление"], ["water", "Водоочистка"]]) {
+  for (const [k, title] of [["heating", "Отопление"], ["water", "Водоочистка"]].filter(x => !only || x[0] === only)) {
     const gs = G[k] || []; if (!gs.length) continue;
     parts.push(`<h2 style="margin-top:6px">${title}</h2>` + gs.map((g, i) => `<details ${i === 0 ? "open" : ""}><summary>${esc(g.title)}</summary>${g.items.map(it => ctl(it.entity_id, it.label)).join("")}</details>`).join(""));
   }
@@ -374,10 +395,21 @@ function secUpdates() {
     <span class="ctl">${st.state === "on" ? `<button data-press="${e}">Обновить</button>` : `<span class="ro">актуальна</span>`}</span></div>`; }).join("");
   return `<h2>Обновления</h2><div class="hint">Прошивки контроллеров, компонент и само приложение. Обновление прошивки RP2040 идёт по воздуху около 12 минут; при ошибке контроллер остаётся на текущей версии.</div>
   <div class="row" style="margin:8px 0 14px"><button id="chk">Проверить обновления</button></div>
-  ${ups || `<div class="hint">Нет сведений об обновлениях контроллеров.</div>`}
+  ${ups || ""}
+  ${espRows()}
   <div class="item-row"><span class="lbl">Компонент «Бойлерная» для HA<small>установлен ${esc(f.installed || "—")}, в приложении ${esc(f.bundled || "—")}</small></span><span class="ctl"><span class="ro">${f.up_to_date ? "актуален" : "обновится при перезапуске приложения"}</span></span></div>
   ${app ? `<div class="item-row"><span class="lbl">Приложение «Бойлерная»<small>${esc(app.version)}${app.update ? " → доступна " + esc(app.latest) : ""}</small></span><span class="ctl">${app.update ? `<button id="appupd">Обновить</button>` : `<span class="ro">актуально</span>`}</span></div>
   ${toggleRaw("appauto", app.auto_update, "Обновлять приложение автоматически", "новые версии ставятся сами; компонент HA обновится и попросит перезапуск")}` : `<div class="hint">Нет доступа к Supervisor — проверьте версию приложения в магазине приложений.</div>`}`;
+}
+function espRows() {
+  if (!ESP) { loadEsp().then(() => tab === "upd" && render()); return ""; }
+  const V = ESP.versions || {}, E = S.ha.esp || {};
+  const roleOf = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener"};
+  return Object.entries(E).map(([k, d]) => { const role = roleOf[k]; if (!role) return "";
+    const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
+    const need = latest && (!cur || cur !== latest);
+    return `<div class="item-row"><span class="lbl">${esc(ROLE_TITLE[role])}: ${esc(d.name || "")}<small>${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : ""}</small></span>
+      <span class="ctl">${need ? `<button data-espupd="${role}" data-haname="${esc(d.name || "")}">${cur ? "Обновить" : "Перейти на версию с GitHub"}</button>` : `<span class="ro">актуальна</span>`}</span></div>`; }).join("");
 }
 function toggleRaw(id, on, title, small) {
   return `<label class="switch"><span>${esc(title)}${small ? `<small>${esc(small)}</small>` : ""}</span><span class="toggle"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></span></label>`;
@@ -454,8 +486,78 @@ function overview() {
   <div class="card"><h2>Устройства</h2>${["heating_device","water_device","softener_device"].map(k => `<div class="switch"><span>${{heating_device:"Отопление",water_device:"Водоочистка (оксидайзер)",softener_device:"Умягчитель"}[k]}</span><span>${ha.devices[k] ? `<span class="chip"><span class="dot ok"></span>${esc(ha.devices[k].name)}</span>` : `<span class="chip"><span class="dot"></span>не подключено</span>`}</span></div>`).join("")}</div>`;
 }
 
+// ---------- прошивка ESP через ESPHome Device Builder ----------
+const ROLE_OF = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener"};
+const ROLE_TITLE = {"heating": "Контроллер отопления (ESP32-S3)", "water-filter": "Плата оксидайзера (ESP32)", "water-softener": "Плата умягчителя (Wemos D1 mini)"};
+let ESP = null;
+async function loadEsp() { try { ESP = await api("api/esp"); } catch (e) { ESP = {error: e.message}; } return ESP; }
+function modal(title) {
+  const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = `<div class="box"><h2 style="margin:0">${esc(title)}</h2><div class="hint" data-st>Готовлю файлы…</div><pre data-log></pre><div class="row spread"><span class="muted">Не закрывайте окно до конца прошивки.</span><button data-close disabled>Закрыть</button></div></div>`;
+  document.body.appendChild(m);
+  const log = m.querySelector("[data-log]"), st = m.querySelector("[data-st]"), cl = m.querySelector("[data-close]");
+  cl.onclick = () => m.remove();
+  return {add: t => { log.textContent = (log.textContent + t).split("\n").slice(-300).join("\n"); log.scrollTop = log.scrollHeight; },
+          status: t => st.textContent = t, done: () => { cl.disabled = false; }};
+}
+function runEsphome(config, port, m) {
+  return new Promise(res => {
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + ESP.addon.ingress_url + "run");
+    ws.onopen = () => ws.send(JSON.stringify({type: "spawn", configuration: config, port}));
+    ws.onmessage = e => { const d = JSON.parse(e.data); if (d.event === "line") m.add(d.data.replace(/\u001b\[[0-9;]*m|\\033\[[0-9;]*m/g, "")); if (d.event === "exit") { res(d.code === 0); ws.close(); } };
+    ws.onerror = () => res(false);
+  });
+}
+async function flashEsp(role, opts = {}) {
+  if (!ESP) await loadEsp();
+  if (!ESP.addon?.installed) return toast("Нужно приложение ESPHome Device Builder: Настройки → Приложения → Магазин → ESPHome", true);
+  if (ESP.addon.state !== "started") return toast("Запустите приложение ESPHome Device Builder", true);
+  const m = modal((opts.port === "OTA" ? "Обновление: " : "Прошивка: ") + ROLE_TITLE[role]);
+  try {
+    m.status("Скачиваю прошивку с GitHub и готовлю файлы…");
+    if (opts.port === "OTA" && opts.haName) {   // найти файл устройства в ESPHome по имени
+      const dv = await fetch(ESP.addon.ingress_url + "devices").then(x => x.json()).catch(() => ({}));
+      const hit = (dv.configured || []).find(d => (d.friendly_name || d.name) === opts.haName || d.name === opts.haName);
+      if (!hit) throw new Error("Не нашёл файл этого контроллера в ESPHome Device Builder");
+      opts.config = hit.configuration;
+    }
+    const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi});
+    m.status(`Собираю прошивку ${p.version} и загружаю в контроллер — это 3–10 минут…`);
+    const ok = await runEsphome(p.config, opts.port, m);
+    if (!ok) { m.status("Не получилось. Посмотрите журнал выше; старая прошивка в контроллере осталась."); return m.done(), false; }
+    if (opts.port !== "OTA") {
+      m.status("Прошито. Жду, пока контроллер подключится к Wi-Fi, и добавляю его в Home Assistant…");
+      await new Promise(r => setTimeout(r, 25000));
+      let a = {ok: false};
+      for (let i = 0; i < 4 && !a.ok; i++) { try { a = await api("api/esp/adopt", {device_name: p.device_name, api_key: p.api_key}); } catch (e) {} if (!a.ok) await new Promise(r => setTimeout(r, 15000)); }
+      m.status(a.ok ? "Готово: контроллер прошит и добавлен в Home Assistant." : "Прошито, но добавить в HA автоматически не вышло — он появится в «Устройства и службы → Обнаружено».");
+    } else m.status(`Готово: контроллер обновлён до ${p.version}.`);
+    m.done(); return true;
+  } catch (e) { m.status("Ошибка: " + e.message); m.done(); return false; }
+}
+function secFlash() {
+  const want = Object.entries(draft.devices).filter(([, v]) => v === "__new__").map(([k]) => ROLE_OF[k]);
+  if (!ESP) { loadEsp().then(render); return `<div class="spinner"></div>`; }
+  const addon = ESP.addon || {};
+  let h = `<h2>Первая прошивка контроллеров</h2><div class="hint">Подключите плату USB-кабелем к компьютеру, на котором работает Home Assistant (мини-ПК, Raspberry Pi и т. п.). Приложение скачает прошивку с GitHub, соберёт её в ESPHome Device Builder и запишет в плату. Потом плата подключится к Wi-Fi и сама появится в Home Assistant.</div>`;
+  if (!addon.installed) h += `<div class="card banner bad"><div><b>Нужно приложение ESPHome Device Builder</b><div class="hint">Настройки → Приложения → Магазин приложений → ESPHome Device Builder → Установить и Запустить. Потом вернитесь сюда.</div></div></div>`;
+  else if (addon.state !== "started") h += `<div class="card banner"><div><b>Запустите ESPHome Device Builder</b><div class="hint">Настройки → Приложения → ESPHome Device Builder → Запустить.</div></div></div>`;
+  if (!ESP.wifi_ok) h += `<h3>Wi-Fi для контроллеров</h3><div class="grid2"><label class="field"><span>Имя сети (SSID)</span><input type="text" id="wssid"></label><label class="field"><span>Пароль</span><input type="text" id="wpass"></label></div>`;
+  for (const role of want) h += `<div class="dash"><b>${ROLE_TITLE[role]}</b>
+    ${role === "heating" ? `<div class="hint">Для котельной нужны две платы. <b>RP2040</b> прошивается один раз с обычного компьютера: зажмите кнопку BOOT, подключите плату к компьютеру — появится диск RPI-RP2; скопируйте на него файл <a href="${esc(ESP.uf2)}" target="_blank">firmware.uf2</a>. Дальше RP2040 обновляется по воздуху. <b>ESP32-S3</b> прошейте здесь:</div>` : ""}
+    <div class="row" style="margin-top:8px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div></div>`;
+  if (!want.length) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
+  return h;
+}
+
 // ---------- мастер ----------
-const STEPS = [["Устройства", secDevices], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Прогноз и Алиса", secExtras], ["Панели", secDashboards]];
+function skipStep(i) {
+  const heat = draft.devices.heating_device && draft.devices.heating_device !== "__new__";
+  if (i === 1) return !Object.values(draft.devices).includes("__new__");
+  if (i === 2 || i === 4) return !heat;
+  return false;
+}
+const STEPS = [["Устройства", secDevices], ["Прошивка", secFlash], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Прогноз и Алиса", secExtras], ["Панели", secDashboards]];
 function wizard() {
   const s = STEPS[step];
   return `<div class="card"><div class="steps">${STEPS.map((x, i) => `<span class="step ${i === step ? "on" : i < step ? "done" : ""}">${i < step ? "✓ " : ""}${x[0]}</span>`).join("")}</div>
@@ -486,13 +588,13 @@ function render() {
   else if (ha && f.installed && !S.settings.restart_needed) {
     if (!ha.entry) h += wizard();
     else {
-      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ["extras", hasH() ? "Прогноз и Алиса" : "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ["ctrl","Контроллеры"], ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
+      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ["extras", hasH() ? "Прогноз и Алиса" : "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (!T.some(t => t[0] === tab)) tab = "overview";
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, extras: secExtras, dash: secDashboards, devices: secDevices, ctrl: secControllers, upd: secUpdates}[tab];
+      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, extras: secExtras, dash: secDashboards, devices: secDevices, ctrlH: secCtrlH, ctrlW: secCtrlW, upd: secUpdates}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${t}</button>`).join("")}</div>`;
-      const noSave = tab === "ctrl" || tab === "upd" || tab === "dash";
+      const noSave = tab === "ctrlH" || tab === "ctrlW" || tab === "upd" || tab === "dash";
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
   }
@@ -505,13 +607,14 @@ function render() {
   on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("restart", async () => { busy = true; render(); try { await api("api/restart", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
-  on("back", () => { step = Math.max(0, step - 1); while ((step === 1 || step === 3) && !draft.devices.heating_device) step--; render(); });
+  on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); });
   on("next", () => { if (step === 0 && !draft.devices.heating_device && !draft.devices.water_device) return toast("Выберите хотя бы одно устройство", true);
-    if (step === 3 && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true);
-    step++; while ((step === 1 || step === 3) && !draft.devices.heating_device) step++; render(); window.scrollTo(0, 0); });
+    if (step === 4 && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true);
+    if (step === 1 && Object.values(draft.devices).includes("__new__")) return toast("Сначала прошейте новые платы (или вернитесь и выберите «— нет —»)", true);
+    step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
   on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(false); });
-  on("chk", async () => { busy = true; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
+  on("chk", async () => { busy = true; ESP = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
   const au = $("#appauto"); if (au) au.onchange = async () => { try { await api("api/app", {auto_update: au.checked}); toast(au.checked ? "Автообновление включено" : "Автообновление выключено"); } catch (e) { toast(e.message, true); } };
 

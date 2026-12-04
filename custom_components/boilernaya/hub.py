@@ -63,13 +63,13 @@ class _Safe(dict):
         return "{" + key + "}"
 
 
-_VAR_RE = __import__("re").compile(r"\{([a-z_0-9]+)\}")
+_VAR_RE = __import__("re").compile(r"\{([^{}]*)\}")
 
 
 def fill(template: str, vals: dict) -> str:
     """Подставить значения в шаблон. Сломать нельзя: неизвестные подстановки
     и одиночные скобки просто убираются."""
-    out = _VAR_RE.sub(lambda m: str(vals.get(m.group(1), "")), str(template or ""))
+    out = _VAR_RE.sub(lambda m: str(vals.get(m.group(1).strip(), "")), str(template or ""))
     out = out.replace("{", "").replace("}", "")
     return " ".join(out.split()) if "\n" not in out else out.strip()
 
@@ -166,18 +166,17 @@ class Hub:
     def text(self, key: str, **vals) -> tuple[str, str]:
         """Заголовок и текст уведомления: свой шаблон из настроек или стандартный."""
         from .const import NOTIFY_TEXTS
-        base = NOTIFY_TEXTS[key]
+        base = NOTIFY_TEXTS.get(key) or NOTIFY_TEXTS["water"]
         own = (self.opts.get("texts") or {}).get(key) or {}
         title = (own.get("title") or "").strip() or base["title"]
         message = (own.get("message") or "").strip() or base["message"]
         return fill(title, vals), fill(message, vals)
 
     def water_text(self, title: str, message: str) -> tuple[str, str]:
-        """Сообщение платы водоочистки: замена по заголовку, затем общий шаблон «water»."""
-        own = (self.opts.get("water_texts") or {}).get(title) or {}
-        t = fill((own.get("title") or "").strip() or title, {"title": title, "message": message})
-        m = fill((own.get("message") or "").strip() or message, {"title": title, "message": message})
-        return self.text("water", title=t, message=m)
+        """Сообщение платы водоочистки: определить вид события и взять свой или заводской текст."""
+        from .logic import parse_water_alert
+        key, vals = parse_water_alert(title, message)
+        return self.text(key, **vals)
 
     def state(self, entity_id: str | None) -> State | None:
         return self.hass.states.get(entity_id) if entity_id else None

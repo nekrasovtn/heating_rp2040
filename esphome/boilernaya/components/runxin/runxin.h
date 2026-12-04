@@ -1,0 +1,148 @@
+#pragma once
+
+#include <cmath>
+#include <string>
+#include "esphome/core/component.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/components/binary_sensor/binary_sensor.h"
+
+namespace esphome {
+namespace runxin {
+
+// Протокол Runxin (основная плата -> дисплей), см. документ проекта:
+//   покой LOW, импульсы HIGH ~22 мкс, бит = длительность LOW: ~22 мкс = 0, ~47 мкс = 1, LSB первым
+//   кадр A (адрес): HIGH ~127, LOW ~25, 8 бит (9 пауз LOW)
+//   кадр B (данные): HIGH 22, LOW ~46, HIGH 22, LOW ~19, 8 бит (10 пауз LOW)
+//   адреса 0..11 — сегментные линии (бит = разряд, горит = 0), 12 — сумма байтов 0..11
+
+static const uint8_t NADDR = 13;
+static const uint8_t MAX_LOWS = 24;
+static const uint32_t GAP_US = 400;   // LOW дольше = граница кадра
+static const uint8_t LONG_HI = 80;    // первый HIGH длиннее = кадр адреса
+static const uint8_t BIT_THR = 34;    // LOW длиннее = бит 1
+static const uint16_t RB_SIZE = 512;
+static const uint32_t STABLE_MS = 300;
+static const uint32_t REGEN_HOLD_MS = 45000;  // сколько держать регенерацию без экрана этапа
+static const uint32_t EXTERNAL_HOLD_MS = 600000;  // HA считает за клапан; без подтверждения 10 мин — снова сами
+static const uint32_t FLOW_STALE_MS = 150000; // расход старше — не используем для учёта при остатке 0  // экран должен держаться столько, чтобы его принять
+
+class RunxinComponent : public Component {
+ public:
+  void set_pin(InternalGPIOPin *pin) { this->pin_ = pin; }
+
+  void set_remaining_volume_sensor(sensor::Sensor *s) { this->remaining_s_ = s; }
+  void set_flow_rate_sensor(sensor::Sensor *s) { this->flow_s_ = s; }
+  void set_total_used_sensor(sensor::Sensor *s) { this->total_s_ = s; }
+  void set_regen_stage_number_sensor(sensor::Sensor *s) { this->stage_num_s_ = s; }
+  void set_stage_remaining_sensor(sensor::Sensor *s) { this->stage_rem_s_ = s; }
+  void set_checksum_errors_sensor(sensor::Sensor *s) { this->cs_err_s_ = s; }
+
+  void set_display_text(text_sensor::TextSensor *s) { this->display_t_ = s; }
+  void set_screen_text(text_sensor::TextSensor *s) { this->screen_t_ = s; }
+  void set_valve_time_text(text_sensor::TextSensor *s) { this->valve_time_t_ = s; }
+  void set_regen_start_time_text(text_sensor::TextSensor *s) { this->regen_start_t_ = s; }
+  void set_regen_stage_text(text_sensor::TextSensor *s) { this->stage_t_ = s; }
+  void set_raw_text(text_sensor::TextSensor *s) { this->raw_t_ = s; }
+
+  void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
+  void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
+  void set_menu_active_binary(binary_sensor::BinarySensor *s) { this->menu_b_ = s; }
+  void set_data_ok_binary(binary_sensor::BinarySensor *s) { this->data_ok_b_ = s; }
+
+  void setup() override;
+  void loop() override;
+  void dump_config() override;
+  float get_setup_priority() const override { return setup_priority::DATA; }
+
+  static void gpio_intr(RunxinComponent *self);
+  void set_total(float v);
+  void add_total(float v);
+  void set_external(bool on);
+
+ protected:
+  // ---- ISR ----
+  void finish_frame_();
+  bool decode_byte_(uint8_t start, uint8_t &val);
+  void push_pair_(uint8_t addr, uint8_t val);
+
+  // ---- обработка ----
+  void process_snapshot_();
+  bool lit_(uint8_t addr, uint8_t bit) const { return !((this->snap_[addr] >> bit) & 1); }
+  char digit_(uint8_t pos) const;
+  void publish_text_(text_sensor::TextSensor *s, std::string &last, const std::string &v);
+  void publish_float_(sensor::Sensor *s, float &last, float v);
+  void publish_bin_(binary_sensor::BinarySensor *s, int8_t &last, bool v);
+  void handle_remaining_(float r);
+  void persist_(bool force);
+  void update_regen_(uint32_t now);
+  void integrate_flow_(uint32_t now, bool link_ok);
+
+  InternalGPIOPin *pin_{nullptr};
+  ISRInternalGPIOPin isr_pin_;
+
+  // состояние ISR
+  volatile uint32_t last_edge_us_{0};
+  volatile bool last_level_{false};
+  bool in_frame_{false};
+  uint8_t first_high_{0};
+  uint8_t n_{0};
+  uint8_t lows_[MAX_LOWS]{};
+  int16_t pending_addr_{-1};
+  volatile uint16_t rb_[RB_SIZE]{};
+  volatile uint16_t rb_head_{0};
+  volatile uint16_t rb_tail_{0};
+  volatile uint32_t isr_overflow_{0};
+  volatile uint32_t bad_frames_{0};
+
+  // таблица
+  uint8_t mem_[NADDR]{};
+  uint16_t seen_mask_{0};
+  uint8_t snap_[NADDR]{};
+  uint8_t last_snap_[NADDR]{};
+  uint8_t cand_[NADDR]{};
+  uint32_t cand_ms_{0};
+  int last_stage_{0};
+  uint32_t last_stage_ms_{0};
+  float last_stage_rem_{0};
+  float flow_{0};
+  uint32_t flow_ms_{0};
+  uint32_t int_ms_{0};
+  float flow_acc_{0};
+  float ext_acc_{0};
+  bool external_{false};
+  uint32_t external_ms_{0};
+  bool snap_valid_{false};
+  bool first_snap_{true};
+  uint8_t mem2_[NADDR]{};
+  bool mem2_seen_{false};
+  uint32_t last_ok_ms_{0};
+  uint32_t checksum_errors_{0};
+  uint32_t good_snaps_{0};
+  uint32_t last_raw_ms_{0};
+  uint32_t last_check_ms_{0};
+
+  // расход воды
+  float total_{0};
+  float saved_total_{0};
+  ESPPreferenceObject pref_flash_;
+  ESPPreferenceObject pref_rtc_;
+  float last_remaining_{-1};
+
+  // последние опубликованные значения
+  std::string l_display_, l_screen_, l_vtime_, l_rstart_, l_stage_, l_raw_;
+  float l_remaining_{NAN}, l_flow_{NAN}, l_stage_num_{NAN}, l_stage_rem_{NAN}, l_cs_{NAN};
+  int8_t l_regen_{-1}, l_lock_{-1}, l_menu_{-1}, l_ok_{-1};
+
+  sensor::Sensor *remaining_s_{nullptr}, *flow_s_{nullptr}, *total_s_{nullptr}, *stage_num_s_{nullptr},
+      *stage_rem_s_{nullptr}, *cs_err_s_{nullptr};
+  text_sensor::TextSensor *display_t_{nullptr}, *screen_t_{nullptr}, *valve_time_t_{nullptr},
+      *regen_start_t_{nullptr}, *stage_t_{nullptr}, *raw_t_{nullptr};
+  binary_sensor::BinarySensor *regen_b_{nullptr}, *lock_b_{nullptr}, *menu_b_{nullptr}, *data_ok_b_{nullptr};
+};
+
+}  // namespace runxin
+}  // namespace esphome

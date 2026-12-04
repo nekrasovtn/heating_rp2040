@@ -272,36 +272,136 @@ def answer(intent: str | None, f: dict[str, Any], now: datetime) -> str:
     return "Не поняла вопрос. Скажите «помощь», чтобы узнать, что можно спросить."
 
 
+def _num_unit(v: Any, nd: int, one: str, few: str, many: str, frac: str | None = None) -> str:
+    """Число со словом в нужной форме: «3 промывки», «38 килограмм», «-4,8 градуса»."""
+    if v is None:
+        return "нет данных"
+    x = round(float(v), nd)
+    if nd and x != int(x):
+        return f"{str(x).replace('.', ',')} {frac or few}"
+    return f"{int(x)} {plural(int(x), one, few, many)}"
+
+
+def _deg(v, nd=0):
+    return _num_unit(v, nd, "градус", "градуса", "градусов", "градуса")
+
+
+def _pct(v):
+    return _num_unit(v, 0, "процент", "процента", "процентов")
+
+
+def _rub(v):
+    return _num_unit(v, 0, "рубль", "рубля", "рублей")
+
+
+def _cartridge(p: Any, d: Any) -> str:
+    if p is None:
+        return "нет данных"
+    if p <= 0:
+        return "ресурс выработан, пора менять"
+    s = f"осталось {_pct(p)}"
+    if d is not None:
+        s += f", замена через {_num_unit(d, 0, 'день', 'дня', 'дней')}"
+    return s
+
+
 def facts_vars(f: dict[str, Any], now: datetime) -> dict[str, str]:
-    """Факты в виде строк для шаблонов ответов Алисы."""
+    """Готовые кусочки фраз для ответов Алисы (с единицами и правильными окончаниями)."""
     zones = f.get("zones") or {}
     load = f.get("load")
+    zl = [f"{n} {_deg(t, 1)}" for n, t in zones.items() if t is not None]
+    al = f.get("alerts") or []
+    salt = f.get("salt_level")
     return {
-        "outdoor": _r(f.get("outdoor"), 1), "boiler": _r(f.get("boiler")),
-        "zones": ", ".join(f"{n} {_r(t, 1)}" for n, t in zones.items() if t is not None) or "нет данных",
-        "load": _r(load), "reserve": _r(None if load is None else max(0, 100 - load)),
-        "cost_today": _r(f.get("cost_today")), "cost_month": _r(f.get("cost_month")),
-        "alerts": "; ".join(f.get("alerts") or []) or "нет",
-        "salt_level": _r(f.get("salt_level")), "salt_kg": _r(f.get("salt_kg")),
-        "salt_enough": _r(f.get("salt_enough")),
+        "zones": ", ".join(zl) if zl else "нет данных",
+        "outdoor": _deg(f.get("outdoor"), 1),
+        "boiler": _deg(f.get("boiler")),
+        "load": _pct(load),
+        "reserve": _pct(None if load is None else max(0, 100 - load)),
+        "cost_today": _rub(f.get("cost_today")),
+        "cost_month": _rub(f.get("cost_month")),
+        "alerts": "; ".join(al) if al else "нет, всё работает штатно",
+        "salt_level": _pct(salt),
+        "salt_kg": _num_unit(f.get("salt_kg"), 0, "килограмм", "килограмма", "килограмм"),
+        "salt_enough": _num_unit(f.get("salt_enough"), 0, "промывку", "промывки", "промывок"),
+        "salt_advice": "Пора досыпать соль." if salt is not None and salt <= 25 else "",
         "ox_next": "идёт сейчас" if f.get("ox_regen_now") else when_phrase(f.get("ox_next"), now),
         "so_next": "идёт сейчас" if f.get("so_regen_now") else when_phrase(f.get("so_next"), now),
-        "bb20_in_res": _r(f.get("bb20_in_res")), "bb20_out_res": _r(f.get("bb20_out_res")),
+        "bb20_in": _cartridge(f.get("bb20_in_res"), f.get("bb20_in_days")),
+        "bb20_out": _cartridge(f.get("bb20_out_res"), f.get("bb20_out_days")),
     }
+
+
+# Ответы Алисы по умолчанию - обычный текст с подстановками (их же видно в редакторе)
+ALICE_DEFAULTS: dict[str, str] = {
+    "temps": "В доме: {zones}. На улице {outdoor}.",
+    "outdoor": "На улице {outdoor}.",
+    "boiler": "Температура воды в бойлере: {boiler}.",
+    "heating": "В доме: {zones}. За сутки котёл работал на отопление {load} времени, "
+               "запас мощности {reserve}. Проблемы: {alerts}.",
+    "load": "За сутки котёл работал на отопление {load} времени, запас мощности {reserve}.",
+    "costs": "Отопление и горячая вода: сегодня {cost_today}, с начала месяца {cost_month}.",
+    "alerts": "Проблемы: {alerts}.",
+    "water_regen": "Промывка умягчителя {so_next}. Промывка оксидайзера {ox_next}.",
+    "salt": "Соли в баке {salt_level}, примерно {salt_kg}, хватит на {salt_enough}. {salt_advice}",
+    "filters": "Картридж на входе: {bb20_in}. Картридж на выходе: {bb20_out}.",
+    "water_all": "Промывка умягчителя {so_next}, оксидайзера {ox_next}. Соли в баке {salt_level}. "
+                 "Картридж на входе: {bb20_in}. Картридж на выходе: {bb20_out}.",
+}
+
+
+def render(tpl: str, vals: dict[str, Any]) -> str:
+    """Подставить значения. Сломать нельзя: неизвестное и одиночные скобки убираются."""
+    out = re.sub(r"\{([^{}]*)\}", lambda m: str(vals.get(m.group(1).strip(), "")), str(tpl or ""))
+    out = " ".join(out.replace("{", "").replace("}", "").split())
+    return out.replace(" .", ".").replace(" ,", ",")
 
 
 def custom_answer(intent: str | None, f: dict[str, Any], now: datetime,
                   templates: dict[str, str] | None = None) -> str:
-    """Ответ с учётом своего шаблона пользователя (если задан)."""
-    base = answer(intent, f, now)
-    tpl = (templates or {}).get(intent or "", "")
-    if not tpl or not str(tpl).strip():
-        return base
+    """Ответ: свой текст пользователя или стандартный (оба - шаблоны с подстановками)."""
+    if intent in ("help", None) or intent not in ALICE_DEFAULTS:
+        return answer(intent, f, now)
+    if intent in ("water_regen", "salt", "filters", "water_all") and not f.get("has_water"):
+        return "Водоочистка не подключена."
+    tpl = (templates or {}).get(intent) or ALICE_DEFAULTS[intent]
+    return render(tpl, facts_vars(f, now)) or render(ALICE_DEFAULTS[intent], facts_vars(f, now))
 
-    vals = {**facts_vars(f, now), "answer": base}
-    out = re.sub(r"\{([a-z_0-9]+)\}", lambda m: str(vals.get(m.group(1), "")), str(tpl))
-    out = " ".join(out.replace("{", "").replace("}", "").split())
-    return out or base
+
+def parse_water_alert(title: str, msg: str) -> tuple[str, dict[str, str]]:
+    """Сообщение платы водоочистки -> (вид события, значения для текста)."""
+    t, m = title or "", msg or ""
+    num = lambda rx: (re.search(rx, m) or [None, ""])[1]  # noqa: E731
+    dev = "ox" if "оксидайзер" in t.lower() else "so" if "умягчител" in t.lower() else ""
+    if "Регенерация" in t and "началась" in t and dev:
+        return f"water_regen_start_{dev}", {}
+    if "Регенерация" in t and "завершена" in t and dev:
+        return f"water_regen_end_{dev}", {"minutes": num(r"Длительность (\d+)")}
+    if t.startswith("💧 Регенерация") and dev:
+        return f"water_regen_soon_{dev}", {"time": num(r"ночью (\d{1,2}:\d{2})"),
+                                            "left": num(r"Остаток ([\d.,]+)").replace(".", ",")}
+    if "ресурс исчерпан" in t and dev:
+        return f"water_zero_{dev}", {"time": num(r"Регенерация (\d{1,2}:\d{2}|—|-)"),
+                                     "hours": num(r"через ~(\d+)")}
+    if "КРИТИЧЕСКИ мало соли" in t or "Мало соли" in t:
+        vals = {"pct": num(r"≈([\d.,]+) %"), "kg": num(r"≈([\d.,]+) кг").replace(".", ","),
+                "regens": num(r"примерно на ([\d.,]+)")}
+        return ("water_salt_critical" if "КРИТИЧЕСКИ" in t else "water_salt_low"), vals
+    if "Замена картриджа" in t:
+        where = "in" if "вход" in m else "out"
+        return f"water_bb20_{where}", {"pct": num(r"осталось (\d+) %")}
+    if "Нет связи с клапаном" in t:
+        return ("water_nolink_ox" if m.startswith("Оксидайзер") else "water_nolink_so"), {}
+    if t.startswith("Септик"):
+        hour = "залповый" in t
+        top = "МАКСИМАЛЬНЫЙ" in t
+        vals = {"liters": num(r"ушло (\d+) л"),
+                "limit": num(r"(?:максимум|лимит) \(?(\d+) л") or num(r"\((\d+) л"),
+                "day": num(r"24 часа — (\d+) л")}
+        return f"water_septic_{'hour' if hour else 'day'}_{'max' if top else 'warn'}", vals
+    if "Проверка" in t:
+        return "water_test", {}
+    return "water", {"title": t, "message": m}
 
 
 def parse_esp_datetime(value: str | None) -> datetime | None:
