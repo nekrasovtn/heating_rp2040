@@ -68,7 +68,7 @@ select:
 
 number:
   - { platform: template, id: br_media, name: "Softener media volume", icon: mdi:beaker-outline, entity_category: config, unit_of_measurement: L, optimistic: true, restore_value: true, min_value: 5, max_value: 300, step: 0.5, initial_value: 50, mode: box }
-  - { platform: template, id: br_dose, name: "Salt per liter of media", icon: mdi:shaker-outline, entity_category: config, unit_of_measurement: g/L, optimistic: true, restore_value: true, min_value: 40, max_value: 300, step: 5, initial_value: 120, mode: box }
+  - { platform: template, id: br_dose_gpl, name: "Salt per liter of media", icon: mdi:shaker-outline, entity_category: config, unit_of_measurement: g/L, optimistic: true, restore_value: true, min_value: 40, max_value: 300, step: 5, initial_value: 120, mode: box }
   - { platform: template, id: br_cmin, name: "Brine concentration min", icon: mdi:percent-outline, entity_category: config, unit_of_measurement: "%", optimistic: true, restore_value: true, min_value: 1, max_value: 26, step: 0.5, initial_value: 9, mode: box }
   - { platform: template, id: br_cmax, name: "Brine concentration max", icon: mdi:percent-outline, entity_category: config, unit_of_measurement: "%", optimistic: true, restore_value: true, min_value: 1, max_value: 26, step: 0.5, initial_value: 12, mode: box }
   - { platform: template, id: br_vmin, name: "Regeneration speed min", icon: mdi:speedometer-slow, entity_category: config, unit_of_measurement: m/h, optimistic: true, restore_value: true, min_value: 0.5, max_value: 30, step: 0.5, initial_value: 2, mode: box }
@@ -120,5 +120,5 @@ interval:
           auto idx = [](esphome::select::Select *s) -> int { auto i = s->active_index(); return i.has_value() ? (int) i.value() : 0; };
           auto &v = id(runxin_valve);
           v.brine_cfg(idx(id(br_mode)), id(br_ppl).state, id(br_salt_depth).state, id(br_salt_full).state, id(br_inlet_lpp).state);
-          v.brine_resin(idx(id(br_column)), idx(id(br_injector)), id(br_media).state, id(br_dose).state, id(br_cmin).state,
+          v.brine_resin(idx(id(br_column)), idx(id(br_injector)), id(br_media).state, id(br_dose_gpl).state, id(br_cmin).state,
                         id(br_cmax).state, id(br_vmin).state, id(br_vmax).state, id(br_bar).state, id(br_dry).state);
