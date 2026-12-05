@@ -356,8 +356,10 @@ class PeriodTracker:
     """Расход за сутки и за месяц по растущему счётчику (энергия котла, дом, вода)."""
 
     def __init__(self, hub: Hub, store_key: str, total_fn: Callable[[], float | None],
-                 stat_ids_fn: Callable[[], list[str]], scale: float = 1.0, watch: bool = False) -> None:
+                 stat_ids_fn: Callable[[], list[str]], scale: float = 1.0, watch: bool = False,
+                 repair: int = 0) -> None:
         self.hub = hub
+        self.repair = repair          # номер разового пересчёта по статистике
         self.total_fn = total_fn
         self.stat_ids_fn = stat_ids_fn
         self.scale = scale            # множитель статистики
@@ -382,6 +384,12 @@ class PeriodTracker:
 
     async def async_start(self) -> None:
         self.p.b = await self.store.async_load() or {}
+        if self.repair and self.p.b.get("hist3") and self.p.b.get("repair") != self.repair:
+            # один раз пересчитать сутки и месяц по статистике HA (после сбоя счётчика)
+            self.p.b.pop("hist3", None)
+            self.p.b.pop("reset_from", None)
+            self.p.b.pop("reset_sub", None)
+            self.p.b["repair"] = self.repair
         if not self.p.b.get("hist3"):
             if self.total_fn() is None:
                 # после перезапуска HA устройство ещё не на связи - ждём первое значение

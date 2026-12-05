@@ -73,7 +73,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "water_so": PeriodTracker(hub, "water_so", lambda: hub.num(hub.ws("water_used")),
                                       lambda: [e for e in [hub.ws("water_used")] if e], watch=True),
             "septic": PeriodTracker(hub, "septic", lambda: hub.num(hub.w("septic_total")),
-                                    lambda: [e for e in [hub.w("septic_total")] if e], watch=True),
+                                    lambda: [e for e in [hub.w("septic_total")] if e], watch=True,
+                                    repair=1),   # 05.12.2026: двойной сброс счётчика септика задвоил сутки/месяц
             "regen_ox": RegenCounter(hub, "regen_ox", lambda: hub.w("ox_regenerating")),
             "regen_so": RegenCounter(hub, "regen_so", lambda: hub.ws("regenerating")),
         })

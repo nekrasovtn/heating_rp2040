@@ -555,18 +555,26 @@ class PeriodBase:
         last = b.get("last_total")
         if last is not None:
             if b.get("reset_from") and tot >= 0.9 * b["reset_from"]:
+                # счётчик вернулся к прежнему значению - это был сбой: вернуть всё вычтенное
+                add = b.get("reset_sub", b["reset_from"])
                 for k in ("day_total", "month_total"):
                     if k in b:
-                        b[k] += b["reset_from"]
+                        b[k] += add
                 b.pop("reset_from", None)
+                b.pop("reset_sub", None)
             elif last > 1 and tot < 0.5 * last:
                 for k in ("day_total", "month_total"):
                     if k in b:
                         b[k] -= last
-                b["reset_from"] = last
+                # несколько сбросов подряд (0 -> 20 -> 0 -> прежнее): помним самый высокий уровень
+                # и сколько всего вычли, иначе второй сброс затирал первый и прирост задваивался
+                prev_from = b.get("reset_from") or 0
+                b["reset_sub"] = b.get("reset_sub", prev_from) + last
+                b["reset_from"] = max(prev_from, last)
         if b.get("day") != day:
             b["day"], b["day_total"] = day, tot
             b.pop("reset_from", None)
+            b.pop("reset_sub", None)
         if b.get("month") != month:
             b["month"], b["month_total"] = month, tot
         b["last_total"] = tot
