@@ -98,6 +98,14 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
       self->n_ = 0;
       self->first_high_ = d8;
     }
+    // «нажатие» кнопки из HA: в кадре адреса растягиваем паузу LOW бита кнопки (биты 4..7)
+    // транзистором на линии - так, как это делает плата дисплея. LOW бита k идёт после n_ = k + 1.
+    if (self->press_on_ && self->first_high_ >= LONG_HI && self->n_ >= 5 && self->n_ <= 8 &&
+        (self->press_mask_ & (1u << (self->n_ - 5)))) {
+      self->kout_isr_.digital_write(true);
+      delayMicroseconds(self->press_hold_us_);
+      self->kout_isr_.digital_write(false);
+    }
   } else {
     // закончился LOW
     if (d > GAP_US) {
@@ -198,12 +206,27 @@ void RunxinComponent::setup() {
     this->total_s_->publish_state(this->total_);
 
   this->pin_->attach_interrupt(RunxinComponent::gpio_intr, this, gpio::INTERRUPT_ANY_EDGE);
+  if (this->kout_pin_ != nullptr) {
+    this->kout_pin_->setup();
+    this->kout_pin_->digital_write(false);
+    this->kout_isr_ = this->kout_pin_->to_isr();
+  }
   for (uint8_t i = 0; i < this->n_probes_; i++) {
     this->probes_[i].pin->setup();
     this->probes_[i].isr = this->probes_[i].pin->to_isr();
   }
   if (this->kc_t_[0] != nullptr)
     this->kc_t_[0]->publish_state("ready");
+}
+
+void RunxinComponent::press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us) {
+  if (this->kout_pin_ == nullptr) { ESP_LOGW(TAG, "Выход для нажатия кнопок не задан"); return; }
+  if (ms > 10000) ms = 10000;
+  if (hold_us >= 10 && hold_us <= 80) this->press_hold_us_ = hold_us;
+  this->press_mask_ = mask & 0x0F;
+  this->press_until_ms_ = millis() + ms;
+  this->press_on_ = this->press_mask_ != 0 && ms > 0;
+  ESP_LOGI(TAG, "Нажатие из HA: %s на %u мс (LOW бита %u мкс)", key_names(this->press_mask_).c_str(), (unsigned) ms, (unsigned) this->press_hold_us_);
 }
 
 // ---------------------------------------------------------------------------
@@ -229,7 +252,7 @@ void RunxinComponent::key_frame_(uint8_t keys) {
 }
 
 std::string RunxinComponent::key_names(uint8_t mask) {
-  static const char *const N[4] = {"Меню", "✓", "▼", "▲"};
+  static const char *const N[4] = {"Меню", "✓", "▲", "▼"};   // 0x10, 0x20, 0x40, 0x80
   std::string o;
   for (int b = 3; b >= 0; b--)
     if (mask & (1 << b)) { if (!o.empty()) o += "+"; o += N[b]; }
@@ -646,6 +669,7 @@ void RunxinComponent::loop() {
   }
 
   uint32_t now = millis();
+  if (this->press_on_ && (int32_t) (now - this->press_until_ms_) >= 0) this->press_on_ = false;
   if (this->cap_on_ && this->adc_) {
     // аналог: короткая серия замеров, только в паузе между кадрами (LOW дольше 150 мкс)
     uint32_t t0 = micros();

@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.4.1"
+    version: "1.4.2"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -32,6 +32,13 @@ api:
   encryption:
     key: !secret boilernaya_filter_api_key
   actions:
+    - action: press_keys      # нажать кнопки клапана: keys 1 Меню, 2 ✓, 4 ▲, 8 ▼ (можно складывать); ms - сколько держать
+      variables:
+        keys: int
+        ms: int
+        hold_us: int
+      then:
+        - lambda: 'id(runxin_valve).press_keys(keys, ms, hold_us);'
     - action: key_scan       # сканер кнопок: записать, что происходит на линиях, пока нажата кнопка
       variables:
         step: string
@@ -84,6 +91,7 @@ runxin:
   id: runxin_valve
   pin: ${runxin_pin}
   model: ${valve_model}
+  key_out: ${key_out_pin}
   buttons:
     name: "Buttons"                   # какие кнопки на клапане сейчас нажаты
   # сканер кнопок (мастер обучения в приложении): свободные провода шлейфа -> K1..K3
@@ -159,3 +167,11 @@ interval:
   - interval: 10s
     then:
       - lambda: 'id(runxin_valve).set_adc([]() { return id(key_adc).sample(); }, ${adc_full});'
+
+# нажатие кнопок клапана из HA (нужен транзистор на линии DATA, см. схему в приложении)
+button:
+  - { platform: template, name: "Valve key Menu", icon: "mdi:menu", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(1, 300);'] }
+  - { platform: template, name: "Valve key OK", icon: "mdi:check", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(2, 300);'] }
+  - { platform: template, name: "Valve key Up", icon: "mdi:arrow-up", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(4, 300);'] }
+  - { platform: template, name: "Valve key Down", icon: "mdi:arrow-down", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(8, 300);'] }
+  - { platform: template, name: "Valve key Unlock", icon: "mdi:lock-open-variant", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(12, 3000);'] }

@@ -57,6 +57,10 @@ class RunxinComponent : public Component {
   void set_regen_stage_text(text_sensor::TextSensor *s) { this->stage_t_ = s; }
   void set_raw_text(text_sensor::TextSensor *s) { this->raw_t_ = s; }
   void set_buttons_text(text_sensor::TextSensor *s) { this->buttons_t_ = s; }
+  // нажатие кнопок из HA: выход на транзистор, который прижимает линию DATA к GND
+  void set_key_out(InternalGPIOPin *pin) { this->kout_pin_ = pin; }
+  // mask: 1 Меню, 2 ✓, 4 ▲, 8 ▼ (биты 4..7 байта адреса)
+  void press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us = 0);
 
   void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
   void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
@@ -203,6 +207,12 @@ class RunxinComponent : public Component {
   uint8_t cap_keys_{0};
   uint32_t cap_key_frames_{0};
   text_sensor::TextSensor *buttons_t_{nullptr};
+  InternalGPIOPin *kout_pin_{nullptr};
+  ISRInternalGPIOPin kout_isr_;
+  volatile bool press_on_{false};
+  volatile uint8_t press_mask_{0};
+  volatile uint32_t press_hold_us_{42};
+  uint32_t press_until_ms_{0};
   uint32_t last_ok_ms_{0};
   uint32_t checksum_errors_{0};
   uint32_t good_snaps_{0};

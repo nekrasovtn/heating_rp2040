@@ -30,6 +30,7 @@ CONF_REGEN_START_TIME = "regen_start_time"
 CONF_REGEN_STAGE = "regen_stage"
 CONF_RAW = "raw"
 CONF_BUTTONS = "buttons"
+CONF_KEY_OUT = "key_out"
 # бинарные
 CONF_REGENERATING = "regenerating"
 CONF_KEYPAD_LOCKED = "keypad_locked"
@@ -100,6 +101,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_RAW): text_sensor.text_sensor_schema(
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:code-brackets"
         ),
+        cv.Optional(CONF_KEY_OUT): pins.internal_gpio_output_pin_schema,
         cv.Optional(CONF_BUTTONS): text_sensor.text_sensor_schema(icon="mdi:gesture-tap-button"),
         cv.Optional(CONF_REGENERATING): binary_sensor.binary_sensor_schema(icon="mdi:sync"),
         cv.Optional(CONF_KEYPAD_LOCKED): binary_sensor.binary_sensor_schema(icon="mdi:lock"),
@@ -171,3 +173,5 @@ async def to_code(config):
         cg.add(var.add_key_probe(await cg.gpio_pin_expression(p)))
     for i, conf in enumerate(config.get(CONF_KEY_CAPTURE, [])):
         cg.add(var.set_key_capture_text(i, await text_sensor.new_text_sensor(conf)))
+    if CONF_KEY_OUT in config:
+        cg.add(var.set_key_out(await cg.gpio_pin_expression(config[CONF_KEY_OUT])))
