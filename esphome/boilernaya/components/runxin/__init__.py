@@ -29,6 +29,7 @@ CONF_VALVE_TIME = "valve_time"
 CONF_REGEN_START_TIME = "regen_start_time"
 CONF_REGEN_STAGE = "regen_stage"
 CONF_RAW = "raw"
+CONF_BUTTONS = "buttons"
 # бинарные
 CONF_REGENERATING = "regenerating"
 CONF_KEYPAD_LOCKED = "keypad_locked"
@@ -99,6 +100,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_RAW): text_sensor.text_sensor_schema(
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:code-brackets"
         ),
+        cv.Optional(CONF_BUTTONS): text_sensor.text_sensor_schema(icon="mdi:gesture-tap-button"),
         cv.Optional(CONF_REGENERATING): binary_sensor.binary_sensor_schema(icon="mdi:sync"),
         cv.Optional(CONF_KEYPAD_LOCKED): binary_sensor.binary_sensor_schema(icon="mdi:lock"),
         cv.Optional(CONF_MENU_ACTIVE): binary_sensor.binary_sensor_schema(icon="mdi:wrench"),
@@ -131,6 +133,7 @@ TEXT_SENSORS = [
     CONF_REGEN_START_TIME,
     CONF_REGEN_STAGE,
     CONF_RAW,
+    CONF_BUTTONS,
 ]
 BINARY_SENSORS = [CONF_REGENERATING, CONF_KEYPAD_LOCKED, CONF_MENU_ACTIVE, CONF_DATA_OK]
 

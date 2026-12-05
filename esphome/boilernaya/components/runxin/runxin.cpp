@@ -207,6 +207,36 @@ void RunxinComponent::setup() {
 }
 
 // ---------------------------------------------------------------------------
+//  Кнопки клапана: биты 4..7 байта адреса. Кнопка нажата, если её бит стоит
+//  в большинстве из последних 13 кадров адреса (одиночный сбойный кадр не считается).
+// ---------------------------------------------------------------------------
+void RunxinComponent::key_frame_(uint8_t keys) {
+  uint8_t old = this->key_win_[this->key_pos_];
+  for (uint8_t b = 0; b < 4; b++) {
+    if (old & (1 << b)) this->key_cnt_[b]--;
+    if (keys & (1 << b)) this->key_cnt_[b]++;
+  }
+  this->key_win_[this->key_pos_] = keys;
+  this->key_pos_ = (this->key_pos_ + 1) % 13;
+  uint8_t mask = 0;
+  for (uint8_t b = 0; b < 4; b++)
+    if (this->key_cnt_[b] >= 7) mask |= (1 << b);
+  if (this->cap_on_) { this->cap_keys_ |= mask; if (keys) this->cap_key_frames_++; }
+  if (mask != this->key_mask_) {
+    this->key_mask_ = mask;
+    if (this->buttons_t_ != nullptr) this->buttons_t_->publish_state(key_names(mask));
+  }
+}
+
+std::string RunxinComponent::key_names(uint8_t mask) {
+  static const char *const N[4] = {"Меню", "✓", "▼", "▲"};
+  std::string o;
+  for (int b = 3; b >= 0; b--)
+    if (mask & (1 << b)) { if (!o.empty()) o += "+"; o += N[b]; }
+  return o.empty() ? std::string("нет") : o;
+}
+
+// ---------------------------------------------------------------------------
 //  Сканер кнопок
 // ---------------------------------------------------------------------------
 #ifdef RUNXIN_RMT
@@ -370,6 +400,8 @@ void RunxinComponent::start_capture(const std::string &step, float seconds) {
   memset(this->cap_nv_, 0, sizeof(this->cap_nv_));
   this->cap_n_other_ = 0;
   this->n_odd_ = 0;
+  this->cap_keys_ = 0;
+  this->cap_key_frames_ = 0;
   memset(this->hist_h_, 0, sizeof(this->hist_h_));
   memset(this->hist_l_, 0, sizeof(this->hist_l_));
   memset(this->ahist_, 0, sizeof(this->ahist_));
@@ -495,7 +527,8 @@ void RunxinComponent::finish_capture_() {
     pos += snprintf(b + pos, sizeof(b) - pos, "?h%u0n%u:%X x%u ", this->odd_[i].fh, this->odd_[i].n, (unsigned) this->odd_[i].bits, this->odd_[i].count);
   }
   if (pos == 0) pos = snprintf(b, sizeof(b), idle ? "эталон записан" : "без изменений");
-  std::string data(b, pos);
+  std::string data = std::string("КНОПКИ: ") + key_names(this->cap_keys_) +
+                     (this->cap_key_frames_ ? " (" + std::to_string(this->cap_key_frames_) + " кадров с битами кнопок) | " : " | ") + std::string(b, pos);
   if (this->kc_t_[1] != nullptr) this->kc_t_[1]->publish_state(this->cap_step_ + "|" + data);
   // «сырые» импульсы
   std::string th = std::string(this->rmt_used_ ? "[RMT] " : "") + this->hist_text_(this->hist_h_, this->base_h_, 64, true, idle);
@@ -579,6 +612,11 @@ void RunxinComponent::loop() {
     uint8_t addr = p >> 8, val = p & 0xFF;
     if (this->cap_on_)
       this->capture_pair_(addr, val);
+    // байт адреса: младшие 4 бита - номер байта экрана, старшие - нажатые кнопки
+    // (0x10 Меню, 0x20 ✓, 0x40 ▼, 0x80 ▲). Значение байта от кнопок не зависит.
+    uint8_t keys = addr >> 4;
+    this->key_frame_(keys);
+    addr &= 0x0F;
 
     if (addr < NADDR) {
       this->mem_[addr] = val;
@@ -604,9 +642,6 @@ void RunxinComponent::loop() {
         }
         this->seen_mask_ = 0;
       }
-    } else if (addr >= 64 && addr < 64 + NADDR) {
-      this->mem2_[addr - 64] = val;
-      this->mem2_seen_ = true;
     }
   }
 
@@ -655,11 +690,6 @@ void RunxinComponent::loop() {
       int pos = 0;
       for (uint8_t i = 0; i < NADDR; i++)
         pos += snprintf(buf + pos, sizeof(buf) - pos, "%02X ", this->snap_[i]);
-      if (this->mem2_seen_) {
-        pos += snprintf(buf + pos, sizeof(buf) - pos, "| ");
-        for (uint8_t i = 0; i < NADDR; i++)
-          pos += snprintf(buf + pos, sizeof(buf) - pos, "%02X ", this->mem2_[i]);
-      }
       if (pos > 0)
         buf[pos - 1] = 0;
       this->publish_text_(this->raw_t_, this->l_raw_, buf);

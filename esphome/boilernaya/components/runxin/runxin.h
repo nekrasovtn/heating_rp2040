@@ -56,6 +56,7 @@ class RunxinComponent : public Component {
   void set_regen_start_time_text(text_sensor::TextSensor *s) { this->regen_start_t_ = s; }
   void set_regen_stage_text(text_sensor::TextSensor *s) { this->stage_t_ = s; }
   void set_raw_text(text_sensor::TextSensor *s) { this->raw_t_ = s; }
+  void set_buttons_text(text_sensor::TextSensor *s) { this->buttons_t_ = s; }
 
   void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
   void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
@@ -195,8 +196,13 @@ class RunxinComponent : public Component {
   uint32_t external_ms_{0};
   bool snap_valid_{false};
   bool first_snap_{true};
-  uint8_t mem2_[NADDR]{};
-  bool mem2_seen_{false};
+  // кнопки (биты 4..7 байта адреса)
+  void key_frame_(uint8_t keys);
+  static std::string key_names(uint8_t mask);
+  uint8_t key_win_[13]{}, key_pos_{0}, key_cnt_[4]{}, key_mask_{0xFF};
+  uint8_t cap_keys_{0};
+  uint32_t cap_key_frames_{0};
+  text_sensor::TextSensor *buttons_t_{nullptr};
   uint32_t last_ok_ms_{0};
   uint32_t checksum_errors_{0};
   uint32_t good_snaps_{0};
