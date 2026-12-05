@@ -1522,6 +1522,13 @@ function render() {
 
 }
 refresh();
+// приложение обновилось, а страница старая - перезагрузить (если не идёт прошивка или мастер)
+let LOADED_VER = null;
+setInterval(async () => {
+  try { const st = await api("api/state?light=1"); const v = st.app?.version; if (!v) return;
+    if (!LOADED_VER) LOADED_VER = v;
+    else if (v !== LOADED_VER && !document.querySelector(".modal") && !busy) location.reload(); } catch (e) {}
+}, 60000);
 setInterval(() => { if (!busy && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state?light=1").then(s => { s.plan = S.plan; S = s; render(); }).catch(() => {}); }, 30000);
 </script>
 </body>
