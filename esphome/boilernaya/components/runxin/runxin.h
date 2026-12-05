@@ -89,8 +89,9 @@ class RunxinComponent : public Component {
   // «осциллограмма» вокруг укороченного импульса HIGH (так плата дисплея отвечает основной плате)
   uint16_t tr_ring_[48]{};
   uint8_t tr_ring_pos_{0};
-  uint16_t tr_[2][90]{};
-  uint8_t tr_len_[2]{};
+  uint16_t tr_[6][36]{};
+  uint8_t tr_len_[6]{};
+  uint16_t prev_low_{0};
   volatile uint8_t n_tr_{0};
   int8_t tr_cur_{-1};
   uint8_t tr_after_{0};

@@ -221,24 +221,29 @@ void IRAM_ATTR RunxinComponent::cap_isr_(bool lvl, uint32_t d) {
     if (this->hist_l_[b] < 65535) this->hist_l_[b]++;
     fresh = this->base_hist_ && this->base_l_[b] == 0;
   }
-  // осциллограмма: 40 участков до укороченного HIGH и 45 после
+  // осциллограмма: 16 участков до «ответа» дисплея и 18 после. Ответ - это
+  //  * укороченный импульс данных (< 16 мкс) после ненормальной паузы (30..40 мкс) или
+  //  * укороченный импульс начала адреса (100..123 мкс вместо ~127) после паузы между кадрами
   uint16_t seg = (uint16_t) (d16 | (was_high ? 0 : 0x8000));
   if (this->tr_cur_ >= 0) {
     uint8_t c = this->tr_cur_;
-    if (this->tr_len_[c] < 90) this->tr_[c][this->tr_len_[c]++] = seg;
+    if (this->tr_len_[c] < 36) this->tr_[c][this->tr_len_[c]++] = seg;
     if (--this->tr_after_ == 0) { this->tr_cur_ = -1; this->n_tr_++; }
-  } else if (was_high && d < 12 && this->n_tr_ < 2) {   // 12-15 мкс бывает и в покое (дрожание)
+  } else if (was_high && this->n_tr_ < 6 &&
+             ((d < 12) || (d < 16 && this->prev_low_ >= 30 && this->prev_low_ <= 40) ||
+              (d >= 100 && d <= 123 && this->prev_low_ > 400))) {
     uint8_t c = this->n_tr_;
     uint8_t n = 0;
-    for (uint8_t i = 0; i < 40; i++) {
-      uint16_t v = this->tr_ring_[(this->tr_ring_pos_ + 48 - 40 + i) % 48];
+    for (uint8_t i = 0; i < 16; i++) {
+      uint16_t v = this->tr_ring_[(this->tr_ring_pos_ + 48 - 16 + i) % 48];
       if (v) this->tr_[c][n++] = v;
     }
     this->tr_[c][n++] = seg | 0x4000;   // метка: вот он
     this->tr_len_[c] = n;
     this->tr_cur_ = c;
-    this->tr_after_ = 45;
+    this->tr_after_ = 18;
   }
+  if (!was_high) this->prev_low_ = d16;
   this->tr_ring_[this->tr_ring_pos_] = seg;
   this->tr_ring_pos_ = (this->tr_ring_pos_ + 1) % 48;
   if (fresh && this->n_anom_ < 24) {
@@ -252,7 +257,7 @@ void IRAM_ATTR RunxinComponent::cap_isr_(bool lvl, uint32_t d) {
 std::string RunxinComponent::trace_text_(uint8_t i) {
   std::string o;
   char t[12];
-  for (uint8_t k = 0; k < this->tr_len_[i] && o.size() < 240; k++) {
+  for (uint8_t k = 0; k < this->tr_len_[i] && o.size() < 120; k++) {
     uint16_t v = this->tr_[i][k];
     bool low = v & 0x8000, mark = v & 0x4000;
     uint16_t d = v & 0x3FFF;
@@ -317,7 +322,7 @@ void RunxinComponent::start_capture(const std::string &step, float seconds) {
   this->a_n_ = 0; this->a_min_ = 1e9f; this->a_max_ = -1e9f; this->a_sum_ = 0;
   this->n_anom_ = 0;
   this->cap_secs_ = seconds;
-  this->n_tr_ = 0; this->tr_cur_ = -1; this->tr_len_[0] = this->tr_len_[1] = 0;
+  this->n_tr_ = 0; this->tr_cur_ = -1; memset(this->tr_len_, 0, sizeof(this->tr_len_));
   memset(this->tr_ring_, 0, sizeof(this->tr_ring_));
   for (uint8_t i = 0; i < this->n_probes_; i++) {
     KeyProbe &p = this->probes_[i];
@@ -468,10 +473,13 @@ void RunxinComponent::finish_capture_() {
   }
   if (this->kc_t_[8] != nullptr) this->kc_t_[8]->publish_state(this->cap_step_ + "|" + tad);
   if (this->tr_cur_ >= 0) { this->tr_cur_ = -1; this->n_tr_++; }   // запись оборвалась концом захвата
-  for (uint8_t i = 0; i < 2; i++) {
-    std::string tt = i < this->n_tr_ ? this->trace_text_(i) : std::string("нет");
+  for (uint8_t i = 0; i < 2; i++) {   // по 3 осциллограммы на датчик
+    std::string tt;
+    for (uint8_t k = i * 3; k < i * 3 + 3 && k < this->n_tr_; k++) tt += (tt.empty() ? "" : " ‖ ") + this->trace_text_(k);
+    if (tt.size() > 240) tt.resize(240);
+    if (tt.empty()) tt = "нет";
     if (this->kc_t_[9 + i] != nullptr) this->kc_t_[9 + i]->publish_state(this->cap_step_ + "|" + tt);
-    ESP_LOGI(TAG, "Сканер: осциллограмма %u: %s", i + 1, tt.c_str());
+    ESP_LOGI(TAG, "Сканер: осциллограммы %u: %s", i + 1, tt.c_str());
   }
   ESP_LOGI(TAG, "Сканер: аналог: %s", tad.c_str());
   if (idle) {
