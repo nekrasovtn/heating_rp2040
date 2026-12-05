@@ -61,6 +61,8 @@ class RunxinComponent : public Component {
   void set_key_out(InternalGPIOPin *pin) { this->kout_pin_ = pin; }
   // mask: 1 Меню, 2 ✓, 4 ▲, 8 ▼ (биты 4..7 байта адреса)
   void press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us = 0);
+  // поиск, в какой момент дисплей сообщает о нажатии: подгрузка каждого импульса по очереди
+  void slot_scan(uint32_t hold_us, uint32_t ms);
 
   void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
   void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
@@ -214,6 +216,16 @@ class RunxinComponent : public Component {
   volatile uint32_t press_hold_us_{42};
   uint32_t press_until_ms_{0};
   volatile uint32_t press_held_{0}, press_lost_{0};
+  void slot_scan_loop_(uint32_t now);
+  volatile bool slot_on_{false};
+  volatile uint8_t slot_type_{0}, slot_pulse_{0};
+  volatile uint32_t slot_hold_{12};
+  volatile uint32_t frame_ctr_{0};
+  bool scan_on_{false};
+  volatile uint8_t scan_idx_{0};
+  uint32_t scan_next_ms_{0}, scan_hold_{12}, scan_ms_{600};
+  volatile uint8_t scan_keys_[22]{};
+  volatile uint16_t scan_cnt_[22]{};
   uint32_t last_ok_ms_{0};
   uint32_t checksum_errors_{0};
   uint32_t good_snaps_{0};

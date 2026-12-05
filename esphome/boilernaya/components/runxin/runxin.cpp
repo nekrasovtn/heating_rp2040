@@ -116,11 +116,26 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
       if (self->in_frame_)
         self->finish_frame_();
       self->in_frame_ = false;
+      self->frame_ctr_++;
     } else if (self->in_frame_) {
       if (self->n_ < MAX_LOWS)
         self->lows_[self->n_] = d8;
       if (self->n_ < 255)
         self->n_++;
+    }
+    // поиск «окна» дисплея: подгружаем линию во время выбранного импульса HIGH основной платы.
+    // Импульс 0 - первый в кадре (тип кадра ещё не известен), дальше номер = число пауз LOW до него.
+    // Каждый 4-й кадр не трогаем, чтобы видеть ответ основной платы (биты кнопок в адресе).
+    if (self->slot_on_ && (self->frame_ctr_ & 3) != 3) {
+      bool hit;
+      if (d > GAP_US) hit = self->slot_pulse_ == 0;
+      else hit = self->in_frame_ && self->slot_pulse_ != 0 && self->n_ == self->slot_pulse_ &&
+                 self->slot_type_ == (self->first_high_ >= LONG_HI ? 1 : 2);
+      if (hit) {
+        self->kout_isr_.digital_write(true);
+        delayMicroseconds(self->slot_hold_);
+        self->kout_isr_.digital_write(false);
+      }
     }
   }
 }
@@ -152,6 +167,11 @@ void IRAM_ATTR RunxinComponent::finish_frame_() {
   uint8_t v;
   if (this->first_high_ >= LONG_HI && this->n_ == 9 && this->decode_byte_(1, v)) {
     this->pending_addr_ = v;
+    // поиск окна кнопок: ответ основной платы считаем только в кадрах, которые мы не трогали
+    if (this->slot_on_ && (this->frame_ctr_ & 3) == 3 && (v >> 4) && this->scan_idx_ < 22) {
+      this->scan_keys_[this->scan_idx_] |= v >> 4;
+      if (this->scan_cnt_[this->scan_idx_] < 65535) this->scan_cnt_[this->scan_idx_]++;
+    }
     return;
   }
   if (this->first_high_ < LONG_HI && this->n_ == 10 && this->decode_byte_(2, v)) {
@@ -223,6 +243,57 @@ void RunxinComponent::setup() {
     this->kc_t_[0]->publish_state("ready");
 }
 
+// автоматический поиск: по очереди подгружаем каждый импульс кадров A и B и смотрим,
+// появятся ли биты кнопок в адресе (их ставит основная плата, когда «увидела» нажатие)
+void RunxinComponent::slot_scan(uint32_t hold_us, uint32_t ms) {
+  if (this->kout_pin_ == nullptr) { ESP_LOGW(TAG, "Выход для нажатия кнопок не задан"); return; }
+  this->scan_hold_ = (hold_us >= 3 && hold_us <= 120) ? hold_us : 12;
+  this->scan_ms_ = (ms >= 100 && ms <= 3000) ? ms : 600;
+  for (uint8_t i = 0; i < 22; i++) { this->scan_keys_[i] = 0; this->scan_cnt_[i] = 0; }
+  this->scan_idx_ = 0;
+  this->scan_on_ = true;
+  this->scan_next_ms_ = 0;
+  if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("slots|поиск идёт…");
+}
+
+// слот i: 0 - первый импульс любого кадра, 1..10 - импульсы кадра A, 11..21 - кадра B
+static void slot_of(uint8_t i, uint8_t &type, uint8_t &pulse) {
+  if (i == 0) { type = 0; pulse = 0; }
+  else if (i <= 10) { type = 1; pulse = i; }
+  else { type = 2; pulse = i - 10; }
+}
+
+void RunxinComponent::slot_scan_loop_(uint32_t now) {
+  if (!this->scan_on_ || (int32_t) (now - this->scan_next_ms_) < 0) return;
+  if (this->scan_next_ms_ != 0) this->scan_idx_++;
+  if (this->scan_idx_ >= 22) {
+    this->slot_on_ = false;
+    this->scan_on_ = false;
+    char b[250];
+    int pos = snprintf(b, sizeof(b), "slots|импульс %u мкс: ", (unsigned) this->scan_hold_);
+    bool any = false;
+    for (uint8_t i = 0; i < 22 && pos < 220; i++) {
+      if (!this->scan_cnt_[i]) continue;
+      uint8_t t, p;
+      slot_of(i, t, p);
+      pos += snprintf(b + pos, sizeof(b) - pos, "%s%u=%s(%u) ", t == 0 ? "X" : t == 1 ? "A" : "B", p,
+                      key_names(this->scan_keys_[i]).c_str(), this->scan_cnt_[i]);
+      any = true;
+    }
+    if (!any) pos += snprintf(b + pos, sizeof(b) - pos, "основная плата ни разу не ответила битами кнопок");
+    ESP_LOGI(TAG, "Поиск окна кнопок: %s", b);
+    if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(b);
+    return;
+  }
+  uint8_t t, p;
+  slot_of(this->scan_idx_, t, p);
+  this->slot_type_ = t;
+  this->slot_pulse_ = p;
+  this->slot_hold_ = this->scan_hold_;
+  this->slot_on_ = true;
+  this->scan_next_ms_ = now + this->scan_ms_;
+}
+
 void RunxinComponent::press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us) {
   if (this->kout_pin_ == nullptr) { ESP_LOGW(TAG, "Выход для нажатия кнопок не задан"); return; }
   if (ms > 10000) ms = 10000;
@@ -251,6 +322,7 @@ void RunxinComponent::key_frame_(uint8_t keys) {
   for (uint8_t b = 0; b < 4; b++)
     if (this->key_cnt_[b] >= 7) mask |= (1 << b);
   if (this->cap_on_) { this->cap_keys_ |= mask; if (keys) this->cap_key_frames_++; }
+
   if (mask != this->key_mask_) {
     this->key_mask_ = mask;
     if (this->buttons_t_ != nullptr) this->buttons_t_->publish_state(key_names(mask));
@@ -675,6 +747,7 @@ void RunxinComponent::loop() {
   }
 
   uint32_t now = millis();
+  this->slot_scan_loop_(now);
   if (this->press_on_ && (int32_t) (now - this->press_until_ms_) >= 0) {
     this->press_on_ = false;
     char b[160];

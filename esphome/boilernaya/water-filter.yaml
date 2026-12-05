@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.4.4"
+    version: "1.4.5"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -39,6 +39,12 @@ api:
         hold_us: int
       then:
         - lambda: 'id(runxin_valve).press_keys(keys, ms, hold_us);'
+    - action: key_slot_scan   # поиск окна кнопок: подгружает по очереди каждый импульс и ждёт ответа основной платы
+      variables:
+        hold_us: int
+        ms: int
+      then:
+        - lambda: 'id(runxin_valve).slot_scan(hold_us, ms);'
     - action: key_scan       # сканер кнопок: записать, что происходит на линиях, пока нажата кнопка
       variables:
         step: string
@@ -178,3 +184,4 @@ button:
   - { platform: template, name: "Valve key Up", icon: "mdi:arrow-up", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(4, 300);'] }
   - { platform: template, name: "Valve key Down", icon: "mdi:arrow-down", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(8, 300);'] }
   - { platform: template, name: "Valve key Unlock", icon: "mdi:lock-open-variant", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(12, 3000);'] }
+  - { platform: template, name: "Valve key search", icon: "mdi:magnify-scan", entity_category: config, on_press: [lambda: 'id(runxin_valve).slot_scan(12, 600);'] }
