@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.4.11"
+    version: "1.4.12"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -49,6 +49,11 @@ api:
         us: int
       then:
         - lambda: 'id(runxin_valve).line_probe(us);'
+    - action: line_hold_low   # D1 держит линию в LOW (для режима inject_keys mode 2 с резистором 5V -> DATA)
+      variables:
+        on: bool
+      then:
+        - lambda: 'id(runxin_valve).line_hold_low(on);'
     - action: inject_keys     # свой кадр A с кнопками в паузе после кадра B (keys: 1 Меню, 2 OK, 4 вверх, 8 вниз, 12 вверх+вниз)
       variables:
         keys: int

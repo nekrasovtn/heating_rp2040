@@ -405,6 +405,20 @@ void IRAM_ATTR RunxinComponent::inject_frame_isr_() {
   uint8_t b = (uint8_t) ((this->inj_keys_ << 4) | (this->inj_addr_ & 0x0F));
   this->inj_addr_ = this->inj_addr_ >= 12 ? 0 : this->inj_addr_ + 1;
   bool act = this->inj_mode_ == 1;
+  if (this->inj_mode_ == 2) {
+    // mode 2: внешний резистор 5V -> DATA, D1 держит линию в LOW (открытый сток), импульс = отпустить -> 5 В
+    GPC(p) |= (1 << GPCD);
+    t = micros();
+#define RX2(st, us) do { if (st) GPOS = (1 << p); else GPOC = (1 << p); t += (us); while ((int32_t) (micros() - t) < 0) {} } while (0)
+    RX2(1, 127); RX2(0, 25);
+    for (uint8_t i = 0; i < 8; i++) { RX2(1, 22); RX2(0, (b >> i) & 1 ? 47 : 22); }
+    RX2(1, 22);
+    GPOC = (1 << p);
+#undef RX2
+    this->last_level_ = false; this->last_edge_us_ = micros(); this->in_frame_ = false;
+    this->pending_addr_ = b; this->inj_t_ = micros(); this->inj_wait_ = true; this->inj_sent_++;
+    return;
+  }
 #define RX_HI(us) do { if (act) GPOS = (1 << p); kp_high(p); t += (us); while ((int32_t) (micros() - t) < 0) {} } while (0)
 #define RX_LO(us) do { if (act) kp_low(p); else kp_release(p); t += (us); while ((int32_t) (micros() - t) < 0) {} } while (0)
   t = micros();
@@ -434,14 +448,22 @@ void RunxinComponent::inject_keys(uint32_t keys, uint32_t ms, uint32_t every, ui
   if (ms < 100 || ms > 10000) ms = 1000;
   if (every > 50) every = 2;   // 0 - сами шлём кадры каждые 4 мс (как экран; для проверки с отключённым экраном)
   this->kpin_num_ = this->kout_pin_->get_pin();
-  this->kout_pin_->digital_write(false);   // защёлка HIGH, вывод отпущен
-  this->inj_keys_ = keys & 0x0F; this->inj_every_ = every; this->inj_mode_ = mode ? 1 : 0;
+  if (mode == 2) this->kout_pin_->digital_write(true);    // держим LOW (внешний резистор на 5 В)
+  else if (!this->hold_low_) this->kout_pin_->digital_write(false);   // защёлка HIGH, вывод отпущен
+  this->inj_keys_ = keys & 0x0F; this->inj_every_ = every; this->inj_mode_ = mode > 2 ? 0 : mode;
   this->inj_ctr_ = this->inj_sent_ = this->inj_busy_ = this->inj_reply_ = this->inj_garb_ = 0;
   this->inj_dt_min_ = 0xFFFFFFFF; this->inj_dt_max_ = 0;
   this->inj_until_ = millis() + ms;
   this->inj_on_ = true;
   if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("inject|идёт…");
 #endif
+}
+
+void RunxinComponent::line_hold_low(bool on) {
+  if (this->kout_pin_ == nullptr) return;
+  this->hold_low_ = on;
+  this->kout_pin_->digital_write(on);   // inverted: true = вывод в LOW
+  if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(on ? "hold|D1 держит линию в LOW" : "hold|линия отпущена");
 }
 
 void RunxinComponent::line_probe(uint32_t us) {

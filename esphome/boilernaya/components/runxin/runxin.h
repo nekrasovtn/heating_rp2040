@@ -65,7 +65,9 @@ class RunxinComponent : public Component {
   void slot_scan(uint32_t hold_us, uint32_t ms);
   void key_out_test(uint32_t ms);
   void line_stats(uint32_t seconds);
-  void line_probe(uint32_t us);                          // можно ли поднять линию в паузе (D1 даёт HIGH, меряем)
+  void line_probe(uint32_t us);
+  void line_hold_low(bool on);   // для режима с резистором 5V -> DATA: D1 держит линию в LOW
+  bool hold_low_{false};                          // можно ли поднять линию в паузе (D1 даёт HIGH, меряем)
   void inject_keys(uint32_t keys, uint32_t ms, uint32_t every, uint32_t mode);  // свой кадр A в паузе после кадра B
 
   void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
