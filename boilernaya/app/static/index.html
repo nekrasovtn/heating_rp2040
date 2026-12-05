@@ -706,6 +706,15 @@ const KEY_STEPS = [
   ["ok", "Коротко нажмите ✓ (подтвердить) 2 раза", "Кнопки сейчас заблокированы (на экране замок), поэтому промывка не запустится. Если замка нет — подождите минуту, пока клапан заблокируется сам.", 6],
   ["hold_ok", "Нажмите и держите ✓ (подтвердить)", "Нажмите, когда появится «ЗАПИСЬ», и держите до конца отсчёта. Пока кнопки заблокированы — это безопасно.", 7],
   ["unlock", "Зажмите ▲ и ▼ одновременно и держите", "Зажмите, когда появится «ЗАПИСЬ», и держите до конца отсчёта — так клапан разблокируется. После этого ничего не нажимайте: блокировка включится сама.", 8]];
+// порядок «на разблокированном экране»: меню -> выбор -> вниз -> вверх -> обе
+const KEY_STEPS_UNLOCKED = [
+  ["unlock", "Разблокируйте клапан: зажмите ▲ и ▼ одновременно", "Зажмите, когда появится «ЗАПИСЬ», и держите до конца отсчёта. Дальше шаги идут друг за другом — не задерживайтесь, чтобы клапан не заблокировался снова.", 7],
+  ["idle", "Ничего не нажимайте", "Клапан разблокирован (замка на экране нет). Записываю линию в покое — эталон для сравнения.", 5],
+  ["menu", "Нажмите «Меню» один раз", "", 6],
+  ["ok", "Нажмите ✓ (выбор) один раз", "Откроется пункт меню. Ничего в нём не подтверждайте.", 6],
+  ["down", "Нажмите ▼ (вниз) 2 раза", "Если в пункте меняется число — не страшно, без ✓ оно не сохранится.", 6],
+  ["up", "Нажмите ▲ (вверх) 2 раза", "", 6],
+  ["both", "Зажмите ▲ и ▼ одновременно и держите", "Держите до конца отсчёта.", 7]];
 const SCR_STEPS = [
   ["scr_main", "Основной экран", "Не нажимайте кнопки — на экране обычный режим.", 3],
   ["scr_vol", "Остаток до промывки", "Кнопками ▲/▼ выведите на экран остаток воды до промывки (м³). Если не листается — разблокируйте (▲+▼).", 3],
@@ -735,19 +744,23 @@ async function keyscanWizard(dev) {
   m.innerHTML = `<div class="box"><div class="row spread"><h2 style="margin:0">Обучение клапана</h2><button class="secondary" data-x>Закрыть</button></div><div data-body style="overflow:auto"></div></div>`;
   document.body.appendChild(m);
   const body = m.querySelector("[data-body]"); m.querySelector("[data-x]").onclick = () => m.remove();
-  const results = []; let model = cur?.title || "", probes = false, steps = [];
+  const results = []; let model = cur?.title || "", probes = false, steps = [], keyOrder = "unlocked";
   const prep = () => { body.innerHTML = `<div class="hint">Мастер по шагам скажет, что вывести на экран клапана и какие кнопки нажать, а плата запишет, что идёт по проводу DATA. Встаньте у клапана — каждый шаг занимает несколько секунд.</div>
       <label class="field" style="margin-top:10px"><span>Модель клапана (как написано на нём)</span><input type="text" data-model value="${esc(model)}"></label>
+      <div class="lbl2" style="margin-top:8px">Порядок кнопок</div>
+      <div class="opts"><div class="radio on" data-order="unlocked"><input type="radio" checked><span><b>На разблокированном экране</b><small>разблокировка → меню → выбор → ▼ → ▲ → ▲+▼</small></span></div>
+        <div class="radio" data-order="locked"><input type="radio"><span><b>На заблокированном экране</b><small>▲ → ▼ → меню → ✓ → ✓ держать → разблокировка</small></span></div></div>
       <div class="lbl2" style="margin-top:8px">Что записать</div>
       <div class="opts"><div class="radio on" data-what="all"><input type="radio" checked><span><b>Экран и кнопки</b><small>${SCR_STEPS.length + KEY_STEPS.length} шагов</small></span></div>
         <div class="radio" data-what="scr"><input type="radio"><span><b>Только экран</b><small>${SCR_STEPS.length} шага</small></span></div>
         <div class="radio" data-what="keys"><input type="radio"><span><b>Только кнопки</b><small>${KEY_STEPS.length} шагов</small></span></div></div>
       <label class="switch" style="margin-top:8px"><span>Кнопки на отдельных проводах<small>только для клапанов, где кнопки не на проводе DATA: подключите их к K1–K3 через делители 47к/100к</small></span><span class="toggle"><input type="checkbox" data-probes><i></i></span></label>
       <div class="row" style="margin-top:12px"><button data-go>Начать</button></div>`;
-    let what = "all";
+    let what = "all", order = "unlocked";
+    body.querySelectorAll("[data-order]").forEach(r => r.onclick = () => { order = r.dataset.order; body.querySelectorAll("[data-order]").forEach(x => { x.classList.toggle("on", x === r); x.querySelector("input").checked = x === r; }); });
     body.querySelectorAll("[data-what]").forEach(r => r.onclick = () => { what = r.dataset.what; body.querySelectorAll("[data-what]").forEach(x => { x.classList.toggle("on", x === r); x.querySelector("input").checked = x === r; }); });
     body.querySelector("[data-go]").onclick = () => { model = body.querySelector("[data-model]").value.trim() || "неизвестная модель"; probes = body.querySelector("[data-probes]").checked;
-      steps = [...(what !== "keys" ? SCR_STEPS.map(x => [...x, true]) : []), ...(what !== "scr" ? KEY_STEPS.map(x => [...x, false]) : [])]; run(0); }; };
+      steps = [...(what !== "keys" ? SCR_STEPS.map(x => [...x, true]) : []), ...(what !== "scr" ? (order === "unlocked" ? KEY_STEPS_UNLOCKED : KEY_STEPS).map(x => [...x, false]) : [])]; keyOrder = order; run(0); }; };
   const poll = async (step, ms) => { const t0 = Date.now();
     while (Date.now() - t0 < ms + 15000) { await new Promise(r => setTimeout(r, 1000));
       try { const r = await api("api/keyscan?dev=" + dev); if (r.status === "done:" + step) return r; } catch (e) {} }
@@ -786,13 +799,14 @@ async function keyscanWizard(dev) {
   };
   const finish = async () => {
     const fw = S.ha?.esp?.[dev]?.sw || "";
-    const report = {model, valve_profile: valveOf(role), firmware: fw, board: (ESP?.wrappers || []).find(x => x.role === role)?.board, date: new Date().toISOString().slice(0, 10), steps: results};
+    const report = {model, key_order: keyOrder, valve_profile: valveOf(role), firmware: fw, board: (ESP?.wrappers || []).find(x => x.role === role)?.board, date: new Date().toISOString().slice(0, 10), steps: results};
     const txt = JSON.stringify(report, null, 1);
     const time = new Date().toLocaleString("ru");
     try { await api("api/keyscan/save", {dev, time, results: report}); } catch (e) {}
     const issue = "https://github.com/nekrasovtn/heating_rp2040/issues/new?labels=valve-profile&title=" + encodeURIComponent("Обучение клапана: " + model) +
       "&body=" + encodeURIComponent(`Модель клапана: ${model}\nСобрано мастером обучения приложения «Бойлерная».\n\n\`\`\`json\n${txt.slice(0, 6000)}\n\`\`\``);
     body.innerHTML = `<div class="mstat ok"><span class="sp"></span>✓ Все шаги записаны и сохранены в приложении</div>
+      ${keyOrder === "unlocked" && results.some(r => r.kind === "key") ? `<div class="banner card" style="margin:8px 0"><div><b>Выйдите из меню клапана</b><div class="hint">Нажимайте «Меню», пока не вернётся обычный экран. ✓ не нажимайте — тогда изменённое в пункте меню не сохранится. Проверьте, что на экране обычные показания.</div></div></div>` : ""}
       <div class="hint" style="margin-top:8px">Чтобы обучением могли пользоваться другие контроллеры с этой моделью клапана, отправьте его на GitHub: откроется готовая заявка, останется нажать «Submit» (нужен аккаунт GitHub). После проверки по ней будет сделан профиль модели, и она появится в списке «Модель клапана» при настройке.</div>
       <pre style="min-height:0;max-height:260px">${esc(txt)}</pre>
       <div class="row" style="margin-top:10px;gap:8px"><a class="btn" href="${esc(issue)}" target="_blank">Отправить на GitHub ↗</a><button class="secondary" data-copy>Скопировать</button></div>`;
