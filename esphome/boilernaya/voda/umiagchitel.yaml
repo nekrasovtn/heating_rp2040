@@ -51,6 +51,7 @@ sensor:
           static float prev = NAN;
           float v = x;
           if (std::isnan(v)) return;
+          id(runxin_valve).brine_upstream_total(v);   // счётчик до умягчителя - для расчёта медленной промывки
           float d = std::isnan(prev) ? 0 : v - prev;
           prev = v;
           float so = id(so_rem).state, ox = id(ox_rem_r).state;

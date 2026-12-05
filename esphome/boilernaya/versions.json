@@ -23,7 +23,7 @@
     ]
   },
   "water-filter": {
-    "version": "1.6.2",
+    "version": "1.6.3",
     "file": "water-filter.yaml",
     "title": "Обезжелезивание (Оксидайзер)",
     "board_default": "esp32dev",
@@ -51,7 +51,7 @@
     ]
   },
   "water-softener": {
-    "version": "1.5.1",
+    "version": "1.6.0",
     "file": "water-softener.yaml",
     "title": "Умягчитель",
     "board_default": "d1_mini",
@@ -99,7 +99,10 @@
     "brine/hcsr04.yaml",
     "brine/a02yyuw.yaml",
     "brine/vl53l0x.yaml",
-    "brine/flow.yaml"
+    "brine/flow.yaml",
+    "brine/tfluna.yaml",
+    "brine/sharp.yaml",
+    "brine/inlet.yaml"
   ],
   "valves": [
     {

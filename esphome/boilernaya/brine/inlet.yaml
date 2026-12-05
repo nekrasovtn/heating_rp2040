@@ -1,0 +1,16 @@
+# Счётчик воды на входе умягчителя (импульсный выход: геркон 1 имп = 10 л, или датчик Холла).
+# Нужен для косвенного расчёта раствора, если перед умягчителем нет оксидайзера со своим счётчиком.
+# vars: pin. Геркон: между выводом и GND (подтяжка внутри ESP). Литров на импульс - в HA.
+sensor:
+  - platform: pulse_counter
+    id: brine_inlet_rate
+    pin:
+      number: ${pin}
+      mode: {input: true, pullup: true}
+    update_interval: 5s
+    internal: true
+    total:
+      id: brine_inlet_total
+      internal: true
+      on_value:
+        - lambda: 'id(runxin_valve).brine_inlet_pulses(x);'

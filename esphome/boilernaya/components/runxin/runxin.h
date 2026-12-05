@@ -69,27 +69,26 @@ class RunxinComponent : public Component {
   // кнопки клапана: «M B U D L N» (Меню, Назад/этап/регенерация, ▲, ▼, разблокировать, следующий этап)
   bool key_sequence(const std::string &seq);
   bool keys_busy() const { return this->seq_n_ != 0; }
-  // солевой бак
-  void brine_input(uint8_t kind, float dist_m);   // 0 - датчик уровня воды, 1 - датчик соли; расстояние, м
-  void brine_flow_pulses(float total);
-  void brine_cfg(int mode, float depth_cm, float target_cm, float target_l, float pulses_per_l, float salt_full_cm,
-                 float salt_depth_cm = NAN);
+  // солевой бак (умягчитель): доза соли по датчику протока, косвенный расчёт раствора, уровень соли
+  enum BrineOut : uint8_t { BO_SALT_CM = 0, BO_SALT_PCT, BO_VOL, BO_TIME, BO_TARGET_VOL, BO_DOSE, BO_SALT_USED, BO_RATE,
+                            BO_RINSE_FLOW, BO_DRAW_FLOW, BO_DRAW_TIME, BO_CONC, BO_VEL, BO_COUNT };
+  void set_brine_sensor(uint8_t i, sensor::Sensor *s) { if (i < BO_COUNT) this->br_out_[i] = s; }
+  void set_brine_text(text_sensor::TextSensor *status, text_sensor::TextSensor *alert) { this->br_status_t_ = status; this->br_alert_t_ = alert; }
+  void brine_input(uint8_t kind, float dist_m);   // датчик соли: расстояние до поверхности соли, м (kind оставлен для совместимости)
+  void brine_flow_pulses(float total);            // датчик протока на трубке набора (импульсы всего)
+  void brine_inlet_pulses(float total);           // счётчик воды на входе умягчителя (импульсы всего)
+  void brine_upstream_total(float m3);            // счётчик оксидайзера до умягчителя (м³), если колонны две
+  void brine_cfg(int mode, float ppl, float salt_depth_cm, float salt_full_cm, float inlet_lpp);
+  // колонна и паспорт смолы: колонна (индекс), инжектор (0 - по колонне), загрузка л, соль г/л,
+  // концентрация мин/макс %, скорость мин/макс м/ч, давление бар, добавка воды после сухой соли %
+  void brine_resin(int column, int injector, float media_l, float dose_gpl, float cmin, float cmax, float vmin, float vmax,
+                   float bar, float dry_pct);
   bool brine_measure_salt(bool manual);
-  void brine_learn(bool start_now);
-  void set_brine_apply(std::function<void(float, float, float)> f) { this->br_apply_ = std::move(f); }
-  void set_brine_extra(text_sensor::TextSensor *alert, sensor::Sensor *fill_time) {
-    this->br_alert_t_ = alert; this->br_time_s_ = fill_time;
-    if (fill_time != nullptr && this->br_last_fill_s_ > 0) fill_time->publish_state(roundf(this->br_last_fill_s_ / 6.0f) / 10.0f);
-  }
-  void brine_fallback_pct(float pct) { if (std::isfinite(pct) && pct >= 0 && pct <= 95) this->br_fb_pct_ = pct; }
+  void brine_salt_added();                        // засыпали сухую соль - в следующий набор добавить воды
   // прервать регенерацию («Назад» на каждом этапе) и повторить её в следующее время регенерации
   void abort_regen();
   void cancel_restart();
   void set_regen_control_text(text_sensor::TextSensor *t) { this->rc_status_t_ = t; }
-  void set_brine_outputs(sensor::Sensor *lvl, sensor::Sensor *salt, sensor::Sensor *salt_pct, sensor::Sensor *vol,
-                         text_sensor::TextSensor *status) {
-    this->br_lvl_s_ = lvl; this->br_salt_s_ = salt; this->br_salt_pct_s_ = salt_pct; this->br_vol_s_ = vol; this->br_status_t_ = status;
-  }
 
   void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
   void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
@@ -236,26 +235,32 @@ class RunxinComponent : public Component {
   bool locked_() const;
   int cur_stage_(float *rem) const;
   // солевой бак
-  sensor::Sensor *br_lvl_s_{nullptr}, *br_salt_s_{nullptr}, *br_salt_pct_s_{nullptr}, *br_vol_s_{nullptr};
-  text_sensor::TextSensor *br_status_t_{nullptr};
-  int br_mode_{0};   // 0 выкл, 1 по уровню, 2 по протоку, 3 что раньше
-  float br_depth_{100}, br_tgt_cm_{30}, br_tgt_l_{20}, br_ppl_{450}, br_salt_full_{80}, br_salt_depth_{100};
-  float br_lvl0_{NAN}, br_salt_cm_{NAN};
-  bool br_warned_{false};
-  // аварийный набор по времени прошлого набора
-  text_sensor::TextSensor *br_alert_t_{nullptr};
-  sensor::Sensor *br_time_s_{nullptr};
-  float br_last_fill_s_{0}, br_fb_pct_{50}, br_fb_s_{0}, br_rem0_{0}, br_skip_s_{0};
-  bool br_fb_{false}, br_fb_checked_{false};
+  sensor::Sensor *br_out_[BO_COUNT]{};
+  text_sensor::TextSensor *br_status_t_{nullptr}, *br_alert_t_{nullptr};
+  int br_mode_{0};   // 0 - набор по таймеру клапана, 1 - остановка по датчику протока
+  float br_ppl_{450}, br_salt_full_{80}, br_salt_depth_{100}, br_inlet_lpp_{10};
+  int br_column_{5}, br_injector_{0};
+  float br_media_{50}, br_dose_gpl_{120}, br_cmin_{9}, br_cmax_{12}, br_vmin_{2}, br_vmax_{4}, br_bar_{2.5f}, br_dry_pct_{10};
+  // учёт
+  float br_salt_dist_{0}, br_salt_cm_{NAN}, br_salt_prev_cm_{NAN}, br_pulses_{0}, br_flow0_{0}, br_fb_pct_{0};
+  float br_inlet_{0}, br_up_l_{NAN}, br_mot0_{NAN}, br_rem0_{0}, br_rem3_{0}, br_target_{0}, br_fb_s_{0};
+  uint32_t br_salt_ms_{0}, br_fill_ms_{0}, br_act_ms_{0}, br_tick_{0}, br_vol_pub_{0}, br_mot_ms_{0}, br_inlet_ms_{0}, br_up_ms_{0};
+  bool br_has_salt_{false}, br_has_flow_{false}, br_has_inlet_{false}, br_acted_{false}, br_salt_done_{false};
+  bool br_fb_{false}, br_fb_checked_{false}, br_dry_{false}, br_dry_used_{false}, br_low_sent_{false};
+  uint8_t br_tries_{0};
+  int br_prev_st_{0};
+  struct BrPref { float last_vol; float last_s; float rate; float rinse; uint8_t dry; };
+  BrPref br_p_{0, 0, 0, 0, 0};
   ESPPreferenceObject br_pref_;
+  void brine_loop_(uint32_t now);
+  void brine_status_(const char *s);
   void brine_alert_(const char *title, const std::string &msg);
   void brine_stop_(uint32_t now, const char *why);
-  std::function<void(float, float, float)> br_apply_;
-  // обучение
-  bool lr_on_{false};
-  uint8_t lr_phase_{0};
-  float lr_empty_{NAN}, lr_fill_{NAN};
-  void learn_finish_(float vol);
+  void brine_pub_(uint8_t i, float v, float scale = 10.0f);
+  void brine_save_();
+  void brine_targets_();
+  void brine_indirect_(uint32_t now);
+  bool brine_motive_l_(float &l, uint32_t &ms) const;
   // прерывание и повтор регенерации
   text_sensor::TextSensor *rc_status_t_{nullptr};
   int vclock_min_{0}, rstart_min_{-1}, rs_min_{-1};
@@ -270,13 +275,6 @@ class RunxinComponent : public Component {
   void rs_save_();
   void ab_loop_(uint32_t now);
   void rs_loop_(uint32_t now);
-  float br_lvl_dist_{0}, br_lvl_cm_{0}, br_salt_dist_{0}, br_pulses_{0}, br_flow0_{0};
-  uint32_t br_lvl_ms_{0}, br_salt_ms_{0}, br_fill_ms_{0}, br_act_ms_{0}, br_tick_{0}, br_vol_pub_{0};
-  bool br_lvl_new_{false}, br_has_salt_{false}, br_has_flow_{false}, br_acted_{false}, br_salt_done_{false};
-  uint8_t br_tries_{0}, br_hits_{0};
-  int br_prev_st_{0};
-  void brine_loop_(uint32_t now);
-  void brine_status_(const char *s);
   int16_t pending_addr_{-1};
   volatile uint16_t rb_[RB_SIZE]{};
   volatile uint16_t rb_head_{0};

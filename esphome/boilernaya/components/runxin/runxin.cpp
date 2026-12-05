@@ -230,9 +230,9 @@ void RunxinComponent::setup() {
     this->probes_[i].pin->setup();
     this->probes_[i].isr = this->probes_[i].pin->to_isr();
   }
-  this->br_pref_ = global_preferences->make_preference<float>(fnv1_hash("runxin_brine_fill_s"), true);
-  float lf = 0;
-  if (this->br_pref_.load(&lf) && std::isfinite(lf) && lf > 30 && lf < 4 * 3600) this->br_last_fill_s_ = lf;
+  this->br_pref_ = global_preferences->make_preference<BrPref>(fnv1_hash("runxin_brine_v2"), true);
+  if (!this->br_pref_.load(&this->br_p_) || !std::isfinite(this->br_p_.last_vol)) this->br_p_ = BrPref{0, 0, 0, 0, 0};
+  this->br_dry_ = this->br_p_.dry == 1;
   this->rs_pref_ = global_preferences->make_preference<RsPref>(fnv1_hash("runxin_regen_restart"), true);
   RsPref rp{};
   if (this->rs_pref_.load(&rp) && rp.pending == 1 && rp.min >= 0 && rp.min < 1440) {
@@ -512,20 +512,45 @@ void RunxinComponent::seq_loop_(uint32_t now) {
 }
 
 // ---------------------------------------------------------------------------
-//  Солевой бак: остановка набора воды по уровню или протоку, замер соли.
-//  Без датчиков ничего не делает - клапан набирает воду по своему таймеру.
+//  Солевой бак умягчителя.
+//  * Доза соли: загрузка (л) × г/л по паспорту смолы. Насыщенный раствор - 0.357 кг соли
+//    на литр воды, поэтому набор воды = доза / 0.357. Набор останавливается по датчику
+//    протока на трубке набора («Назад» на клапане); время набора на клапане - с запасом.
+//  * После засыпки сухой соли часть раствора впитывается в неё - один раз доливаем больше.
+//  * Косвенно (если есть счётчик воды до умягчителя - оксидайзер или счётчик на входе):
+//    поток воды через инжектор на медленной промывке, забор раствора по таблице инжектора,
+//    концентрация раствора, идущего в смолу, и скорость потока через колонну.
+//  * Уровень соли - датчиком над баком в конце забора раствора (бак почти пустой).
+//  Без датчиков ничего не меняется: клапан набирает воду по своему таймеру.
 // ---------------------------------------------------------------------------
+static const float SALT_PER_L = 0.357f;    // кг соли растворяется в литре воды (насыщенный раствор)
+static const float BRINE_KG_L = 0.317f;    // кг соли в литре насыщенного раствора
+static const float BRINE_RHO = 1.2f;       // кг/л насыщенного раствора
+static const float BRINE_VOL = 1.12f;      // л раствора из литра воды
+// колонны: диаметр, дюймы
+static const char *const COL_NAME[] = {"0844", "0948", "1035", "1044", "1054", "1252", "1354", "1465", "1665", "1865"};
+static const float COL_IN[] = {8, 9, 10, 10, 10, 12, 13, 14, 16, 18};
+// инжекторы Runxin 6301-6310: забор раствора, л/мин при 1.5 и 3 бар
+static const float INJ_Q15[] = {0.81f, 1.12f, 1.58f, 2.21f, 2.45f, 3.30f, 3.44f, 4.08f, 5.19f, 5.69f};
+static const float INJ_Q30[] = {1.30f, 1.81f, 2.18f, 3.05f, 3.66f, 4.74f, 5.15f, 5.95f, 7.50f, 8.60f};
+static int inj_for_inches(float d) {
+  if (d <= 6.5f) return 0; if (d <= 7.5f) return 1; if (d <= 8.5f) return 2; if (d <= 9.5f) return 3; if (d <= 11) return 4;
+  if (d <= 12.5f) return 5; if (d <= 13.5f) return 6; if (d <= 15) return 7; if (d <= 17) return 8; return 9;
+}
+
+void RunxinComponent::brine_pub_(uint8_t i, float v, float scale) {
+  if (i < BO_COUNT && this->br_out_[i] != nullptr && std::isfinite(v)) this->br_out_[i]->publish_state(roundf(v * scale) / scale);
+}
+
+void RunxinComponent::brine_save_() {
+  this->br_p_.dry = this->br_dry_ ? 1 : 0;
+  this->br_pref_.save(&this->br_p_);
+  global_preferences->sync();
+}
+
 void RunxinComponent::brine_input(uint8_t kind, float dist_m) {
-  if (!std::isfinite(dist_m) || dist_m <= 0.005f || dist_m > 4.0f) return;
-  uint32_t now = millis();
-  if (kind == 0) {
-    this->br_lvl_dist_ = dist_m; this->br_lvl_ms_ = now; this->br_lvl_new_ = true;
-    float cm = this->br_depth_ - dist_m * 100.0f;
-    this->br_lvl_cm_ = cm;
-    if (this->br_lvl_s_ != nullptr) this->br_lvl_s_->publish_state(roundf(cm * 10.0f) / 10.0f);
-  } else {
-    this->br_salt_dist_ = dist_m; this->br_salt_ms_ = now; this->br_has_salt_ = true;
-  }
+  if (!std::isfinite(dist_m) || dist_m <= 0.005f || dist_m > 6.0f) return;
+  this->br_salt_dist_ = dist_m; this->br_salt_ms_ = millis(); this->br_has_salt_ = true;
 }
 
 void RunxinComponent::brine_flow_pulses(float total) {
@@ -533,14 +558,57 @@ void RunxinComponent::brine_flow_pulses(float total) {
   this->br_pulses_ = total; this->br_has_flow_ = true;
 }
 
-void RunxinComponent::brine_cfg(int mode, float depth, float tgt_cm, float tgt_l, float ppl, float salt_full, float salt_depth) {
-  if (std::isfinite(salt_depth) && salt_depth > 5) this->br_salt_depth_ = salt_depth;
-  this->br_mode_ = mode;
-  if (std::isfinite(depth) && depth > 5) this->br_depth_ = depth;
-  if (std::isfinite(tgt_cm)) this->br_tgt_cm_ = tgt_cm;
-  if (std::isfinite(tgt_l)) this->br_tgt_l_ = tgt_l;
+void RunxinComponent::brine_inlet_pulses(float total) {
+  if (!std::isfinite(total)) return;
+  this->br_inlet_ = total; this->br_has_inlet_ = true; this->br_inlet_ms_ = millis();
+}
+
+void RunxinComponent::brine_upstream_total(float m3) {
+  if (!std::isfinite(m3) || m3 < 0) return;
+  this->br_up_l_ = m3 * 1000.0f; this->br_up_ms_ = millis();
+}
+
+// литры воды, прошедшие до умягчителя (счётчик на входе точнее, иначе оксидайзер)
+bool RunxinComponent::brine_motive_l_(float &l, uint32_t &ms) const {
+  uint32_t now = millis();
+  if (this->br_has_inlet_) { l = this->br_inlet_ * this->br_inlet_lpp_; ms = now; return true; }
+  if (std::isfinite(this->br_up_l_) && now - this->br_up_ms_ < 120000) { l = this->br_up_l_; ms = now; return true; }
+  return false;
+}
+
+void RunxinComponent::brine_cfg(int mode, float ppl, float salt_depth, float salt_full, float inlet_lpp) {
+  this->br_mode_ = mode == 1 ? 1 : 0;
   if (std::isfinite(ppl) && ppl > 0.1f) this->br_ppl_ = ppl;
-  if (std::isfinite(salt_full)) this->br_salt_full_ = salt_full;
+  if (std::isfinite(salt_depth) && salt_depth > 5) this->br_salt_depth_ = salt_depth;
+  if (std::isfinite(salt_full) && salt_full > 1) this->br_salt_full_ = salt_full;
+  if (std::isfinite(inlet_lpp) && inlet_lpp > 0) this->br_inlet_lpp_ = inlet_lpp;
+}
+
+void RunxinComponent::brine_resin(int column, int injector, float media_l, float dose_gpl, float cmin, float cmax,
+                                  float vmin, float vmax, float bar, float dry_pct) {
+  if (column >= 0 && column < 10) this->br_column_ = column;
+  if (injector >= 0 && injector <= 10) this->br_injector_ = injector;
+  if (std::isfinite(media_l) && media_l > 1) this->br_media_ = media_l;
+  if (std::isfinite(dose_gpl) && dose_gpl > 10) this->br_dose_gpl_ = dose_gpl;
+  if (std::isfinite(cmin)) this->br_cmin_ = cmin;
+  if (std::isfinite(cmax)) this->br_cmax_ = cmax;
+  if (std::isfinite(vmin)) this->br_vmin_ = vmin;
+  if (std::isfinite(vmax)) this->br_vmax_ = vmax;
+  if (std::isfinite(bar) && bar > 0.5f) this->br_bar_ = bar;
+  if (std::isfinite(dry_pct) && dry_pct >= 0 && dry_pct <= 50) this->br_dry_pct_ = dry_pct;
+  this->brine_targets_();
+}
+
+// доза соли и набор воды на следующую промывку
+void RunxinComponent::brine_targets_() {
+  float dose = this->br_media_ * this->br_dose_gpl_ / 1000.0f;
+  float vol = dose / SALT_PER_L;
+  if (this->br_dry_) vol *= 1.0f + this->br_dry_pct_ / 100.0f;
+  if (fabsf(vol - this->br_target_) > 0.05f) {
+    this->br_target_ = vol;
+    this->brine_pub_(BO_DOSE, dose);
+    this->brine_pub_(BO_TARGET_VOL, vol);
+  }
 }
 
 void RunxinComponent::brine_status_(const char *s) {
@@ -549,40 +617,56 @@ void RunxinComponent::brine_status_(const char *s) {
   this->br_status_t_->publish_state(s);
 }
 
-bool RunxinComponent::brine_measure_salt(bool manual) {
-  uint32_t now = millis();
-  float d, depth;
-  bool single = false;
-  if (this->br_has_salt_ && now - this->br_salt_ms_ < 10000) { d = this->br_salt_dist_; depth = this->br_salt_depth_; }
-  else if (!this->br_has_salt_ && this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000) { d = this->br_lvl_dist_; depth = this->br_depth_; single = true; }
-  else { if (manual) this->brine_status_("Замер соли: нет данных от датчика"); return false; }
-  float cm = depth - d * 100.0f;
-  if (cm < 0) cm = 0;
-  if (this->br_salt_s_ != nullptr) this->br_salt_s_->publish_state(roundf(cm * 10.0f) / 10.0f);
-  if (this->br_salt_pct_s_ != nullptr && this->br_salt_full_ > 1) {
-    float pc = cm / this->br_salt_full_ * 100.0f;
-    this->br_salt_pct_s_->publish_state(roundf(pc < 0 ? 0 : pc > 100 ? 100 : pc));
-  }
-  this->br_salt_cm_ = cm;
-  char b[160];
-  if (single && cm >= this->br_tgt_cm_ - 1) {
-    snprintf(b, sizeof(b), "Соль %.0f см - выше уровня, до которого набирается вода (%.0f см): набор пойдёт по аварийному сценарию", cm, this->br_tgt_cm_);
-    char m[260];
-    snprintf(m, sizeof(m), "Умягчитель: уровень соли %.0f см выше уровня, до которого набирается вода (%.0f см). Один датчик увидит соль вместо воды, поэтому бак будет набираться по времени прошлого набора минус %.0f%%. Лучше досыпать меньше соли.",
-             cm, this->br_tgt_cm_, this->br_fb_pct_);
-    if (!manual) this->brine_alert_("🧂 Соли больше порога", m);
-  } else
-    snprintf(b, sizeof(b), "Соль: %.0f см%s", cm, manual ? " (замер вручную)" : "");
-  this->brine_status_(b);
-  return true;
-}
-
 void RunxinComponent::brine_alert_(const char *title, const std::string &msg) {
   ESP_LOGW(TAG, "%s: %s", title, msg.c_str());
   if (this->br_alert_t_ == nullptr) return;
   char seq[16];
   snprintf(seq, sizeof(seq), "%u", (unsigned) (millis() / 1000));
   this->br_alert_t_->publish_state(std::string(seq) + "|" + title + "|" + msg);
+}
+
+void RunxinComponent::brine_salt_added() {
+  this->br_dry_ = true;
+  this->brine_targets_();
+  this->brine_save_();
+  char b[120];
+  snprintf(b, sizeof(b), "Отмечена засыпка сухой соли: в следующий набор +%.0f%% воды (%.1f л)", this->br_dry_pct_, this->br_target_);
+  this->brine_status_(b);
+}
+
+bool RunxinComponent::brine_measure_salt(bool manual) {
+  uint32_t now = millis();
+  if (!this->br_has_salt_ || now - this->br_salt_ms_ > 10000) {
+    if (manual) this->brine_status_("Замер соли: нет данных от датчика");
+    return false;
+  }
+  float cm = this->br_salt_depth_ - this->br_salt_dist_ * 100.0f;
+  if (cm < 0) cm = 0;
+  float pc = cm / this->br_salt_full_ * 100.0f;
+  if (pc > 100) pc = 100;
+  this->brine_pub_(BO_SALT_CM, cm, 1.0f);
+  this->brine_pub_(BO_SALT_PCT, pc, 1.0f);
+  // соли стало заметно больше - досыпали сухую соль
+  if (std::isfinite(this->br_salt_prev_cm_) && cm - this->br_salt_prev_cm_ >= 5.0f && !this->br_dry_) {
+    this->br_dry_ = true;
+    this->brine_targets_();
+    this->brine_save_();
+  }
+  this->br_salt_prev_cm_ = cm;
+  this->br_salt_cm_ = cm;
+  char b[140];
+  snprintf(b, sizeof(b), "Соль: %.0f см (%.0f%%)%s%s", cm, pc, this->br_dry_ ? ", досыпана сухая - воды будет больше" : "",
+           manual ? " - замер вручную" : "");
+  this->brine_status_(b);
+  if (pc < 15 && !this->br_low_sent_) {
+    this->br_low_sent_ = true;
+    char m[160];
+    snprintf(m, sizeof(m), "Умягчитель: соли в баке около %.0f%% (%.0f см). Досыпьте соль - иначе раствор будет слабым.", pc, cm);
+    this->brine_alert_("🧂 Мало соли по датчику", m);
+  } else if (pc >= 25) {
+    this->br_low_sent_ = false;
+  }
+  return true;
 }
 
 void RunxinComponent::brine_stop_(uint32_t now, const char *why) {
@@ -595,82 +679,125 @@ void RunxinComponent::brine_stop_(uint32_t now, const char *why) {
   this->brine_status_(b);
 }
 
+// косвенный расчёт по медленной промывке (этап 3)
+void RunxinComponent::brine_indirect_(uint32_t now) {
+  float l; uint32_t ms;
+  if (!std::isfinite(this->br_mot0_) || !this->brine_motive_l_(l, ms)) return;
+  float min = (now - this->br_mot_ms_) / 60000.0f;
+  float dv = l - this->br_mot0_;
+  this->br_mot0_ = NAN;
+  if (min < 10 || dv < 5 || dv > 2000) return;   // этап прошёл не целиком или данных нет
+  float qm = dv / min;                             // вода через инжектор, л/мин
+  float d = COL_IN[this->br_column_] * 0.0254f;
+  float area = 3.14159f * d * d / 4.0f;            // м²
+  int inj = this->br_injector_ > 0 ? this->br_injector_ - 1 : inj_for_inches(COL_IN[this->br_column_]);
+  float bar = this->br_bar_ < 1.0f ? 1.0f : (this->br_bar_ > 6.0f ? 6.0f : this->br_bar_);
+  float qb = INJ_Q15[inj] + (INJ_Q30[inj] - INJ_Q15[inj]) * (bar - 1.5f) / 1.5f;   // забор раствора, л/мин
+  if (qb < 0.2f) qb = 0.2f;
+  float conc = BRINE_KG_L * qb / (BRINE_RHO * qb + qm) * 100.0f;                   // % соли в потоке через смолу
+  float vel = (qb + qm) * 0.06f / area;                                             // м/ч, пока идёт раствор
+  float vb = this->br_p_.last_vol * BRINE_VOL;                                      // раствор от прошлого набора
+  float tb = vb > 0.5f ? vb / qb : NAN;
+  this->br_p_.rinse = qm;
+  this->brine_save_();
+  this->brine_pub_(BO_RINSE_FLOW, qm, 100.0f);
+  this->brine_pub_(BO_DRAW_FLOW, qb, 100.0f);
+  this->brine_pub_(BO_CONC, conc);
+  this->brine_pub_(BO_VEL, vel);
+  if (std::isfinite(tb)) this->brine_pub_(BO_DRAW_TIME, tb);
+  ESP_LOGI(TAG, "Медленная промывка: вода %.2f л/мин, раствор %.2f л/мин (инжектор 630%d), %.1f%%, %.1f м/ч", qm, qb, inj + 1, conc, vel);
+  char m[300];
+  if (conc < this->br_cmin_ || conc > this->br_cmax_) {
+    snprintf(m, sizeof(m), "Умягчитель: раствор в смолу идёт около %.1f%% соли, по паспорту смолы %.0f-%.0f%%. "
+             "Забор %.1f л/мин (инжектор 630%d при %.1f бар), вода через инжектор %.1f л/мин.%s",
+             conc, this->br_cmin_, this->br_cmax_, qb, inj + 1, bar, qm,
+             conc > this->br_cmax_ ? " Слишком крепкий: проверьте инжектор и давление." : " Слишком слабый: проверьте, что в баке есть соль и инжектор не забит.");
+    this->brine_alert_("⚠️ Концентрация раствора вне нормы", m);
+  }
+  if (vel < this->br_vmin_ || vel > this->br_vmax_) {
+    snprintf(m, sizeof(m), "Умягчитель: поток через колонну %s при заборе раствора около %.1f м/ч, по паспорту %.0f-%.0f м/ч.",
+             COL_NAME[this->br_column_], vel, this->br_vmin_, this->br_vmax_);
+    this->brine_alert_("⚠️ Скорость регенерации вне нормы", m);
+  }
+  if (std::isfinite(tb) && this->br_rem3_ > 1 && tb > this->br_rem3_ * 0.9f) {
+    snprintf(m, sizeof(m), "Умягчитель: %.0f л раствора при заборе %.1f л/мин засасываются около %.0f мин, а этап медленной промывки %.0f мин - раствор уходит не весь. Увеличьте время этапа или уменьшите дозу.",
+             vb, qb, tb, this->br_rem3_);
+    this->brine_alert_("⚠️ Раствор не успевает засосаться", m);
+  }
+}
+
 void RunxinComponent::brine_loop_(uint32_t now) {
   if (now - this->br_tick_ < 500) return;
   this->br_tick_ = now;
   float rem = 0;
   int st = this->cur_stage_(&rem);
-  bool use_lvl = this->br_mode_ == 1 || this->br_mode_ == 3;
-  bool use_flow = this->br_mode_ == 2 || this->br_mode_ == 3;
   float vol = this->br_has_flow_ ? (this->br_pulses_ - this->br_flow0_) / this->br_ppl_ : NAN;
 
   if (st != this->br_prev_st_) {
     int prev = this->br_prev_st_;
     this->br_prev_st_ = st;
+    if (prev == 3) this->brine_indirect_(now);
     if (prev == 4) {
-      if (this->br_has_flow_ && this->br_vol_s_ != nullptr) this->br_vol_s_->publish_state(roundf(vol * 10.0f) / 10.0f);
-      // время набора для аварийного сценария: только «честный» набор (по датчику или по таймеру клапана)
-      if (!this->br_fb_) {
-        float dur = this->br_acted_ ? (this->br_act_ms_ - this->br_fill_ms_) / 1000.0f + this->br_skip_s_
-                                    : this->br_rem0_ * 60.0f;
-        if (dur > 30 && dur < 4 * 3600) {
-          this->br_last_fill_s_ = dur;
-          this->br_pref_.save(&this->br_last_fill_s_);
-          global_preferences->sync();
-          if (this->br_time_s_ != nullptr) this->br_time_s_->publish_state(roundf(dur / 6.0f) / 10.0f);
+      float sec = (now - this->br_fill_ms_) / 1000.0f;
+      if (this->br_acted_) sec = (this->br_act_ms_ - this->br_fill_ms_) / 1000.0f + 3.0f;
+      bool counted = this->br_has_flow_ && vol > 1.0f && !this->br_fb_;
+      if (counted) {
+        float full = this->br_acted_ ? sec : this->br_rem0_ * 60.0f;   // по таймеру - время этапа клапана
+        this->br_p_.last_vol = vol;
+        this->br_p_.last_s = full;
+        if (full > 20) this->br_p_.rate = vol / (full / 60.0f);
+        if (this->br_dry_used_) { this->br_dry_ = false; this->br_dry_used_ = false; }
+        this->brine_save_();
+        this->brine_targets_();
+        this->brine_pub_(BO_VOL, vol);
+        this->brine_pub_(BO_TIME, full / 60.0f);
+        this->brine_pub_(BO_SALT_USED, vol * SALT_PER_L);
+        this->brine_pub_(BO_RATE, this->br_p_.rate, 100.0f);
+        char b[260];
+        if (!this->br_acted_) {
+          float need = this->br_target_ / fmaxf(this->br_p_.rate, 0.1f);
+          snprintf(b, sizeof(b), "Набрано %.1f л за %.1f мин (%.1f л/мин) = %.1f кг соли. Для дозы %.1f кг нужно %.1f л: время набора на клапане поставьте %.0f мин (с запасом) и включите остановку по датчику",
+                   vol, full / 60.0f, this->br_p_.rate, vol * SALT_PER_L, this->br_target_ * SALT_PER_L, this->br_target_, ceilf(need * 1.4f));
+          this->brine_status_(b);
+          if (this->br_mode_ == 1 && vol < this->br_target_ * 0.95f) {
+            snprintf(b, sizeof(b), "Умягчитель: за время набора на клапане (%.0f мин) набралось только %.1f л из %.1f л. Увеличьте время «Заполнение солевого бака» на клапане до %.0f мин.",
+                     full / 60.0f, vol, this->br_target_, ceilf(need * 1.4f));
+            this->brine_alert_("⚠️ Не хватило времени набора воды", b);
+          }
         }
       }
-      if (this->lr_on_) this->learn_finish_(vol);
+    }
+    if (st == 3) {   // начало медленной промывки: точка отсчёта для косвенного расчёта
+      float l; uint32_t ms;
+      this->br_rem3_ = rem;
+      if (this->brine_motive_l_(l, ms)) { this->br_mot0_ = l; this->br_mot_ms_ = now; } else this->br_mot0_ = NAN;
     }
     if (st == 4) {
       this->br_fill_ms_ = now; this->br_flow0_ = this->br_pulses_; this->br_acted_ = false;
-      this->br_tries_ = 0; this->br_hits_ = 0; this->br_warned_ = false; this->br_fb_ = false; this->br_fb_checked_ = false;
+      this->br_tries_ = 0; this->br_fb_ = false; this->br_fb_checked_ = false;
       this->br_rem0_ = rem;
-      // этап мог начаться чуть раньше, чем мы увидели его экран
-      this->br_skip_s_ = 0;
-      if (prev == 3 && this->lr_on_ && this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000 && !std::isfinite(this->lr_empty_))
-        this->lr_empty_ = this->br_lvl_dist_;
       if (prev == 3 && !this->br_salt_done_) this->br_salt_done_ = this->brine_measure_salt(false);
-      this->br_lvl0_ = (this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000) ? this->br_lvl_cm_ : NAN;
-      if (this->lr_on_) this->brine_status_("Обучение: идёт набор воды по таймеру клапана");
-      else if (this->br_mode_ > 0) this->brine_status_("Набор воды в солевой бак");
+      this->brine_targets_();
+      this->br_dry_used_ = this->br_dry_;
       vol = 0;
+      if (this->br_mode_ == 1) {
+        char b[100];
+        snprintf(b, sizeof(b), "Набор воды: цель %.1f л (%.1f кг соли)%s", this->br_target_, this->br_target_ * SALT_PER_L,
+                 this->br_dry_ ? ", с добавкой на сухую соль" : "");
+        this->brine_status_(b);
+      }
     }
-    if (st == 0) {
-      this->br_salt_done_ = false;
-      if (prev != 0 && this->br_mode_ > 0 && !this->br_acted_) this->brine_status_("Ожидание регенерации");
-    }
+    if (st == 0) this->br_salt_done_ = false;
   }
-  if (st == 0 && (this->br_act_ms_ == 0 || now - this->br_act_ms_ > 600000)) {
-    const char *idle;
-    if (this->br_mode_ == 0) idle = "Выключено - набор воды по таймеру клапана";
-    else if (use_lvl && (this->br_lvl_ms_ == 0 || now - this->br_lvl_ms_ > 30000)) idle = "Нет данных от датчика уровня";
-    else if (use_flow && !this->br_has_flow_) idle = "Нет данных от датчика протока";
-    else idle = "Ожидание регенерации";
-    this->brine_status_(idle);
-  }
-  // соль: в конце забора реагента (медленной промывки) бак почти пустой
-  if (st == 3 && rem > 0 && rem <= 0.75f) {
-    if (!this->br_salt_done_) this->br_salt_done_ = this->brine_measure_salt(false);
-    if (this->lr_on_ && this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000) this->lr_empty_ = this->br_lvl_dist_;
-  }
-  if (st == 3 && this->lr_on_ && this->lr_phase_ == 0) { this->lr_phase_ = 1; this->brine_status_("Обучение: идёт регенерация, жду конца забора реагента"); }
+  if (st == 0 && (this->br_act_ms_ == 0 || now - this->br_act_ms_ > 600000) && this->br_mode_ == 1 && !this->br_has_flow_)
+    this->brine_status_("Нет данных от датчика протока");
+  // соль: в конце забора раствора бак почти пустой
+  if (st == 3 && rem > 0 && rem <= 0.75f && !this->br_salt_done_) this->br_salt_done_ = this->brine_measure_salt(false);
   if (st != 4) return;
-  if (this->lr_on_) {   // обучение: клапан набирает по своему таймеру, запоминаем самый высокий уровень
-    if (this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000 && (!std::isfinite(this->lr_fill_) || this->br_lvl_dist_ < this->lr_fill_))
-      this->lr_fill_ = this->br_lvl_dist_;
-    return;
-  }
-  if (this->ab_on_) return;
 
-  if (this->br_has_flow_ && this->br_vol_s_ != nullptr && now - this->br_vol_pub_ > 3000) {
-    this->br_vol_pub_ = now;
-    this->br_vol_s_->publish_state(roundf(vol * 10.0f) / 10.0f);
-  }
-  if (this->br_mode_ == 0) return;
+  if (this->br_has_flow_ && now - this->br_vol_pub_ > 3000) { this->br_vol_pub_ = now; this->brine_pub_(BO_VOL, vol); }
+  if (this->br_mode_ == 0 || this->ab_on_) return;
   float el = (now - this->br_fill_ms_) / 1000.0f;
-
-  // повтор, если клапан не перешёл на следующий этап
   if (this->br_acted_ && this->seq_n_ == 0 && now - this->br_act_ms_ > 40000) {
     if (this->br_tries_ >= 2) {
       if (this->br_tries_ == 2) { this->brine_status_("Не удалось остановить набор - клапан закончит по таймеру"); this->br_tries_++; }
@@ -678,32 +805,24 @@ void RunxinComponent::brine_loop_(uint32_t now) {
     }
     this->br_acted_ = false;
   }
-  if (this->br_acted_ || this->seq_n_ != 0 || el < 15 || rem < 0.5f) return;
+  if (this->br_acted_ || this->seq_n_ != 0 || el < 10 || rem < 0.5f) return;
 
-  // аварийный сценарий: датчики не годятся - доливаем по времени прошлого набора минус процент
-  // (воды поместится меньше, если соли стало больше; защитный поплавок не должен сработать)
-  if (!this->br_fb_checked_ && el >= 20) {
+  // датчик протока молчит - доливаем по времени: цель / скорость прошлых наборов (минус процент)
+  if (!this->br_fb_checked_ && el >= 25) {
     this->br_fb_checked_ = true;
-    bool lvl_bad = use_lvl && (!std::isfinite(this->br_lvl0_) || now - this->br_lvl_ms_ > 10000 || this->br_lvl0_ >= this->br_tgt_cm_ - 1.0f);
-    bool flow_bad = use_flow && !this->br_has_flow_;
-    bool bad = (use_lvl && use_flow) ? (lvl_bad && flow_bad) : (lvl_bad || flow_bad);
-    if (bad) {
+    if (!this->br_has_flow_ || vol < 0.2f) {
       this->br_fb_ = true;
-      std::string why = lvl_bad && std::isfinite(this->br_lvl0_) && this->br_lvl0_ >= this->br_tgt_cm_ - 1.0f
-                            ? "датчик уровня в начале набора уже выше порога (видит соль, а не воду)"
-                            : "нет данных от датчика";
-      if (this->br_last_fill_s_ > 30) {
-        float t = this->br_last_fill_s_ * (1.0f - this->br_fb_pct_ / 100.0f);
-        this->br_fb_s_ = t;
-        char b[220];
-        snprintf(b, sizeof(b), "Аварийный набор: %s. Наливаю по времени прошлого набора минус %.0f%%: %.1f мин",
-                 why.c_str(), this->br_fb_pct_, t / 60.0f);
+      if (this->br_p_.rate > 0.3f) {
+        this->br_fb_s_ = this->br_target_ / this->br_p_.rate * 60.0f * (1.0f - this->br_fb_pct_ / 100.0f);
+        char b[160];
+        snprintf(b, sizeof(b), "Аварийный набор: датчик протока не считает. Наливаю по времени: %.1f мин (%.1f л/мин по прошлым наборам)",
+                 this->br_fb_s_ / 60.0f, this->br_p_.rate);
         this->brine_status_(b);
       } else {
         this->br_fb_s_ = 0;
-        this->brine_status_("Аварийный набор: датчик не годится, а времени прошлого набора нет - клапан доливает по своему таймеру");
+        this->brine_status_("Аварийный набор: датчик протока не считает, скорость набора неизвестна - клапан доливает по своему таймеру");
         this->brine_alert_("⚠️ Солевой бак: аварийный набор",
-                           "Умягчитель: " + why + ". Времени прошлого набора нет, поэтому вода наливается по таймеру клапана - проверьте, не сработал ли защитный поплавок.");
+                           "Умягчитель: датчик протока не считает воду, а скорость набора ещё неизвестна - клапан наливает по своему таймеру. Проверьте датчик и не сработал ли защитный поплавок.");
       }
     }
   }
@@ -712,84 +831,18 @@ void RunxinComponent::brine_loop_(uint32_t now) {
       char w[60];
       snprintf(w, sizeof(w), "аварийно, по времени %.1f мин", el / 60.0f);
       this->brine_stop_(now, w);
-      char m[260];
-      snprintf(m, sizeof(m), "Умягчитель: датчик уровня не видел воду (соль выше уровня воды или нет данных). Бак набран по аварийному сценарию: %.1f мин (прошлый набор %.1f мин минус %.0f%%). Проверьте уровень соли.",
-               el / 60.0f, this->br_last_fill_s_ / 60.0f, this->br_fb_pct_);
+      char m[220];
+      snprintf(m, sizeof(m), "Умягчитель: датчик протока не считал воду. Бак набран по аварийному сценарию: %.1f мин при %.1f л/мин по прошлым наборам (около %.0f л). Проверьте датчик протока.",
+               el / 60.0f, this->br_p_.rate, el / 60.0f * this->br_p_.rate);
       this->brine_alert_("⚠️ Солевой бак набран по аварийному сценарию", m);
     }
     return;
   }
-
-  bool reach = false;
-  char why[60] = "";
-  if (use_lvl && this->br_lvl_new_) {
-    this->br_lvl_new_ = false;
-    if (now - this->br_lvl_ms_ < 6000 && this->br_lvl_cm_ >= this->br_tgt_cm_) this->br_hits_++;
-    else this->br_hits_ = 0;
+  if (vol >= this->br_target_) {
+    char w[60];
+    snprintf(w, sizeof(w), "набрано %.1f л (%.1f кг соли)", vol, vol * SALT_PER_L);
+    this->brine_stop_(now, w);
   }
-  if (use_lvl && this->br_hits_ >= 3 && this->br_lvl_cm_ - this->br_lvl0_ >= 2.0f) {
-    reach = true; snprintf(why, sizeof(why), "уровень %.0f см", this->br_lvl_cm_);
-  }
-  if (use_flow && this->br_has_flow_ && vol >= this->br_tgt_l_) { reach = true; snprintf(why, sizeof(why), "набрано %.1f л", vol); }
-  // датчик застрял: уровень не дошёл до порога за 115 % прошлого времени - останавливаем, чтобы не перелить
-  if (!reach && use_lvl && !use_flow && this->br_last_fill_s_ > 30 && el > this->br_last_fill_s_ * 1.15f) {
-    this->br_fb_ = true;
-    char m[220];
-    snprintf(m, sizeof(m), "Умягчитель: уровень в солевом баке не дошёл до порога за %.1f мин (прошлый набор %.1f мин) - набор остановлен, чтобы не перелить. Проверьте датчик уровня.",
-             el / 60.0f, this->br_last_fill_s_ / 60.0f);
-    this->brine_stop_(now, "уровень не растёт - остановлено по времени");
-    this->brine_alert_("⚠️ Солевой бак набран по аварийному сценарию", m);
-    return;
-  }
-  if (reach) this->brine_stop_(now, why);
-}
-
-// ---------------------------------------------------------------------------
-//  Обучение датчиков солевого бака: одна регенерация с набором воды по таймеру
-//  клапана. Конец забора реагента - бак почти пустой (это «дно» для датчика уровня),
-//  конец набора - уровень, который даёт таймер. Его и берём порогом остановки.
-// ---------------------------------------------------------------------------
-void RunxinComponent::brine_learn(bool start_now) {
-  this->lr_on_ = true; this->lr_phase_ = 0;
-  this->lr_empty_ = NAN; this->lr_fill_ = NAN;
-  if (start_now) {
-    if (this->cur_stage_(nullptr) != 0) { this->brine_status_("Обучение: регенерация уже идёт - жду конца забора реагента"); return; }
-    if (this->seq_n_ == 0) {
-      this->seq_i_ = 0; this->seq_phase_ = 0;
-      this->seq_push_(12, KEY_UNLOCK_MS, 800, GUARD_LOCKED);
-      this->seq_push_(2, KEY_HOLD_MS, 700, GUARD_IDLE);
-    }
-    this->brine_status_("Обучение: запускаю регенерацию");
-  } else {
-    this->brine_status_("Обучение: жду следующую регенерацию (набор воды - по таймеру клапана)");
-  }
-}
-
-void RunxinComponent::learn_finish_(float vol) {
-  this->lr_on_ = false;
-  float depth = NAN, lvl = NAN, liters = NAN;
-  bool lvl_ok = std::isfinite(this->lr_empty_) && std::isfinite(this->lr_fill_);
-  if (lvl_ok) {
-    float rise = (this->lr_empty_ - this->lr_fill_) * 100.0f;
-    if (rise < 2.0f) {
-      this->brine_status_("Обучение не удалось: уровень воды почти не менялся - проверьте, что датчик уровня смотрит на воду (в колбе поплавка)");
-      return;
-    }
-    depth = ceilf(this->lr_empty_ * 100.0f);           // дно = уровень в конце забора реагента
-    lvl = roundf((depth - this->lr_fill_ * 100.0f) * 2.0f) / 2.0f;
-  }
-  if (this->br_has_flow_ && std::isfinite(vol) && vol > 0.5f) liters = roundf(vol * 2.0f) / 2.0f;
-  if (!std::isfinite(lvl) && !std::isfinite(liters)) {
-    this->brine_status_("Обучение не удалось: нет данных от датчиков во время регенерации");
-    return;
-  }
-  if (this->br_apply_) this->br_apply_(depth, lvl, liters);
-  char b[260];
-  int pos = snprintf(b, sizeof(b), "Обучение готово: по таймеру клапана набирается");
-  if (std::isfinite(lvl)) pos += snprintf(b + pos, sizeof(b) - pos, " %.1f см", lvl);
-  if (std::isfinite(liters)) pos += snprintf(b + pos, sizeof(b) - pos, "%s%.1f л", std::isfinite(lvl) ? ", " : " ", liters);
-  snprintf(b + pos, sizeof(b) - pos, ". Это записано порогом. Теперь увеличьте время набора воды на клапане на 30-50%% и включите остановку по датчику");
-  this->brine_status_(b);
 }
 
 // ---------------------------------------------------------------------------
@@ -816,7 +869,6 @@ void RunxinComponent::abort_regen() {
   if (this->ab_on_) return;
   this->ab_on_ = true; this->ab_t0_ = millis(); this->ab_done_ms_ = 0; this->ab_last_stage_ = 0;
   this->ab_tries_ = 0; this->ab_pressing_ = false;
-  this->lr_on_ = false;
   this->regen_status_("Прерываю регенерацию…");
 }
 

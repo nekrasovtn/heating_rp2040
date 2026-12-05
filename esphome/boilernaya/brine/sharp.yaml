@@ -1,0 +1,17 @@
+# Аналоговый ИК-датчик расстояния Sharp над солевым баком. Выход - на аналоговый вход платы
+# (A0 у D1 mini, вход key_adc у плат ESP32) вместо перемычки на линию DATA.
+# vars: kind (1 - соль), model: a21 (GP2Y0A21, 10-80 см), a02 (GP2Y0A02, 20-150 см),
+#       a710 (GP2Y0A710, 100-550 см). Питание 5 В; выход до ~3 В - можно напрямую.
+interval:
+  - interval: 2s
+    then:
+      - lambda: |-
+          float v = 0;
+          for (int i = 0; i < 8; i++) v += id(key_adc).sample();
+          v = v / 8 * ${adc_in};   // напряжение на входе, В
+          std::string m = "${model}";
+          float cm = NAN;
+          if (m == "a21" && v > 0.35f) cm = 27.73f * powf(v, -1.2045f);
+          else if (m == "a02" && v > 0.4f) cm = 60.374f * powf(v, -1.16f);
+          else if (m == "a710" && v > 1.3f) cm = 137500.0f / (v * 1000.0f - 1125.0f);
+          if (std::isfinite(cm)) id(runxin_valve).brine_input(${kind}, cm / 100.0f);

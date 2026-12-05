@@ -1,0 +1,26 @@
+# ИК-дальномер (ToF-лидар) TF-Luna / TFmini / TFmini-S над солевым баком, UART 115200.
+# vars: kind (1 - соль), rx. Провод TX датчика -> вывод rx платы; питание 5 В, логика 3.3 В.
+uart:
+  - id: brine_tfl_${kind}
+    rx_pin: ${rx}
+    baud_rate: 115200
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          static uint8_t buf[9];
+          static uint8_t n = 0;
+          static uint32_t last = 0;
+          uint8_t c;
+          while (id(brine_tfl_${kind}).available()) {
+            id(brine_tfl_${kind}).read_byte(&c);
+            if (n < 2) { if (c == 0x59) buf[n++] = c; else n = 0; continue; }
+            buf[n++] = c;
+            if (n < 9) continue;
+            n = 0;
+            uint8_t s = 0;
+            for (int i = 0; i < 8; i++) s += buf[i];
+            if (s != buf[8]) continue;
+            uint16_t d = buf[2] | (buf[3] << 8), st = buf[4] | (buf[5] << 8);
+            if (st >= 100 && st != 65535 && millis() - last > 2000) { last = millis(); id(runxin_valve).brine_input(${kind}, d / 100.0f); }
+          }

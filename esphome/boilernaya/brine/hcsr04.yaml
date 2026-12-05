@@ -1,5 +1,5 @@
 # Ультразвуковой датчик HC-SR04 / JSN-SR04T над солевым баком (смотрит вниз).
-# vars: kind (0 - уровень воды, 1 - соль), trig, echo.
+# vars: kind (1 - соль), trig, echo.
 # Питание 5 В. ECHO даёт 5 В: к ESP через делитель (1 кОм к ESP + 2 кОм на GND, или 47k/100k).
 sensor:
   - platform: ultrasonic

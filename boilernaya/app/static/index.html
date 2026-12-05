@@ -284,7 +284,7 @@ function bindInputs(root) {
       await new Promise(r => setTimeout(r, 1500)); await api("api/press", {entity_id: hk(/RP: применить адреса/)}); toast("Отправлено. RP2040 перезагрузится — статус обновится через минуту."); setTimeout(refresh, 60000); }
     catch (e) { toast(e.message, true); } });
   root.querySelectorAll("[data-espboard]").forEach(b => b.onclick = () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espboard);
-    if (w) { w.board = b.dataset.id; w.pins = Object.fromEntries(Object.entries(w.pins || {}).filter(([k]) => k === "valve_model" || ["brine_level", "brine_salt", "brine_flow"].includes(k))); render(); } });
+    if (w) { w.board = b.dataset.id; w.pins = Object.fromEntries(Object.entries(w.pins || {}).filter(([k]) => k === "valve_model" || ["brine_salt", "brine_flow", "brine_inlet"].includes(k))); render(); } });
   root.querySelectorAll("[data-brsel]").forEach(el => el.onchange = () => { const w = (ESP.wrappers || []).find(x => x.file === el.dataset.brsel);
     if (w) { const k = el.dataset.k, P = {...(w.pins || {})}; P[k] = el.value; for (const s of ["_p1", "_p2", "_pin"]) delete P[k + s]; w.pins = P; render(); } });
   root.querySelectorAll("[data-espin]").forEach(el => el.onchange = () => { const w = (ESP.wrappers || []).find(x => x.file === el.dataset.espin); if (w) { w.pins = {...(w.pins || {}), [el.dataset.k]: el.value.trim()}; } });
@@ -695,31 +695,35 @@ function espPinsCard(role) {
 }
 // ---- датчики солевого бака умягчителя
 const BRINE_T = {
-  level: [["none", "Нет"], ["hcsr04", "Ультразвук HC-SR04, JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW"], ["vl53l0x", "Лазер VL53L0X"]],
-  salt: [["none", "Нет"], ["level", "Тот же, что для воды"], ["hcsr04", "Ультразвук HC-SR04, JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW"], ["vl53l0x", "Лазер VL53L0X"]],
-  flow: [["none", "Нет"], ["pulse", "Импульсный (YF-S201…)"]]};
-const BRINE_PN = {hcsr04: ["TRIG", "ECHO (через делитель: датчик даёт 5 В)"], a02yyuw: ["RX (к проводу TX датчика)"], vl53l0x: ["SDA", "SCL"]};
-const BRINE_DEF = {d1_mini: {level: ["GPIO12", "GPIO13"], salt: ["GPIO16", "GPIO15"], flow: "GPIO4"},
-  esp32dev: {level: ["GPIO25", "GPIO26"], salt: ["GPIO18", "GPIO19"], flow: "GPIO33"},
-  esp32s3_supermini: {level: ["GPIO7", "GPIO8"], salt: ["GPIO12", "GPIO13"], flow: "GPIO9"},
-  esp32c3_supermini: {level: ["GPIO5", "GPIO6"], salt: ["GPIO0", "GPIO1"], flow: "GPIO7"}};
+  flow: [["none", "Нет"], ["pulse", "Импульсный (YF-S201, YF-S401…)"]],
+  salt: [["none", "Нет"], ["hcsr04", "Ультразвук HC-SR04 / JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW (UART)"],
+    ["vl53l0x", "Лазер VL53L0X (I2C, до ~1,2 м)"], ["tfluna", "ИК-лидар TF-Luna / TFmini (UART)"],
+    ["sharp_a21", "ИК Sharp GP2Y0A21 (10–80 см)"], ["sharp_a02", "ИК Sharp GP2Y0A02 (20–150 см)"], ["sharp_a710", "ИК Sharp GP2Y0A710 (100–550 см)"]],
+  inlet: [["none", "Нет"], ["pulse", "Импульсный счётчик (геркон, датчик Холла)"]]};
+const BRINE_PN = {hcsr04: ["TRIG", "ECHO (через делитель 1 кОм / 2 кОм)"], a02yyuw: ["RX (к проводу TX датчика)"], vl53l0x: ["SDA", "SCL"],
+  tfluna: ["RX (к проводу TX датчика)"], sharp_a21: [], sharp_a02: [], sharp_a710: []};
+const BRINE_DEF = {d1_mini: {salt: ["GPIO12", "GPIO13"], flow: "GPIO4", inlet: "GPIO2"},
+  esp32dev: {salt: ["GPIO25", "GPIO26"], flow: "GPIO33", inlet: "GPIO18"},
+  esp32s3_supermini: {salt: ["GPIO7", "GPIO8"], flow: "GPIO9", inlet: "GPIO12"},
+  esp32c3_supermini: {salt: ["GPIO5", "GPIO6"], flow: "GPIO7", inlet: "GPIO0"}};
+const BR_ADC = {d1_mini: "A0", esp32dev: "GPIO34", esp32s3_supermini: "GPIO10", esp32c3_supermini: "GPIO3"};
 function brineFill(w) {   // пустые выводы выбранных датчиков - по умолчанию для платы
   const D = BRINE_DEF[w.board] || BRINE_DEF.d1_mini, P = w.pins = {...(w.pins || {})};
-  for (const r of ["level", "salt"]) { const t = P["brine_" + r]; if (!BRINE_PN[t]) continue;
-    BRINE_PN[t].forEach((_, i) => { if (!P[`brine_${r}_p${i + 1}`]) P[`brine_${r}_p${i + 1}`] = D[r][i]; }); }
+  (BRINE_PN[P.brine_salt] || []).forEach((_, i) => { if (!P[`brine_salt_p${i + 1}`]) P[`brine_salt_p${i + 1}`] = D.salt[i]; });
   if (P.brine_flow === "pulse" && !P.brine_flow_pin) P.brine_flow_pin = D.flow;
+  if (P.brine_inlet === "pulse" && !P.brine_inlet_pin) P.brine_inlet_pin = D.inlet;
   return P;
 }
 function brineRows(w) {
   const P = brineFill({...w, pins: {...(w.pins || {})}}), f = esc(w.file);
   const sel = (r, label, d) => `<div class="crow"><div class="top"><div><div class="t">${label}</div><div class="d">${d}</div></div>
-    <select data-brsel="${f}" data-k="brine_${r}" style="max-width:260px">${BRINE_T[r].map(([v, t]) => `<option value="${v}" ${(P["brine_" + r] || "none") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>`;
+    <select data-brsel="${f}" data-k="brine_${r}" style="max-width:270px">${BRINE_T[r].map(([v, t]) => `<option value="${v}" ${(P["brine_" + r] || "none") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>`;
   const pin = (k, t) => `<div class="crow"><div class="top"><div><div class="t" style="font-weight:400">${t}</div></div><input type="text" data-espin="${f}" data-k="${k}" value="${esc(P[k] || "")}" style="width:140px"></div></div>`;
-  const pins = r => (BRINE_PN[P["brine_" + r]] || []).map((n, i) => pin(`brine_${r}_p${i + 1}`, "— вывод " + n)).join("");
-  return `<div class="crow"><div class="t">Датчики солевого бака (по желанию)</div><div class="d">На этапе «Набор воды в солевой бак» умягчитель сам нажмёт «Назад», когда уровень или объём дойдёт до заданного — время этапа на клапане поставьте с запасом. Соль меряется в конце забора реагента, когда в баке почти нет воды. Без датчиков всё работает как раньше. Режим и пороги — в «Настройки водоочистки» после прошивки (Brine refill control, Brine tank depth, Brine target…).</div></div>
-    ${sel("level", "Уровень воды в баке", "Датчик над баком, смотрит вниз")}${pins("level")}
-    ${sel("salt", "Уровень соли", "Можно тот же датчик, что для воды, или отдельный")}${pins("salt")}
-    ${sel("flow", "Проток на трубке набора воды", "Считает литры, набранные в бак")}${P.brine_flow === "pulse" ? pin("brine_flow_pin", "— вывод сигнала") : ""}`;
+  const sharp = /^sharp/.test(P.brine_salt || "") ? `<div class="crow"><div class="d">Аналоговый выход датчика — на вход <b>${esc(silk(w.board, BR_ADC[w.board] || "A0"))}</b> (вместо перемычки на линию DATA для сканера).</div></div>` : "";
+  return `<div class="crow"><div class="t">Солевой бак (по желанию)</div><div class="d">Доза соли считается сама: загрузка × граммы на литр из паспорта смолы. Датчик протока на трубке набора воды останавливает набор на нужных литрах — время набора на клапане ставится с запасом. Счётчик на входе нужен для расчёта концентрации раствора, только если перед умягчителем нет оксидайзера (его счётчик используется сам). Колонна, загрузка и паспорт смолы — в «Настройки водоочистки» после прошивки.</div></div>
+    ${sel("flow", "Проток на трубке набора воды", "Основной датчик: литры = доза соли")}${P.brine_flow === "pulse" ? pin("brine_flow_pin", "— вывод сигнала (через делитель 10 кОм / 20 кОм)") : ""}
+    ${sel("salt", "Уровень соли", "Над основным баком, смотрит вниз")}${(BRINE_PN[P.brine_salt] || []).map((n, i) => pin(`brine_salt_p${i + 1}`, "— вывод " + n)).join("")}${sharp}
+    ${sel("inlet", "Счётчик воды на входе умягчителя", "Только если нет оксидайзера перед умягчителем")}${P.brine_inlet === "pulse" ? pin("brine_inlet_pin", "— вывод (второй провод геркона — на GND)") : ""}`;
 }
 function secControllers(only) {
   const G = S.ha.groups || {};
@@ -1200,10 +1204,10 @@ const ROLE_OF = {heating_device: "heating", water_device: "water-filter", soften
 const ROLE_TITLE = {"heating": "Контроллер отопления", "water-filter": "Обезжелезивание (Оксидайзер)", "water-softener": "Умягчитель"};
 // выводы плат - те же, что в esphome/boilernaya/boards/*.yaml; silk - как подписано на самой плате
 const BOARD_PINS = {
-  esp32s3_supermini: {rs485_tx: "GPIO4", rs485_rx: "GPIO5", runxin_pin: "GPIO6", v5: "5V", gnd: "GND", v33: "3V3"},
-  esp32dev: {rs485_tx: "GPIO17", rs485_rx: "GPIO16", runxin_pin: "GPIO27", v5: "VIN", gnd: "GND", v33: "3V3"},
-  esp32c3_supermini: {rs485_tx: "GPIO21", rs485_rx: "GPIO20", runxin_pin: "GPIO4", v5: "5V", gnd: "GND", v33: "3V3"},
-  d1_mini: {runxin_pin: "GPIO14", v5: "5V", gnd: "G", v33: "3V3"}};
+  esp32s3_supermini: {rs485_tx: "GPIO4", rs485_rx: "GPIO5", runxin_pin: "GPIO6", key_out: "GPIO11", v5: "5V", gnd: "GND", v33: "3V3"},
+  esp32dev: {rs485_tx: "GPIO17", rs485_rx: "GPIO16", runxin_pin: "GPIO27", key_out: "GPIO32", v5: "VIN", gnd: "GND", v33: "3V3"},
+  esp32c3_supermini: {rs485_tx: "GPIO21", rs485_rx: "GPIO20", runxin_pin: "GPIO4", key_out: "GPIO10", v5: "5V", gnd: "GND", v33: "3V3"},
+  d1_mini: {runxin_pin: "GPIO14", key_out: "GPIO5", v5: "5V", gnd: "G", v33: "3V3"}};
 // как вывод подписан на плате
 function silk(board, pin) {
   const n = String(pin || "").replace(/^GPIO/i, "");
@@ -1264,12 +1268,16 @@ function wiringSVG(role, board) {
     const vp = [["+5V", 170, C.v5], ["DATA", 205, C.data], ["GND", 265, C.gnd]];
     for (const [t, y, c] of vp) g += `<circle cx="216" cy="${y}" r="6" fill="#ffd55a" stroke="#fff" stroke-width="2"/><text x="208" y="${y + 4}" text-anchor="end" font-size="12" font-weight="700" fill="#222">${t}</text>`;
     g += `<text x="125" y="292" text-anchor="middle" font-size="13" font-weight="700">Клапан фильтра</text>`;
-    const bx = 560, b = svgBoard(bx, 60, board, bt, [{label: P.v5 === "VIN" ? "VIN (5V)" : P.v5, y: 170}, {label: silk(board, P.runxin_pin), y: 205}, {label: P.gnd, y: 265}], "left");
+    const bx = 560, b = svgBoard(bx, 60, board, bt, [{label: P.v5 === "VIN" ? "VIN (5V)" : P.v5, y: 170}, {label: silk(board, P.runxin_pin), y: 205}, {label: P.gnd, y: 265}, {label: silk(board, P.key_out), y: 305}], "left");
     g += wire("222,170 " + (bx + 9) + ",170", C.v5) + `<text x="300" y="162" font-size="12" fill="${C.v5}" font-weight="700">5 В — питание прямо от клапана</text>`;
     g += wire("222,205 300,205", C.data) + svgRes(300, 205, "47 кОм", ["#e6c200", "#7b3fa0", "#e67e22"]) + wire("358,205 " + (bx + 9) + ",205", C.data);
     g += dot(420, 205, C.data) + wire("420,205 420,212", C.data) + svgRes(420, 212, "100 кОм", ["#8b4513", "#222", "#e6c200"], true) + wire("420,258 420,265", C.gnd);
     g += wire("222,265 " + (bx + 9) + ",265", C.gnd) + dot(420, 265, C.gnd);
     g += `<text x="250" y="243" font-size="11.5" fill="#64707d">делитель 5 В → ~3,4 В</text>`;
+    // кнопки клапана из HA: выход ESP через резистор прямо на DATA (без транзистора)
+    const ck = "#c0398b";
+    g += dot(245, 205, C.data) + wire("245,205 245,305 300,305", ck) + svgRes(300, 305, "150–330 Ом", ["#8b4513", "#18a058", "#8b4513"]) + wire(`358,305 ${bx + 9},305`, ck);
+    g += `<text x="372" y="298" font-size="11.5" fill="${ck}" font-weight="700">кнопки клапана из HA</text>`;
     g += b.g; H = Math.max(330, 60 + b.h + 40);
   } else {
     const b = svgBoard(30, 60, board, bt, [{label: silk(board, P.rs485_tx), y: 120}, {label: silk(board, P.rs485_rx), y: 154}, {label: P.v33, y: 188}, {label: P.gnd, y: 222}], "right");
@@ -1305,16 +1313,64 @@ function wiringSteps(role, board) {
     `<b>+5V</b> клапана → <b>${esc(P.v5)}</b> платы ESP — плата питается прямо от клапана (проверено на F63P3).`,
     `<b>GND</b> клапана → <b>${esc(P.gnd)}</b> платы.`,
     `<b>DATA</b> → резистор <b>47 кОм</b> → вывод <b>${esc(silk(board, P.runxin_pin))}</b>; от этого же вывода резистор <b>100 кОм</b> на <b>GND</b>. Делитель снижает 5 В до безопасных для ESP ~3,4 В.`,
-    `Плата только «слушает» линию и не мешает клапану. Резисторы — обычные 0,25 Вт.`];
+    `Кнопки клапана из HA: вывод <b>${esc(silk(board, P.key_out))}</b> → резистор <b>150–330 Ом</b> → <b>DATA</b> клапана. Транзистор не нужен: плата вставляет свой запрос в паузу между кадрами экрана.`,
+    `Резисторы — обычные 0,25 Вт.`];
+}
+// датчики солевого бака: слева датчики, справа выводы платы, на сигналах - резисторы
+function brineSVG(board, P0) {
+  const P = brineFill({board, pins: {...P0}});
+  const C = {v5: "#d64545", v33: "#e0702a", gnd: "#2b2f33", s: "#0b7bd6", s2: "#18a058"};
+  const rows = [];   // {name, power, sig: [{label, pin, ser, pd}]}
+  if (P.brine_flow === "pulse") rows.push({name: "Датчик протока", sub: "YF-S201 и подобные", power: "красный → 5V, чёрный → GND",
+    sig: [{label: "жёлтый (сигнал)", pin: P.brine_flow_pin, ser: "10 кОм", pd: "20 кОм"}]});
+  const t = P.brine_salt || "none";
+  if (t === "hcsr04") rows.push({name: "Ультразвук HC-SR04", sub: "или JSN-SR04T", power: "VCC → 5V, GND → GND",
+    sig: [{label: "TRIG", pin: P.brine_salt_p1}, {label: "ECHO", pin: P.brine_salt_p2, ser: "1 кОм", pd: "2 кОм"}]});
+  if (t === "a02yyuw") rows.push({name: "Ультразвук A02YYUW", sub: "провод RX датчика не подключать", power: "VCC → 3V3, GND → GND",
+    sig: [{label: "TX датчика", pin: P.brine_salt_p1}]});
+  if (t === "vl53l0x") rows.push({name: "Лазер VL53L0X", sub: "модуль с подтяжками I2C", power: "VIN → 3V3, GND → GND",
+    sig: [{label: "SDA", pin: P.brine_salt_p1}, {label: "SCL", pin: P.brine_salt_p2}]});
+  if (t === "tfluna") rows.push({name: "ИК-лидар TF-Luna", sub: "или TFmini / TFmini-S", power: "5V → 5V, GND → GND",
+    sig: [{label: "TX датчика", pin: P.brine_salt_p1}]});
+  if (/^sharp/.test(t)) rows.push({name: "ИК Sharp " + {sharp_a21: "GP2Y0A21", sharp_a02: "GP2Y0A02", sharp_a710: "GP2Y0A710"}[t], sub: "аналоговый выход", power: "красный → 5V, чёрный → GND",
+    sig: [{label: "Vo (жёлтый)", pin: BR_ADC[board] || "A0"}]});
+  if (P.brine_inlet === "pulse") rows.push({name: "Счётчик воды на входе", sub: "импульсный выход (геркон)", power: "второй провод → GND",
+    sig: [{label: "импульс", pin: P.brine_inlet_pin}]});
+  if (!rows.length) return "";
+  let g = "", y = 40;
+  const pins = [];
+  for (const r of rows) {
+    const h = 54 + r.sig.length * 44;
+    g += `<rect x="20" y="${y}" width="230" height="${h}" rx="12" fill="#eef3f8" stroke="#c9d5e2"/>`;
+    g += `<text x="34" y="${y + 22}" font-size="13.5" font-weight="800">${esc(r.name)}</text><text x="34" y="${y + 40}" font-size="11" fill="#64707d">${esc(r.sub)}</text>`;
+    g += `<text x="34" y="${y + h - 10}" font-size="11.5" fill="${C.v5}" font-weight="700">${esc(r.power)}</text>`;
+    r.sig.forEach((sg, i) => {
+      const sy = y + 62 + i * 44 - 12;
+      g += `<circle cx="250" cy="${sy}" r="6" fill="#ffd55a" stroke="#fff" stroke-width="2"/><text x="240" y="${sy + 4}" text-anchor="end" font-size="12" font-weight="700">${esc(sg.label)}</text>`;
+      const c = i ? C.s2 : C.s;
+      if (sg.ser) {
+        g += wire(`256,${sy} 300,${sy}`, c) + svgRes(300, sy, sg.ser, ["#8b4513", "#222", "#e67e22"]) + wire(`358,${sy} 609,${sy}`, c);
+        g += dot(440, sy, c) + wire(`440,${sy} 440,${sy + 4}`, c) + svgRes(440, sy + 4, sg.pd, ["#e64545", "#222", "#e67e22"], true) + wire(`440,${sy + 50} 440,${sy + 56}`, C.gnd) + `<text x="452" y="${sy + 62}" font-size="11" fill="#64707d">на GND</text>`;
+      } else g += wire(`256,${sy} 609,${sy}`, c);
+      pins.push({label: String(silk(board, sg.pin) || "?"), y: sy});
+    });
+    y += h + (r.sig.some(sg => sg.ser) ? 34 : 16);
+  }
+  const L = BOARD_LOOK[board] || BOARD_LOOK.esp32dev, b = svgBoard(600, 30, board, "", pins, "left");
+  g += b.g;
+  const H = Math.max(y + 20, 30 + b.h + 30);
+  return `<h3 style="margin:14px 0 6px">Датчики солевого бака</h3><svg viewBox="0 0 780 ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;font-family:inherit;color:#17212b;background:#fff;border-radius:12px;border:1px solid #e3e8ee">${g}</svg>
+    <div class="hint">Питание датчиков — от выводов 5V / 3V3 и GND той же платы. Делители на сигналах снижают 5 В до безопасных для ESP ~3,3 В.</div>`;
 }
 function wiringModal(role, board) {
   const m = document.createElement("div"); m.className = "modal";
   const B = boardsOf(role), bt = (B.list.find(b => b.id === board) || {}).title || board;
-  m.innerHTML = `<div class="box" style="max-width:860px;overflow:auto"><div class="row spread"><h2 style="margin:0">Как подключить: ${esc(roleTitle(role))}</h2><button class="secondary" data-close>Закрыть</button></div>
+  m.innerHTML = `<div class="box" style="max-width:860px;overflow:auto;display:block"><div class="row spread" style="margin-bottom:8px"><h2 style="margin:0">Как подключить: ${esc(roleTitle(role))}</h2><button class="secondary" data-close>Закрыть</button></div>
     <div class="pills">${B.list.map(b => `<button type="button" class="pill ${b.id === board ? "on" : ""}" data-wb="${b.id}">${esc(b.title)}</button>`).join("")}</div>
     <div class="hint">Плата: <b>${esc(bt)}</b> — ${esc(BOARD_PIC[board] || "")}. Жёлтые точки — выводы, к которым припаиваются провода; подписи — как на самой плате.</div>
     ${wiringSVG(role, board)}
-    <ol style="margin:4px 0 0;padding-left:22px;line-height:1.7">${wiringSteps(role, board).map(x => `<li>${x}</li>`).join("")}</ol></div>`;
+    <ol style="margin:4px 0 0;padding-left:22px;line-height:1.7">${wiringSteps(role, board).map(x => `<li>${x}</li>`).join("")}</ol>
+    ${role === "water-softener" ? (brineSVG(board, wirePins(role, board)) || `<div class="hint" style="margin-top:10px">Датчики солевого бака не выбраны — их можно выбрать в «Настройки водоочистки» → «Умягчитель: плата и выводы ESP».</div>`) : ""}</div>`;
   document.body.appendChild(m); m.querySelector("[data-close]").onclick = () => m.remove(); m.onclick = e => { if (e.target === m) m.remove(); };
   m.querySelectorAll("[data-wb]").forEach(b => b.onclick = () => { m.remove(); wiringModal(role, b.dataset.wb); });
 }

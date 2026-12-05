@@ -1,210 +1,111 @@
-# Солевой бак умягчителя: остановка набора воды по датчику и замер соли.
+# Солевой бак умягчителя: доза соли по датчику протока, косвенный расчёт раствора, уровень соли.
 # Датчики (по желанию) подключаются отдельными пакетами из файла устройства
 # (приложение «Бойлерная» добавляет их само):
-#   brine/hcsr04.yaml   - ультразвук HC-SR04 / JSN-SR04T (trig, echo)
-#   brine/a02yyuw.yaml  - ультразвук A02YYUW (UART, только RX)
-#   brine/vl53l0x.yaml  - лазерный VL53L0X (I2C)
-#   brine/flow.yaml     - датчик протока (импульсный, YF-S201 и подобные)
+#   brine/flow.yaml     - датчик протока на трубке набора воды (YF-S201 и подобные) - основной
+#   brine/inlet.yaml    - счётчик воды на входе умягчителя (если оксидайзера нет)
+#   датчик соли над баком: hcsr04.yaml / a02yyuw.yaml / vl53l0x.yaml / tfluna.yaml / sharp.yaml
 # Без датчиков ничего не меняется: клапан набирает воду по своему таймеру.
 #
-# Датчик уровня воды - в колбе с поплавком клапана безопасности (там нет соли),
-# датчик соли - над основным баком. Можно один датчик на оба, но тогда соль не должна
-# быть выше уровня, до которого набирается вода (иначе датчик увидит соль, а не воду).
-#
-# Обучение («Learn brine sensors»): одна регенерация с набором по таймеру клапана -
-# дно колбы = уровень в конце забора реагента, порог = уровень в конце набора (и литры
-# по протоку). Потом время набора на клапане увеличить на 30-50 % и включить остановку.
-#
-# Аварийный набор: если датчик уровня с начала набора уже выше порога (видит соль)
-# или датчик молчит - вода наливается по времени прошлого нормального набора минус
-# «Brine fallback reduction» (50 %), и приходит уведомление.
-#
-# Как работает: на этапе «Набор воды в солевой бак» прошивка ждёт, пока уровень
-# (или объём по протоку) дойдёт до заданного, и нажимает на клапане «Назад» -
-# клапан заканчивает этап и переходит к следующему. Время этапа на клапане
-# поставьте с запасом. Соль меряется в конце забора реагента (бак почти пустой).
+# Доза соли = загрузка (л) × соль на литр по паспорту смолы; набор воды = доза / 0.357
+# (насыщенный раствор). На этапе «Набор воды в солевой бак» прошивка нажимает «Назад»,
+# когда датчик протока насчитал нужные литры. Время набора на клапане - с запасом
+# (после первой регенерации прошивка подскажет, сколько поставить).
+# После засыпки сухой соли один набор идёт с добавкой воды (часть раствора впитается в соль).
+# Косвенный расчёт (если колонн две - по счётчику оксидайзера, или есть счётчик на входе):
+# поток через инжектор на медленной промывке, концентрация раствора и скорость в колонне,
+# с уведомлением, если они вне паспорта смолы.
 
 esphome:
   on_boot:
     - priority: -100
       then:
         - lambda: |-
-            id(runxin_valve).set_brine_outputs(id(br_level), id(br_salt), id(br_salt_pct), id(br_volume), id(br_status));
-            id(runxin_valve).set_brine_extra(id(br_alert), id(br_fill_time));
-            // результат обучения -> настройки (их потом можно поправить вручную)
-            id(runxin_valve).set_brine_apply([](float depth, float lvl, float vol) {
-              if (!std::isnan(depth)) { auto c = id(br_depth).make_call(); c.set_value(depth); c.perform(); }
-              if (!std::isnan(lvl)) { auto c = id(br_target_level).make_call(); c.set_value(lvl); c.perform(); }
-              if (!std::isnan(vol)) { auto c = id(br_target_volume).make_call(); c.set_value(vol); c.perform(); }
-            });
+            auto &v = id(runxin_valve);
+            v.set_brine_text(id(br_status), id(br_alert));
+            v.set_brine_sensor(0, id(br_salt));
+            v.set_brine_sensor(1, id(br_salt_pct));
+            v.set_brine_sensor(2, id(br_volume));
+            v.set_brine_sensor(3, id(br_fill_time));
+            v.set_brine_sensor(4, id(br_target_vol));
+            v.set_brine_sensor(5, id(br_dose));
+            v.set_brine_sensor(6, id(br_salt_used));
+            v.set_brine_sensor(7, id(br_rate));
+            v.set_brine_sensor(8, id(br_rinse));
+            v.set_brine_sensor(9, id(br_draw));
+            v.set_brine_sensor(10, id(br_draw_time));
+            v.set_brine_sensor(11, id(br_conc));
+            v.set_brine_sensor(12, id(br_vel));
 
 select:
   - platform: template
     id: br_mode
-    name: "Brine refill control"          # Остановка набора воды: выкл / по уровню / по протоку / что раньше
+    name: "Brine refill control"          # Набор воды: по таймеру клапана / остановка по датчику протока
     icon: mdi:water-sync
     entity_category: config
     optimistic: true
     restore_value: true
-    options: ["Off", "By level", "By flow", "Level or flow"]
-    initial_option: "Off"
+    options: ["Valve timer", "Flow sensor"]
+    initial_option: "Valve timer"
+  - platform: template
+    id: br_column
+    name: "Softener column"               # колонна (корпус) умягчителя
+    icon: mdi:cylinder
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options: ["0844", "0948", "1035", "1044", "1054", "1252", "1354", "1465", "1665", "1865"]
+    initial_option: "1252"
+  - platform: template
+    id: br_injector
+    name: "Softener injector"             # инжектор Runxin (по колонне - штатный)
+    icon: mdi:needle
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options: ["By column", "6301 brown", "6302 pink", "6303 yellow", "6304 blue", "6305 white", "6306 black",
+              "6307 violet", "6308 red", "6309 green", "6310 orange"]
+    initial_option: "By column"
 
 number:
-  - platform: template
-    id: br_depth
-    name: "Brine tank depth"              # от датчика уровня воды до дна (колба поплавка); задаёт обучение
-    icon: mdi:arrow-collapse-down
-    entity_category: config
-    unit_of_measurement: cm
-    optimistic: true
-    restore_value: true
-    min_value: 20
-    max_value: 250
-    step: 1
-    initial_value: 100
-    mode: box
-  - platform: template
-    id: br_target_level
-    name: "Brine target water level"      # уровень воды от дна, при котором остановить набор
-    icon: mdi:waves-arrow-up
-    entity_category: config
-    unit_of_measurement: cm
-    optimistic: true
-    restore_value: true
-    min_value: 1
-    max_value: 200
-    step: 0.5
-    initial_value: 30
-    mode: box
-  - platform: template
-    id: br_target_volume
-    name: "Brine target volume"           # сколько литров набрать (по датчику протока)
-    icon: mdi:cup-water
-    entity_category: config
-    unit_of_measurement: L
-    optimistic: true
-    restore_value: true
-    min_value: 1
-    max_value: 300
-    step: 0.5
-    initial_value: 20
-    mode: box
-  - platform: template
-    id: br_ppl
-    name: "Brine flow pulses per liter"   # YF-S201 ~450, YF-S401 ~5880, YF-B1 ~660
-    icon: mdi:counter
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    min_value: 1
-    max_value: 20000
-    step: 1
-    initial_value: 450
-    mode: box
-  - platform: template
-    id: br_fb_pct
-    name: "Brine fallback reduction"      # аварийный набор: время прошлого набора минус этот процент
-    icon: mdi:timer-minus-outline
-    entity_category: config
-    unit_of_measurement: "%"
-    optimistic: true
-    restore_value: true
-    min_value: 0
-    max_value: 90
-    step: 5
-    initial_value: 50
-    mode: box
-  - platform: template
-    id: br_salt_depth
-    name: "Salt tank depth"               # от датчика соли до дна солевого бака
-    icon: mdi:arrow-collapse-down
-    entity_category: config
-    unit_of_measurement: cm
-    optimistic: true
-    restore_value: true
-    min_value: 20
-    max_value: 250
-    step: 1
-    initial_value: 100
-    mode: box
-  - platform: template
-    id: br_salt_full
-    name: "Salt full level"               # уровень соли от дна, принимаемый за 100 %
-    icon: mdi:shaker-outline
-    entity_category: config
-    unit_of_measurement: cm
-    optimistic: true
-    restore_value: true
-    min_value: 5
-    max_value: 250
-    step: 1
-    initial_value: 80
-    mode: box
+  - { platform: template, id: br_media, name: "Softener media volume", icon: mdi:beaker-outline, entity_category: config, unit_of_measurement: L, optimistic: true, restore_value: true, min_value: 5, max_value: 300, step: 0.5, initial_value: 50, mode: box }
+  - { platform: template, id: br_dose, name: "Salt per liter of media", icon: mdi:shaker-outline, entity_category: config, unit_of_measurement: g/L, optimistic: true, restore_value: true, min_value: 40, max_value: 300, step: 5, initial_value: 120, mode: box }
+  - { platform: template, id: br_cmin, name: "Brine concentration min", icon: mdi:percent-outline, entity_category: config, unit_of_measurement: "%", optimistic: true, restore_value: true, min_value: 1, max_value: 26, step: 0.5, initial_value: 9, mode: box }
+  - { platform: template, id: br_cmax, name: "Brine concentration max", icon: mdi:percent-outline, entity_category: config, unit_of_measurement: "%", optimistic: true, restore_value: true, min_value: 1, max_value: 26, step: 0.5, initial_value: 12, mode: box }
+  - { platform: template, id: br_vmin, name: "Regeneration speed min", icon: mdi:speedometer-slow, entity_category: config, unit_of_measurement: m/h, optimistic: true, restore_value: true, min_value: 0.5, max_value: 30, step: 0.5, initial_value: 2, mode: box }
+  - { platform: template, id: br_vmax, name: "Regeneration speed max", icon: mdi:speedometer, entity_category: config, unit_of_measurement: m/h, optimistic: true, restore_value: true, min_value: 0.5, max_value: 30, step: 0.5, initial_value: 4, mode: box }
+  - { platform: template, id: br_bar, name: "Inlet water pressure", icon: mdi:gauge, entity_category: config, unit_of_measurement: bar, optimistic: true, restore_value: true, min_value: 1, max_value: 6, step: 0.1, initial_value: 2.5, mode: box }
+  - { platform: template, id: br_dry, name: "Extra water after dry salt", icon: mdi:water-plus-outline, entity_category: config, unit_of_measurement: "%", optimistic: true, restore_value: true, min_value: 0, max_value: 50, step: 1, initial_value: 10, mode: box }
+  - { platform: template, id: br_ppl, name: "Brine flow pulses per liter", icon: mdi:counter, entity_category: config, optimistic: true, restore_value: true, min_value: 1, max_value: 20000, step: 1, initial_value: 450, mode: box }
+  - { platform: template, id: br_inlet_lpp, name: "Inlet meter liters per pulse", icon: mdi:counter, entity_category: config, unit_of_measurement: L, optimistic: true, restore_value: true, min_value: 0.001, max_value: 100, step: 0.001, initial_value: 10, mode: box }
+  - { platform: template, id: br_salt_depth, name: "Salt tank depth", icon: mdi:arrow-collapse-down, entity_category: config, unit_of_measurement: cm, optimistic: true, restore_value: true, min_value: 20, max_value: 250, step: 1, initial_value: 100, mode: box }
+  - { platform: template, id: br_salt_full, name: "Salt full level", icon: mdi:shaker-outline, entity_category: config, unit_of_measurement: cm, optimistic: true, restore_value: true, min_value: 5, max_value: 250, step: 1, initial_value: 80, mode: box }
 
 sensor:
-  - platform: template
-    id: br_level
-    name: "Brine water level"             # уровень воды в солевом баке (от дна)
-    icon: mdi:waves
-    unit_of_measurement: cm
-    accuracy_decimals: 1
-    update_interval: never
-  - platform: template
-    id: br_salt
-    name: "Salt level"                    # уровень соли (от дна), меряется в конце забора реагента
-    icon: mdi:shaker
-    unit_of_measurement: cm
-    accuracy_decimals: 0
-    update_interval: never
-  - platform: template
-    id: br_salt_pct
-    name: "Salt level percent"
-    icon: mdi:shaker
-    unit_of_measurement: "%"
-    accuracy_decimals: 0
-    update_interval: never
-  - platform: template
-    id: br_fill_time
-    name: "Brine refill time"             # сколько длился последний нормальный набор (для аварийного сценария)
-    icon: mdi:timer-outline
-    unit_of_measurement: min
-    accuracy_decimals: 1
-    update_interval: never
-  - platform: template
-    id: br_volume
-    name: "Brine refill volume"           # набрано воды за этап (по датчику протока)
-    icon: mdi:cup-water
-    unit_of_measurement: L
-    device_class: volume
-    accuracy_decimals: 1
-    update_interval: never
+  - { platform: template, id: br_salt, name: "Salt level", icon: mdi:shaker, unit_of_measurement: cm, accuracy_decimals: 0, update_interval: never }
+  - { platform: template, id: br_salt_pct, name: "Salt level percent", icon: mdi:shaker, unit_of_measurement: "%", accuracy_decimals: 0, update_interval: never }
+  - { platform: template, id: br_volume, name: "Brine refill volume", icon: mdi:cup-water, unit_of_measurement: L, device_class: volume, accuracy_decimals: 1, update_interval: never }
+  - { platform: template, id: br_fill_time, name: "Brine refill time", icon: mdi:timer-outline, unit_of_measurement: min, accuracy_decimals: 1, update_interval: never }
+  - { platform: template, id: br_target_vol, name: "Brine refill target", icon: mdi:target, unit_of_measurement: L, accuracy_decimals: 1, update_interval: never }
+  - { platform: template, id: br_dose, name: "Salt dose target", icon: mdi:shaker-outline, unit_of_measurement: kg, accuracy_decimals: 1, update_interval: never }
+  - { platform: template, id: br_salt_used, name: "Salt used last regeneration", icon: mdi:shaker, unit_of_measurement: kg, accuracy_decimals: 1, update_interval: never }
+  - { platform: template, id: br_rate, name: "Brine refill rate", icon: mdi:water-pump, unit_of_measurement: L/min, accuracy_decimals: 2, update_interval: never }
+  - { platform: template, id: br_rinse, name: "Slow rinse water flow", icon: mdi:water-outline, unit_of_measurement: L/min, accuracy_decimals: 2, update_interval: never }
+  - { platform: template, id: br_draw, name: "Brine draw flow", icon: mdi:needle, unit_of_measurement: L/min, accuracy_decimals: 2, update_interval: never }
+  - { platform: template, id: br_draw_time, name: "Brine draw time", icon: mdi:timer-sand, unit_of_measurement: min, accuracy_decimals: 1, update_interval: never }
+  - { platform: template, id: br_conc, name: "Brine concentration", icon: mdi:percent, unit_of_measurement: "%", accuracy_decimals: 1, update_interval: never }
+  - { platform: template, id: br_vel, name: "Regeneration speed", icon: mdi:speedometer, unit_of_measurement: m/h, accuracy_decimals: 1, update_interval: never }
 
 text_sensor:
-  - platform: template
-    id: br_alert
-    name: "Alert"                         # сообщения для уведомлений: «номер|заголовок|текст»
-    icon: mdi:bell-ring
-    entity_category: diagnostic
-    update_interval: never
-  - platform: template
-    id: br_status
-    name: "Brine refill status"
-    icon: mdi:information-outline
-    update_interval: never
+  - { platform: template, id: br_alert, name: "Alert", icon: mdi:bell-ring, entity_category: diagnostic, update_interval: never }
+  - { platform: template, id: br_status, name: "Brine refill status", icon: mdi:information-outline, update_interval: never }
 
 button:
   - platform: template
-    name: "Learn brine sensors"           # обучение в следующую регенерацию (набор по таймеру клапана)
-    icon: mdi:school-outline
+    name: "Salt added"                    # засыпали сухую соль: следующий набор - с добавкой воды
+    icon: mdi:shaker-outline
     entity_category: config
     on_press:
-      - lambda: 'id(runxin_valve).brine_learn(false);'
-  - platform: template
-    name: "Learn brine sensors now"       # то же, но регенерация запускается сразу
-    icon: mdi:school
-    entity_category: config
-    on_press:
-      - lambda: 'id(runxin_valve).brine_learn(true);'
+      - lambda: 'id(runxin_valve).brine_salt_added();'
   - platform: template
     name: "Measure salt level"
     icon: mdi:ruler
@@ -213,10 +114,11 @@ button:
       - lambda: 'id(runxin_valve).brine_measure_salt(true);'
 
 interval:
-  - interval: 1s
+  - interval: 2s
     then:
       - lambda: |-
-          int m = id(br_mode).active_index().has_value() ? (int) id(br_mode).active_index().value() : 0;
-          id(runxin_valve).brine_cfg(m, id(br_depth).state, id(br_target_level).state, id(br_target_volume).state,
-                                     id(br_ppl).state, id(br_salt_full).state, id(br_salt_depth).state);
-          id(runxin_valve).brine_fallback_pct(id(br_fb_pct).state);
+          auto idx = [](esphome::select::Select *s) -> int { auto i = s->active_index(); return i.has_value() ? (int) i.value() : 0; };
+          auto &v = id(runxin_valve);
+          v.brine_cfg(idx(id(br_mode)), id(br_ppl).state, id(br_salt_depth).state, id(br_salt_full).state, id(br_inlet_lpp).state);
+          v.brine_resin(idx(id(br_column)), idx(id(br_injector)), id(br_media).state, id(br_dose).state, id(br_cmin).state,
+                        id(br_cmax).state, id(br_vmin).state, id(br_vmax).state, id(br_bar).state, id(br_dry).state);
