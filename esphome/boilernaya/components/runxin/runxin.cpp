@@ -475,7 +475,7 @@ void RunxinComponent::finish_capture_() {
   if (this->tr_cur_ >= 0) { this->tr_cur_ = -1; this->n_tr_++; }   // запись оборвалась концом захвата
   for (uint8_t i = 0; i < 2; i++) {   // по 3 осциллограммы на датчик
     std::string tt;
-    for (uint8_t k = i * 3; k < i * 3 + 3 && k < this->n_tr_; k++) tt += (tt.empty() ? "" : " ‖ ") + this->trace_text_(k);
+    for (uint8_t k = i * 3; k < i * 3 + 3 && k < this->n_tr_; k++) tt += (tt.empty() ? "" : " / ") + this->trace_text_(k);
     if (tt.size() > 240) tt.resize(240);
     if (tt.empty()) tt = "нет";
     if (this->kc_t_[9 + i] != nullptr) this->kc_t_[9 + i]->publish_state(this->cap_step_ + "|" + tt);
