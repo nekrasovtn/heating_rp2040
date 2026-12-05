@@ -97,10 +97,11 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
       self->in_frame_ = true;
       self->n_ = 0;
       self->first_high_ = d8;
+      if (d8 >= LONG_HI) self->pair_ctr_++;   // пары «адрес + данные» (кадры чередуются, поэтому считаем по кадру адреса)
     }
     // «нажатие» кнопки из HA: в кадре адреса растягиваем паузу LOW бита кнопки (биты 4..7)
     // транзистором на линии - так, как это делает плата дисплея. LOW бита k идёт после n_ = k + 1.
-    if (self->press_on_ && (self->frame_ctr_ & 3) != 3 && self->first_high_ >= LONG_HI && self->n_ >= 5 && self->n_ <= 8 &&
+    if (self->press_on_ && (self->pair_ctr_ & 3) != 3 && self->first_high_ >= LONG_HI && self->n_ >= 5 && self->n_ <= 8 &&
         (self->press_mask_ & (1u << (self->n_ - 5)))) {
       self->kout_isr_.digital_write(true);
       // проверка: держится ли линия в LOW там, где основная плата подняла бы её (после 22 мкс)
@@ -126,7 +127,7 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
     // поиск «окна» дисплея: подгружаем линию во время выбранного импульса HIGH основной платы.
     // Импульс 0 - первый в кадре (тип кадра ещё не известен), дальше номер = число пауз LOW до него.
     // Каждый 4-й кадр не трогаем, чтобы видеть ответ основной платы (биты кнопок в адресе).
-    if (self->slot_on_ && (self->frame_ctr_ & 3) != 3) {
+    if (self->slot_on_ && (self->pair_ctr_ & 3) != 3) {
       bool hit;
       if (d > GAP_US) hit = self->slot_pulse_ == 0;
       else hit = self->in_frame_ && self->slot_pulse_ != 0 && self->n_ == self->slot_pulse_ &&
@@ -168,9 +169,9 @@ void IRAM_ATTR RunxinComponent::finish_frame_() {
   if (this->first_high_ >= LONG_HI && this->n_ == 9 && this->decode_byte_(1, v)) {
     this->pending_addr_ = v;
     // нажатие из HA: каждый 4-й кадр не трогаем - если в нём есть биты кнопок, их поставила основная плата
-    if (this->press_on_ && (this->frame_ctr_ & 3) == 3 && (v >> 4)) { this->press_echo_ |= v >> 4; this->press_echo_n_++; }
+    if (this->press_on_ && (this->pair_ctr_ & 3) == 3 && (v >> 4)) { this->press_echo_ |= v >> 4; this->press_echo_n_++; }
     // поиск окна кнопок: ответ основной платы считаем только в кадрах, которые мы не трогали
-    if (this->slot_on_ && (this->frame_ctr_ & 3) == 3 && (v >> 4) && this->scan_idx_ < 22) {
+    if (this->slot_on_ && (this->pair_ctr_ & 3) == 3 && (v >> 4) && this->scan_idx_ < 22) {
       this->scan_keys_[this->scan_idx_] |= v >> 4;
       if (this->scan_cnt_[this->scan_idx_] < 65535) this->scan_cnt_[this->scan_idx_]++;
     }

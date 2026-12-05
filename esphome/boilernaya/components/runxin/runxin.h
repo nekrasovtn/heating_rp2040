@@ -222,7 +222,7 @@ class RunxinComponent : public Component {
   volatile bool slot_on_{false};
   volatile uint8_t slot_type_{0}, slot_pulse_{0};
   volatile uint32_t slot_hold_{12};
-  volatile uint32_t frame_ctr_{0};
+  volatile uint32_t frame_ctr_{0}, pair_ctr_{0};
   bool scan_on_{false};
   volatile uint8_t scan_idx_{0};
   uint32_t scan_next_ms_{0}, scan_hold_{12}, scan_ms_{600};
