@@ -116,7 +116,8 @@ def clean(node: Any, r: Resolver, key: str | None = None):
 CONFIG_DOMAINS = {"number", "select", "switch", "time", "text", "text_info"}
 HEATING_SETTINGS_VIEWS = ("Настройки", "Датчики")
 WATER_SETTINGS_HEADINGS = {"Пороги уведомлений", "Оксидайзер: длительность этапов",
-                           "Умягчитель: длительность этапов", "Настройки", "Уведомления"}
+                           "Умягчитель: длительность этапов", "Настройки", "Уведомления",
+                           "Солевой бак: настройка датчиков"}
 ZONE_ICONS = ["mdi:sofa", "mdi:bed", "mdi:bed-outline", "mdi:stove", "mdi:shower", "mdi:shower-head",
               "mdi:door"]
 NAME_KEYS = ("name", "heading", "title", "content", "text", "primary", "secondary")

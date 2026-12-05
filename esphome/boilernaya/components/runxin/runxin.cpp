@@ -230,6 +230,11 @@ void RunxinComponent::setup() {
     this->probes_[i].pin->setup();
     this->probes_[i].isr = this->probes_[i].pin->to_isr();
   }
+  this->rs_pref_ = global_preferences->make_preference<RsPref>(fnv1_hash("runxin_regen_restart"), true);
+  RsPref rp{};
+  if (this->rs_pref_.load(&rp) && rp.pending == 1 && rp.min >= 0 && rp.min < 1440) {
+    this->rs_pending_ = true; this->rs_min_ = rp.min; this->rs_abort_ms_ = 0;
+  }
   if (this->kc_t_[0] != nullptr)
     this->kc_t_[0]->publish_state("ready");
 }
@@ -485,8 +490,12 @@ void RunxinComponent::seq_loop_(uint32_t now) {
     if (s.guard == GUARD_LOCKED && !this->locked_()) { this->seq_i_++; continue; }
     float rem = 0;
     int st = this->cur_stage_(&rem);
+    bool stage_seen = this->last_stage_ > 0 && this->last_stage_ms_ > this->seq_since_ms_ && now - this->last_stage_ms_ < 16000;
     bool bad = (s.guard == GUARD_REGEN && (st == 0 || rem < 0.3f)) ||
-               (s.guard == GUARD_REFILL && (st != 4 || rem < 0.5f));
+               (s.guard == GUARD_REFILL && (st != 4 || rem < 0.5f || this->ab_on_)) ||
+               (s.guard == GUARD_STAGE && !stage_seen) ||
+               (s.guard == GUARD_IDLE && (st != 0 || this->l_menu_ == 1 || now - this->last_ok_ms_ > 5000 ||
+                                          (this->last_stage_ms_ && now - this->last_stage_ms_ < 120000)));
     if (bad) {
       ESP_LOGW(TAG, "Кнопки отменены: этап регенерации уже не тот (этап %d, осталось %.1f мин)", st, rem);
       this->seq_n_ = 0;
@@ -521,7 +530,8 @@ void RunxinComponent::brine_flow_pulses(float total) {
   this->br_pulses_ = total; this->br_has_flow_ = true;
 }
 
-void RunxinComponent::brine_cfg(int mode, float depth, float tgt_cm, float tgt_l, float ppl, float salt_full) {
+void RunxinComponent::brine_cfg(int mode, float depth, float tgt_cm, float tgt_l, float ppl, float salt_full, float salt_depth) {
+  if (std::isfinite(salt_depth) && salt_depth > 5) this->br_salt_depth_ = salt_depth;
   this->br_mode_ = mode;
   if (std::isfinite(depth) && depth > 5) this->br_depth_ = depth;
   if (std::isfinite(tgt_cm)) this->br_tgt_cm_ = tgt_cm;
@@ -538,19 +548,24 @@ void RunxinComponent::brine_status_(const char *s) {
 
 bool RunxinComponent::brine_measure_salt(bool manual) {
   uint32_t now = millis();
-  float d;
-  if (this->br_has_salt_ && now - this->br_salt_ms_ < 10000) d = this->br_salt_dist_;
-  else if (this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000) d = this->br_lvl_dist_;
+  float d, depth;
+  bool single = false;
+  if (this->br_has_salt_ && now - this->br_salt_ms_ < 10000) { d = this->br_salt_dist_; depth = this->br_salt_depth_; }
+  else if (!this->br_has_salt_ && this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000) { d = this->br_lvl_dist_; depth = this->br_depth_; single = true; }
   else { if (manual) this->brine_status_("Замер соли: нет данных от датчика"); return false; }
-  float cm = this->br_depth_ - d * 100.0f;
+  float cm = depth - d * 100.0f;
   if (cm < 0) cm = 0;
   if (this->br_salt_s_ != nullptr) this->br_salt_s_->publish_state(roundf(cm * 10.0f) / 10.0f);
   if (this->br_salt_pct_s_ != nullptr && this->br_salt_full_ > 1) {
     float pc = cm / this->br_salt_full_ * 100.0f;
     this->br_salt_pct_s_->publish_state(roundf(pc < 0 ? 0 : pc > 100 ? 100 : pc));
   }
-  char b[80];
-  snprintf(b, sizeof(b), "Соль: %.0f см%s", cm, manual ? " (замер вручную)" : "");
+  this->br_salt_cm_ = cm;
+  char b[160];
+  if (single && cm >= this->br_tgt_cm_ - 1)
+    snprintf(b, sizeof(b), "Соль %.0f см - выше уровня, до которого набирается вода (%.0f см): один датчик увидит соль вместо воды. Соли нужно меньше или второй датчик", cm, this->br_tgt_cm_);
+  else
+    snprintf(b, sizeof(b), "Соль: %.0f см%s", cm, manual ? " (замер вручную)" : "");
   this->brine_status_(b);
   return true;
 }
@@ -569,13 +584,19 @@ void RunxinComponent::brine_loop_(uint32_t now) {
     this->br_prev_st_ = st;
     if (st == 4) {
       this->br_fill_ms_ = now; this->br_flow0_ = this->br_pulses_; this->br_acted_ = false;
-      this->br_tries_ = 0; this->br_hits_ = 0;
+      this->br_tries_ = 0; this->br_hits_ = 0; this->br_warned_ = false;
+      if (prev == 3 && this->lr_on_ && this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000 && !std::isfinite(this->lr_empty_))
+        this->lr_empty_ = this->br_lvl_dist_;
       if (prev == 3 && !this->br_salt_done_) this->br_salt_done_ = this->brine_measure_salt(false);
-      if (this->br_mode_ > 0) this->brine_status_("Набор воды в солевой бак");
+      // уровень в начале набора: если датчик видит не воду (соль выше), останавливать нельзя
+      this->br_lvl0_ = (this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000) ? this->br_lvl_cm_ : NAN;
+      if (this->lr_on_) this->brine_status_("Обучение: идёт набор воды по таймеру клапана");
+      else if (this->br_mode_ > 0) this->brine_status_("Набор воды в солевой бак");
       vol = 0;
     }
     if (prev == 4 && this->br_has_flow_ && this->br_vol_s_ != nullptr)
       this->br_vol_s_->publish_state(roundf(vol * 10.0f) / 10.0f);
+    if (prev == 4 && this->lr_on_) this->learn_finish_(vol);
     if (st == 0) {
       this->br_salt_done_ = false;
       if (prev != 0 && this->br_mode_ > 0 && !this->br_acted_) this->brine_status_("Ожидание регенерации");
@@ -590,9 +611,18 @@ void RunxinComponent::brine_loop_(uint32_t now) {
     this->brine_status_(idle);
   }
   // соль: в конце забора реагента (медленной промывки) бак почти пустой
-  if (st == 3 && !this->br_salt_done_ && rem > 0 && rem <= 0.75f)
-    this->br_salt_done_ = this->brine_measure_salt(false);
+  if (st == 3 && rem > 0 && rem <= 0.75f) {
+    if (!this->br_salt_done_) this->br_salt_done_ = this->brine_measure_salt(false);
+    if (this->lr_on_ && this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000) this->lr_empty_ = this->br_lvl_dist_;
+  }
+  if (st == 3 && this->lr_on_ && this->lr_phase_ == 0) { this->lr_phase_ = 1; this->brine_status_("Обучение: идёт регенерация, жду конца забора реагента"); }
   if (st != 4) return;
+  if (this->lr_on_) {   // обучение: клапан набирает по своему таймеру, запоминаем самый высокий уровень
+    if (this->br_lvl_ms_ && now - this->br_lvl_ms_ < 10000 && (!std::isfinite(this->lr_fill_) || this->br_lvl_dist_ < this->lr_fill_))
+      this->lr_fill_ = this->br_lvl_dist_;
+    return;
+  }
+  if (this->ab_on_) return;
 
   if (this->br_has_flow_ && this->br_vol_s_ != nullptr && now - this->br_vol_pub_ > 3000) {
     this->br_vol_pub_ = now;
@@ -606,7 +636,15 @@ void RunxinComponent::brine_loop_(uint32_t now) {
     if (now - this->br_lvl_ms_ < 6000 && this->br_lvl_cm_ >= this->br_tgt_cm_) this->br_hits_++;
     else this->br_hits_ = 0;
   }
-  if (use_lvl && this->br_hits_ >= 3) { reach = true; snprintf(why, sizeof(why), "уровень %.0f см", this->br_lvl_cm_); }
+  if (use_lvl && this->br_hits_ >= 3) {
+    // уровень должен был подняться за время набора: иначе датчик видит соль, а не воду
+    bool rose = std::isfinite(this->br_lvl0_) && this->br_lvl_cm_ - this->br_lvl0_ >= 2.0f;
+    if (rose) { reach = true; snprintf(why, sizeof(why), "уровень %.0f см", this->br_lvl_cm_); }
+    else if (!this->br_warned_) {
+      this->br_warned_ = true;
+      this->brine_status_("Датчик уровня с начала набора уже выше порога (видит соль?) - набор не останавливаю, клапан закончит по таймеру");
+    }
+  }
   if (use_flow && this->br_has_flow_ && vol >= this->br_tgt_l_) { reach = true; snprintf(why, sizeof(why), "набрано %.1f л", vol); }
 
   if (this->br_acted_ && this->seq_n_ == 0 && now - this->br_act_ms_ > 40000) {
@@ -625,6 +663,156 @@ void RunxinComponent::brine_loop_(uint32_t now) {
     snprintf(b, sizeof(b), "Набор остановлен: %s", why);
     this->brine_status_(b);
   }
+}
+
+// ---------------------------------------------------------------------------
+//  Обучение датчиков солевого бака: одна регенерация с набором воды по таймеру
+//  клапана. Конец забора реагента - бак почти пустой (это «дно» для датчика уровня),
+//  конец набора - уровень, который даёт таймер. Его и берём порогом остановки.
+// ---------------------------------------------------------------------------
+void RunxinComponent::brine_learn(bool start_now) {
+  this->lr_on_ = true; this->lr_phase_ = 0;
+  this->lr_empty_ = NAN; this->lr_fill_ = NAN;
+  if (start_now) {
+    if (this->cur_stage_(nullptr) != 0) { this->brine_status_("Обучение: регенерация уже идёт - жду конца забора реагента"); return; }
+    if (this->seq_n_ == 0) {
+      this->seq_i_ = 0; this->seq_phase_ = 0;
+      this->seq_push_(12, KEY_UNLOCK_MS, 800, GUARD_LOCKED);
+      this->seq_push_(2, KEY_HOLD_MS, 700, GUARD_IDLE);
+    }
+    this->brine_status_("Обучение: запускаю регенерацию");
+  } else {
+    this->brine_status_("Обучение: жду следующую регенерацию (набор воды - по таймеру клапана)");
+  }
+}
+
+void RunxinComponent::learn_finish_(float vol) {
+  this->lr_on_ = false;
+  float depth = NAN, lvl = NAN, liters = NAN;
+  bool lvl_ok = std::isfinite(this->lr_empty_) && std::isfinite(this->lr_fill_);
+  if (lvl_ok) {
+    float rise = (this->lr_empty_ - this->lr_fill_) * 100.0f;
+    if (rise < 2.0f) {
+      this->brine_status_("Обучение не удалось: уровень воды почти не менялся - проверьте, что датчик уровня смотрит на воду (в колбе поплавка)");
+      return;
+    }
+    depth = ceilf(this->lr_empty_ * 100.0f);           // дно = уровень в конце забора реагента
+    lvl = roundf((depth - this->lr_fill_ * 100.0f) * 2.0f) / 2.0f;
+  }
+  if (this->br_has_flow_ && std::isfinite(vol) && vol > 0.5f) liters = roundf(vol * 2.0f) / 2.0f;
+  if (!std::isfinite(lvl) && !std::isfinite(liters)) {
+    this->brine_status_("Обучение не удалось: нет данных от датчиков во время регенерации");
+    return;
+  }
+  if (this->br_apply_) this->br_apply_(depth, lvl, liters);
+  char b[260];
+  int pos = snprintf(b, sizeof(b), "Обучение готово: по таймеру клапана набирается");
+  if (std::isfinite(lvl)) pos += snprintf(b + pos, sizeof(b) - pos, " %.1f см", lvl);
+  if (std::isfinite(liters)) pos += snprintf(b + pos, sizeof(b) - pos, "%s%.1f л", std::isfinite(lvl) ? ", " : " ", liters);
+  snprintf(b + pos, sizeof(b) - pos, ". Это записано порогом. Теперь увеличьте время набора воды на клапане на 30-50%% и включите остановку по датчику");
+  this->brine_status_(b);
+}
+
+// ---------------------------------------------------------------------------
+//  Прервать регенерацию: на каждом этапе «Назад», пока регенерация не кончится.
+//  «Назад» жмём, только если после прошлого нажатия снова был виден экран этапа:
+//  на главном экране эта кнопка ЗАПУСКАЕТ регенерацию.
+//  Клапан считает регенерацию выполненной, поэтому повторно запускаем её сами
+//  в ближайшее время регенерации (не раньше чем через 2 часа).
+// ---------------------------------------------------------------------------
+void RunxinComponent::regen_status_(const std::string &s) {
+  if (this->rc_status_t_ == nullptr || (this->rc_status_t_->has_state() && this->rc_status_t_->state == s)) return;
+  ESP_LOGI(TAG, "Регенерация: %s", s.c_str());
+  this->rc_status_t_->publish_state(s);
+}
+
+static std::string hhmm(int m) {
+  char b[8];
+  snprintf(b, sizeof(b), "%02d:%02d", (m / 60) % 24, m % 60);
+  return b;
+}
+
+void RunxinComponent::abort_regen() {
+  if (this->cur_stage_(nullptr) == 0) { this->regen_status_("Регенерация не идёт - прерывать нечего"); return; }
+  if (this->ab_on_) return;
+  this->ab_on_ = true; this->ab_t0_ = millis(); this->ab_done_ms_ = 0; this->ab_last_stage_ = 0;
+  this->ab_tries_ = 0; this->ab_pressing_ = false;
+  this->lr_on_ = false;
+  this->regen_status_("Прерываю регенерацию…");
+}
+
+void RunxinComponent::cancel_restart() {
+  this->rs_pending_ = false; this->rs_tries_ = 0;
+  this->rs_save_();
+  this->regen_status_("Повторный запуск регенерации отменён");
+}
+
+void RunxinComponent::rs_save_() {
+  RsPref p{(uint8_t) (this->rs_pending_ ? 1 : 0), (int16_t) this->rs_min_};
+  this->rs_pref_.save(&p);
+  global_preferences->sync();
+}
+
+void RunxinComponent::ab_loop_(uint32_t now) {
+  if (!this->ab_on_) return;
+  if (this->ab_pressing_) {
+    if (this->seq_n_ != 0) return;
+    this->ab_pressing_ = false;
+    this->ab_done_ms_ = now;
+  }
+  if (this->seq_n_ != 0) return;
+  int st = this->cur_stage_(nullptr);
+  if (st == 0 && (this->ab_done_ms_ == 0 || now - this->ab_done_ms_ > 30000)) {
+    this->ab_on_ = false;
+    this->rs_min_ = this->rstart_min_;
+    if (this->rs_min_ < 0) { this->regen_status_("Регенерация прервана. Время регенерации клапана неизвестно - запустите её вручную"); return; }
+    this->rs_pending_ = true; this->rs_abort_ms_ = now; this->rs_tries_ = 0;
+    this->rs_save_();
+    this->regen_status_("Регенерация прервана. Повторный запуск - в " + hhmm(this->rs_min_) + " следующего дня");
+    return;
+  }
+  if (now - this->ab_t0_ > 45UL * 60000UL) { this->ab_on_ = false; this->regen_status_("Не удалось прервать регенерацию за 45 минут"); return; }
+  // экран этапа виден сейчас и уже после нашего прошлого нажатия
+  bool fresh = this->last_stage_ > 0 && now - this->last_stage_ms_ < 3000 && this->last_stage_ms_ > this->ab_done_ms_ + 1000;
+  if (!fresh) return;
+  int s = this->last_stage_;
+  if (s == this->ab_last_stage_) {
+    if (now - this->ab_done_ms_ < 25000) return;   // клапан ещё переключается
+    if (++this->ab_tries_ > 4) { this->ab_on_ = false; this->regen_status_("Не удалось прервать регенерацию: этап не переключается"); return; }
+  } else {
+    this->ab_tries_ = 0;
+  }
+  this->seq_i_ = 0; this->seq_phase_ = 0;
+  this->seq_since_ms_ = this->ab_done_ms_;
+  this->seq_push_(12, KEY_UNLOCK_MS, 800, GUARD_LOCKED);
+  this->seq_push_(2, KEY_HOLD_MS, 700, GUARD_STAGE);
+  this->ab_pressing_ = true;
+  this->ab_last_stage_ = s;
+  char b[60];
+  snprintf(b, sizeof(b), "Прерываю регенерацию: этап %d", s);
+  this->regen_status_(b);
+}
+
+void RunxinComponent::rs_loop_(uint32_t now) {
+  if (!this->rs_pending_ || this->ab_on_) return;
+  int st = this->cur_stage_(nullptr);
+  if (st != 0) {   // регенерация началась (нами или клапаном) - повтор больше не нужен
+    this->rs_pending_ = false;
+    this->rs_save_();
+    this->regen_status_(this->rs_tries_ ? "Повторная регенерация запущена" : "Регенерация идёт - повторный запуск не нужен");
+    return;
+  }
+  if (this->seq_n_ != 0 || this->vclock_ms_ == 0 || now - this->vclock_ms_ > 3UL * 3600000UL) return;
+  if (this->rs_abort_ms_ != 0 && now - this->rs_abort_ms_ < 2UL * 3600000UL) return;
+  int vm = (int) ((this->vclock_min_ + (now - this->vclock_ms_) / 60000UL) % 1440UL);
+  int d = (vm - this->rs_min_ + 1440) % 1440;
+  if (d > 10) { if (d > 60) this->rs_tries_ = 0; return; }   // окно 10 минут после времени регенерации
+  if (this->rs_tries_ >= 3 || now - this->rs_try_ms_ < 150000) return;
+  this->rs_tries_++; this->rs_try_ms_ = now;
+  this->seq_i_ = 0; this->seq_phase_ = 0;
+  this->seq_push_(12, KEY_UNLOCK_MS, 800, GUARD_LOCKED);
+  this->seq_push_(2, KEY_HOLD_MS, 700, GUARD_IDLE);
+  this->regen_status_("Запускаю повторную регенерацию (" + hhmm(this->rs_min_) + ")");
 }
 
 // ---------------------------------------------------------------------------
@@ -1116,6 +1304,8 @@ void RunxinComponent::loop() {
     }
   }
   this->seq_loop_(now);
+  this->ab_loop_(now);
+  this->rs_loop_(now);
   this->brine_loop_(now);
   if (this->press_on_ && (int32_t) (now - this->press_until_ms_) >= 0) {
     this->press_on_ = false;
@@ -1298,8 +1488,10 @@ void RunxinComponent::process_snapshot_() {
     this->flow_ms_ = millis();
   } else if (clock && time_ok) {
     this->publish_text_(this->valve_time_t_, this->l_vtime_, tbuf);
+    if (mm < 24 && ss < 60) { this->vclock_min_ = mm * 60 + ss; this->vclock_ms_ = millis(); }
   } else if (dp && colon2 && time_ok) {
     this->publish_text_(this->regen_start_t_, this->l_rstart_, tbuf);
+    if (mm < 24 && ss < 60) this->rstart_min_ = mm * 60 + ss;
   }
 }
 

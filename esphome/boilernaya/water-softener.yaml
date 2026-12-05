@@ -20,7 +20,11 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_softener
-    version: "1.4.3"
+    version: "1.5.0"
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: 'id(runxin_valve).set_regen_control_text(id(regen_ctl_status));'
 
 substitutions:
   esp_framework: esp-idf   # для плат ESP32; чип и выводы - в boards/<плата>.yaml
@@ -194,3 +198,14 @@ button:
   - { platform: template, name: "Valve key Back", icon: "mdi:keyboard-return", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("!B");'] }
   # только во время регенерации: закончить текущий этап и перейти к следующему
   - { platform: template, name: "Valve next regeneration stage", icon: "mdi:skip-next", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("N");'] }
+  # прервать регенерацию: «Назад» на каждом этапе до конца; клапан считает её выполненной,
+  # поэтому в следующее время регенерации (на другой день) она запустится повторно
+  - { platform: template, name: "Valve abort regeneration", icon: "mdi:stop-circle-outline", on_press: [lambda: 'id(runxin_valve).abort_regen();'] }
+  - { platform: template, name: "Cancel regeneration restart", icon: "mdi:calendar-remove", entity_category: config, on_press: [lambda: 'id(runxin_valve).cancel_restart();'] }
+
+text_sensor:
+  - platform: template
+    id: regen_ctl_status
+    name: "Regeneration control"     # прерывание регенерации и повторный запуск
+    icon: mdi:sync-alert
+    update_interval: never

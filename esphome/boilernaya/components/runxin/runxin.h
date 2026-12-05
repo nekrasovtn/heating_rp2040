@@ -72,8 +72,15 @@ class RunxinComponent : public Component {
   // солевой бак
   void brine_input(uint8_t kind, float dist_m);   // 0 - датчик уровня воды, 1 - датчик соли; расстояние, м
   void brine_flow_pulses(float total);
-  void brine_cfg(int mode, float depth_cm, float target_cm, float target_l, float pulses_per_l, float salt_full_cm);
+  void brine_cfg(int mode, float depth_cm, float target_cm, float target_l, float pulses_per_l, float salt_full_cm,
+                 float salt_depth_cm = NAN);
   bool brine_measure_salt(bool manual);
+  void brine_learn(bool start_now);
+  void set_brine_apply(std::function<void(float, float, float)> f) { this->br_apply_ = std::move(f); }
+  // прервать регенерацию («Назад» на каждом этапе) и повторить её в следующее время регенерации
+  void abort_regen();
+  void cancel_restart();
+  void set_regen_control_text(text_sensor::TextSensor *t) { this->rc_status_t_ = t; }
   void set_brine_outputs(sensor::Sensor *lvl, sensor::Sensor *salt, sensor::Sensor *salt_pct, sensor::Sensor *vol,
                          text_sensor::TextSensor *status) {
     this->br_lvl_s_ = lvl; this->br_salt_s_ = salt; this->br_salt_pct_s_ = salt_pct; this->br_vol_s_ = vol; this->br_status_t_ = status;
@@ -213,7 +220,8 @@ class RunxinComponent : public Component {
   // экран между нашими кадрами шлёт «ничего не нажато», поэтому плата засчитывает кнопку
   // примерно через 0.8-1.2 с (проверено: 0.7 с - нет, 1 с - да, 1.2 с - не всегда), разблокировку ~5 с
   static const uint16_t KEY_HOLD_MS = 1500, KEY_UNLOCK_MS = 6000;
-  static const uint8_t SEQ_MAX = 16, GUARD_LOCKED = 1, GUARD_REGEN = 2, GUARD_REFILL = 3;
+  static const uint8_t SEQ_MAX = 16, GUARD_LOCKED = 1, GUARD_REGEN = 2, GUARD_REFILL = 3, GUARD_STAGE = 4, GUARD_IDLE = 5;
+  uint32_t seq_since_ms_{0};
   struct KeyStep { uint8_t keys; uint8_t guard; uint16_t hold; uint16_t gap; };
   KeyStep seq_[SEQ_MAX]{};
   uint8_t seq_n_{0}, seq_i_{0}, seq_phase_{0};
@@ -226,7 +234,29 @@ class RunxinComponent : public Component {
   sensor::Sensor *br_lvl_s_{nullptr}, *br_salt_s_{nullptr}, *br_salt_pct_s_{nullptr}, *br_vol_s_{nullptr};
   text_sensor::TextSensor *br_status_t_{nullptr};
   int br_mode_{0};   // 0 выкл, 1 по уровню, 2 по протоку, 3 что раньше
-  float br_depth_{100}, br_tgt_cm_{30}, br_tgt_l_{20}, br_ppl_{450}, br_salt_full_{80};
+  float br_depth_{100}, br_tgt_cm_{30}, br_tgt_l_{20}, br_ppl_{450}, br_salt_full_{80}, br_salt_depth_{100};
+  float br_lvl0_{NAN}, br_salt_cm_{NAN};
+  bool br_warned_{false};
+  std::function<void(float, float, float)> br_apply_;
+  // обучение
+  bool lr_on_{false};
+  uint8_t lr_phase_{0};
+  float lr_empty_{NAN}, lr_fill_{NAN};
+  void learn_finish_(float vol);
+  // прерывание и повтор регенерации
+  text_sensor::TextSensor *rc_status_t_{nullptr};
+  int vclock_min_{0}, rstart_min_{-1}, rs_min_{-1};
+  uint32_t vclock_ms_{0};
+  bool ab_on_{false}, ab_pressing_{false}, rs_pending_{false};
+  uint32_t ab_t0_{0}, ab_done_ms_{0}, rs_abort_ms_{0}, rs_try_ms_{0};
+  int ab_last_stage_{0};
+  uint8_t ab_tries_{0}, rs_tries_{0};
+  struct RsPref { uint8_t pending; int16_t min; };
+  ESPPreferenceObject rs_pref_;
+  void regen_status_(const std::string &s);
+  void rs_save_();
+  void ab_loop_(uint32_t now);
+  void rs_loop_(uint32_t now);
   float br_lvl_dist_{0}, br_lvl_cm_{0}, br_salt_dist_{0}, br_pulses_{0}, br_flow0_{0};
   uint32_t br_lvl_ms_{0}, br_salt_ms_{0}, br_fill_ms_{0}, br_act_ms_{0}, br_tick_{0}, br_vol_pub_{0};
   bool br_lvl_new_{false}, br_has_salt_{false}, br_has_flow_{false}, br_acted_{false}, br_salt_done_{false};

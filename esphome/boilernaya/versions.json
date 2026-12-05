@@ -23,7 +23,7 @@
     ]
   },
   "water-filter": {
-    "version": "1.5.3",
+    "version": "1.6.0",
     "file": "water-filter.yaml",
     "title": "Обезжелезивание (Оксидайзер)",
     "board_default": "esp32dev",
@@ -51,7 +51,7 @@
     ]
   },
   "water-softener": {
-    "version": "1.4.3",
+    "version": "1.5.0",
     "file": "water-softener.yaml",
     "title": "Умягчитель",
     "board_default": "d1_mini",
