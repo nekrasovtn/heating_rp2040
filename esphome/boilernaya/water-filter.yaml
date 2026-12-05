@@ -51,9 +51,9 @@ api:
         - lambda: 'id(runxin_valve).line_probe(us);'
     - action: line_hold_low   # D1 держит линию в LOW (для режима inject_keys mode 2 с резистором 5V -> DATA)
       variables:
-        on: bool
+        enable: bool
       then:
-        - lambda: 'id(runxin_valve).line_hold_low(on);'
+        - lambda: 'id(runxin_valve).line_hold_low(enable);'
     - action: inject_keys     # свой кадр A с кнопками в паузе после кадра B (keys: 1 Меню, 2 OK, 4 вверх, 8 вниз, 12 вверх+вниз)
       variables:
         keys: int
