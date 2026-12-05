@@ -67,7 +67,7 @@
   ],
   "water-filter": [
     {
-      "version": "1.4.12",
+      "version": "1.4.13",
       "date": "2026-12-05",
       "items": [
         "Тест: кадры уровнем 5 В через резистор от 5V (inject_keys mode 2, line_hold_low)"
@@ -251,7 +251,7 @@
   ],
   "water-softener": [
     {
-      "version": "1.3.12",
+      "version": "1.3.13",
       "date": "2026-12-05",
       "items": [
         "Тест: кадры уровнем 5 В через резистор от 5V (inject_keys mode 2, line_hold_low)"
