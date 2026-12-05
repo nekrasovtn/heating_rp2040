@@ -8,10 +8,10 @@
 esphome:
   includes:
     - boilernaya/voda/voda_brain.h
-  on_boot:
-    priority: 250
-    then:
-      - lambda: 'voda_brain().setup();'
+  on_boot:   # списком: тогда on_boot из основного файла и пакетов складываются, а не заменяют друг друга
+    - priority: 250
+      then:
+        - lambda: 'voda_brain().setup();'
 
 time:
   - platform: sntp
