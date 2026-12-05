@@ -15,6 +15,10 @@
 # дно колбы = уровень в конце забора реагента, порог = уровень в конце набора (и литры
 # по протоку). Потом время набора на клапане увеличить на 30-50 % и включить остановку.
 #
+# Аварийный набор: если датчик уровня с начала набора уже выше порога (видит соль)
+# или датчик молчит - вода наливается по времени прошлого нормального набора минус
+# «Brine fallback reduction» (50 %), и приходит уведомление.
+#
 # Как работает: на этапе «Набор воды в солевой бак» прошивка ждёт, пока уровень
 # (или объём по протоку) дойдёт до заданного, и нажимает на клапане «Назад» -
 # клапан заканчивает этап и переходит к следующему. Время этапа на клапане
@@ -26,6 +30,7 @@ esphome:
       then:
         - lambda: |-
             id(runxin_valve).set_brine_outputs(id(br_level), id(br_salt), id(br_salt_pct), id(br_volume), id(br_status));
+            id(runxin_valve).set_brine_extra(id(br_alert), id(br_fill_time));
             // результат обучения -> настройки (их потом можно поправить вручную)
             id(runxin_valve).set_brine_apply([](float depth, float lvl, float vol) {
               if (!std::isnan(depth)) { auto c = id(br_depth).make_call(); c.set_value(depth); c.perform(); }
@@ -97,6 +102,19 @@ number:
     initial_value: 450
     mode: box
   - platform: template
+    id: br_fb_pct
+    name: "Brine fallback reduction"      # аварийный набор: время прошлого набора минус этот процент
+    icon: mdi:timer-minus-outline
+    entity_category: config
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    min_value: 0
+    max_value: 90
+    step: 5
+    initial_value: 50
+    mode: box
+  - platform: template
     id: br_salt_depth
     name: "Salt tank depth"               # от датчика соли до дна солевого бака
     icon: mdi:arrow-collapse-down
@@ -146,6 +164,13 @@ sensor:
     accuracy_decimals: 0
     update_interval: never
   - platform: template
+    id: br_fill_time
+    name: "Brine refill time"             # сколько длился последний нормальный набор (для аварийного сценария)
+    icon: mdi:timer-outline
+    unit_of_measurement: min
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
     id: br_volume
     name: "Brine refill volume"           # набрано воды за этап (по датчику протока)
     icon: mdi:cup-water
@@ -155,6 +180,12 @@ sensor:
     update_interval: never
 
 text_sensor:
+  - platform: template
+    id: br_alert
+    name: "Alert"                         # сообщения для уведомлений: «номер|заголовок|текст»
+    icon: mdi:bell-ring
+    entity_category: diagnostic
+    update_interval: never
   - platform: template
     id: br_status
     name: "Brine refill status"
@@ -188,3 +219,4 @@ interval:
           int m = id(br_mode).active_index().has_value() ? (int) id(br_mode).active_index().value() : 0;
           id(runxin_valve).brine_cfg(m, id(br_depth).state, id(br_target_level).state, id(br_target_volume).state,
                                      id(br_ppl).state, id(br_salt_full).state, id(br_salt_depth).state);
+          id(runxin_valve).brine_fallback_pct(id(br_fb_pct).state);

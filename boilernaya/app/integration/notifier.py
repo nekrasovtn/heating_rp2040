@@ -41,6 +41,7 @@ class Notifier:
         self._timers: dict[str, Any] = {}
         self._last_load_note = 0.0
         self._last_water_seq: str | None = None
+        self._last_soft_seq: str | None = None
 
     # ---------------- отправка ----------------
     async def send(self, title: str, message: str, speak: bool = True) -> None:
@@ -84,6 +85,10 @@ class Notifier:
             st = self.hass.states.get(alert)
             self._last_water_seq = (st.state.split("|", 1)[0] if st else None)
             hub.unsubs.append(async_track_state_change_event(self.hass, [alert], self._on_water))
+        if hub.soft and (alert_s := hub.ws("alert")):   # сообщения платы умягчителя (солевой бак)
+            st = self.hass.states.get(alert_s)
+            self._last_soft_seq = (st.state.split("|", 1)[0] if st else None)
+            hub.unsubs.append(async_track_state_change_event(self.hass, [alert_s], self._on_soft))
 
     async def _save_titles(self) -> None:
         from homeassistant.helpers.storage import Store
@@ -191,6 +196,18 @@ class Notifier:
             seen.append(parts[1])
             del seen[:-40]
             self.hass.async_create_task(self._save_titles())
+        if self.hub.opts.get(CONF_NOTIFY_WATER):
+            self.hass.async_create_task(self.send(*self.hub.water_text(parts[1], parts[2])))
+
+    @callback
+    def _on_soft(self, ev: Event) -> None:
+        new = ev.data.get("new_state")
+        if not new or new.state in ("unknown", "unavailable", ""):
+            return
+        parts = new.state.split("|", 2)
+        if len(parts) < 3 or parts[0] == self._last_soft_seq:
+            return
+        self._last_soft_seq = parts[0]
         if self.hub.opts.get(CONF_NOTIFY_WATER):
             self.hass.async_create_task(self.send(*self.hub.water_text(parts[1], parts[2])))
 

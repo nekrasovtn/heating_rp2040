@@ -77,6 +77,11 @@ class RunxinComponent : public Component {
   bool brine_measure_salt(bool manual);
   void brine_learn(bool start_now);
   void set_brine_apply(std::function<void(float, float, float)> f) { this->br_apply_ = std::move(f); }
+  void set_brine_extra(text_sensor::TextSensor *alert, sensor::Sensor *fill_time) {
+    this->br_alert_t_ = alert; this->br_time_s_ = fill_time;
+    if (fill_time != nullptr && this->br_last_fill_s_ > 0) fill_time->publish_state(roundf(this->br_last_fill_s_ / 6.0f) / 10.0f);
+  }
+  void brine_fallback_pct(float pct) { if (std::isfinite(pct) && pct >= 0 && pct <= 95) this->br_fb_pct_ = pct; }
   // прервать регенерацию («Назад» на каждом этапе) и повторить её в следующее время регенерации
   void abort_regen();
   void cancel_restart();
@@ -237,6 +242,14 @@ class RunxinComponent : public Component {
   float br_depth_{100}, br_tgt_cm_{30}, br_tgt_l_{20}, br_ppl_{450}, br_salt_full_{80}, br_salt_depth_{100};
   float br_lvl0_{NAN}, br_salt_cm_{NAN};
   bool br_warned_{false};
+  // аварийный набор по времени прошлого набора
+  text_sensor::TextSensor *br_alert_t_{nullptr};
+  sensor::Sensor *br_time_s_{nullptr};
+  float br_last_fill_s_{0}, br_fb_pct_{50}, br_fb_s_{0}, br_rem0_{0}, br_skip_s_{0};
+  bool br_fb_{false}, br_fb_checked_{false};
+  ESPPreferenceObject br_pref_;
+  void brine_alert_(const char *title, const std::string &msg);
+  void brine_stop_(uint32_t now, const char *why);
   std::function<void(float, float, float)> br_apply_;
   // обучение
   bool lr_on_{false};

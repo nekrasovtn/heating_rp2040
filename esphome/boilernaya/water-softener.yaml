@@ -20,7 +20,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_softener
-    version: "1.5.0"
+    version: "1.5.1"
   on_boot:
     - priority: -100
       then:
