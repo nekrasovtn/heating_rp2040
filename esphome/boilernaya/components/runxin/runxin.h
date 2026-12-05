@@ -65,6 +65,8 @@ class RunxinComponent : public Component {
   void slot_scan(uint32_t hold_us, uint32_t ms);
   void key_out_test(uint32_t ms);
   void line_stats(uint32_t seconds);
+  void line_probe(uint32_t us);                          // можно ли поднять линию в паузе (D1 даёт HIGH, меряем)
+  void inject_keys(uint32_t keys, uint32_t ms, uint32_t every, uint32_t mode);  // свой кадр A в паузе после кадра B
 
   void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
   void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
@@ -183,6 +185,16 @@ class RunxinComponent : public Component {
   volatile bool st_on_{false};
   uint32_t st_until_{0};
   volatile uint32_t st_hs_[2][11]{}, st_ls_[2][11]{}, st_n_[2]{};
+  volatile uint32_t st_gap_sum_[2]{}, st_gap_n_[2]{}, st_gap_min_[2]{}, st_gap_max_[2]{};   // паузы после A и после B
+  // свой кадр A (только ESP8266: вывод на время импульса переводится в обычный выход и даёт HIGH)
+  volatile bool inj_on_{false};
+  uint32_t inj_until_{0};
+  uint8_t inj_keys_{0}, inj_every_{2}, inj_mode_{0}, inj_addr_{0};
+  volatile uint32_t inj_ctr_{0}, inj_sent_{0}, inj_busy_{0}, inj_reply_{0}, inj_garb_{0}, inj_t_{0}, fstart_us_{0};
+  volatile uint32_t inj_dt_min_{0xFFFFFFFF}, inj_dt_max_{0};
+  volatile bool inj_wait_{false};
+  int kpin_num_{-1};
+  void inject_frame_isr_();
   int16_t pending_addr_{-1};
   volatile uint16_t rb_[RB_SIZE]{};
   volatile uint16_t rb_head_{0};

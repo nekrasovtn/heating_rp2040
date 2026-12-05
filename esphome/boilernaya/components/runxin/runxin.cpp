@@ -8,6 +8,9 @@
 #ifdef RUNXIN_RMT
 #include <driver/gpio.h>
 #endif
+#ifdef USE_ESP8266
+#include <esp8266_peri.h>
+#endif
 
 namespace esphome {
 namespace runxin {
@@ -100,7 +103,18 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
       self->n_ = 0;
       self->first_high_ = d8;
       self->highs_[0] = d8;
+      self->fstart_us_ = now - d;
       if (d8 >= LONG_HI) self->pair_ctr_++;   // пары «адрес + данные» (кадры чередуются, поэтому считаем по кадру адреса)
+    }
+    // свой кадр A: сразу после последнего импульса кадра B (11-й HIGH, перед ним 10 пауз)
+    if (self->inj_on_ && self->in_frame_ && self->first_high_ < LONG_HI && self->n_ == 10) {
+      self->inj_ctr_++;
+      if (self->inj_ctr_ % self->inj_every_ == 0) {
+        self->finish_frame_();      // кадр B уже полный - обрабатываем, пока не забыли
+        self->in_frame_ = false;
+        self->inject_frame_isr_();
+        return;
+      }
     }
     // «нажатие» кнопки из HA: в кадре адреса растягиваем паузу LOW бита кнопки (биты 4..7)
     // транзистором на линии - так, как это делает плата дисплея. LOW бита k идёт после n_ = k + 1.
@@ -117,6 +131,12 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
   } else {
     // закончился LOW
     if (d > GAP_US) {
+      if (self->st_on_ && self->in_frame_) {
+        uint8_t t = self->first_high_ >= LONG_HI ? 0 : 1;
+        self->st_gap_sum_[t] += d; self->st_gap_n_[t]++;
+        if (d < self->st_gap_min_[t]) self->st_gap_min_[t] = d;
+        if (d > self->st_gap_max_[t]) self->st_gap_max_[t] = d;
+      }
       if (self->in_frame_)
         self->finish_frame_();
       self->in_frame_ = false;
@@ -187,6 +207,17 @@ void IRAM_ATTR RunxinComponent::finish_frame_() {
       if (this->scan_cnt_[this->scan_idx_] < 65535) this->scan_cnt_[this->scan_idx_]++;
     }
     return;
+  }
+  if (this->inj_wait_) {   // первый кадр после нашего: ответ основной платы?
+    uint32_t dt = this->fstart_us_ - this->inj_t_;
+    if (dt < 3000) {
+      if (this->first_high_ < LONG_HI && this->n_ == 10) {
+        this->inj_reply_++;
+        if (dt < this->inj_dt_min_) this->inj_dt_min_ = dt;
+        if (dt > this->inj_dt_max_) this->inj_dt_max_ = dt;
+      } else this->inj_garb_++;
+    }
+    this->inj_wait_ = false;
   }
   if (this->first_high_ < LONG_HI && this->n_ == 10 && this->decode_byte_(2, v)) {
     if (this->pending_addr_ >= 0)
@@ -343,10 +374,125 @@ void RunxinComponent::key_out_test_loop_(uint32_t now) {
 
 void RunxinComponent::line_stats(uint32_t seconds) {
   if (seconds < 5 || seconds > 300) seconds = 30;
+  for (uint8_t t = 0; t < 2; t++) { this->st_gap_sum_[t] = this->st_gap_n_[t] = this->st_gap_max_[t] = 0; this->st_gap_min_[t] = 0xFFFFFFFF; }
   for (uint8_t t = 0; t < 2; t++) { this->st_n_[t] = 0; for (uint8_t i = 0; i < 11; i++) { this->st_hs_[t][i] = 0; this->st_ls_[t][i] = 0; } }
   this->st_until_ = millis() + seconds * 1000;
   this->st_on_ = true;
   if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("stats|идёт…");
+}
+
+// ---------------------------------------------------------------------------
+//  Свой кадр A. Шина: в покое LOW (слабая подтяжка к земле), импульсы HIGH - активные,
+//  поэтому погасить чужой импульс нельзя, а добавить свой - можно. Вывод D1 обычно в режиме
+//  «открытый сток» с защёлкой HIGH = отпущен; для импульса переключаем его в обычный выход
+//  (сразу HIGH 3.3 В), потом обратно. LOW в своём кадре: mode 0 - отпускаем линию,
+//  mode 1 - прижимаем активно (только внутри своего кадра).
+// ---------------------------------------------------------------------------
+#ifdef USE_ESP8266
+static inline void IRAM_ATTR kp_high(int p) { GPC(p) &= ~(1 << GPCD); }
+static inline void IRAM_ATTR kp_release(int p) { GPOS = (1 << p); GPC(p) |= (1 << GPCD); }
+static inline void IRAM_ATTR kp_low(int p) { GPC(p) |= (1 << GPCD); GPOC = (1 << p); }
+#endif
+
+void IRAM_ATTR RunxinComponent::inject_frame_isr_() {
+#ifdef USE_ESP8266
+  int p = this->kpin_num_;
+  if (p < 0 || p > 15) return;
+  // небольшая пауза после кадра B, и линия должна быть свободна
+  uint32_t t = micros();
+  while (micros() - t < 120) {}
+  if (this->isr_pin_.digital_read()) { this->inj_busy_++; return; }
+  uint8_t b = (uint8_t) ((this->inj_keys_ << 4) | (this->inj_addr_ & 0x0F));
+  this->inj_addr_ = this->inj_addr_ >= 12 ? 0 : this->inj_addr_ + 1;
+  bool act = this->inj_mode_ == 1;
+#define RX_HI(us) do { if (act) GPOS = (1 << p); kp_high(p); t += (us); while ((int32_t) (micros() - t) < 0) {} } while (0)
+#define RX_LO(us) do { if (act) kp_low(p); else kp_release(p); t += (us); while ((int32_t) (micros() - t) < 0) {} } while (0)
+  t = micros();
+  RX_HI(127); RX_LO(25);
+  for (uint8_t i = 0; i < 8; i++) { RX_HI(22); RX_LO((b >> i) & 1 ? 47 : 22); }
+  RX_HI(22);
+#undef RX_HI
+#undef RX_LO
+  kp_release(p);
+  // свои фронты ISR не считает: состояние «пауза после кадра»
+  this->last_level_ = false;
+  this->last_edge_us_ = micros();
+  this->in_frame_ = false;
+  this->pending_addr_ = b;
+  this->inj_t_ = micros();
+  this->inj_wait_ = true;
+  this->inj_sent_++;
+#endif
+}
+
+void RunxinComponent::inject_keys(uint32_t keys, uint32_t ms, uint32_t every, uint32_t mode) {
+#ifndef USE_ESP8266
+  ESP_LOGW(TAG, "Свой кадр пока только для D1 mini");
+  return;
+#else
+  if (this->kout_pin_ == nullptr) { ESP_LOGW(TAG, "Выход для нажатия кнопок не задан"); return; }
+  if (ms < 100 || ms > 10000) ms = 1000;
+  if (every < 1 || every > 50) every = 2;
+  this->kpin_num_ = this->kout_pin_->get_pin();
+  this->kout_pin_->digital_write(false);   // защёлка HIGH, вывод отпущен
+  this->inj_keys_ = keys & 0x0F; this->inj_every_ = every; this->inj_mode_ = mode ? 1 : 0;
+  this->inj_ctr_ = this->inj_sent_ = this->inj_busy_ = this->inj_reply_ = this->inj_garb_ = 0;
+  this->inj_dt_min_ = 0xFFFFFFFF; this->inj_dt_max_ = 0;
+  this->inj_until_ = millis() + ms;
+  this->inj_on_ = true;
+  if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("inject|идёт…");
+#endif
+}
+
+void RunxinComponent::line_probe(uint32_t us) {
+#ifndef USE_ESP8266
+  ESP_LOGW(TAG, "Проверка линии пока только для D1 mini");
+  return;
+#else
+  if (this->kout_pin_ == nullptr) return;
+  if (us < 2 || us > 200) us = 40;
+  int p = this->kout_pin_->get_pin();
+  this->kout_pin_->digital_write(false);
+  float a0 = 0, a1 = 0; uint32_t na = 0, rd_hi = 0, n = 0, fall_sum = 0, fall_max = 0, skip = 0;
+  for (uint8_t k = 0; k < 20; k++) {
+    // ждём паузу: LOW дольше 300 мкс после последнего фронта
+    uint32_t w = millis(); bool ok = false;
+    while (millis() - w < 50) {
+      if (!this->last_level_ && micros() - this->last_edge_us_ > 300 && micros() - this->last_edge_us_ < 900) { ok = true; break; }
+      yield();
+    }
+    if (!ok) { skip++; continue; }
+    float v0 = this->adc_ ? this->adc_() : 0;
+    noInterrupts();
+    uint32_t t0 = micros();
+    kp_high(p);
+    while (micros() - t0 < us) {}
+    bool h = this->isr_pin_.digital_read();
+    kp_release(p);
+    uint32_t tf = micros();
+    while (this->isr_pin_.digital_read() && micros() - tf < 200) {}
+    uint32_t fall = micros() - tf;
+    interrupts();
+    this->last_level_ = false; this->last_edge_us_ = micros(); this->in_frame_ = false;
+    // второй замер с АЦП: держим HIGH на время измерения (дольше, но редко)
+    float v1 = 0;
+    if (this->adc_) {
+      kp_high(p);
+      v1 = this->adc_();
+      kp_release(p);
+      this->last_level_ = false; this->last_edge_us_ = micros(); this->in_frame_ = false;
+      a0 += v0; a1 += v1; na++;
+    }
+    n++; if (h) rd_hi++; fall_sum += fall; if (fall > fall_max) fall_max = fall;
+    delay(100);
+  }
+  char b[200];
+  snprintf(b, sizeof(b), "probe|%u замеров (пропущено %u): вход D5 видит HIGH %u из %u; спад %u мкс (макс %u); АЦП пауза %.3f, с HIGH %.3f (полная шкала %.2f)",
+           (unsigned) n, (unsigned) skip, (unsigned) rd_hi, (unsigned) n, (unsigned) (n ? fall_sum / n : 0), (unsigned) fall_max,
+           na ? a0 / na : 0.0f, na ? a1 / na : 0.0f, this->adc_scale_);
+  ESP_LOGI(TAG, "Проверка линии: %s", b);
+  if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(b);
+#endif
 }
 
 void RunxinComponent::press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us) {
@@ -819,7 +965,24 @@ void RunxinComponent::loop() {
       ESP_LOGI(TAG, "Статистика: %s", b);
       if (this->kc_t_[1 + t] != nullptr) this->kc_t_[1 + t]->publish_state(std::string("stats|") + b);
     }
+    {
+      char b[200];
+      snprintf(b, sizeof(b), "stats|пауза после A: %u мкс (%u…%u), после B: %u мкс (%u…%u)",
+               (unsigned) (this->st_gap_n_[0] ? this->st_gap_sum_[0] / this->st_gap_n_[0] : 0), (unsigned) this->st_gap_min_[0], (unsigned) this->st_gap_max_[0],
+               (unsigned) (this->st_gap_n_[1] ? this->st_gap_sum_[1] / this->st_gap_n_[1] : 0), (unsigned) this->st_gap_min_[1], (unsigned) this->st_gap_max_[1]);
+      ESP_LOGI(TAG, "Статистика: %s", b);
+      if (this->kc_t_[3] != nullptr) this->kc_t_[3]->publish_state(b);
+    }
     if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("stats|готово");
+  }
+  if (this->inj_on_ && (int32_t) (now - this->inj_until_) >= 0) {
+    this->inj_on_ = false;
+    char b[220];
+    snprintf(b, sizeof(b), "inject|кнопки %s: отправлено %u кадров, линия занята %u; ответ основной платы %u, мусор %u; задержка ответа %u…%u мкс",
+             key_names(this->inj_keys_).c_str(), (unsigned) this->inj_sent_, (unsigned) this->inj_busy_, (unsigned) this->inj_reply_,
+             (unsigned) this->inj_garb_, (unsigned) (this->inj_reply_ ? this->inj_dt_min_ : 0), (unsigned) this->inj_dt_max_);
+    ESP_LOGI(TAG, "Свой кадр: %s", b);
+    if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(b);
   }
   if (this->press_on_ && (int32_t) (now - this->press_until_ms_) >= 0) {
     this->press_on_ = false;
