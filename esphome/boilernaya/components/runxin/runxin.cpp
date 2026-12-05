@@ -94,10 +94,12 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
 
   if (!lvl) {
     // закончился HIGH
+    if (self->in_frame_ && self->n_ <= MAX_LOWS) self->highs_[self->n_] = d8;
     if (!self->in_frame_) {
       self->in_frame_ = true;
       self->n_ = 0;
       self->first_high_ = d8;
+      self->highs_[0] = d8;
       if (d8 >= LONG_HI) self->pair_ctr_++;   // пары «адрес + данные» (кадры чередуются, поэтому считаем по кадру адреса)
     }
     // «нажатие» кнопки из HA: в кадре адреса растягиваем паузу LOW бита кнопки (биты 4..7)
@@ -167,6 +169,14 @@ void IRAM_ATTR RunxinComponent::push_pair_(uint8_t addr, uint8_t val) {
 
 void IRAM_ATTR RunxinComponent::finish_frame_() {
   uint8_t v;
+  if (this->st_on_) {   // статистика: кадр A - 9 пауз (10 импульсов), кадр B - 10 пауз (11 импульсов)
+    uint8_t t = this->first_high_ >= LONG_HI ? 0 : 1, nl = t == 0 ? 9 : 10;
+    if (this->n_ == nl) {
+      for (uint8_t i = 0; i <= nl && i < 11; i++) this->st_hs_[t][i] += this->highs_[i];
+      for (uint8_t i = 0; i < nl; i++) this->st_ls_[t][i] += this->lows_[i];
+      this->st_n_[t]++;
+    }
+  }
   if (this->first_high_ >= LONG_HI && this->n_ == 9 && this->decode_byte_(1, v)) {
     this->pending_addr_ = v;
     // нажатие из HA: каждый 4-й кадр не трогаем - если в нём есть биты кнопок, их поставила основная плата
@@ -329,6 +339,14 @@ void RunxinComponent::key_out_test_loop_(uint32_t now) {
     if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(b);
     this->kt_state_ = 0;
   }
+}
+
+void RunxinComponent::line_stats(uint32_t seconds) {
+  if (seconds < 5 || seconds > 300) seconds = 30;
+  for (uint8_t t = 0; t < 2; t++) { this->st_n_[t] = 0; for (uint8_t i = 0; i < 11; i++) { this->st_hs_[t][i] = 0; this->st_ls_[t][i] = 0; } }
+  this->st_until_ = millis() + seconds * 1000;
+  this->st_on_ = true;
+  if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("stats|идёт…");
 }
 
 void RunxinComponent::press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us) {
@@ -788,6 +806,21 @@ void RunxinComponent::loop() {
   uint32_t now = millis();
   this->slot_scan_loop_(now);
   this->key_out_test_loop_(now);
+  if (this->st_on_ && (int32_t) (now - this->st_until_) >= 0) {
+    this->st_on_ = false;
+    for (uint8_t t = 0; t < 2; t++) {
+      char b[250];
+      uint32_t n = this->st_n_[t];
+      uint8_t nl = t == 0 ? 9 : 10;
+      int pos = snprintf(b, sizeof(b), "%s n=%u H:", t == 0 ? "A" : "B", (unsigned) n);
+      for (uint8_t i = 0; i <= nl && n; i++) pos += snprintf(b + pos, sizeof(b) - pos, " %.1f", (float) this->st_hs_[t][i] / n);
+      pos += snprintf(b + pos, sizeof(b) - pos, " L:");
+      for (uint8_t i = 0; i < nl && n; i++) pos += snprintf(b + pos, sizeof(b) - pos, " %.1f", (float) this->st_ls_[t][i] / n);
+      ESP_LOGI(TAG, "Статистика: %s", b);
+      if (this->kc_t_[1 + t] != nullptr) this->kc_t_[1 + t]->publish_state(std::string("stats|") + b);
+    }
+    if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("stats|готово");
+  }
   if (this->press_on_ && (int32_t) (now - this->press_until_ms_) >= 0) {
     this->press_on_ = false;
     char b[160];

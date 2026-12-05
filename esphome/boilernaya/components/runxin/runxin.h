@@ -64,6 +64,7 @@ class RunxinComponent : public Component {
   // поиск, в какой момент дисплей сообщает о нажатии: подгрузка каждого импульса по очереди
   void slot_scan(uint32_t hold_us, uint32_t ms);
   void key_out_test(uint32_t ms);
+  void line_stats(uint32_t seconds);
 
   void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
   void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
@@ -177,6 +178,11 @@ class RunxinComponent : public Component {
   uint8_t first_high_{0};
   uint8_t n_{0};
   uint8_t lows_[MAX_LOWS]{};
+  uint8_t highs_[MAX_LOWS + 1]{};   // HIGH перед паузой с тем же номером (для статистики по позициям)
+  // статистика длительностей по позициям в кадре (пассивно): кто формирует биты кнопок
+  volatile bool st_on_{false};
+  uint32_t st_until_{0};
+  volatile uint32_t st_hs_[2][11]{}, st_ls_[2][11]{}, st_n_[2]{};
   int16_t pending_addr_{-1};
   volatile uint16_t rb_[RB_SIZE]{};
   volatile uint16_t rb_head_{0};

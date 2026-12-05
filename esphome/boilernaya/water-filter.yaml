@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.4.8"
+    version: "1.4.9"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -39,6 +39,11 @@ api:
         hold_us: int
       then:
         - lambda: 'id(runxin_valve).press_keys(keys, ms, hold_us);'
+    - action: line_stats      # средние длительности импульсов и пауз по позициям в кадре (только слушает)
+      variables:
+        seconds: int
+      then:
+        - lambda: 'id(runxin_valve).line_stats(seconds);'
     - action: key_slot_scan   # поиск окна кнопок: подгружает по очереди каждый импульс и ждёт ответа основной платы
       variables:
         hold_us: int
