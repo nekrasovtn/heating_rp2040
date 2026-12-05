@@ -109,7 +109,7 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
     // свой кадр A: сразу после последнего импульса кадра B (11-й HIGH, перед ним 10 пауз)
     if (self->inj_on_ && self->in_frame_ && self->first_high_ < LONG_HI && self->n_ == 10) {
       self->inj_ctr_++;
-      if (self->inj_ctr_ % self->inj_every_ == 0) {
+      if (self->inj_every_ && self->inj_ctr_ % self->inj_every_ == 0) {
         self->finish_frame_();      // кадр B уже полный - обрабатываем, пока не забыли
         self->in_frame_ = false;
         self->inject_frame_isr_();
@@ -432,7 +432,7 @@ void RunxinComponent::inject_keys(uint32_t keys, uint32_t ms, uint32_t every, ui
 #else
   if (this->kout_pin_ == nullptr) { ESP_LOGW(TAG, "Выход для нажатия кнопок не задан"); return; }
   if (ms < 100 || ms > 10000) ms = 1000;
-  if (every < 1 || every > 50) every = 2;
+  if (every > 50) every = 2;   // 0 - сами шлём кадры каждые 4 мс (как экран; для проверки с отключённым экраном)
   this->kpin_num_ = this->kout_pin_->get_pin();
   this->kout_pin_->digital_write(false);   // защёлка HIGH, вывод отпущен
   this->inj_keys_ = keys & 0x0F; this->inj_every_ = every; this->inj_mode_ = mode ? 1 : 0;
@@ -974,6 +974,19 @@ void RunxinComponent::loop() {
       if (this->kc_t_[3] != nullptr) this->kc_t_[3]->publish_state(b);
     }
     if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state("stats|готово");
+  }
+  if (this->inj_on_ && this->inj_every_ == 0) {
+    // режим «вместо экрана»: кадр A каждые ~4 мс, между кадрами ISR принимает ответы
+    while (this->inj_on_ && (int32_t) (millis() - this->inj_until_) < 0) {
+      if (!this->last_level_ && micros() - this->last_edge_us_ > 300) {
+        noInterrupts();
+        this->inject_frame_isr_();
+        interrupts();
+      }
+      uint32_t t0 = micros();
+      while (micros() - t0 < 3300) { if (micros() - t0 > 3000) yield(); }
+      yield();
+    }
   }
   if (this->inj_on_ && (int32_t) (now - this->inj_until_) >= 0) {
     this->inj_on_ = false;
