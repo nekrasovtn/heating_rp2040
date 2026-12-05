@@ -140,6 +140,15 @@ async def to_code(config):
     await cg.register_component(var, config)
 
     cg.add(var.set_model(config[CONF_MODEL]))
+    # сканер кнопок на ESP32 пишет импульсы аппаратным приёмником RMT - драйвер ESP-IDF нужно включить
+    try:
+        from esphome.core import CORE
+        from esphome.components import esp32
+
+        if CORE.is_esp32:
+            esp32.include_builtin_idf_component("esp_driver_rmt")
+    except (ImportError, AttributeError):
+        pass
     pin = await cg.gpio_pin_expression(config[CONF_PIN])
     cg.add(var.set_pin(pin))
 

@@ -11,6 +11,13 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "keyscan.h"
+#ifdef USE_ESP32
+#include <soc/soc_caps.h>
+#if SOC_RMT_SUPPORTED
+#include <driver/rmt_rx.h>
+#define RUNXIN_RMT 1
+#endif
+#endif
 
 namespace esphome {
 namespace runxin {
@@ -95,7 +102,18 @@ class RunxinComponent : public Component {
   volatile uint8_t n_tr_{0};
   int8_t tr_cur_{-1};
   uint8_t tr_after_{0};
-  std::string trace_text_(uint8_t i);  // 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы
+  std::string trace_text_(uint8_t i);
+  // точная запись через аппаратный приёмник RMT (ESP32): длительности считает железо, без задержек прерываний
+  bool rmt_on_{false}, rmt_used_{false};
+#ifdef RUNXIN_RMT
+  rmt_channel_handle_t rmt_ch_{nullptr};
+  rmt_receive_config_t rmt_rc_{};
+  rmt_symbol_word_t rmt_buf_[64];
+  bool rmt_failed_{false};
+  bool rmt_start_();
+  void rmt_stop_();
+  static bool rmt_done_(rmt_channel_handle_t ch, const rmt_rx_done_event_data_t *ev, void *arg);
+#endif  // 0 - статус, 1 - DATA, 2..4 - K1..K3, 5 - HIGH, 6 - LOW, 7 - необычные импульсы
   // «сырые» импульсы линии DATA: гистограммы длительностей и импульсы, которых не было в покое
   void cap_isr_(bool lvl, uint32_t d);
   std::string hist_text_(const uint16_t *h, const uint16_t *base, uint8_t nb, bool high, bool idle);

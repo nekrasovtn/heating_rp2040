@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifdef RUNXIN_RMT
+#include <driver/gpio.h>
+#endif
 
 namespace esphome {
 namespace runxin {
@@ -85,7 +88,7 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
   self->last_edge_us_ = now;
   self->last_level_ = lvl;
   uint8_t d8 = d > 255 ? 255 : (uint8_t) d;
-  if (self->cap_on_)
+  if (self->cap_on_ && (!self->rmt_on_ || d > GAP_US))   // при RMT отсюда берём только паузы между кадрами
     self->cap_isr_(lvl, d);
 
   if (!lvl) {
@@ -206,6 +209,57 @@ void RunxinComponent::setup() {
 // ---------------------------------------------------------------------------
 //  Сканер кнопок
 // ---------------------------------------------------------------------------
+#ifdef RUNXIN_RMT
+// RMT: кадр закончился (линия не менялась 1 мс). Разбираем участки прямо здесь и сразу ждём следующий кадр.
+bool IRAM_ATTR RunxinComponent::rmt_done_(rmt_channel_handle_t ch, const rmt_rx_done_event_data_t *ev, void *arg) {
+  auto *self = (RunxinComponent *) arg;
+  if (!self->rmt_on_) return false;
+  for (size_t i = 0; i < ev->num_symbols; i++) {
+    const rmt_symbol_word_t &w = ev->received_symbols[i];
+    if (w.duration0) self->cap_isr_(!w.level0, w.duration0); else break;
+    if (w.duration1) self->cap_isr_(!w.level1, w.duration1); else break;
+  }
+  rmt_receive(ch, self->rmt_buf_, sizeof(self->rmt_buf_), &self->rmt_rc_);
+  return false;
+}
+
+bool RunxinComponent::rmt_start_() {
+  if (this->rmt_failed_) return false;
+  esp_err_t e;
+  if (this->rmt_ch_ == nullptr) {   // канал создаём один раз и не удаляем (удаление сбрасывает вывод)
+    rmt_rx_channel_config_t c;
+    memset(&c, 0, sizeof(c));
+    c.clk_src = RMT_CLK_SRC_DEFAULT;
+    c.resolution_hz = 1000000;   // 1 мкс
+    c.mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL;
+    c.gpio_num = (gpio_num_t) this->pin_->get_pin();
+    e = rmt_new_rx_channel(&c, &this->rmt_ch_);
+    if (e != ESP_OK) { ESP_LOGW(TAG, "RMT недоступен: %s", esp_err_to_name(e)); this->rmt_failed_ = true; this->rmt_ch_ = nullptr; return false; }
+    gpio_pullup_dis((gpio_num_t) this->pin_->get_pin());
+    rmt_rx_event_callbacks_t cb;
+    memset(&cb, 0, sizeof(cb));
+    cb.on_recv_done = RunxinComponent::rmt_done_;
+    e = rmt_rx_register_event_callbacks(this->rmt_ch_, &cb, this);
+    if (e != ESP_OK) { ESP_LOGW(TAG, "RMT: %s", esp_err_to_name(e)); this->rmt_failed_ = true; return false; }
+    memset(&this->rmt_rc_, 0, sizeof(this->rmt_rc_));
+    this->rmt_rc_.signal_range_min_ns = 500;        // отбрасываем иголки короче 0,5 мкс
+    this->rmt_rc_.signal_range_max_ns = 1000000;    // тишина 1 мс = конец кадра
+  }
+  e = rmt_enable(this->rmt_ch_);
+  if (e != ESP_OK) { ESP_LOGW(TAG, "RMT enable: %s", esp_err_to_name(e)); return false; }
+  this->rmt_on_ = true;
+  e = rmt_receive(this->rmt_ch_, this->rmt_buf_, sizeof(this->rmt_buf_), &this->rmt_rc_);
+  if (e != ESP_OK) { ESP_LOGW(TAG, "RMT receive: %s", esp_err_to_name(e)); this->rmt_on_ = false; rmt_disable(this->rmt_ch_); return false; }
+  return true;
+}
+
+void RunxinComponent::rmt_stop_() {
+  if (!this->rmt_on_) return;
+  this->rmt_on_ = false;
+  if (this->rmt_ch_ != nullptr) rmt_disable(this->rmt_ch_);
+}
+#endif
+
 // lvl - новый уровень; d - сколько длился закончившийся участок (HIGH, если lvl = LOW)
 void IRAM_ATTR RunxinComponent::cap_isr_(bool lvl, uint32_t d) {
   uint16_t d16 = d > 32767 ? 32767 : (uint16_t) d;
@@ -332,6 +386,10 @@ void RunxinComponent::start_capture(const std::string &step, float seconds) {
     p.pin->attach_interrupt(KeyProbe::intr, &p, gpio::INTERRUPT_ANY_EDGE);
     p.attached = true;
   }
+  this->rmt_used_ = false;
+#ifdef RUNXIN_RMT
+  this->rmt_used_ = this->rmt_start_();
+#endif
   this->cap_start_us_ = micros();
   this->cap_end_ms_ = millis() + (uint32_t) (seconds * 1000);
   this->cap_on_ = true;
@@ -395,6 +453,9 @@ std::string RunxinComponent::describe_probe_(KeyProbe &p) {
 
 void RunxinComponent::finish_capture_() {
   this->cap_on_ = false;
+#ifdef RUNXIN_RMT
+  this->rmt_stop_();
+#endif
   for (uint8_t i = 0; i < this->n_probes_; i++)
     if (this->probes_[i].attached) { this->probes_[i].pin->detach_interrupt(); this->probes_[i].attached = false; }
   bool idle = this->cap_step_ == "idle";
@@ -437,7 +498,7 @@ void RunxinComponent::finish_capture_() {
   std::string data(b, pos);
   if (this->kc_t_[1] != nullptr) this->kc_t_[1]->publish_state(this->cap_step_ + "|" + data);
   // «сырые» импульсы
-  std::string th = this->hist_text_(this->hist_h_, this->base_h_, 64, true, idle);
+  std::string th = std::string(this->rmt_used_ ? "[RMT] " : "") + this->hist_text_(this->hist_h_, this->base_h_, 64, true, idle);
   std::string tl = this->hist_text_(this->hist_l_, this->base_l_, 129, false, idle);
   std::string ta;
   {
