@@ -87,6 +87,7 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
   uint32_t d = now - self->last_edge_us_;
   self->last_edge_us_ = now;
   self->last_level_ = lvl;
+  self->kt_edges_++;
   uint8_t d8 = d > 255 ? 255 : (uint8_t) d;
   if (self->cap_on_ && (!self->rmt_on_ || d > GAP_US))   // при RMT отсюда берём только паузы между кадрами
     self->cap_isr_(lvl, d);
@@ -295,6 +296,39 @@ void RunxinComponent::slot_scan_loop_(uint32_t now) {
   this->slot_hold_ = this->scan_hold_;
   this->slot_on_ = true;
   this->scan_next_ms_ = now + this->scan_ms_;
+}
+
+// проверка выхода: держим линию прижатой непрерывно и сравниваем, сколько фронтов и кадров видно
+void RunxinComponent::key_out_test(uint32_t ms) {
+  if (this->kout_pin_ == nullptr || this->kt_state_ != 0) return;
+  if (ms < 200 || ms > 5000) ms = 1000;
+  this->kt_ms_ = ms;
+  this->kt_state_ = 1;   // 1 - замер «до», 2 - держим, 3 - готово
+  this->kt_t0_ = millis();
+  this->kt_edges0_ = this->kt_edges_;
+  this->kt_snaps0_ = this->good_snaps_;
+}
+
+void RunxinComponent::key_out_test_loop_(uint32_t now) {
+  if (this->kt_state_ == 1 && now - this->kt_t0_ >= this->kt_ms_) {
+    this->kt_before_e_ = this->kt_edges_ - this->kt_edges0_;
+    this->kt_before_s_ = this->good_snaps_ - this->kt_snaps0_;
+    this->kt_edges0_ = this->kt_edges_;
+    this->kt_snaps0_ = this->good_snaps_;
+    this->kt_t0_ = now;
+    this->kout_pin_->digital_write(true);
+    this->kt_state_ = 2;
+  } else if (this->kt_state_ == 2 && now - this->kt_t0_ >= this->kt_ms_) {
+    this->kout_pin_->digital_write(false);
+    uint32_t e = this->kt_edges_ - this->kt_edges0_, sn = this->good_snaps_ - this->kt_snaps0_;
+    char b[200];
+    snprintf(b, sizeof(b), "test|фронтов: без нажатия %u, с прижатой линией %u; экранов: %u и %u - %s",
+             (unsigned) this->kt_before_e_, (unsigned) e, (unsigned) this->kt_before_s_, (unsigned) sn,
+             e * 2 < this->kt_before_e_ ? "выход ПРИЖИМАЕТ линию" : "выход линию НЕ прижимает (проверьте провод/резистор)");
+    ESP_LOGI(TAG, "Проверка выхода: %s", b);
+    if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(b);
+    this->kt_state_ = 0;
+  }
 }
 
 void RunxinComponent::press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us) {
@@ -753,6 +787,7 @@ void RunxinComponent::loop() {
 
   uint32_t now = millis();
   this->slot_scan_loop_(now);
+  this->key_out_test_loop_(now);
   if (this->press_on_ && (int32_t) (now - this->press_until_ms_) >= 0) {
     this->press_on_ = false;
     char b[160];
