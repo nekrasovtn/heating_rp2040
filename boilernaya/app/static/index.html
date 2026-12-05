@@ -695,9 +695,9 @@ function espPinsCard(role) {
 }
 // ---- датчики солевого бака умягчителя
 const BRINE_T = {
-  level: [["none", "Нет"], ["hcsr04", "Ультразвук HC-SR04 / JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW (UART)"], ["vl53l0x", "Лазер VL53L0X (I2C)"]],
-  salt: [["none", "Нет"], ["level", "Тот же датчик, что для уровня"], ["hcsr04", "Ультразвук HC-SR04 / JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW (UART)"], ["vl53l0x", "Лазер VL53L0X (I2C)"]],
-  flow: [["none", "Нет"], ["pulse", "Импульсный датчик протока (YF-S201 и подобные)"]]};
+  level: [["none", "Нет"], ["hcsr04", "Ультразвук HC-SR04, JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW"], ["vl53l0x", "Лазер VL53L0X"]],
+  salt: [["none", "Нет"], ["level", "Тот же, что для воды"], ["hcsr04", "Ультразвук HC-SR04, JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW"], ["vl53l0x", "Лазер VL53L0X"]],
+  flow: [["none", "Нет"], ["pulse", "Импульсный (YF-S201…)"]]};
 const BRINE_PN = {hcsr04: ["TRIG", "ECHO (через делитель: датчик даёт 5 В)"], a02yyuw: ["RX (к проводу TX датчика)"], vl53l0x: ["SDA", "SCL"]};
 const BRINE_DEF = {d1_mini: {level: ["GPIO12", "GPIO13"], salt: ["GPIO16", "GPIO15"], flow: "GPIO4"},
   esp32dev: {level: ["GPIO25", "GPIO26"], salt: ["GPIO18", "GPIO19"], flow: "GPIO33"},

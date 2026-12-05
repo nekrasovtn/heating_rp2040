@@ -591,8 +591,9 @@ void RunxinComponent::brine_cfg(int mode, float depth, float tgt_cm, float tgt_l
 }
 
 void RunxinComponent::brine_status_(const char *s) {
+  if (this->br_status_t_ == nullptr || (this->br_status_t_->has_state() && this->br_status_t_->state == s)) return;
   ESP_LOGI(TAG, "Солевой бак: %s", s);
-  if (this->br_status_t_ != nullptr && this->br_status_t_->state != s) this->br_status_t_->publish_state(s);
+  this->br_status_t_->publish_state(s);
 }
 
 bool RunxinComponent::brine_measure_salt(bool manual) {
@@ -639,6 +640,14 @@ void RunxinComponent::brine_loop_(uint32_t now) {
       this->br_salt_done_ = false;
       if (prev != 0 && this->br_mode_ > 0 && !this->br_acted_) this->brine_status_("Ожидание регенерации");
     }
+  }
+  if (st == 0 && (this->br_act_ms_ == 0 || now - this->br_act_ms_ > 600000)) {
+    const char *idle;
+    if (this->br_mode_ == 0) idle = "Выключено - набор воды по таймеру клапана";
+    else if (use_lvl && (this->br_lvl_ms_ == 0 || now - this->br_lvl_ms_ > 30000)) idle = "Нет данных от датчика уровня";
+    else if (use_flow && !this->br_has_flow_) idle = "Нет данных от датчика протока";
+    else idle = "Ожидание регенерации";
+    this->brine_status_(idle);
   }
   // соль: в конце забора реагента (медленной промывки) бак почти пустой
   if (st == 3 && !this->br_salt_done_ && rem > 0 && rem <= 0.75f)
