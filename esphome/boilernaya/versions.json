@@ -51,7 +51,7 @@
     ]
   },
   "water-softener": {
-    "version": "1.6.1",
+    "version": "1.6.2",
     "file": "water-softener.yaml",
     "title": "Умягчитель",
     "board_default": "d1_mini",

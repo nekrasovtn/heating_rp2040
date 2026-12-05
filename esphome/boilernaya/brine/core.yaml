@@ -20,21 +20,21 @@ esphome:
     - priority: -100
       then:
         - lambda: |-
-            auto &v = id(runxin_valve);
-            v.set_brine_text(id(br_status), id(br_alert));
-            v.set_brine_sensor(0, id(br_salt));
-            v.set_brine_sensor(1, id(br_salt_pct));
-            v.set_brine_sensor(2, id(br_volume));
-            v.set_brine_sensor(3, id(br_fill_time));
-            v.set_brine_sensor(4, id(br_target_vol));
-            v.set_brine_sensor(5, id(br_dose));
-            v.set_brine_sensor(6, id(br_salt_used));
-            v.set_brine_sensor(7, id(br_rate));
-            v.set_brine_sensor(8, id(br_rinse));
-            v.set_brine_sensor(9, id(br_draw));
-            v.set_brine_sensor(10, id(br_draw_time));
-            v.set_brine_sensor(11, id(br_conc));
-            v.set_brine_sensor(12, id(br_vel));
+            auto *v = id(runxin_valve);
+            v->set_brine_text(id(br_status), id(br_alert));
+            v->set_brine_sensor(0, id(br_salt));
+            v->set_brine_sensor(1, id(br_salt_pct));
+            v->set_brine_sensor(2, id(br_volume));
+            v->set_brine_sensor(3, id(br_fill_time));
+            v->set_brine_sensor(4, id(br_target_vol));
+            v->set_brine_sensor(5, id(br_dose));
+            v->set_brine_sensor(6, id(br_salt_used));
+            v->set_brine_sensor(7, id(br_rate));
+            v->set_brine_sensor(8, id(br_rinse));
+            v->set_brine_sensor(9, id(br_draw));
+            v->set_brine_sensor(10, id(br_draw_time));
+            v->set_brine_sensor(11, id(br_conc));
+            v->set_brine_sensor(12, id(br_vel));
 
 select:
   - platform: template
@@ -118,7 +118,7 @@ interval:
     then:
       - lambda: |-
           auto idx = [](esphome::select::Select *s) -> int { auto i = s->active_index(); return i.has_value() ? (int) i.value() : 0; };
-          auto &v = id(runxin_valve);
-          v.brine_cfg(idx(id(br_mode)), id(br_ppl).state, id(br_salt_depth).state, id(br_salt_full).state, id(br_inlet_lpp).state);
-          v.brine_resin(idx(id(br_column)), idx(id(br_injector)), id(br_media).state, id(br_dose_gpl).state, id(br_cmin).state,
+          auto *v = id(runxin_valve);
+          v->brine_cfg(idx(id(br_mode)), id(br_ppl).state, id(br_salt_depth).state, id(br_salt_full).state, id(br_inlet_lpp).state);
+          v->brine_resin(idx(id(br_column)), idx(id(br_injector)), id(br_media).state, id(br_dose_gpl).state, id(br_cmin).state,
                         id(br_cmax).state, id(br_vmin).state, id(br_vmax).state, id(br_bar).state, id(br_dry).state);
