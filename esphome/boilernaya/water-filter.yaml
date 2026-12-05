@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.4.5"
+    version: "1.4.6"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -183,5 +183,5 @@ button:
   - { platform: template, name: "Valve key OK", icon: "mdi:check", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(2, 300);'] }
   - { platform: template, name: "Valve key Up", icon: "mdi:arrow-up", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(4, 300);'] }
   - { platform: template, name: "Valve key Down", icon: "mdi:arrow-down", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(8, 300);'] }
-  - { platform: template, name: "Valve key Unlock", icon: "mdi:lock-open-variant", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(12, 3000);'] }
+  - { platform: template, name: "Valve key Unlock", icon: "mdi:lock-open-variant", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(12, 5000);'] }
   - { platform: template, name: "Valve key search", icon: "mdi:magnify-scan", entity_category: config, on_press: [lambda: 'id(runxin_valve).slot_scan(12, 600);'] }

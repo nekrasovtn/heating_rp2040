@@ -100,7 +100,7 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
     }
     // «нажатие» кнопки из HA: в кадре адреса растягиваем паузу LOW бита кнопки (биты 4..7)
     // транзистором на линии - так, как это делает плата дисплея. LOW бита k идёт после n_ = k + 1.
-    if (self->press_on_ && self->first_high_ >= LONG_HI && self->n_ >= 5 && self->n_ <= 8 &&
+    if (self->press_on_ && (self->frame_ctr_ & 3) != 3 && self->first_high_ >= LONG_HI && self->n_ >= 5 && self->n_ <= 8 &&
         (self->press_mask_ & (1u << (self->n_ - 5)))) {
       self->kout_isr_.digital_write(true);
       // проверка: держится ли линия в LOW там, где основная плата подняла бы её (после 22 мкс)
@@ -167,6 +167,8 @@ void IRAM_ATTR RunxinComponent::finish_frame_() {
   uint8_t v;
   if (this->first_high_ >= LONG_HI && this->n_ == 9 && this->decode_byte_(1, v)) {
     this->pending_addr_ = v;
+    // нажатие из HA: каждый 4-й кадр не трогаем - если в нём есть биты кнопок, их поставила основная плата
+    if (this->press_on_ && (this->frame_ctr_ & 3) == 3 && (v >> 4)) { this->press_echo_ |= v >> 4; this->press_echo_n_++; }
     // поиск окна кнопок: ответ основной платы считаем только в кадрах, которые мы не трогали
     if (this->slot_on_ && (this->frame_ctr_ & 3) == 3 && (v >> 4) && this->scan_idx_ < 22) {
       this->scan_keys_[this->scan_idx_] |= v >> 4;
@@ -302,6 +304,8 @@ void RunxinComponent::press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us) {
   this->press_until_ms_ = millis() + ms;
   this->press_held_ = 0;
   this->press_lost_ = 0;
+  this->press_echo_ = 0;
+  this->press_echo_n_ = 0;
   this->press_on_ = this->press_mask_ != 0 && ms > 0;
   ESP_LOGI(TAG, "Нажатие из HA: %s на %u мс (LOW бита %u мкс)", key_names(this->press_mask_).c_str(), (unsigned) ms, (unsigned) this->press_hold_us_);
 }
@@ -752,8 +756,8 @@ void RunxinComponent::loop() {
     this->press_on_ = false;
     char b[160];
     uint32_t held = this->press_held_, lost = this->press_lost_;
-    snprintf(b, sizeof(b), "press|прижато %u из %u%s", (unsigned) held, (unsigned) (held + lost),
-             held + lost == 0 ? " - кадров с битом кнопки не было" : (lost > held ? " - основная плата перебивает (нужен резистор меньше или транзистор)" : " - линия прижимается"));
+    snprintf(b, sizeof(b), "press|прижато %u из %u; ответ основной платы: %s (%u кадров)", (unsigned) held, (unsigned) (held + lost),
+             key_names(this->press_echo_).c_str(), (unsigned) this->press_echo_n_);
     ESP_LOGI(TAG, "Нажатие из HA: %s", b);
     if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(b);
   }

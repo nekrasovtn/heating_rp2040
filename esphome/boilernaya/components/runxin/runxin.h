@@ -216,6 +216,8 @@ class RunxinComponent : public Component {
   volatile uint32_t press_hold_us_{42};
   uint32_t press_until_ms_{0};
   volatile uint32_t press_held_{0}, press_lost_{0};
+  volatile uint8_t press_echo_{0};
+  volatile uint32_t press_echo_n_{0};
   void slot_scan_loop_(uint32_t now);
   volatile bool slot_on_{false};
   volatile uint8_t slot_type_{0}, slot_pulse_{0};
