@@ -103,12 +103,10 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
 
   if (!lvl) {
     // закончился HIGH
-    if (self->in_frame_ && self->n_ <= MAX_LOWS) self->highs_[self->n_] = d8;
     if (!self->in_frame_) {
       self->in_frame_ = true;
       self->n_ = 0;
       self->first_high_ = d8;
-      self->highs_[0] = d8;
       self->fstart_us_ = now - d;
       if (d8 >= LONG_HI) self->pair_ctr_++;   // пары «адрес + данные» (кадры чередуются, поэтому считаем по кадру адреса)
     }
@@ -122,27 +120,9 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
         return;
       }
     }
-    // «нажатие» кнопки из HA: в кадре адреса растягиваем паузу LOW бита кнопки (биты 4..7)
-    // транзистором на линии - так, как это делает плата дисплея. LOW бита k идёт после n_ = k + 1.
-    if (self->press_on_ && (self->pair_ctr_ & 3) != 3 && self->first_high_ >= LONG_HI && self->n_ >= 5 && self->n_ <= 8 &&
-        (self->press_mask_ & (1u << (self->n_ - 5)))) {
-      self->kout_isr_.digital_write(true);
-      // проверка: держится ли линия в LOW там, где основная плата подняла бы её (после 22 мкс)
-      uint32_t h = self->press_hold_us_;
-      delayMicroseconds(h > 8 ? h - 6 : h);
-      if (self->isr_pin_.digital_read()) self->press_lost_++; else self->press_held_++;
-      if (h > 8) delayMicroseconds(6);
-      self->kout_isr_.digital_write(false);
-    }
   } else {
     // закончился LOW
     if (d > GAP_US) {
-      if (self->st_on_ && self->in_frame_) {
-        uint8_t t = self->first_high_ >= LONG_HI ? 0 : 1;
-        self->st_gap_sum_[t] += d; self->st_gap_n_[t]++;
-        if (d < self->st_gap_min_[t]) self->st_gap_min_[t] = d;
-        if (d > self->st_gap_max_[t]) self->st_gap_max_[t] = d;
-      }
       if (self->in_frame_)
         self->finish_frame_();
       self->in_frame_ = false;
@@ -152,20 +132,6 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
         self->lows_[self->n_] = d8;
       if (self->n_ < 255)
         self->n_++;
-    }
-    // поиск «окна» дисплея: подгружаем линию во время выбранного импульса HIGH основной платы.
-    // Импульс 0 - первый в кадре (тип кадра ещё не известен), дальше номер = число пауз LOW до него.
-    // Каждый 4-й кадр не трогаем, чтобы видеть ответ основной платы (биты кнопок в адресе).
-    if (self->slot_on_ && (self->pair_ctr_ & 3) != 3) {
-      bool hit;
-      if (d > GAP_US) hit = self->slot_pulse_ == 0;
-      else hit = self->in_frame_ && self->slot_pulse_ != 0 && self->n_ == self->slot_pulse_ &&
-                 self->slot_type_ == (self->first_high_ >= LONG_HI ? 1 : 2);
-      if (hit) {
-        self->kout_isr_.digital_write(true);
-        delayMicroseconds(self->slot_hold_);
-        self->kout_isr_.digital_write(false);
-      }
     }
   }
 }
@@ -195,35 +161,9 @@ void IRAM_ATTR RunxinComponent::push_pair_(uint8_t addr, uint8_t val) {
 
 void IRAM_ATTR RunxinComponent::finish_frame_() {
   uint8_t v;
-  if (this->st_on_) {   // статистика: кадр A - 9 пауз (10 импульсов), кадр B - 10 пауз (11 импульсов)
-    uint8_t t = this->first_high_ >= LONG_HI ? 0 : 1, nl = t == 0 ? 9 : 10;
-    if (this->n_ == nl) {
-      for (uint8_t i = 0; i <= nl && i < 11; i++) this->st_hs_[t][i] += this->highs_[i];
-      for (uint8_t i = 0; i < nl; i++) this->st_ls_[t][i] += this->lows_[i];
-      this->st_n_[t]++;
-    }
-  }
   if (this->first_high_ >= LONG_HI && this->n_ == 9 && this->decode_byte_(1, v)) {
     this->pending_addr_ = v;
-    // нажатие из HA: каждый 4-й кадр не трогаем - если в нём есть биты кнопок, их поставила основная плата
-    if (this->press_on_ && (this->pair_ctr_ & 3) == 3 && (v >> 4)) { this->press_echo_ |= v >> 4; this->press_echo_n_++; }
-    // поиск окна кнопок: ответ основной платы считаем только в кадрах, которые мы не трогали
-    if (this->slot_on_ && (this->pair_ctr_ & 3) == 3 && (v >> 4) && this->scan_idx_ < 22) {
-      this->scan_keys_[this->scan_idx_] |= v >> 4;
-      if (this->scan_cnt_[this->scan_idx_] < 65535) this->scan_cnt_[this->scan_idx_]++;
-    }
     return;
-  }
-  if (this->inj_wait_) {   // первый кадр после нашего: ответ основной платы?
-    uint32_t dt = this->fstart_us_ - this->inj_t_;
-    if (dt < 3000) {
-      if (this->first_high_ < LONG_HI && this->n_ == 10) {
-        this->inj_reply_++;
-        if (dt < this->inj_dt_min_) this->inj_dt_min_ = dt;
-        if (dt > this->inj_dt_max_) this->inj_dt_max_ = dt;
-      } else this->inj_garb_++;
-    }
-    this->inj_wait_ = false;
   }
   if (this->first_high_ < LONG_HI && this->n_ == 10 && this->decode_byte_(2, v)) {
     if (this->pending_addr_ >= 0)
@@ -1168,9 +1108,8 @@ void RunxinComponent::loop() {
   if (this->inj_on_ && (int32_t) (now - this->inj_until_) >= 0) {
     this->inj_on_ = false;
     char b[220];
-    snprintf(b, sizeof(b), "inject|кнопки %s: отправлено %u кадров, линия занята %u; ответ основной платы %u, мусор %u; задержка ответа %u…%u мкс",
-             key_names(this->inj_keys_).c_str(), (unsigned) this->inj_sent_, (unsigned) this->inj_busy_, (unsigned) this->inj_reply_,
-             (unsigned) this->inj_garb_, (unsigned) (this->inj_reply_ ? this->inj_dt_min_ : 0), (unsigned) this->inj_dt_max_);
+    snprintf(b, sizeof(b), "inject|кнопки %s: отправлено %u кадров, линия занята %u",
+             key_names(this->inj_keys_).c_str(), (unsigned) this->inj_sent_, (unsigned) this->inj_busy_);
     if (!this->inj_quiet_) {
       ESP_LOGI(TAG, "Свой кадр: %s", b);
       if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(b);

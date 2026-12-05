@@ -39,11 +39,6 @@ api:
         hold_us: int
       then:
         - lambda: 'id(runxin_valve).press_keys(keys, ms, hold_us);'
-    - action: line_stats      # средние длительности импульсов и пауз по позициям в кадре (только слушает)
-      variables:
-        seconds: int
-      then:
-        - lambda: 'id(runxin_valve).line_stats(seconds);'
     - action: inject_keys     # диагностика: свой кадр A после кадра B (keys: 1 Меню, 2 Назад, 4 ▲, 8 ▼; every 1 - каждый кадр, 0 - вместо экрана)
       variables:
         keys: int
