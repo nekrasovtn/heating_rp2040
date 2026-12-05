@@ -213,6 +213,7 @@ class RunxinComponent : public Component {
   volatile uint8_t press_mask_{0};
   volatile uint32_t press_hold_us_{42};
   uint32_t press_until_ms_{0};
+  volatile uint32_t press_held_{0}, press_lost_{0};
   uint32_t last_ok_ms_{0};
   uint32_t checksum_errors_{0};
   uint32_t good_snaps_{0};

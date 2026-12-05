@@ -103,7 +103,11 @@ void IRAM_ATTR RunxinComponent::gpio_intr(RunxinComponent *self) {
     if (self->press_on_ && self->first_high_ >= LONG_HI && self->n_ >= 5 && self->n_ <= 8 &&
         (self->press_mask_ & (1u << (self->n_ - 5)))) {
       self->kout_isr_.digital_write(true);
-      delayMicroseconds(self->press_hold_us_);
+      // проверка: держится ли линия в LOW там, где основная плата подняла бы её (после 22 мкс)
+      uint32_t h = self->press_hold_us_;
+      delayMicroseconds(h > 8 ? h - 6 : h);
+      if (self->isr_pin_.digital_read()) self->press_lost_++; else self->press_held_++;
+      if (h > 8) delayMicroseconds(6);
       self->kout_isr_.digital_write(false);
     }
   } else {
@@ -225,6 +229,8 @@ void RunxinComponent::press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us) {
   if (hold_us >= 10 && hold_us <= 80) this->press_hold_us_ = hold_us;
   this->press_mask_ = mask & 0x0F;
   this->press_until_ms_ = millis() + ms;
+  this->press_held_ = 0;
+  this->press_lost_ = 0;
   this->press_on_ = this->press_mask_ != 0 && ms > 0;
   ESP_LOGI(TAG, "Нажатие из HA: %s на %u мс (LOW бита %u мкс)", key_names(this->press_mask_).c_str(), (unsigned) ms, (unsigned) this->press_hold_us_);
 }
@@ -669,7 +675,15 @@ void RunxinComponent::loop() {
   }
 
   uint32_t now = millis();
-  if (this->press_on_ && (int32_t) (now - this->press_until_ms_) >= 0) this->press_on_ = false;
+  if (this->press_on_ && (int32_t) (now - this->press_until_ms_) >= 0) {
+    this->press_on_ = false;
+    char b[160];
+    uint32_t held = this->press_held_, lost = this->press_lost_;
+    snprintf(b, sizeof(b), "press|прижато %u из %u%s", (unsigned) held, (unsigned) (held + lost),
+             held + lost == 0 ? " - кадров с битом кнопки не было" : (lost > held ? " - основная плата перебивает (нужен резистор меньше или транзистор)" : " - линия прижимается"));
+    ESP_LOGI(TAG, "Нажатие из HA: %s", b);
+    if (this->kc_t_[0] != nullptr) this->kc_t_[0]->publish_state(b);
+  }
   if (this->cap_on_ && this->adc_) {
     // аналог: короткая серия замеров, только в паузе между кадрами (LOW дольше 150 мкс)
     uint32_t t0 = micros();
