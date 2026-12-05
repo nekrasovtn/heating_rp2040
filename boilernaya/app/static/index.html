@@ -283,10 +283,14 @@ function bindInputs(root) {
       await api("api/set", {entity_id: hk(/RP: новый вывод RS-485 RX/), value: rx}); await api("api/set", {entity_id: hk(/RP: новый вывод датчиков/), value: ow});
       await new Promise(r => setTimeout(r, 1500)); await api("api/press", {entity_id: hk(/RP: применить адреса/)}); toast("Отправлено. RP2040 перезагрузится — статус обновится через минуту."); setTimeout(refresh, 60000); }
     catch (e) { toast(e.message, true); } });
-  root.querySelectorAll("[data-espboard]").forEach(b => b.onclick = () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espboard); if (w) { w.board = b.dataset.id; w.pins = {}; render(); } });
+  root.querySelectorAll("[data-espboard]").forEach(b => b.onclick = () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espboard);
+    if (w) { w.board = b.dataset.id; w.pins = Object.fromEntries(Object.entries(w.pins || {}).filter(([k]) => k === "valve_model" || ["brine_level", "brine_salt", "brine_flow"].includes(k))); render(); } });
+  root.querySelectorAll("[data-brsel]").forEach(el => el.onchange = () => { const w = (ESP.wrappers || []).find(x => x.file === el.dataset.brsel);
+    if (w) { const k = el.dataset.k, P = {...(w.pins || {})}; P[k] = el.value; for (const s of ["_p1", "_p2", "_pin"]) delete P[k + s]; w.pins = P; render(); } });
   root.querySelectorAll("[data-espin]").forEach(el => el.onchange = () => { const w = (ESP.wrappers || []).find(x => x.file === el.dataset.espin); if (w) { w.pins = {...(w.pins || {}), [el.dataset.k]: el.value.trim()}; } });
   root.querySelectorAll("[data-espsave]").forEach(b => b.onclick = async () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espsave);
     if (!confirm("Сохранить плату и выводы и перепрошить ESP по воздуху? Займёт 3–10 минут.")) return;
+    if (w.role === "water-softener") brineFill(w);
     try { await api("api/esp/pins", {file: w.file, board: w.board, pins: w.pins || {}}); } catch (e) { return toast(e.message, true); }
     await flashEsp(b.dataset.role, {port: "OTA", config: w.file, board: w.board}); ESP = null; refresh(); });
   root.querySelectorAll("[data-wopt]").forEach(b => b.onclick = () => { draft.options[b.dataset.wopt] = b.dataset.v; render(); });
@@ -686,7 +690,36 @@ function espPinsCard(role) {
     return `<div class="ccard"><h4><span class="ico">📟</span>${esc(roleTitle(role))}: плата и выводы ESP</h4><div class="ghint">Если плата другая или провода подключены к другим выводам. После сохранения прошивка ESP пересоберётся и загрузится по воздуху (3–10 мин).</div><div class="rows">
       <div class="crow"><div class="t">Плата</div><div class="opts">${B.list.map(b => `<div class="radio ${w.board === b.id ? "on" : ""}" data-espboard="${esc(w.file)}" data-id="${b.id}"><input type="radio" ${w.board === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b></span></div>`).join("")}</div></div>
       ${role === "heating" ? pinF("rs485_tx", "RS-485 TX (к DI/TXD модуля)") + pinF("rs485_rx", "RS-485 RX (от RO/RXD модуля)") : pinF("runxin_pin", "Вход данных дисплея клапана")}
+      ${role === "water-softener" ? brineRows(w) : ""}
       <div class="crow"><div class="top"><button type="button" class="ghost" data-wiring="${role}" data-board="${esc(w.board)}">ⓘ Схема подключения</button><button type="button" data-espsave="${esc(w.file)}" data-role="${role}">Сохранить и перепрошить</button></div></div></div></div>`; }).join("");
+}
+// ---- датчики солевого бака умягчителя
+const BRINE_T = {
+  level: [["none", "Нет"], ["hcsr04", "Ультразвук HC-SR04 / JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW (UART)"], ["vl53l0x", "Лазер VL53L0X (I2C)"]],
+  salt: [["none", "Нет"], ["level", "Тот же датчик, что для уровня"], ["hcsr04", "Ультразвук HC-SR04 / JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW (UART)"], ["vl53l0x", "Лазер VL53L0X (I2C)"]],
+  flow: [["none", "Нет"], ["pulse", "Импульсный датчик протока (YF-S201 и подобные)"]]};
+const BRINE_PN = {hcsr04: ["TRIG", "ECHO (через делитель: датчик даёт 5 В)"], a02yyuw: ["RX (к проводу TX датчика)"], vl53l0x: ["SDA", "SCL"]};
+const BRINE_DEF = {d1_mini: {level: ["GPIO12", "GPIO13"], salt: ["GPIO16", "GPIO15"], flow: "GPIO4"},
+  esp32dev: {level: ["GPIO25", "GPIO26"], salt: ["GPIO18", "GPIO19"], flow: "GPIO33"},
+  esp32s3_supermini: {level: ["GPIO7", "GPIO8"], salt: ["GPIO12", "GPIO13"], flow: "GPIO9"},
+  esp32c3_supermini: {level: ["GPIO5", "GPIO6"], salt: ["GPIO0", "GPIO1"], flow: "GPIO7"}};
+function brineFill(w) {   // пустые выводы выбранных датчиков - по умолчанию для платы
+  const D = BRINE_DEF[w.board] || BRINE_DEF.d1_mini, P = w.pins = {...(w.pins || {})};
+  for (const r of ["level", "salt"]) { const t = P["brine_" + r]; if (!BRINE_PN[t]) continue;
+    BRINE_PN[t].forEach((_, i) => { if (!P[`brine_${r}_p${i + 1}`]) P[`brine_${r}_p${i + 1}`] = D[r][i]; }); }
+  if (P.brine_flow === "pulse" && !P.brine_flow_pin) P.brine_flow_pin = D.flow;
+  return P;
+}
+function brineRows(w) {
+  const P = brineFill({...w, pins: {...(w.pins || {})}}), f = esc(w.file);
+  const sel = (r, label, d) => `<div class="crow"><div class="top"><div><div class="t">${label}</div><div class="d">${d}</div></div>
+    <select data-brsel="${f}" data-k="brine_${r}" style="max-width:260px">${BRINE_T[r].map(([v, t]) => `<option value="${v}" ${(P["brine_" + r] || "none") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>`;
+  const pin = (k, t) => `<div class="crow"><div class="top"><div><div class="t" style="font-weight:400">${t}</div></div><input type="text" data-espin="${f}" data-k="${k}" value="${esc(P[k] || "")}" style="width:140px"></div></div>`;
+  const pins = r => (BRINE_PN[P["brine_" + r]] || []).map((n, i) => pin(`brine_${r}_p${i + 1}`, "— вывод " + n)).join("");
+  return `<div class="crow"><div class="t">Датчики солевого бака (по желанию)</div><div class="d">На этапе «Набор воды в солевой бак» умягчитель сам нажмёт «Назад», когда уровень или объём дойдёт до заданного — время этапа на клапане поставьте с запасом. Соль меряется в конце забора реагента, когда в баке почти нет воды. Без датчиков всё работает как раньше. Режим и пороги — в «Настройки водоочистки» после прошивки (Brine refill control, Brine tank depth, Brine target…).</div></div>
+    ${sel("level", "Уровень воды в баке", "Датчик над баком, смотрит вниз")}${pins("level")}
+    ${sel("salt", "Уровень соли", "Можно тот же датчик, что для воды, или отдельный")}${pins("salt")}
+    ${sel("flow", "Проток на трубке набора воды", "Считает литры, набранные в бак")}${P.brine_flow === "pulse" ? pin("brine_flow_pin", "— вывод сигнала") : ""}`;
 }
 function secControllers(only) {
   const G = S.ha.groups || {};

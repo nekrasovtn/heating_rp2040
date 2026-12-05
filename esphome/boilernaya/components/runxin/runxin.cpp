@@ -481,7 +481,7 @@ void RunxinComponent::inject_keys(uint32_t keys, uint32_t ms, uint32_t every, ui
 // ---------------------------------------------------------------------------
 //  Последовательности кнопок: «M B U D L N», у каждой можно указать время «B:3000».
 //  M - Меню, B - Назад / следующий этап / запуск регенерации, U - ▲, D - ▼,
-//  L - разблокировать (▲+▼ 5 с), N - следующий этап (только во время регенерации).
+//  L - разблокировать (▲+▼ 6 с), N - следующий этап (только во время регенерации).
 //  Если экран заблокирован, перед первой кнопкой сама нажимается разблокировка.
 // ---------------------------------------------------------------------------
 bool RunxinComponent::locked_() const { return this->l_lock_ == 1; }
@@ -517,12 +517,12 @@ bool RunxinComponent::key_sequence(const std::string &seq) {
     }
     if (ms > 10000) ms = 10000;
     c = (char) toupper((unsigned char) c);
-    if (c == 'L') { this->seq_push_(12, ms ? ms : 5000, 800, 0); first = false; continue; }
+    if (c == 'L') { this->seq_push_(12, ms ? ms : KEY_UNLOCK_MS, 800, 0); first = false; continue; }
     uint8_t k = c == 'M' ? 1 : c == 'B' ? 2 : c == 'U' ? 4 : c == 'D' ? 8 : c == 'N' ? 2 : 0;
     if (!k) { ESP_LOGW(TAG, "Непонятная кнопка «%c» в «%s»", c, seq.c_str()); this->seq_n_ = 0; return false; }
-    if (first) this->seq_push_(12, 5000, 800, GUARD_LOCKED);   // разблокировать, если заблокировано
+    if (first) this->seq_push_(12, KEY_UNLOCK_MS, 800, GUARD_LOCKED);   // разблокировать, если заблокировано
     first = false;
-    this->seq_push_(k, ms ? ms : 400, 700, c == 'N' ? GUARD_REGEN : 0);
+    this->seq_push_(k, ms ? ms : KEY_HOLD_MS, 700, c == 'N' ? GUARD_REGEN : 0);
   }
   if (this->seq_n_ == 0) return false;
   ESP_LOGI(TAG, "Кнопки: %s", seq.c_str());
@@ -532,8 +532,8 @@ bool RunxinComponent::key_sequence(const std::string &seq) {
 void RunxinComponent::press_keys(uint8_t mask, uint32_t ms, uint32_t hold_us) {
   if (this->kpin_num_ < 0 || this->seq_n_ != 0) return;
   this->seq_i_ = 0; this->seq_phase_ = 0;
-  if ((mask & 0x0F) != 12) this->seq_push_(12, 5000, 800, GUARD_LOCKED);
-  this->seq_push_(mask & 0x0F, ms ? ms : 400, 700, 0);
+  if ((mask & 0x0F) != 12) this->seq_push_(12, KEY_UNLOCK_MS, 800, GUARD_LOCKED);
+  this->seq_push_(mask & 0x0F, ms >= 300 ? ms : KEY_HOLD_MS, 700, 0);
 }
 
 void RunxinComponent::seq_loop_(uint32_t now) {
@@ -669,8 +669,8 @@ void RunxinComponent::brine_loop_(uint32_t now) {
   }
   if (reach && !this->br_acted_ && this->seq_n_ == 0 && now - this->br_fill_ms_ > 15000 && rem >= 0.5f) {
     this->seq_i_ = 0; this->seq_phase_ = 0;
-    this->seq_push_(12, 5000, 800, GUARD_LOCKED);
-    this->seq_push_(2, 400, 700, GUARD_REFILL);
+    this->seq_push_(12, KEY_UNLOCK_MS, 800, GUARD_LOCKED);
+    this->seq_push_(2, KEY_HOLD_MS, 700, GUARD_REFILL);
     this->br_acted_ = true; this->br_act_ms_ = now; this->br_tries_++;
     char b[100];
     snprintf(b, sizeof(b), "Набор остановлен: %s", why);

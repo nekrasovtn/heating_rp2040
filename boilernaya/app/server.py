@@ -641,7 +641,78 @@ def role_boards(ver: dict, role: str) -> tuple[list[str], str]:
     return allowed, r.get("board_default") or ROLE_BOARD[role]
 
 
-PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model")
+# датчики солевого бака умягчителя: тип и выводы (пакеты boilernaya/brine/*.yaml)
+BRINE_TYPE_KEYS = ("brine_level", "brine_salt", "brine_flow")
+BRINE_KEYS = BRINE_TYPE_KEYS + ("brine_level_p1", "brine_level_p2", "brine_salt_p1", "brine_salt_p2", "brine_flow_pin")
+BRINE_PKG = {"hcsr04": ("hcsr04.yaml", ("trig", "echo")), "a02yyuw": ("a02yyuw.yaml", ("rx",)),
+             "vl53l0x": ("vl53l0x.yaml", ("sda", "scl"))}
+BRINE_TYPES = {"brine_level": ("none",) + tuple(BRINE_PKG), "brine_salt": ("none", "level") + tuple(BRINE_PKG),
+               "brine_flow": ("none", "pulse")}
+PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
+D1_PINS = {"D0": 16, "D1": 5, "D2": 4, "D3": 0, "D4": 2, "D5": 14, "D6": 12, "D7": 13, "D8": 15, "RX": 3, "TX": 1}
+
+
+def gpio_num(v: str) -> int | None:
+    v = (v or "").strip().upper()
+    if v.startswith("GPIO") and v[4:].isdigit():
+        return int(v[4:])
+    return D1_PINS.get(v)
+
+
+def brine_packages(pins: dict) -> list[str]:
+    """Строки пакетов датчиков солевого бака для файла устройства умягчителя."""
+    out = []
+    for key, kind in (("brine_level", 0), ("brine_salt", 1)):
+        t = pins.get(key) or "none"
+        if t not in BRINE_PKG:
+            continue
+        f, names = BRINE_PKG[t]
+        vals = [pins.get(f"{key}_p1"), pins.get(f"{key}_p2")]
+        if any(not vals[i] for i in range(len(names))):
+            continue
+        var = ", ".join([f"kind: {kind}"] + [f"{n}: {vals[i]}" for i, n in enumerate(names)])
+        out.append(f"  {key}: !include {{file: boilernaya/brine/{f}, vars: {{{var}}}}}\n")
+    if pins.get("brine_flow") == "pulse" and pins.get("brine_flow_pin"):
+        out.append(f"  brine_flow: !include {{file: boilernaya/brine/flow.yaml, vars: {{pin: {pins['brine_flow_pin']}}}}}\n")
+    return out
+
+
+def check_brine(pins: dict, board: str) -> str | None:
+    """Проверка датчиков солевого бака: типы, выводы, без повторов и без выводов клапана."""
+    import re
+    for k in BRINE_TYPE_KEYS:
+        if pins.get(k) and pins[k] not in BRINE_TYPES[k]:
+            return f"Неизвестный тип датчика: {pins[k]}"
+    if pins.get("brine_level") == "vl53l0x" and pins.get("brine_salt") == "vl53l0x":
+        return "Два лазерных датчика VL53L0X на одной плате не поддерживаются: для соли выберите «тот же датчик» или ультразвук"
+    if pins.get("brine_salt") == "level" and (pins.get("brine_level") or "none") == "none":
+        return "Для соли выбран «тот же датчик, что для уровня», но датчик уровня не выбран"
+    used = {}
+    try:
+        with open(os.path.join(PKG_DIR, "boards", f"{board}.yaml"), encoding="utf-8") as fh:
+            btxt = fh.read()
+        for k in ("runxin_pin", "key_out_pin"):
+            m = re.search(rf"(?m)^\s+{k}:\s*(\w+)", btxt)
+            if m and gpio_num(m.group(1)) is not None:
+                used[gpio_num(pins.get(k) or m.group(1))] = "линия клапана" if k == "runxin_pin" else "выход кнопок клапана"
+    except OSError:
+        pass
+    need = []
+    for key in ("brine_level", "brine_salt"):
+        t = pins.get(key) or "none"
+        if t in BRINE_PKG:
+            for i, n in enumerate(BRINE_PKG[t][1]):
+                need.append((f"{key}_p{i + 1}", n))
+    if pins.get("brine_flow") == "pulse":
+        need.append(("brine_flow_pin", "проток"))
+    for k, n in need:
+        g = gpio_num(pins.get(k) or "")
+        if g is None:
+            return f"Укажите вывод для датчика ({n})"
+        if g in used:
+            return f"Вывод {pins[k]} уже занят ({used[g]})"
+        used[g] = n
+    return None
 
 
 def parse_wrapper(txt: str) -> dict:
@@ -694,11 +765,13 @@ def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, boa
             f"  device_name: {device_name}\n"
             f"  friendly_name: {json.dumps(friendly_name, ensure_ascii=False)}\n"
             + (f"  rp_fw_url: {json.dumps(rp_url)}\n" if role == "heating" and rp_url else "")
-            + "".join(f"  {k}: {v}   # " + ("модель клапана" if k == "valve_model" else "свой вывод (вместо вывода платы по умолчанию)") + "\n"
+            + "".join(f"  {k}: {v}   # " + ("модель клапана" if k == "valve_model" else "датчик солевого бака" if k in BRINE_KEYS
+                                                else "свой вывод (вместо вывода платы по умолчанию)") + "\n"
                       for k, v in (pins or {}).items() if k in PIN_KEYS and v)
             + "packages:\n"
             f"  board: !include boilernaya/boards/{board}.yaml\n"
-            f"  boilernaya: !include boilernaya/{ver[role]['file']}\n")
+            f"  boilernaya: !include boilernaya/{ver[role]['file']}\n"
+            + ("".join(brine_packages(pins or {})) if role == "water-softener" else ""))
 
 
 def upgrade_wrappers(ver: dict) -> list[str]:
@@ -818,7 +891,7 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         rp_url = base.rstrip("/") + "/local/rp2040/"
     pins = parse_wrapper(old)["pins"] if is_wrapper else {}
     if board != (_old_value(old, r"boilernaya/boards/([\w-]+)\.yaml") or board):
-        pins = {k: v for k, v in pins.items() if k == "valve_model"}   # другая плата - свои выводы старой платы не подходят
+        pins = {k: v for k, v in pins.items() if k == "valve_model" or k in BRINE_TYPE_KEYS}   # другая плата - свои выводы старой платы не подходят
     if valve_model and role != "heating":
         if valve_model not in [x.get("id") for x in ver.get("valves", [])]:
             raise HAError("valve", "Неизвестная модель клапана")
@@ -1253,12 +1326,31 @@ async def api_esp_pins(req):
         return fail("Эта плата не подходит для контроллера")
     pins = {}
     for k, v in (b.get("pins") or {}).items():
-        v = str(v or "").strip().upper()
+        v = str(v or "").strip()
         if k not in PIN_KEYS or not v:
             continue
-        if not re.fullmatch(r"GPIO\d{1,2}|D\d", v):
+        if k in BRINE_TYPE_KEYS or k == "valve_model":
+            if v != "none":
+                pins[k] = v
+            continue
+        v = v.upper()
+        if not re.fullmatch(r"GPIO\d{1,2}|D\d|RX|TX", v):
             return fail(f"Вывод «{v}» записан непонятно: нужно, например, GPIO5 (или D5 для D1 mini)")
         pins[k] = v
+    if w["role"] == "water-softener":
+        for k in BRINE_TYPE_KEYS:   # выводы невыбранных датчиков не храним
+            if not pins.get(k) or pins[k] in ("none", "level"):
+                for kk in ((f"{k}_p1", f"{k}_p2") if k != "brine_flow" else ("brine_flow_pin",)):
+                    pins.pop(kk, None)
+        if pins.get("brine_level") == "a02yyuw":
+            pins.pop("brine_level_p2", None)
+        if pins.get("brine_salt") == "a02yyuw":
+            pins.pop("brine_salt_p2", None)
+        err = check_brine(pins, board)
+        if err:
+            return fail(err)
+    else:
+        pins = {k: v for k, v in pins.items() if k not in BRINE_KEYS}
     path = os.path.join(ESP_DIR, f)
     with open(path, encoding="utf-8") as fh:
         old = fh.read()

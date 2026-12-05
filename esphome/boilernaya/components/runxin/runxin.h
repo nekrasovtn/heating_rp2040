@@ -210,6 +210,9 @@ class RunxinComponent : public Component {
   void kout_release_();
   void start_press_(uint8_t keys, uint32_t ms, uint32_t every, bool quiet);
   // последовательности кнопок
+  // экран между нашими кадрами шлёт «ничего не нажато», поэтому плата засчитывает кнопку
+  // примерно через 0.8-1 с (проверено: 0.7 с - нет, 1 с - да), разблокировку ~5 с
+  static const uint16_t KEY_HOLD_MS = 1200, KEY_UNLOCK_MS = 6000;
   static const uint8_t SEQ_MAX = 16, GUARD_LOCKED = 1, GUARD_REGEN = 2, GUARD_REFILL = 3;
   struct KeyStep { uint8_t keys; uint8_t guard; uint16_t hold; uint16_t gap; };
   KeyStep seq_[SEQ_MAX]{};

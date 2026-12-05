@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.5.0"
+    version: "1.5.1"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -190,7 +190,7 @@ interval:
 
 # Кнопки клапана из HA. Вывод key_out через резистор 150-330 Ом к линии DATA (без транзистора):
 # ESP шлёт свой кадр-запрос с нажатыми кнопками сразу после каждого кадра экрана.
-# Если кнопки заблокированы, сначала сама нажимается разблокировка (▲+▼ 5 с).
+# Если кнопки заблокированы, сначала сама нажимается разблокировка (▲+▼ 6 с).
 button:
   - { platform: template, name: "Valve key Unlock", icon: "mdi:lock-open-variant", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("L");'] }
   - { platform: template, name: "Valve key Menu", icon: "mdi:menu", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("M");'] }
