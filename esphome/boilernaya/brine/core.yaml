@@ -1,0 +1,151 @@
+# Солевой бак умягчителя: остановка набора воды по датчику и замер соли.
+# Датчики (по желанию) подключаются отдельными пакетами из файла устройства
+# (приложение «Бойлерная» добавляет их само):
+#   brine/hcsr04.yaml   - ультразвук HC-SR04 / JSN-SR04T (trig, echo)
+#   brine/a02yyuw.yaml  - ультразвук A02YYUW (UART, только RX)
+#   brine/vl53l0x.yaml  - лазерный VL53L0X (I2C)
+#   brine/flow.yaml     - датчик протока (импульсный, YF-S201 и подобные)
+# Без датчиков ничего не меняется: клапан набирает воду по своему таймеру.
+#
+# Как работает: на этапе «Набор воды в солевой бак» прошивка ждёт, пока уровень
+# (или объём по протоку) дойдёт до заданного, и нажимает на клапане «Назад» -
+# клапан заканчивает этап и переходит к следующему. Время этапа на клапане
+# поставьте с запасом. Соль меряется в конце забора реагента (бак почти пустой).
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            id(runxin_valve).set_brine_outputs(id(br_level), id(br_salt), id(br_salt_pct), id(br_volume), id(br_status));
+
+select:
+  - platform: template
+    id: br_mode
+    name: "Brine refill control"          # Остановка набора воды: выкл / по уровню / по протоку / что раньше
+    icon: mdi:water-sync
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options: ["Off", "By level", "By flow", "Level or flow"]
+    initial_option: "Off"
+
+number:
+  - platform: template
+    id: br_depth
+    name: "Brine tank depth"              # от датчика до дна бака
+    icon: mdi:arrow-collapse-down
+    entity_category: config
+    unit_of_measurement: cm
+    optimistic: true
+    restore_value: true
+    min_value: 20
+    max_value: 250
+    step: 1
+    initial_value: 100
+    mode: box
+  - platform: template
+    id: br_target_level
+    name: "Brine target water level"      # уровень воды от дна, при котором остановить набор
+    icon: mdi:waves-arrow-up
+    entity_category: config
+    unit_of_measurement: cm
+    optimistic: true
+    restore_value: true
+    min_value: 1
+    max_value: 200
+    step: 0.5
+    initial_value: 30
+    mode: box
+  - platform: template
+    id: br_target_volume
+    name: "Brine target volume"           # сколько литров набрать (по датчику протока)
+    icon: mdi:cup-water
+    entity_category: config
+    unit_of_measurement: L
+    optimistic: true
+    restore_value: true
+    min_value: 1
+    max_value: 300
+    step: 0.5
+    initial_value: 20
+    mode: box
+  - platform: template
+    id: br_ppl
+    name: "Brine flow pulses per liter"   # YF-S201 ~450, YF-S401 ~5880, YF-B1 ~660
+    icon: mdi:counter
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    min_value: 1
+    max_value: 20000
+    step: 1
+    initial_value: 450
+    mode: box
+  - platform: template
+    id: br_salt_full
+    name: "Salt full level"               # уровень соли от дна, принимаемый за 100 %
+    icon: mdi:shaker-outline
+    entity_category: config
+    unit_of_measurement: cm
+    optimistic: true
+    restore_value: true
+    min_value: 5
+    max_value: 250
+    step: 1
+    initial_value: 80
+    mode: box
+
+sensor:
+  - platform: template
+    id: br_level
+    name: "Brine water level"             # уровень воды в солевом баке (от дна)
+    icon: mdi:waves
+    unit_of_measurement: cm
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: br_salt
+    name: "Salt level"                    # уровень соли (от дна), меряется в конце забора реагента
+    icon: mdi:shaker
+    unit_of_measurement: cm
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: br_salt_pct
+    name: "Salt level percent"
+    icon: mdi:shaker
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: br_volume
+    name: "Brine refill volume"           # набрано воды за этап (по датчику протока)
+    icon: mdi:cup-water
+    unit_of_measurement: L
+    device_class: volume
+    accuracy_decimals: 1
+    update_interval: never
+
+text_sensor:
+  - platform: template
+    id: br_status
+    name: "Brine refill status"
+    icon: mdi:information-outline
+    update_interval: never
+
+button:
+  - platform: template
+    name: "Measure salt level"
+    icon: mdi:ruler
+    entity_category: config
+    on_press:
+      - lambda: 'id(runxin_valve).brine_measure_salt(true);'
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          int m = id(br_mode).active_index().has_value() ? (int) id(br_mode).active_index().value() : 0;
+          id(runxin_valve).brine_cfg(m, id(br_depth).state, id(br_target_level).state, id(br_target_volume).state,
+                                     id(br_ppl).state, id(br_salt_full).state);

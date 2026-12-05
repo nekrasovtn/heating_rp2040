@@ -65,10 +65,19 @@ class RunxinComponent : public Component {
   void slot_scan(uint32_t hold_us, uint32_t ms);
   void key_out_test(uint32_t ms);
   void line_stats(uint32_t seconds);
-  void line_probe(uint32_t us);
-  void line_hold_low(bool on);   // для режима с резистором 5V -> DATA: D1 держит линию в LOW
-  bool hold_low_{false};                          // можно ли поднять линию в паузе (D1 даёт HIGH, меряем)
-  void inject_keys(uint32_t keys, uint32_t ms, uint32_t every, uint32_t mode);  // свой кадр A в паузе после кадра B
+  void inject_keys(uint32_t keys, uint32_t ms, uint32_t every, uint32_t mode);  // диагностика: свой кадр A после кадра B
+  // кнопки клапана: «M B U D L N» (Меню, Назад/этап/регенерация, ▲, ▼, разблокировать, следующий этап)
+  bool key_sequence(const std::string &seq);
+  bool keys_busy() const { return this->seq_n_ != 0; }
+  // солевой бак
+  void brine_input(uint8_t kind, float dist_m);   // 0 - датчик уровня воды, 1 - датчик соли; расстояние, м
+  void brine_flow_pulses(float total);
+  void brine_cfg(int mode, float depth_cm, float target_cm, float target_l, float pulses_per_l, float salt_full_cm);
+  bool brine_measure_salt(bool manual);
+  void set_brine_outputs(sensor::Sensor *lvl, sensor::Sensor *salt, sensor::Sensor *salt_pct, sensor::Sensor *vol,
+                         text_sensor::TextSensor *status) {
+    this->br_lvl_s_ = lvl; this->br_salt_s_ = salt; this->br_salt_pct_s_ = salt_pct; this->br_vol_s_ = vol; this->br_status_t_ = status;
+  }
 
   void set_regenerating_binary(binary_sensor::BinarySensor *s) { this->regen_b_ = s; }
   void set_keypad_locked_binary(binary_sensor::BinarySensor *s) { this->lock_b_ = s; }
@@ -196,7 +205,32 @@ class RunxinComponent : public Component {
   volatile uint32_t inj_dt_min_{0xFFFFFFFF}, inj_dt_max_{0};
   volatile bool inj_wait_{false};
   int kpin_num_{-1};
+  bool inj_quiet_{false};
   void inject_frame_isr_();
+  void kout_release_();
+  void start_press_(uint8_t keys, uint32_t ms, uint32_t every, bool quiet);
+  // последовательности кнопок
+  static const uint8_t SEQ_MAX = 16, GUARD_LOCKED = 1, GUARD_REGEN = 2, GUARD_REFILL = 3;
+  struct KeyStep { uint8_t keys; uint8_t guard; uint16_t hold; uint16_t gap; };
+  KeyStep seq_[SEQ_MAX]{};
+  uint8_t seq_n_{0}, seq_i_{0}, seq_phase_{0};
+  uint32_t seq_t_{0};
+  bool seq_push_(uint8_t keys, uint16_t hold, uint16_t gap, uint8_t guard);
+  void seq_loop_(uint32_t now);
+  bool locked_() const;
+  int cur_stage_(float *rem) const;
+  // солевой бак
+  sensor::Sensor *br_lvl_s_{nullptr}, *br_salt_s_{nullptr}, *br_salt_pct_s_{nullptr}, *br_vol_s_{nullptr};
+  text_sensor::TextSensor *br_status_t_{nullptr};
+  int br_mode_{0};   // 0 выкл, 1 по уровню, 2 по протоку, 3 что раньше
+  float br_depth_{100}, br_tgt_cm_{30}, br_tgt_l_{20}, br_ppl_{450}, br_salt_full_{80};
+  float br_lvl_dist_{0}, br_lvl_cm_{0}, br_salt_dist_{0}, br_pulses_{0}, br_flow0_{0};
+  uint32_t br_lvl_ms_{0}, br_salt_ms_{0}, br_fill_ms_{0}, br_act_ms_{0}, br_tick_{0}, br_vol_pub_{0};
+  bool br_lvl_new_{false}, br_has_salt_{false}, br_has_flow_{false}, br_acted_{false}, br_salt_done_{false};
+  uint8_t br_tries_{0}, br_hits_{0};
+  int br_prev_st_{0};
+  void brine_loop_(uint32_t now);
+  void brine_status_(const char *s);
   int16_t pending_addr_{-1};
   volatile uint16_t rb_[RB_SIZE]{};
   volatile uint16_t rb_head_{0};

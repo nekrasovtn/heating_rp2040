@@ -1,0 +1,16 @@
+# Лазерный датчик расстояния VL53L0X (I2C) над солевым баком. До ~1.2-2 м.
+# vars: kind (0 - уровень воды, 1 - соль), sda, scl. Питание 3.3 В (модуль GY-VL53L0XV2 - и 5 В).
+i2c:
+  - id: brine_i2c_${kind}
+    sda: ${sda}
+    scl: ${scl}
+    scan: false
+sensor:
+  - platform: vl53l0x
+    i2c_id: brine_i2c_${kind}
+    id: brine_tof_${kind}
+    long_range: true
+    update_interval: 2s
+    internal: true
+    on_value:
+      - lambda: 'id(runxin_valve).brine_input(${kind}, x);'

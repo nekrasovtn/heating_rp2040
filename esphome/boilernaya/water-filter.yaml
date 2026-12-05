@@ -18,7 +18,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_water_filter
-    version: "1.4.13"
+    version: "1.5.0"
 
 substitutions:
   esp_framework: esp-idf   # чип и выводы - в boards/<плата>.yaml
@@ -32,7 +32,7 @@ api:
   encryption:
     key: !secret boilernaya_filter_api_key
   actions:
-    - action: press_keys      # нажать кнопки клапана: keys 1 Меню, 2 ✓, 4 ▲, 8 ▼ (можно складывать); ms - сколько держать
+    - action: press_keys      # нажать кнопки клапана: keys 1 Меню, 2 Назад, 4 ▲, 8 ▼ (можно складывать); ms - сколько держать
       variables:
         keys: int
         ms: int
@@ -44,17 +44,7 @@ api:
         seconds: int
       then:
         - lambda: 'id(runxin_valve).line_stats(seconds);'
-    - action: line_probe      # можно ли поднять линию в паузе: D1 даёт HIGH на us мкс и меряет (только D1 mini)
-      variables:
-        us: int
-      then:
-        - lambda: 'id(runxin_valve).line_probe(us);'
-    - action: line_hold_low   # D1 держит линию в LOW (для режима inject_keys mode 2 с резистором 5V -> DATA)
-      variables:
-        enable: bool
-      then:
-        - lambda: 'id(runxin_valve).line_hold_low(enable);'
-    - action: inject_keys     # свой кадр A с кнопками в паузе после кадра B (keys: 1 Меню, 2 OK, 4 вверх, 8 вниз, 12 вверх+вниз)
+    - action: inject_keys     # диагностика: свой кадр A после кадра B (keys: 1 Меню, 2 Назад, 4 ▲, 8 ▼; every 1 - каждый кадр, 0 - вместо экрана)
       variables:
         keys: int
         ms: int
@@ -62,12 +52,11 @@ api:
         mode: int
       then:
         - lambda: 'id(runxin_valve).inject_keys(keys, ms, every, mode);'
-    - action: key_slot_scan   # поиск окна кнопок: подгружает по очереди каждый импульс и ждёт ответа основной платы
+    - action: valve_keys      # кнопки клапана последовательностью: M Меню, B Назад/этап/регенерация, U ▲, D ▼, L разблокировать, N следующий этап; «B:3000» - держать 3 с; «!» в начале - без авторазблокировки
       variables:
-        hold_us: int
-        ms: int
+        sequence: string
       then:
-        - lambda: 'id(runxin_valve).slot_scan(hold_us, ms);'
+        - lambda: 'id(runxin_valve).key_sequence(sequence);'
     - action: key_scan       # сканер кнопок: записать, что происходит на линиях, пока нажата кнопка
       variables:
         step: string
@@ -126,8 +115,7 @@ runxin:
     inverted: "${key_out_inv}"
   buttons:
     name: "Buttons"                   # какие кнопки на клапане сейчас нажаты
-  # сканер кнопок (мастер обучения в приложении): свободные провода шлейфа -> K1..K3
-  key_probes: ["${key_probe1}", "${key_probe2}", "${key_probe3}"]
+  # сканер кнопок и экрана (мастер обучения в приложении)
   key_capture:
     - name: "Key scan status"
     - name: "Key scan DATA"
@@ -200,12 +188,16 @@ interval:
     then:
       - lambda: 'id(runxin_valve).set_adc([]() { return id(key_adc).sample(); }, ${adc_full});'
 
-# нажатие кнопок клапана из HA (нужен транзистор на линии DATA, см. схему в приложении)
+# Кнопки клапана из HA. Вывод key_out через резистор 150-330 Ом к линии DATA (без транзистора):
+# ESP шлёт свой кадр-запрос с нажатыми кнопками сразу после каждого кадра экрана.
+# Если кнопки заблокированы, сначала сама нажимается разблокировка (▲+▼ 5 с).
 button:
-  - { platform: template, name: "Valve key Menu", icon: "mdi:menu", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(1, 300);'] }
-  - { platform: template, name: "Valve key OK", icon: "mdi:check", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(2, 300);'] }
-  - { platform: template, name: "Valve key Up", icon: "mdi:arrow-up", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(4, 300);'] }
-  - { platform: template, name: "Valve key Down", icon: "mdi:arrow-down", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(8, 300);'] }
-  - { platform: template, name: "Valve key Unlock", icon: "mdi:lock-open-variant", entity_category: config, on_press: [lambda: 'id(runxin_valve).press_keys(12, 5000);'] }
-  - { platform: template, name: "Valve key search", icon: "mdi:magnify-scan", entity_category: config, on_press: [lambda: 'id(runxin_valve).slot_scan(12, 600);'] }
-  - { platform: template, name: "Valve key output test", icon: "mdi:test-tube", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_out_test(1000);'] }
+  - { platform: template, name: "Valve key Unlock", icon: "mdi:lock-open-variant", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("L");'] }
+  - { platform: template, name: "Valve key Menu", icon: "mdi:menu", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("M");'] }
+  - { platform: template, name: "Valve key Up", icon: "mdi:arrow-up", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("U");'] }
+  - { platform: template, name: "Valve key Down", icon: "mdi:arrow-down", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("D");'] }
+  # Назад (в меню), следующий этап (во время регенерации), на разблокированном главном экране - ЗАПУСК регенерации.
+  # Сама не разблокирует: на заблокированном экране ничего не произойдёт.
+  - { platform: template, name: "Valve key Back", icon: "mdi:keyboard-return", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("!B");'] }
+  # только во время регенерации: закончить текущий этап и перейти к следующему
+  - { platform: template, name: "Valve next regeneration stage", icon: "mdi:skip-next", entity_category: config, on_press: [lambda: 'id(runxin_valve).key_sequence("N");'] }

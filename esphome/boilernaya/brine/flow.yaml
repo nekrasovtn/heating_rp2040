@@ -1,0 +1,16 @@
+# Датчик протока на трубке набора воды в солевой бак (YF-S201, YF-S401 и подобные).
+# vars: pin. Питание 5 В; сигнал - открытый коллектор, подтяжка внутри ESP.
+# Импульсов на литр задаётся в HA: «Brine flow pulses per liter».
+sensor:
+  - platform: pulse_counter
+    id: brine_flow_rate
+    pin:
+      number: ${pin}
+      mode: {input: true, pullup: true}
+    update_interval: 2s
+    internal: true
+    total:
+      id: brine_flow_total
+      internal: true
+      on_value:
+        - lambda: 'id(runxin_valve).brine_flow_pulses(x);'

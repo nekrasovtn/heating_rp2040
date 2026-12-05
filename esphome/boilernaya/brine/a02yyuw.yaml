@@ -1,0 +1,17 @@
+# Ультразвуковой датчик A02YYUW (UART, водозащищённый) над солевым баком.
+# vars: kind (0 - уровень воды, 1 - соль), rx. Провод TX датчика -> вывод rx платы.
+# Питание 3.3-5 В; при питании 5 В на TX датчика 3.3 В (у большинства) - можно напрямую.
+uart:
+  - id: brine_uart_${kind}
+    rx_pin: ${rx}
+    baud_rate: 9600
+sensor:
+  - platform: a02yyuw
+    uart_id: brine_uart_${kind}
+    id: brine_a02_${kind}
+    internal: true
+    filters:
+      - multiply: 0.001        # мм -> м
+      - throttle: 2s
+    on_value:
+      - lambda: 'id(runxin_valve).brine_input(${kind}, x);'
