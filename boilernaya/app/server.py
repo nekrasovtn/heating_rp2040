@@ -649,7 +649,7 @@ BRINE_PKG = {"hcsr04": ("hcsr04.yaml", ("trig", "echo"), {}), "a02yyuw": ("a02yy
              "vl53l0x": ("vl53l0x.yaml", ("sda", "scl"), {}), "tfluna": ("tfluna.yaml", ("rx",), {}),
              "sharp_a21": ("sharp.yaml", (), {"model": "a21"}), "sharp_a02": ("sharp.yaml", (), {"model": "a02"}),
              "sharp_a710": ("sharp.yaml", (), {"model": "a710"})}
-BRINE_TYPES = {"brine_salt": ("none",) + tuple(BRINE_PKG), "brine_flow": ("none", "pulse"), "brine_inlet": ("none", "pulse")}
+BRINE_TYPES = {"brine_salt": ("none",) + tuple(BRINE_PKG), "brine_flow": ("none", "pulse"), "brine_inlet": ("none", "pulse", "reed")}
 PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
 D1_PINS = {"D0": 16, "D1": 5, "D2": 4, "D3": 0, "D4": 2, "D5": 14, "D6": 12, "D7": 13, "D8": 15, "RX": 3, "TX": 1}
 
@@ -673,7 +673,7 @@ def brine_packages(pins: dict) -> list[str]:
             out.append(f"  brine_salt: !include {{file: boilernaya/brine/{f}, vars: {{{var}}}}}\n")
     if pins.get("brine_flow") == "pulse" and pins.get("brine_flow_pin"):
         out.append(f"  brine_flow: !include {{file: boilernaya/brine/flow.yaml, vars: {{pin: {pins['brine_flow_pin']}}}}}\n")
-    if pins.get("brine_inlet") == "pulse" and pins.get("brine_inlet_pin"):
+    if pins.get("brine_inlet") in ("pulse", "reed") and pins.get("brine_inlet_pin"):
         out.append(f"  brine_inlet: !include {{file: boilernaya/brine/inlet.yaml, vars: {{pin: {pins['brine_inlet_pin']}}}}}\n")
     return out
 
@@ -701,7 +701,7 @@ def check_brine(pins: dict, board: str) -> str | None:
             need.append((f"brine_salt_p{i + 1}", n))
     if pins.get("brine_flow") == "pulse":
         need.append(("brine_flow_pin", "проток"))
-    if pins.get("brine_inlet") == "pulse":
+    if pins.get("brine_inlet") in ("pulse", "reed"):
         need.append(("brine_inlet_pin", "счётчик на входе"))
     for k, n in need:
         g = gpio_num(pins.get(k) or "")
@@ -1339,7 +1339,7 @@ async def api_esp_pins(req):
         own = {"brine_salt": ("brine_salt_p1", "brine_salt_p2"), "brine_flow": ("brine_flow_pin",),
                "brine_inlet": ("brine_inlet_pin",)}
         for k, kk in own.items():   # выводы невыбранных датчиков не храним
-            n = len(BRINE_PKG[pins[k]][1]) if k == "brine_salt" and pins.get(k) in BRINE_PKG else (1 if pins.get(k) == "pulse" else 0)
+            n = len(BRINE_PKG[pins[k]][1]) if k == "brine_salt" and pins.get(k) in BRINE_PKG else (1 if pins.get(k) in ("pulse", "reed") else 0)
             for i, x in enumerate(kk):
                 if i >= n:
                     pins.pop(x, None)

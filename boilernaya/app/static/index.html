@@ -699,7 +699,7 @@ const BRINE_T = {
   salt: [["none", "Нет"], ["hcsr04", "Ультразвук HC-SR04 / JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW (UART)"],
     ["vl53l0x", "Лазер VL53L0X (I2C, до ~1,2 м)"], ["tfluna", "ИК-лидар TF-Luna / TFmini (UART)"],
     ["sharp_a21", "ИК Sharp GP2Y0A21 (10–80 см)"], ["sharp_a02", "ИК Sharp GP2Y0A02 (20–150 см)"], ["sharp_a710", "ИК Sharp GP2Y0A710 (100–550 см)"]],
-  inlet: [["none", "Нет"], ["pulse", "Импульсный счётчик (геркон, датчик Холла)"]]};
+  inlet: [["none", "Нет"], ["pulse", "Турбинка с датчиком Холла (YF-…)"], ["reed", "Бытовой счётчик с герконом"]]};
 const BRINE_PN = {hcsr04: ["TRIG", "ECHO (через делитель 1 кОм / 2 кОм)"], a02yyuw: ["RX (к проводу TX датчика)"], vl53l0x: ["SDA", "SCL"],
   tfluna: ["RX (к проводу TX датчика)"], sharp_a21: [], sharp_a02: [], sharp_a710: []};
 const BRINE_DEF = {d1_mini: {salt: ["GPIO12", "GPIO13"], flow: "GPIO4", inlet: "GPIO2"},
@@ -711,7 +711,7 @@ function brineFill(w) {   // пустые выводы выбранных дат
   const D = BRINE_DEF[w.board] || BRINE_DEF.d1_mini, P = w.pins = {...(w.pins || {})};
   (BRINE_PN[P.brine_salt] || []).forEach((_, i) => { if (!P[`brine_salt_p${i + 1}`]) P[`brine_salt_p${i + 1}`] = D.salt[i]; });
   if (P.brine_flow === "pulse" && !P.brine_flow_pin) P.brine_flow_pin = D.flow;
-  if (P.brine_inlet === "pulse" && !P.brine_inlet_pin) P.brine_inlet_pin = D.inlet;
+  if (P.brine_inlet && P.brine_inlet !== "none" && !P.brine_inlet_pin) P.brine_inlet_pin = D.inlet;
   return P;
 }
 function brineRows(w) {
@@ -723,7 +723,7 @@ function brineRows(w) {
   return `<div class="crow"><div class="t">Солевой бак (по желанию)</div><div class="d">Доза соли считается сама: загрузка × граммы на литр из паспорта смолы. Датчик протока на трубке набора воды останавливает набор на нужных литрах — время набора на клапане ставится с запасом. Счётчик на входе нужен для расчёта концентрации раствора, только если перед умягчителем нет оксидайзера (его счётчик используется сам). Колонна, загрузка и паспорт смолы — в «Настройки водоочистки» после прошивки.</div></div>
     ${sel("flow", "Проток на трубке набора воды", "Основной датчик: литры = доза соли")}${P.brine_flow === "pulse" ? pin("brine_flow_pin", "— вывод сигнала (через делитель 10 кОм / 20 кОм)") : ""}
     ${sel("salt", "Уровень соли", "Над основным баком, смотрит вниз")}${(BRINE_PN[P.brine_salt] || []).map((n, i) => pin(`brine_salt_p${i + 1}`, "— вывод " + n)).join("")}${sharp}
-    ${sel("inlet", "Счётчик воды на входе умягчителя", "Только если нет оксидайзера перед умягчителем")}${P.brine_inlet === "pulse" ? pin("brine_inlet_pin", "— вывод (второй провод геркона — на GND)") : ""}`;
+    ${sel("inlet", "Счётчик воды на входе умягчителя", "Только если нет оксидайзера перед умягчителем")}${P.brine_inlet === "pulse" ? pin("brine_inlet_pin", "— вывод сигнала (через делитель 10 кОм / 20 кОм)") : P.brine_inlet === "reed" ? pin("brine_inlet_pin", "— вывод (второй провод геркона — на GND)") : ""}`;
 }
 function secControllers(only) {
   const G = S.ha.groups || {};
@@ -1334,7 +1334,9 @@ function brineSVG(board, P0) {
     sig: [{label: "TX датчика", pin: P.brine_salt_p1}]});
   if (/^sharp/.test(t)) rows.push({name: "ИК Sharp " + {sharp_a21: "GP2Y0A21", sharp_a02: "GP2Y0A02", sharp_a710: "GP2Y0A710"}[t], sub: "аналоговый выход", power: "красный → 5V, чёрный → GND",
     sig: [{label: "Vo (жёлтый)", pin: BR_ADC[board] || "A0"}]});
-  if (P.brine_inlet === "pulse") rows.push({name: "Счётчик воды на входе", sub: "импульсный выход (геркон)", power: "второй провод → GND",
+  if (P.brine_inlet === "pulse") rows.push({name: "Турбинка на входе", sub: "датчик Холла, сотни импульсов на литр", power: "красный → 5V, чёрный → GND",
+    sig: [{label: "жёлтый (сигнал)", pin: P.brine_inlet_pin, ser: "10 кОм", pd: "20 кОм"}]});
+  if (P.brine_inlet === "reed") rows.push({name: "Счётчик воды на входе", sub: "геркон, 1 импульс = 10 л", power: "второй провод → GND",
     sig: [{label: "импульс", pin: P.brine_inlet_pin}]});
   if (!rows.length) return "";
   let g = "", y = 40;

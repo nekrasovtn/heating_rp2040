@@ -463,8 +463,11 @@ def parse_water_alert(title: str, msg: str) -> tuple[str, dict[str, str]]:
         return f"water_septic_{'hour' if hour else 'day'}_{'max' if top else 'warn'}", vals
     if "аварийн" in t.lower() and "солев" in t.lower():
         return "water_brine_fallback", {"message": m}
-    if "Соли больше порога" in t:
-        return "water_salt_over", {"message": m}
+    for key, part in (("water_brine_short", "Не хватило времени набора"), ("water_brine_conc", "Концентрация раствора"),
+                      ("water_brine_speed", "Скорость регенерации"), ("water_brine_draw", "не успевает засосаться"),
+                      ("water_salt_sensor", "Мало соли по датчику")):
+        if part in t:
+            return key, {"message": m}
     if "Проверка" in t:
         return "water_test", {}
     return "water", {"title": t, "message": m}

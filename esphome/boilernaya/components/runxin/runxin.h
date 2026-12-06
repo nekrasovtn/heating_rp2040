@@ -78,7 +78,8 @@ class RunxinComponent : public Component {
   void brine_flow_pulses(float total);            // датчик протока на трубке набора (импульсы всего)
   void brine_inlet_pulses(float total);           // счётчик воды на входе умягчителя (импульсы всего)
   void brine_upstream_total(float m3);            // счётчик оксидайзера до умягчителя (м³), если колонны две
-  void brine_cfg(int mode, float ppl, float salt_depth_cm, float salt_full_cm, float inlet_lpp);
+  void brine_cfg(int mode, float ppl, float salt_depth_cm, float salt_full_cm, float inlet_ppl);
+  void brine_notify(bool refill, bool regen, bool salt) { this->br_n_refill_ = refill; this->br_n_regen_ = regen; this->br_n_salt_ = salt; }
   // колонна и паспорт смолы: колонна (индекс), инжектор (0 - по колонне), загрузка л, соль г/л,
   // концентрация мин/макс %, скорость мин/макс м/ч, давление бар, добавка воды после сухой соли %
   void brine_resin(int column, int injector, float media_l, float dose_gpl, float cmin, float cmax, float vmin, float vmax,
@@ -238,7 +239,8 @@ class RunxinComponent : public Component {
   sensor::Sensor *br_out_[BO_COUNT]{};
   text_sensor::TextSensor *br_status_t_{nullptr}, *br_alert_t_{nullptr};
   int br_mode_{0};   // 0 - набор по таймеру клапана, 1 - остановка по датчику протока
-  float br_ppl_{450}, br_salt_full_{80}, br_salt_depth_{100}, br_inlet_lpp_{10};
+  float br_ppl_{450}, br_salt_full_{80}, br_salt_depth_{100}, br_inlet_ppl_{450};
+  bool br_n_refill_{true}, br_n_regen_{true}, br_n_salt_{true};
   int br_column_{5}, br_injector_{0};
   float br_media_{50}, br_dose_gpl_{120}, br_cmin_{9}, br_cmax_{12}, br_vmin_{2}, br_vmax_{4}, br_bar_{2.5f}, br_dry_pct_{10};
   // учёт
@@ -254,7 +256,7 @@ class RunxinComponent : public Component {
   ESPPreferenceObject br_pref_;
   void brine_loop_(uint32_t now);
   void brine_status_(const char *s);
-  void brine_alert_(const char *title, const std::string &msg);
+  void brine_alert_(char cat, const char *title, const std::string &msg);   // cat: r набор, c раствор, s соль
   void brine_stop_(uint32_t now, const char *why);
   void brine_pub_(uint8_t i, float v, float scale = 10.0f);
   void brine_save_();

@@ -2,7 +2,7 @@
 # Датчики (по желанию) подключаются отдельными пакетами из файла устройства
 # (приложение «Бойлерная» добавляет их само):
 #   brine/flow.yaml     - датчик протока на трубке набора воды (YF-S201 и подобные) - основной
-#   brine/inlet.yaml    - счётчик воды на входе умягчителя (если оксидайзера нет)
+#   brine/inlet.yaml    - счётчик воды на входе умягчителя (турбинка с датчиком Холла), если оксидайзера нет
 #   датчик соли над баком: hcsr04.yaml / a02yyuw.yaml / vl53l0x.yaml / tfluna.yaml / sharp.yaml
 # Без датчиков ничего не меняется: клапан набирает воду по своему таймеру.
 #
@@ -76,7 +76,8 @@ number:
   - { platform: template, id: br_bar, name: "Inlet water pressure", icon: mdi:gauge, entity_category: config, unit_of_measurement: bar, optimistic: true, restore_value: true, min_value: 1, max_value: 6, step: 0.1, initial_value: 2.5, mode: box }
   - { platform: template, id: br_dry, name: "Extra water after dry salt", icon: mdi:water-plus-outline, entity_category: config, unit_of_measurement: "%", optimistic: true, restore_value: true, min_value: 0, max_value: 50, step: 1, initial_value: 10, mode: box }
   - { platform: template, id: br_ppl, name: "Brine flow pulses per liter", icon: mdi:counter, entity_category: config, optimistic: true, restore_value: true, min_value: 1, max_value: 20000, step: 1, initial_value: 450, mode: box }
-  - { platform: template, id: br_inlet_lpp, name: "Inlet meter liters per pulse", icon: mdi:counter, entity_category: config, unit_of_measurement: L, optimistic: true, restore_value: true, min_value: 0.001, max_value: 100, step: 0.001, initial_value: 10, mode: box }
+  # турбинка с датчиком Холла: сотни импульсов на литр (YF-S201 ~450, YF-B10 ~360); счётчик с герконом 1 имп = 10 л -> 0.1
+  - { platform: template, id: br_inlet_ppl, name: "Inlet meter pulses per liter", icon: mdi:counter, entity_category: config, optimistic: true, restore_value: true, min_value: 0.01, max_value: 20000, step: 0.01, initial_value: 450, mode: box }
   - { platform: template, id: br_salt_depth, name: "Salt tank depth", icon: mdi:arrow-collapse-down, entity_category: config, unit_of_measurement: cm, optimistic: true, restore_value: true, min_value: 20, max_value: 250, step: 1, initial_value: 100, mode: box }
   - { platform: template, id: br_salt_full, name: "Salt full level", icon: mdi:shaker-outline, entity_category: config, unit_of_measurement: cm, optimistic: true, restore_value: true, min_value: 5, max_value: 250, step: 1, initial_value: 80, mode: box }
 
@@ -99,9 +100,14 @@ text_sensor:
   - { platform: template, id: br_alert, name: "Alert", icon: mdi:bell-ring, entity_category: diagnostic, update_interval: never }
   - { platform: template, id: br_status, name: "Brine refill status", icon: mdi:information-outline, update_interval: never }
 
+switch:   # уведомления солевого бака
+  - { platform: template, id: br_n_refill, name: "Notify brine refill", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+  - { platform: template, id: br_n_regen, name: "Notify brine regeneration quality", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+  - { platform: template, id: br_n_salt, name: "Notify salt sensor", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+
 button:
   - platform: template
-    name: "Salt added"                    # засыпали сухую соль: следующий набор - с добавкой воды
+    name: "Salt added"                    # засыпали сухую соль (жмёт интеграция по кнопке «Соль засыпана»): следующий набор - с добавкой воды
     icon: mdi:shaker-outline
     entity_category: config
     on_press:
@@ -119,6 +125,7 @@ interval:
       - lambda: |-
           auto idx = [](esphome::select::Select *s) -> int { auto i = s->active_index(); return i.has_value() ? (int) i.value() : 0; };
           auto *v = id(runxin_valve);
-          v->brine_cfg(idx(id(br_mode)), id(br_ppl).state, id(br_salt_depth).state, id(br_salt_full).state, id(br_inlet_lpp).state);
+          v->brine_cfg(idx(id(br_mode)), id(br_ppl).state, id(br_salt_depth).state, id(br_salt_full).state, id(br_inlet_ppl).state);
+          v->brine_notify(id(br_n_refill).state, id(br_n_regen).state, id(br_n_salt).state);
           v->brine_resin(idx(id(br_column)), idx(id(br_injector)), id(br_media).state, id(br_dose_gpl).state, id(br_cmin).state,
                         id(br_cmax).state, id(br_vmin).state, id(br_vmax).state, id(br_bar).state, id(br_dry).state);

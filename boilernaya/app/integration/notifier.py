@@ -85,6 +85,9 @@ class Notifier:
             st = self.hass.states.get(alert)
             self._last_water_seq = (st.state.split("|", 1)[0] if st else None)
             hub.unsubs.append(async_track_state_change_event(self.hass, [alert], self._on_water))
+        # «Соль засыпана» на плате водоочистки -> умягчителю: засыпана сухая соль (следующий набор с добавкой воды)
+        if hub.soft and (sf := hub.w("salt_filled")) and hub.ws("salt_added"):
+            hub.unsubs.append(async_track_state_change_event(self.hass, [sf], self._on_salt_filled))
         if hub.soft and (alert_s := hub.ws("alert")):   # сообщения платы умягчителя (солевой бак)
             st = self.hass.states.get(alert_s)
             self._last_soft_seq = (st.state.split("|", 1)[0] if st else None)
@@ -198,6 +201,15 @@ class Notifier:
             self.hass.async_create_task(self._save_titles())
         if self.hub.opts.get(CONF_NOTIFY_WATER):
             self.hass.async_create_task(self.send(*self.hub.water_text(parts[1], parts[2])))
+
+    @callback
+    def _on_salt_filled(self, ev: Event) -> None:
+        old, new = ev.data.get("old_state"), ev.data.get("new_state")
+        if not old or not new or old.state == "unavailable" or new.state in ("unknown", "unavailable", "") \
+                or old.state == new.state:
+            return   # нажатие кнопки меняет её состояние на время нажатия; переподключение платы не считаем
+        if (btn := self.hub.ws("salt_added")):
+            self.hass.async_create_task(self.hass.services.async_call("button", "press", {"entity_id": btn}))
 
     @callback
     def _on_soft(self, ev: Event) -> None:
