@@ -397,20 +397,25 @@ bool HaLink::pushSterilize(const SystemState& s) {
 
 // v6.7: часы RP (продолжают идти без ESP/HA) и устаревание входов из HA.
 void HaLink::tick(SystemState& s, unsigned long now) {
+  // v7.0.1: отметки времени ставятся через millis() внутри обмена с ESP - они могут быть
+  // ПОЗЖЕ, чем now этого прохода цикла. Простое now - t тогда переполнялось (~49 дней):
+  // входы из HA (солнце, прогноз, ветер) каждый раз признавались устаревшими, а часы
+  // и номер дня на этом проходе прыгали. Прошедшее время считаем не меньше нуля.
+  auto since = [now](unsigned long t) -> unsigned long { return (long)(now - t) > 0 ? now - t : 0UL; };
   if (s.timeRxMin >= 0) {
-    uint32_t m = (uint32_t)s.timeRxMin + (now - s.timeRxMs) / 60000UL;
+    uint32_t m = (uint32_t)s.timeRxMin + since(s.timeRxMs) / 60000UL;
     s.currentMinuteOfDay = (int16_t)(m % 1440UL);
     if (s.dayRx != 0xFFFF && s.dayRxMin >= 0) {
-      uint32_t md = (uint32_t)s.dayRxMin + (now - s.dayRxMs) / 60000UL;
+      uint32_t md = (uint32_t)s.dayRxMin + since(s.dayRxMs) / 60000UL;
       // v6.8.1: свежий номер дня от ESP берём как есть (на стыке суток минуты отстают),
       // досчитываем по своим часам только если ESP давно молчит
-      s.dayNumber = (now - s.dayRxMs < 300000UL) ? s.dayRx : (uint16_t)(s.dayRx + md / 1440UL);
+      s.dayNumber = (since(s.dayRxMs) < 300000UL) ? s.dayRx : (uint16_t)(s.dayRx + md / 1440UL);
     }
   }
-  if (s.haClimRxMs == 0 || now - s.haClimRxMs > HA_INPUT_STALE_MS) {
+  if (s.haClimRxMs == 0 || since(s.haClimRxMs) > HA_INPUT_STALE_MS) {
     s.haOutdoorTemp = NAN; s.haSolarIdx = NAN; s.haSolarAheadIdx = NAN;
   }
-  if (s.haClim2RxMs == 0 || now - s.haClim2RxMs > HA_INPUT_STALE_MS) {
+  if (s.haClim2RxMs == 0 || since(s.haClim2RxMs) > HA_INPUT_STALE_MS) {
     s.haOutdoorDelta = NAN; s.haWindNowMs = NAN; s.haWindAheadMs = NAN;
   }
 }

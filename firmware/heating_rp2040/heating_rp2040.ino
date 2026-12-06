@@ -233,7 +233,7 @@ void loop() {
     fwUpdate.poll(state, now);   // v6.6: команда обновления / статус и версия в HA
     {   // v6.9: адреса и выводы из HA, подтверждение/откат пробы
       bool ioOk = HW.trial() ? ioBoard.probe() : true;   // проверяем плату только во время пробы
-      bool espOk = haLink.lastOkMs() && now - haLink.lastOkMs() < 10000UL;
+      bool espOk = haLink.lastOkMs() && (long)(now - haLink.lastOkMs()) < 10000L;   // v7.0.1: отметка может быть позже now
       HW.poll(modbus, ioOk, espOk, now);
     }
     lastClimSync = now;
