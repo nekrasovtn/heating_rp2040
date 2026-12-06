@@ -27,6 +27,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_info)
     websocket_api.async_register_command(hass, ws_configure)
     websocket_api.async_register_command(hass, ws_alice_preview)
+    websocket_api.async_register_command(hass, ws_notify)
 
 
 def _entry(hass: HomeAssistant):
@@ -147,3 +148,20 @@ async def ws_alice_preview(hass: HomeAssistant, connection, msg) -> None:
         "standard": answer(msg["intent"], facts, now),
         "custom": custom_answer(msg["intent"], facts, now, {msg["intent"]: msg["template"]}),
     })
+
+
+@websocket_api.websocket_command({vol.Required("type"): "boilernaya/notify", vol.Required("key"): str,
+                                  vol.Optional("vals", default={}): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_notify(hass: HomeAssistant, connection, msg) -> None:
+    """Уведомление от приложения (например, о новых версиях) - теми же получателями и текстами."""
+    entry = _entry(hass)
+    rd = getattr(entry, "runtime_data", None) if entry else None
+    notifier = rd.services.get("notifier") if rd else None
+    if notifier is None:
+        connection.send_error(msg["id"], "not_ready", "Интеграция не настроена")
+        return
+    title, message = rd.text(msg["key"], **{k: str(v) for k, v in msg["vals"].items()})
+    await notifier.send(title, message, speak=False)
+    connection.send_result(msg["id"], {"ok": True})

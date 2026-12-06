@@ -286,7 +286,9 @@ function bindInputs(root) {
   root.querySelectorAll("[data-espboard]").forEach(b => b.onclick = () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espboard);
     if (w) { w.board = b.dataset.id; w.pins = Object.fromEntries(Object.entries(w.pins || {}).filter(([k]) => k === "valve_model" || ["brine_salt", "brine_flow", "brine_inlet"].includes(k))); render(); } });
   root.querySelectorAll("[data-brsel]").forEach(el => el.onchange = () => { const w = (ESP.wrappers || []).find(x => x.file === el.dataset.brsel);
-    if (w) { const k = el.dataset.k, P = {...(w.pins || {})}; P[k] = el.value; for (const s of ["_p1", "_p2", "_pin"]) delete P[k + s]; w.pins = P; render(); } });
+    if (w) { const k = el.dataset.k, P = {...(w.pins || {})}; P[k] = el.value; for (const s of ["_p1", "_p2", "_pin", "_entity", "_mul"]) delete P[k + s]; w.pins = P; render(); } });
+  root.querySelectorAll("[data-wmeter]").forEach(el => el.onchange = () => { const w = (ESP.wrappers || []).find(x => x.file === el.dataset.wmeter);
+    if (w) { const o = el.selectedOptions[0]; w.pins = {...(w.pins || {}), brine_inlet_entity: el.value, brine_inlet_mul: (o && o.dataset.mul) || "1000"}; } });
   root.querySelectorAll("[data-espin]").forEach(el => el.onchange = () => { const w = (ESP.wrappers || []).find(x => x.file === el.dataset.espin); if (w) { w.pins = {...(w.pins || {}), [el.dataset.k]: el.value.trim()}; } });
   root.querySelectorAll("[data-espsave]").forEach(b => b.onclick = async () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espsave);
     if (!confirm("Сохранить плату и выводы и перепрошить ESP по воздуху? Займёт 3–10 минут.")) return;
@@ -699,7 +701,16 @@ const BRINE_T = {
   salt: [["none", "Нет"], ["hcsr04", "Ультразвук HC-SR04 / JSN-SR04T"], ["a02yyuw", "Ультразвук A02YYUW (UART)"],
     ["vl53l0x", "Лазер VL53L0X (I2C, до ~1,2 м)"], ["tfluna", "ИК-лидар TF-Luna / TFmini (UART)"],
     ["sharp_a21", "ИК Sharp GP2Y0A21 (10–80 см)"], ["sharp_a02", "ИК Sharp GP2Y0A02 (20–150 см)"], ["sharp_a710", "ИК Sharp GP2Y0A710 (100–550 см)"]],
-  inlet: [["none", "Нет"], ["pulse", "Турбинка с датчиком Холла (YF-…)"], ["reed", "Бытовой счётчик с герконом"]]};
+  inlet: [["none", "Нет"], ["pulse", "Турбинка с датчиком Холла (YF-…)"], ["reed", "Бытовой счётчик с герконом"], ["ha", "Счётчик из Home Assistant (умный)"]]};
+let WMETERS = null;   // счётчики воды из HA
+function wmeterRow(f, P) {
+  if (!WMETERS) { WMETERS = []; api("api/water_meters").then(r => { WMETERS = r || []; render(); }).catch(() => {}); }
+  const cur = P.brine_inlet_entity || "";
+  const opts = [`<option value="">— выберите —</option>`].concat(WMETERS.map(m => `<option value="${esc(m.entity_id)}" data-mul="${m.mul}" ${m.entity_id === cur ? "selected" : ""}>${esc(m.name)} (${esc(m.state)} ${esc(m.unit)})</option>`));
+  if (cur && !WMETERS.some(m => m.entity_id === cur)) opts.push(`<option value="${esc(cur)}" selected>${esc(cur)}</option>`);
+  return `<div class="crow"><div class="top"><div><div class="t" style="font-weight:400">— счётчик</div><div class="d">Накопительный сенсор в м³ или литрах. Обновления раз в несколько минут достаточно.</div></div>
+    <select data-wmeter="${f}" style="max-width:270px">${opts.join("")}</select></div></div>${WMETERS.length ? "" : `<div class="crow"><div class="d">В Home Assistant не найдено накопительных сенсоров воды (м³ или л).</div></div>`}`;
+}
 const BRINE_PN = {hcsr04: ["TRIG", "ECHO (через делитель 1 кОм / 2 кОм)"], a02yyuw: ["RX (к проводу TX датчика)"], vl53l0x: ["SDA", "SCL"],
   tfluna: ["RX (к проводу TX датчика)"], sharp_a21: [], sharp_a02: [], sharp_a710: []};
 const BRINE_DEF = {d1_mini: {salt: ["GPIO12", "GPIO13"], flow: "GPIO4", inlet: "GPIO2"},
@@ -711,7 +722,7 @@ function brineFill(w) {   // пустые выводы выбранных дат
   const D = BRINE_DEF[w.board] || BRINE_DEF.d1_mini, P = w.pins = {...(w.pins || {})};
   (BRINE_PN[P.brine_salt] || []).forEach((_, i) => { if (!P[`brine_salt_p${i + 1}`]) P[`brine_salt_p${i + 1}`] = D.salt[i]; });
   if (P.brine_flow === "pulse" && !P.brine_flow_pin) P.brine_flow_pin = D.flow;
-  if (P.brine_inlet && P.brine_inlet !== "none" && !P.brine_inlet_pin) P.brine_inlet_pin = D.inlet;
+  if ((P.brine_inlet === "pulse" || P.brine_inlet === "reed") && !P.brine_inlet_pin) P.brine_inlet_pin = D.inlet;
   return P;
 }
 function brineRows(w) {
@@ -723,7 +734,7 @@ function brineRows(w) {
   return `<div class="crow"><div class="t">Солевой бак (по желанию)</div><div class="d">Доза соли считается сама: загрузка × граммы на литр из паспорта смолы. Датчик протока на трубке набора воды останавливает набор на нужных литрах — время набора на клапане ставится с запасом. Счётчик на входе нужен для расчёта концентрации раствора, только если перед умягчителем нет оксидайзера (его счётчик используется сам). Колонна, загрузка и паспорт смолы — в «Настройки водоочистки» после прошивки.</div></div>
     ${sel("flow", "Проток на трубке набора воды", "Основной датчик: литры = доза соли")}${P.brine_flow === "pulse" ? pin("brine_flow_pin", "— вывод сигнала (через делитель 10 кОм / 20 кОм)") : ""}
     ${sel("salt", "Уровень соли", "Над основным баком, смотрит вниз")}${(BRINE_PN[P.brine_salt] || []).map((n, i) => pin(`brine_salt_p${i + 1}`, "— вывод " + n)).join("")}${sharp}
-    ${sel("inlet", "Счётчик воды на входе умягчителя", "Только если нет оксидайзера перед умягчителем")}${P.brine_inlet === "pulse" ? pin("brine_inlet_pin", "— вывод сигнала (через делитель 10 кОм / 20 кОм)") : P.brine_inlet === "reed" ? pin("brine_inlet_pin", "— вывод (второй провод геркона — на GND)") : ""}`;
+    ${sel("inlet", "Счётчик воды на входе умягчителя", "Только если нет оксидайзера перед умягчителем")}${P.brine_inlet === "pulse" ? pin("brine_inlet_pin", "— вывод сигнала (через делитель 10 кОм / 20 кОм)") : P.brine_inlet === "reed" ? pin("brine_inlet_pin", "— вывод (второй провод геркона — на GND)") + `<div class="crow"><div class="d">Сколько литров на импульс — написано на циферблате счётчика (обычно 10 л или 1 л). Импульсы на литр задаются в «Настройки водоочистки»: для 10 л/имп — 0,1, для 1 л/имп — 1.</div></div>` : P.brine_inlet === "ha" ? wmeterRow(f, P) : ""}`;
 }
 function secControllers(only) {
   const G = S.ha.groups || {};
@@ -883,7 +894,21 @@ function secUpdates() {
   ${espRows()}
   ${updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}, в приложении ${esc(f.bundled || "—")}`, `<span class="${f.up_to_date ? "okpill" : "ro val"}">${f.up_to_date ? "актуален" : "обновится при перезапуске приложения"}</span>`, whatsNew("integration", f.installed, f.bundled))}
   ${app ? updRow("Приложение «Бойлерная»", `${esc(app.version)}${app.update ? " → доступна " + esc(app.latest) : ""}`, app.update ? `<button id="appupd">Обновить</button>` : `<span class="okpill">актуально</span>`, whatsNew("app", app.version, app.update ? app.latest : app.version))
-  + toggleRaw("appauto", app.auto_update, "Обновлять приложение автоматически", "новые версии ставятся сами; компонент HA обновится и попросит перезапуск") : `<div class="hint">Нет доступа к Supervisor — проверьте версию приложения в магазине приложений.</div>`}`;
+  + toggleRaw("appauto", app.auto_update, "Обновлять приложение автоматически", "новые версии ставятся сами; компонент HA обновится и попросит перезапуск") : `<div class="hint">Нет доступа к Supervisor — проверьте версию приложения в магазине приложений.</div>`}
+  ${app ? secChannel(app) : ""}`;
+}
+function secChannel(app) {
+  const ch = app.channel || "stable", C = app.channels || {}, st = C.stable || {}, bt = C.beta || {}, s = S.settings || {};
+  const fw = c => Object.entries(c.fw || {}).map(([r, v]) => `${esc(roleTitle(r))} ${esc(v)}`).join(", ");
+  const radio = (v, t, d) => `<div class="radio ${ch === v ? "on" : ""}" data-chan="${v}"><input type="radio" ${ch === v ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`;
+  return `<div class="ucard"><b>Канал обновлений</b>
+    <div class="muted" style="margin:4px 0 8px">${app.running_beta ? `Сейчас работает бета-версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
+    ${radio("stable", "Стабильный", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
+    ${radio("beta", "Бета", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
+    ${ch === "beta" && bt.app && bt.app !== app.beta_version ? `<div class="row" style="margin-top:8px"><button id="betaupd">Обновить бета-версию до ${esc(bt.app)}</button></div>` : ""}
+    <div class="hint" style="margin-top:6px">В бета-канале прошивки ESP и приложение берутся из ветки beta. Вернуться на стабильный можно в любой момент — приложение перезапустится на версии из магазина; прошивки обновятся до стабильных при следующем обновлении.</div>
+    ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "приложение и прошивки, раз в 6 часов")}
+    ${toggleRaw("notifbeta", s.notify_beta ?? ch === "beta", "Сообщать и о бета-версиях", "даже если стоит стабильный канал")}</div>`;
 }
 function espRows() {
   if (!ESP) { loadEsp().then(() => tab === "upd" && render()); return ""; }
@@ -1336,7 +1361,7 @@ function brineSVG(board, P0) {
     sig: [{label: "Vo (жёлтый)", pin: BR_ADC[board] || "A0"}]});
   if (P.brine_inlet === "pulse") rows.push({name: "Турбинка на входе", sub: "датчик Холла, сотни импульсов на литр", power: "красный → 5V, чёрный → GND",
     sig: [{label: "жёлтый (сигнал)", pin: P.brine_inlet_pin, ser: "10 кОм", pd: "20 кОм"}]});
-  if (P.brine_inlet === "reed") rows.push({name: "Счётчик воды на входе", sub: "геркон, 1 импульс = 10 л", power: "второй провод → GND",
+  if (P.brine_inlet === "reed") rows.push({name: "Счётчик воды на входе", sub: "геркон; литры на импульс — на циферблате", power: "второй провод → GND",
     sig: [{label: "импульс", pin: P.brine_inlet_pin}]});
   if (!rows.length) return "";
   let g = "", y = 40;
@@ -1609,6 +1634,11 @@ function render() {
   on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(false); });
   on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
+  document.querySelectorAll("[data-chan]").forEach(b => b.onclick = async () => { const v = b.dataset.chan; if (v === (S.app?.channel || "stable")) return;
+    if (!confirm(v === "beta" ? "Перейти на бета-канал? Приложение скачает бета-версию из GitHub и перезапустится." : "Вернуться на стабильный канал? Приложение перезапустится.")) return;
+    try { const r = await api("api/channel", {channel: v}); toast(r.restart ? "Перезапуск приложения… обновите страницу через минуту" : "Канал изменён"); if (r.restart) setTimeout(() => location.reload(), 45000); else refresh(); } catch (e) { toast(e.message, true); } });
+  const bu = $("#betaupd"); if (bu) bu.onclick = async () => { try { await api("api/channel", {channel: "beta", update: true}); toast("Скачано, перезапуск… обновите страницу через минуту"); setTimeout(() => location.reload(), 45000); } catch (e) { toast(e.message, true); } };
+  for (const [id, k] of [["notifupd", "notify_updates"], ["notifbeta", "notify_beta"]]) { const t = $("#" + id); if (t) t.onchange = async () => { try { await api("api/channel", {[k]: t.checked}); S.settings = {...(S.settings || {}), [k]: t.checked}; toast("Сохранено"); } catch (e) { toast(e.message, true); } }; }
   const au = $("#appauto"); if (au) au.onchange = async () => { try { await api("api/app", {auto_update: au.checked}); toast(au.checked ? "Автообновление включено" : "Автообновление выключено"); } catch (e) { toast(e.message, true); } };
 
 }

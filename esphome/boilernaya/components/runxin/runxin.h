@@ -77,6 +77,7 @@ class RunxinComponent : public Component {
   void brine_input(uint8_t kind, float dist_m);   // датчик соли: расстояние до поверхности соли, м (kind оставлен для совместимости)
   void brine_flow_pulses(float total);            // датчик протока на трубке набора (импульсы всего)
   void brine_inlet_pulses(float total);           // счётчик воды на входе умягчителя (импульсы всего)
+  void brine_inlet_liters(float liters);          // счётчик воды из HA (литры всего)
   void brine_upstream_total(float m3);            // счётчик оксидайзера до умягчителя (м³), если колонны две
   void brine_cfg(int mode, float ppl, float salt_depth_cm, float salt_full_cm, float inlet_ppl);
   void brine_notify(bool refill, bool regen, bool salt) { this->br_n_refill_ = refill; this->br_n_regen_ = regen; this->br_n_salt_ = salt; }

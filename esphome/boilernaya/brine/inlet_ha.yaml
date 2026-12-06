@@ -1,0 +1,10 @@
+# Счётчик воды на входе умягчителя из Home Assistant (умный счётчик, уже заведённый в HA).
+# vars: entity - сущность счётчика (накопительный, м³ или л), mul - литров в единице (м³ -> 1000).
+# Обновляется так часто, как его обновляет HA; для расчёта медленной промывки этого хватает.
+sensor:
+  - platform: homeassistant
+    id: brine_inlet_ha
+    entity_id: ${entity}
+    internal: true
+    on_value:
+      - lambda: 'id(runxin_valve).brine_inlet_liters(x * ${mul});'

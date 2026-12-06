@@ -560,7 +560,12 @@ void RunxinComponent::brine_flow_pulses(float total) {
 
 void RunxinComponent::brine_inlet_pulses(float total) {
   if (!std::isfinite(total)) return;
-  this->br_inlet_ = total; this->br_has_inlet_ = true; this->br_inlet_ms_ = millis();
+  this->br_inlet_ = total / this->br_inlet_ppl_; this->br_has_inlet_ = true; this->br_inlet_ms_ = millis();
+}
+
+void RunxinComponent::brine_inlet_liters(float liters) {
+  if (!std::isfinite(liters) || liters < 0) return;
+  this->br_inlet_ = liters; this->br_has_inlet_ = true; this->br_inlet_ms_ = millis();
 }
 
 void RunxinComponent::brine_upstream_total(float m3) {
@@ -571,7 +576,7 @@ void RunxinComponent::brine_upstream_total(float m3) {
 // литры воды, прошедшие до умягчителя (счётчик на входе точнее, иначе оксидайзер)
 bool RunxinComponent::brine_motive_l_(float &l, uint32_t &ms) const {
   uint32_t now = millis();
-  if (this->br_has_inlet_) { l = this->br_inlet_ / this->br_inlet_ppl_; ms = now; return true; }
+  if (this->br_has_inlet_ && now - this->br_inlet_ms_ < 30UL * 60000UL) { l = this->br_inlet_; ms = now; return true; }
   if (std::isfinite(this->br_up_l_) && now - this->br_up_ms_ < 120000) { l = this->br_up_l_; ms = now; return true; }
   return false;
 }

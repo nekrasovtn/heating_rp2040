@@ -253,6 +253,9 @@ switch:
   - { platform: template, id: notify_b, name: "Notify BB20", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
   - { platform: template, id: notify_l, name: "Notify valve link", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
   - { platform: template, id: notify_z, name: "Notify resource exhausted", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:bell" }
+  # длительности этапов: автоматически по экрану клапана (в начале каждого этапа он показывает его полное время)
+  - { platform: template, id: st_auto_ox, name: "Oxidizer stage times auto", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:timer-sync-outline" }
+  - { platform: template, id: st_auto_so, name: "Softener stage times auto", optimistic: true, restore_mode: RESTORE_DEFAULT_ON, entity_category: config, icon: "mdi:timer-sync-outline" }
 
 button:
   - platform: template
@@ -279,6 +282,44 @@ button:
 
 # ---------------------------------------------------------------- главный цикл
 interval:
+  # длительности этапов по экрану клапана: за регенерацию запоминаем самое большое «осталось» на каждом
+  # этапе (в начале этапа это его полное время), после регенерации записываем в настройки. Этап, которого
+  # не было, - 0 мин. Только если регенерацию видели с начала (этап 2) и без долгих пропусков связи.
+  - interval: 2s
+    then:
+      - lambda: |-
+          struct V { int prev; float mx[6]; bool seen[6]; bool ok; uint32_t last; };
+          static V v[2] = {{0, {0}, {false}, false, 0}, {0, {0}, {false}, false, 0}};
+          number::Number *nums[2][4] = {{id(ox_st2), id(ox_st3), id(ox_st4), id(ox_st5)},
+                                        {id(so_st2), id(so_st3), id(so_st4), id(so_st5)}};
+          bool on[2] = {id(st_auto_ox).state, id(st_auto_so).state};
+          float stv[2] = {id(ox_stage_num).state, id(so_stage_num).state};
+          float rmv[2] = {id(ox_stage_rem).state, id(so_stage_rem).state};
+          uint32_t now = millis();
+          for (int k = 0; k < 2; k++) {
+            V &x = v[k];
+            if (std::isnan(stv[k])) { if (x.last && now - x.last > 180000) x.ok = false; continue; }
+            x.last = now;
+            int st = (int) stv[k];
+            if (st != x.prev) {
+              if (x.prev == 0 && st >= 2) {
+                for (int i = 0; i < 6; i++) { x.mx[i] = 0; x.seen[i] = false; }
+                x.ok = st == 2;
+              }
+              if (st == 0 && x.prev >= 2 && x.ok && on[k]) {
+                for (int i = 2; i <= 5; i++) {
+                  float val = x.seen[i] ? ceilf(x.mx[i] - 0.05f) : 0;
+                  number::Number *n = nums[k][i - 2];
+                  if (std::isnan(n->state) || fabsf(n->state - val) >= 0.5f) {
+                    ESP_LOGI("voda", "%s: этап %d - %.0f мин (по экрану клапана)", k ? "Умягчитель" : "Оксидайзер", i, val);
+                    auto c = n->make_call(); c.set_value(val); c.perform();
+                  }
+                }
+              }
+              x.prev = st;
+            }
+            if (st >= 2 && st <= 5 && !std::isnan(rmv[k])) { x.seen[st] = true; if (rmv[k] > x.mx[st]) x.mx[st] = rmv[k]; }
+          }
   - interval: 5s
     then:
       - lambda: |-

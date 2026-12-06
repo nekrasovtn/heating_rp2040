@@ -6,4 +6,4 @@ RUN apk add --no-cache python3 py3-aiohttp
 COPY app /app
 WORKDIR /app
 ENTRYPOINT []
-CMD ["python3", "-u", "/app/server.py"]
+CMD ["sh", "/app/run.sh"]

@@ -13,6 +13,7 @@ import filecmp
 import json
 import logging
 import os
+import re
 import shutil
 
 import aiohttp
@@ -535,7 +536,19 @@ async def restore_dashboard(name: str, backup_id: str) -> None:
 # ------------------------------------------------------------------ прошивки ESP (ESPHome)
 ESP_DIR = "/homeassistant/esphome"
 PKG_DIR = ESP_DIR + "/boilernaya"
-ESP_REPO = "https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/main/esphome/boilernaya/"
+GH_REPO = "nekrasovtn/heating_rp2040"
+ESP_REPO = f"https://raw.githubusercontent.com/{GH_REPO}/main/esphome/boilernaya/"
+# каналы обновлений: стабильный - ветка main, бета - ветка beta (прошивки, тексты изменений и само приложение)
+BETA_DIR = "/data/beta"
+RUNNING_BETA = os.path.abspath(HERE).startswith(BETA_DIR)
+
+
+def update_channel() -> str:
+    return "beta" if load_settings().get("channel") == "beta" else "stable"
+
+
+def channel_branch(ch: str | None = None) -> str:
+    return "beta" if (ch or update_channel()) == "beta" else "main"
 ROLE_KEYS = {"heating": "boilernaya_heating_api_key", "water-filter": "boilernaya_filter_api_key",
              "water-softener": "boilernaya_softener_api_key"}
 ROLE_DEFAULTS = {"heating": ("boilernaya-heating", "Контроллер отопления"),
@@ -547,10 +560,11 @@ DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "sof
 _versions_cache: dict = {"t": 0, "data": None}
 
 
-async def esp_repo_base() -> str:
-    """Адрес файлов на GitHub по последнему коммиту (raw-кеш GitHub по ветке живёт ~5 минут)."""
+async def esp_repo_base(ch: str | None = None) -> str:
+    """Адрес файлов на GitHub по последнему коммиту ветки канала (raw-кеш GitHub по ветке живёт ~5 минут)."""
+    br = channel_branch(ch)
     try:
-        async with ha.session.get("https://api.github.com/repos/nekrasovtn/heating_rp2040/commits/main",
+        async with ha.session.get(f"https://api.github.com/repos/{GH_REPO}/commits/{br}",
                                   headers={"Accept": "application/vnd.github.sha"},
                                   timeout=aiohttp.ClientTimeout(total=10)) as r:
             if r.status == 200:
@@ -559,20 +573,41 @@ async def esp_repo_base() -> str:
                     return ESP_REPO.replace("/main/", f"/{sha}/")
     except Exception:  # noqa: BLE001
         pass
-    return ESP_REPO
+    return ESP_REPO.replace("/main/", f"/{br}/")
 
 
 async def esp_versions(force: bool = False) -> dict | None:
     import time as _t
-    if not force and _versions_cache["data"] and _t.time() - _versions_cache["t"] < 3600:
+    ch = update_channel()
+    if not force and _versions_cache["data"] and _versions_cache.get("ch") == ch and _t.time() - _versions_cache["t"] < 3600:
         return _versions_cache["data"]
     try:
-        async with ha.session.get(f"{await esp_repo_base()}versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
+        async with ha.session.get(f"{await esp_repo_base(ch)}versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
             if r.status == 200:
-                _versions_cache.update(t=_t.time(), data=json.loads(await r.text()))
+                _versions_cache.update(t=_t.time(), data=json.loads(await r.text()), ch=ch)
     except Exception as err:  # noqa: BLE001
         LOG.debug("versions.json: %s", err)
     return _versions_cache["data"]
+
+
+async def channel_info(ch: str) -> dict:
+    """Что лежит в канале: версия приложения и прошивок (для «Обновлений» и уведомлений)."""
+    import re as _re
+    out: dict = {"app": None, "fw": {}}
+    base = await esp_repo_base(ch)
+    try:
+        async with ha.session.get(base.replace("esphome/boilernaya/", "boilernaya/config.yaml"),
+                                  timeout=aiohttp.ClientTimeout(total=20)) as r:
+            if r.status == 200:
+                m = _re.search(r'(?m)^version:\s*"?([0-9][0-9.]*)"?', await r.text())
+                out["app"] = m.group(1) if m else None
+        async with ha.session.get(base + "versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
+            if r.status == 200:
+                v = json.loads(await r.text())
+                out["fw"] = {k: v[k].get("version") for k in ("heating", "water-filter", "water-softener") if isinstance(v.get(k), dict)}
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("channel %s: %s", ch, err)
+    return out
 
 
 def read_secrets() -> dict[str, str]:
@@ -643,13 +678,14 @@ def role_boards(ver: dict, role: str) -> tuple[list[str], str]:
 
 # датчики солевого бака умягчителя: тип и выводы (пакеты boilernaya/brine/*.yaml)
 BRINE_TYPE_KEYS = ("brine_salt", "brine_flow", "brine_inlet")
-BRINE_KEYS = BRINE_TYPE_KEYS + ("brine_salt_p1", "brine_salt_p2", "brine_flow_pin", "brine_inlet_pin")
+BRINE_VAL_KEYS = ("brine_inlet_entity", "brine_inlet_mul")   # счётчик из HA: сущность и литров в единице
+BRINE_KEYS = BRINE_TYPE_KEYS + ("brine_salt_p1", "brine_salt_p2", "brine_flow_pin", "brine_inlet_pin") + BRINE_VAL_KEYS
 # тип -> (файл, имена выводов, доп. переменные)
 BRINE_PKG = {"hcsr04": ("hcsr04.yaml", ("trig", "echo"), {}), "a02yyuw": ("a02yyuw.yaml", ("rx",), {}),
              "vl53l0x": ("vl53l0x.yaml", ("sda", "scl"), {}), "tfluna": ("tfluna.yaml", ("rx",), {}),
              "sharp_a21": ("sharp.yaml", (), {"model": "a21"}), "sharp_a02": ("sharp.yaml", (), {"model": "a02"}),
              "sharp_a710": ("sharp.yaml", (), {"model": "a710"})}
-BRINE_TYPES = {"brine_salt": ("none",) + tuple(BRINE_PKG), "brine_flow": ("none", "pulse"), "brine_inlet": ("none", "pulse", "reed")}
+BRINE_TYPES = {"brine_salt": ("none",) + tuple(BRINE_PKG), "brine_flow": ("none", "pulse"), "brine_inlet": ("none", "pulse", "reed", "ha")}
 PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
 D1_PINS = {"D0": 16, "D1": 5, "D2": 4, "D3": 0, "D4": 2, "D5": 14, "D6": 12, "D7": 13, "D8": 15, "RX": 3, "TX": 1}
 
@@ -675,6 +711,9 @@ def brine_packages(pins: dict) -> list[str]:
         out.append(f"  brine_flow: !include {{file: boilernaya/brine/flow.yaml, vars: {{pin: {pins['brine_flow_pin']}}}}}\n")
     if pins.get("brine_inlet") in ("pulse", "reed") and pins.get("brine_inlet_pin"):
         out.append(f"  brine_inlet: !include {{file: boilernaya/brine/inlet.yaml, vars: {{pin: {pins['brine_inlet_pin']}}}}}\n")
+    if pins.get("brine_inlet") == "ha" and pins.get("brine_inlet_entity"):
+        out.append(f"  brine_inlet: !include {{file: boilernaya/brine/inlet_ha.yaml, vars: {{entity: {pins['brine_inlet_entity']}, "
+                   f"mul: '{pins.get('brine_inlet_mul') or 1000}'}}}}\n")
     return out
 
 
@@ -703,6 +742,14 @@ def check_brine(pins: dict, board: str) -> str | None:
         need.append(("brine_flow_pin", "проток"))
     if pins.get("brine_inlet") in ("pulse", "reed"):
         need.append(("brine_inlet_pin", "счётчик на входе"))
+    if pins.get("brine_inlet") == "ha":
+        if not re.fullmatch(r"sensor\.[a-z0-9_]+", pins.get("brine_inlet_entity") or ""):
+            return "Выберите счётчик воды из Home Assistant"
+        try:
+            if float(pins.get("brine_inlet_mul") or 1000) <= 0:
+                raise ValueError
+        except ValueError:
+            return "Непонятная единица счётчика"
     for k, n in need:
         g = gpio_num(pins.get(k) or "")
         if g is None:
@@ -946,8 +993,17 @@ async def supervisor(method: str, path: str, payload: dict | None = None):
 async def app_info() -> dict | None:
     try:
         i = await supervisor("GET", "/addons/self/info")
+        beta_ver = None
+        try:
+            with open(os.path.join(BETA_DIR, "version"), encoding="utf-8") as fh:
+                beta_ver = fh.read().strip() or None
+        except OSError:
+            pass
         return {"slug": i.get("slug"), "version": i.get("version"), "latest": i.get("version_latest"),
-                "update": bool(i.get("update_available")), "auto_update": bool(i.get("auto_update"))}
+                "update": bool(i.get("update_available")), "auto_update": bool(i.get("auto_update")),
+                "channel": update_channel(), "running_beta": RUNNING_BETA, "beta_version": beta_ver,
+                "beta_failed": os.path.exists(os.path.join(BETA_DIR, "failed")),
+                "channels": _chan_cache.get("data")}
     except Exception as err:  # noqa: BLE001
         LOG.debug("supervisor info: %s", err)
         return None
@@ -1327,7 +1383,7 @@ async def api_esp_pins(req):
         v = str(v or "").strip()
         if k not in PIN_KEYS or not v:
             continue
-        if k in BRINE_TYPE_KEYS or k == "valve_model":
+        if k in BRINE_TYPE_KEYS or k in BRINE_VAL_KEYS or k == "valve_model":
             if v != "none":
                 pins[k] = v
             continue
@@ -1336,6 +1392,9 @@ async def api_esp_pins(req):
             return fail(f"Вывод «{v}» записан непонятно: нужно, например, GPIO5 (или D5 для D1 mini)")
         pins[k] = v
     if w["role"] == "water-softener":
+        if pins.get("brine_inlet") != "ha":
+            for x in BRINE_VAL_KEYS:
+                pins.pop(x, None)
         own = {"brine_salt": ("brine_salt_p1", "brine_salt_p2"), "brine_flow": ("brine_flow_pin",),
                "brine_inlet": ("brine_inlet_pin",)}
         for k, kk in own.items():   # выводы невыбранных датчиков не храним
@@ -1436,10 +1495,210 @@ async def api_check_updates(_req):
     await esp_versions(force=True)
     await changelog(force=True)
     try:
+        await channels_state(force=True)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         await supervisor("POST", "/store/reload")
     except Exception as err:  # noqa: BLE001
         LOG.debug("store reload: %s", err)
     return ok(await app_info())
+
+
+_chan_cache: dict = {"t": 0, "data": None}
+
+
+async def channels_state(force: bool = False) -> dict:
+    import time as _t
+    if force or not _chan_cache["data"] or _t.time() - _chan_cache["t"] > 3600:
+        st, bt = await asyncio.gather(channel_info("stable"), channel_info("beta"))
+        _chan_cache.update(t=_t.time(), data={"stable": st, "beta": bt})
+    return _chan_cache["data"]
+
+
+def _extract_beta(blob: bytes) -> str:
+    """Распаковать boilernaya/app из архива ветки beta в /data/beta/app; вернуть версию."""
+    import io
+    import re as _re
+    import tarfile
+    tmp = os.path.join(BETA_DIR, "app.new")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    ver = None
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
+        for m in tf.getmembers():
+            parts = m.name.split("/", 1)
+            if len(parts) < 2:
+                continue
+            rel = parts[1]
+            if rel == "boilernaya/config.yaml":
+                mm = _re.search(r'(?m)^version:\s*"?([0-9][0-9.]*)"?', tf.extractfile(m).read().decode("utf-8", "replace"))
+                ver = mm.group(1) if mm else None
+                continue
+            if not rel.startswith("boilernaya/app/") or ".." in rel.split("/"):
+                continue
+            dst = os.path.join(tmp, rel[len("boilernaya/app/"):])
+            if m.isdir():
+                os.makedirs(dst, exist_ok=True)
+            elif m.isfile():
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with tf.extractfile(m) as src, open(dst, "wb") as out:
+                    shutil.copyfileobj(src, out)
+    if not os.path.exists(os.path.join(tmp, "server.py")) or not ver:
+        raise ValueError("в ветке beta нет приложения")
+    dst = os.path.join(BETA_DIR, "app")
+    shutil.rmtree(dst + ".old", ignore_errors=True)
+    if os.path.exists(dst):
+        os.replace(dst, dst + ".old")
+    os.replace(tmp, dst)
+    shutil.rmtree(dst + ".old", ignore_errors=True)
+    with open(os.path.join(BETA_DIR, "version"), "w", encoding="utf-8") as fh:
+        fh.write(ver)
+    open(os.path.join(BETA_DIR, "enabled"), "w").close()
+    try:
+        os.remove(os.path.join(BETA_DIR, "failed"))
+    except OSError:
+        pass
+    return ver
+
+
+async def install_beta() -> str:
+    url = f"https://codeload.github.com/{GH_REPO}/tar.gz/refs/heads/beta"
+    async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
+        if r.status != 200:
+            raise ValueError(f"GitHub ответил {r.status}")
+        blob = await r.read()
+    return await asyncio.get_running_loop().run_in_executor(None, _extract_beta, blob)
+
+
+async def restart_self(delay: float = 1.5) -> None:
+    await asyncio.sleep(delay)
+    try:
+        await supervisor("POST", "/addons/self/restart")
+    except Exception as err:  # noqa: BLE001
+        LOG.warning("Перезапуск приложения: %s", err)
+
+
+@routes.post("/api/channel")
+async def api_channel(req):
+    """Канал обновлений: stable / beta. Бета ставит приложение из ветки beta и перезапускается."""
+    b = await req.json()
+    ch = b.get("channel")
+    s = load_settings()
+    if "notify_updates" in b:
+        s["notify_updates"] = bool(b["notify_updates"])
+    if "notify_beta" in b:
+        s["notify_beta"] = bool(b["notify_beta"])
+    if ch not in (None, "stable", "beta"):
+        return fail("Неизвестный канал")
+    restart = False
+    if ch == "beta" and (s.get("channel") != "beta" or b.get("update") or not RUNNING_BETA):
+        try:
+            ver = await install_beta()
+        except Exception as err:  # noqa: BLE001
+            return fail(f"Не удалось скачать бета-версию: {err}")
+        s["channel"] = "beta"
+        LOG.info("Бета-версия %s скачана, перезапускаю приложение", ver)
+        restart = True
+    elif ch == "stable" and (s.get("channel") == "beta" or RUNNING_BETA):
+        s["channel"] = "stable"
+        try:
+            os.remove(os.path.join(BETA_DIR, "enabled"))
+        except OSError:
+            pass
+        restart = RUNNING_BETA
+    save_settings(s)
+    _versions_cache.update(t=0, data=None)
+    _changelog_cache.update(t=0, data=None)
+    if restart:
+        asyncio.get_running_loop().create_task(restart_self())
+    return ok({"restart": restart, "app": await app_info()})
+
+
+async def notify_updates_loop() -> None:
+    """Раз в 6 часов: есть ли новые версии в стабильном и бета-канале - уведомление (один раз на версию)."""
+    await asyncio.sleep(20)
+    try:
+        await channels_state(force=True)
+    except Exception:  # noqa: BLE001
+        pass
+    await asyncio.sleep(280)
+    while True:
+        try:
+            await check_and_notify_updates()
+        except Exception:  # noqa: BLE001
+            LOG.exception("Проверка новых версий")
+        await asyncio.sleep(6 * 3600)
+
+
+def _vt(v: str | None) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return ()
+
+
+async def check_and_notify_updates() -> None:
+    s = load_settings()
+    if s.get("notify_updates", True) is False:
+        return
+    chans = await channels_state(force=True)
+    info = await app_info() or {}
+    cur_app = info.get("beta_version") if RUNNING_BETA else info.get("version")
+    esp = {}
+    try:
+        esp = (await collect()).get("esp") or {}
+    except Exception:  # noqa: BLE001
+        pass
+    role_of = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener"}
+    names = {"heating": "отопление", "water-filter": "оксидайзер", "water-softener": "умягчитель"}
+    cur_fw = {}
+    for k, d in esp.items():
+        m = re.match(r"^([0-9][0-9.]*) \(ESPHome", str((d or {}).get("sw") or ""))
+        if role_of.get(k) and m:
+            cur_fw[role_of[k]] = m.group(1)
+    sent = s.setdefault("notified_versions", {})
+    lines = []
+    for ch, title in (("stable", "стабильная"), ("beta", "бета")):
+        if ch == "beta" and not s.get("notify_beta", update_channel() == "beta"):
+            continue
+        c = (chans or {}).get(ch) or {}
+        if c.get("app") and _vt(c["app"]) > _vt(cur_app) and sent.get(f"app-{ch}") != c["app"]:
+            lines.append(f"приложение {c['app']} ({title})")
+            sent[f"app-{ch}"] = c["app"]
+        for role, v in (c.get("fw") or {}).items():
+            if role in cur_fw and v and _vt(v) > _vt(cur_fw[role]) and sent.get(f"{role}-{ch}") != v:
+                lines.append(f"прошивка: {names[role]} {v} ({title})")
+                sent[f"{role}-{ch}"] = v
+    if not lines:
+        return
+    save_settings(s)
+    msg = "Доступны новые версии: " + "; ".join(lines) + ". Обновить можно в приложении «Бойлерная» → «Обновления»."
+    try:
+        await ha.call({"type": "boilernaya/notify", "key": "app_update", "vals": {"message": msg}})
+    except Exception:  # noqa: BLE001
+        await ha.call({"type": "call_service", "domain": "persistent_notification", "service": "create",
+                       "service_data": {"title": "⬆️ Бойлерная: новые версии", "message": msg}})
+
+
+@routes.get("/api/channels")
+async def api_channels(req):
+    return ok(await channels_state(force=req.query.get("force") == "1"))
+
+
+@routes.get("/api/water_meters")
+async def api_water_meters(_req):
+    """Счётчики воды из HA для расчёта медленной промывки (литров в единице измерения)."""
+    mul = {"m³": 1000, "m3": 1000, "L": 1, "l": 1, "gal": 3.785, "ft³": 28.317, "CCF": 2831.7}
+    out = []
+    for st in await ha.call({"type": "get_states"}):
+        eid, a = st["entity_id"], st.get("attributes") or {}
+        u = a.get("unit_of_measurement")
+        if not eid.startswith("sensor.") or u not in mul or a.get("state_class") not in ("total", "total_increasing"):
+            continue
+        out.append({"entity_id": eid, "name": a.get("friendly_name") or eid, "unit": u, "mul": mul[u], "state": st.get("state")})
+    out.sort(key=lambda x: x["name"])
+    return ok(out)
 
 
 @routes.post("/api/app")
@@ -1599,6 +1858,9 @@ async def api_cards_set(req):
 
 async def on_startup(_app) -> None:
     await ha.start()
+    asyncio.get_running_loop().create_task(notify_updates_loop())
+    if RUNNING_BETA:
+        LOG.info("Работает бета-версия приложения")
     try:
         await install_cards()
     except Exception:  # noqa: BLE001
