@@ -335,8 +335,10 @@ def build_all(name: str, maps: dict[str, dict[str, str]], inactive_zones: set[in
                     continue          # остался только заголовок
                 secs.append(s)
             v["sections"] = secs
-            if not secs:
+            if not secs and not v.get("cards"):
                 continue
+            if not secs and v.get("cards"):
+                del v["sections"]        # вид-панель (например «Схема»): карточка без секций
         views.append(v)
     cfg = {k: v for k, v in tpl.items() if k != "views"}
     cfg["views"] = views
