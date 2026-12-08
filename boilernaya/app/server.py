@@ -1233,6 +1233,11 @@ RP_MODULES = {   # модуль -> (файл в репозитории, назв
     "temps": ("ota/modular/temps/firmware.uf2", "Модуль температур"),
     "ot": ("ota/modular/ot/firmware.uf2", "Модуль OpenTherm"),
 }
+ESP_MODULES = {   # ESP32-S3: части для первой прошивки (адрес -> файл в папке модуля); NVS (настройки) не трогаем
+    "screen": "ota/modular/screen/",
+    "thermo": "ota/modular/thermostat/",
+}
+ESP_PARTS = {"bootloader.bin": 0x0, "partitions.bin": 0x8000, "boot_app0.bin": 0xE000, "firmware.bin.gz": 0x10000}
 _uf2_cache: dict[str, tuple[float, bytes]] = {}
 
 
@@ -1250,6 +1255,36 @@ async def rp_uf2(module: str) -> bytes:
         data = await r.read()
     _uf2_cache[module] = (_t.time(), data)
     return data
+
+
+async def esp_part(module: str, name: str) -> bytes:
+    import time as _t
+    if module not in ESP_MODULES or name not in ESP_PARTS:
+        raise HAError("bad_module", "Неизвестный файл")
+    key = f"{module}/{name}"
+    hit = _uf2_cache.get(key)
+    if hit and _t.time() - hit[0] < 600:
+        return hit[1]
+    url = f"https://raw.githubusercontent.com/{GH_REPO}/main/{ESP_MODULES[module]}{name}?t={int(_t.time() // 60)}"
+    async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
+        if r.status != 200:
+            raise HAError(str(r.status), f"Файл прошивки недоступен (HTTP {r.status})")
+        data = await r.read()
+    _uf2_cache[key] = (_t.time(), data)
+    return data
+
+
+@routes.get("/api/esp32/{module}/{name}")
+async def api_esp32_part(req):
+    """Части прошивки модуля ESP32-S3 (экран, термостат) для записи из браузера или скачивания."""
+    m, n = req.match_info["module"], req.match_info["name"]
+    try:
+        data = await esp_part(m, n)
+    except HAError as err:
+        return fail(err.message)
+    fname = f"{m}_app_0x10000.bin" if n == "firmware.bin.gz" else f"{m}_{n.replace('.bin', '')}_0x{ESP_PARTS[n]:X}.bin"
+    return web.Response(body=data, content_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
 @routes.get("/api/rp/uf2/{module}")

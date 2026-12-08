@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.16.0"
+    version: "3.17.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -465,8 +465,8 @@ globals:
     type: int
     initial_value: '0'
   - id: g_mod_tab
-    type: std::array<uint16_t, 32>
-    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
+    type: std::array<uint16_t, 64>
+    initial_value: '{}'
   # v6.5: ветер, обучение доверия, общая мощность
   - id: g_wind_now
     type: float
@@ -1536,7 +1536,7 @@ modbus_server:
         value_type: U_WORD
         read_lambda: 'return id(g_boil_stat)[20];'
         write_lambda: 'id(g_boil_stat)[20] = x; return true;'
-      # v3.16: таблица модулей (RP пишет): 8 строк × (адрес, тип, версия, флаги)
+      # v3.16: таблица модулей (RP пишет): 16 строк × (адрес, тип, версия, флаги)
       - address: 0x0640
         value_type: U_WORD
         read_lambda: 'return id(g_mod_tab)[0];'
@@ -1665,6 +1665,134 @@ modbus_server:
         value_type: U_WORD
         read_lambda: 'return id(g_mod_tab)[31];'
         write_lambda: 'id(g_mod_tab)[31] = x; return true;'
+      - address: 0x0660
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[32];'
+        write_lambda: 'id(g_mod_tab)[32] = x; return true;'
+      - address: 0x0661
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[33];'
+        write_lambda: 'id(g_mod_tab)[33] = x; return true;'
+      - address: 0x0662
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[34];'
+        write_lambda: 'id(g_mod_tab)[34] = x; return true;'
+      - address: 0x0663
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[35];'
+        write_lambda: 'id(g_mod_tab)[35] = x; return true;'
+      - address: 0x0664
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[36];'
+        write_lambda: 'id(g_mod_tab)[36] = x; return true;'
+      - address: 0x0665
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[37];'
+        write_lambda: 'id(g_mod_tab)[37] = x; return true;'
+      - address: 0x0666
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[38];'
+        write_lambda: 'id(g_mod_tab)[38] = x; return true;'
+      - address: 0x0667
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[39];'
+        write_lambda: 'id(g_mod_tab)[39] = x; return true;'
+      - address: 0x0668
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[40];'
+        write_lambda: 'id(g_mod_tab)[40] = x; return true;'
+      - address: 0x0669
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[41];'
+        write_lambda: 'id(g_mod_tab)[41] = x; return true;'
+      - address: 0x066A
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[42];'
+        write_lambda: 'id(g_mod_tab)[42] = x; return true;'
+      - address: 0x066B
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[43];'
+        write_lambda: 'id(g_mod_tab)[43] = x; return true;'
+      - address: 0x066C
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[44];'
+        write_lambda: 'id(g_mod_tab)[44] = x; return true;'
+      - address: 0x066D
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[45];'
+        write_lambda: 'id(g_mod_tab)[45] = x; return true;'
+      - address: 0x066E
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[46];'
+        write_lambda: 'id(g_mod_tab)[46] = x; return true;'
+      - address: 0x066F
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[47];'
+        write_lambda: 'id(g_mod_tab)[47] = x; return true;'
+      - address: 0x0670
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[48];'
+        write_lambda: 'id(g_mod_tab)[48] = x; return true;'
+      - address: 0x0671
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[49];'
+        write_lambda: 'id(g_mod_tab)[49] = x; return true;'
+      - address: 0x0672
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[50];'
+        write_lambda: 'id(g_mod_tab)[50] = x; return true;'
+      - address: 0x0673
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[51];'
+        write_lambda: 'id(g_mod_tab)[51] = x; return true;'
+      - address: 0x0674
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[52];'
+        write_lambda: 'id(g_mod_tab)[52] = x; return true;'
+      - address: 0x0675
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[53];'
+        write_lambda: 'id(g_mod_tab)[53] = x; return true;'
+      - address: 0x0676
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[54];'
+        write_lambda: 'id(g_mod_tab)[54] = x; return true;'
+      - address: 0x0677
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[55];'
+        write_lambda: 'id(g_mod_tab)[55] = x; return true;'
+      - address: 0x0678
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[56];'
+        write_lambda: 'id(g_mod_tab)[56] = x; return true;'
+      - address: 0x0679
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[57];'
+        write_lambda: 'id(g_mod_tab)[57] = x; return true;'
+      - address: 0x067A
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[58];'
+        write_lambda: 'id(g_mod_tab)[58] = x; return true;'
+      - address: 0x067B
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[59];'
+        write_lambda: 'id(g_mod_tab)[59] = x; return true;'
+      - address: 0x067C
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[60];'
+        write_lambda: 'id(g_mod_tab)[60] = x; return true;'
+      - address: 0x067D
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[61];'
+        write_lambda: 'id(g_mod_tab)[61] = x; return true;'
+      - address: 0x067E
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[62];'
+        write_lambda: 'id(g_mod_tab)[62] = x; return true;'
+      - address: 0x067F
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[63];'
+        write_lambda: 'id(g_mod_tab)[63] = x; return true;'
       # v6.5: настройки прогноза/тревог из HA (хранятся на ESP), RP читает одним блоком
       - address: 0x004C
         value_type: U_WORD
@@ -4740,7 +4868,7 @@ interval:
 # НОВОЕ: наглядный индикатор фактически применённого режима по зоне
 text_sensor:
   # v3.16: модули на шине (от RP 7.3): «адрес:тип:версия:флаги;…», адрес 0 - сам модуль логики.
-  # тип: 1 логика, 2 температуры, 3 OpenTherm, 4 реле, 5 экран, 255 прошивка не «Бойлерной», 0 нет ответа;
+  # тип: 1 логика, 2 температуры, 3 OpenTherm, 4 реле, 5 экран, 6 термостат, 255 прошивка не «Бойлерной», 0 нет ответа;
   # флаги: 1 на связи, 2 мала область FS (обновление по шине невозможно)
   - platform: template
     name: "MOD RP: модули"
@@ -4751,7 +4879,7 @@ text_sensor:
       auto &t = id(g_mod_tab);
       if (t[1] != 1) return std::string("");
       std::string r;
-      for (int i = 0; i < 8; i++) {
+      for (int i = 0; i < 16; i++) {
         if (i && !t[i * 4]) continue;
         if (!r.empty()) r += ";";
         r += to_string(t[i * 4]) + ":" + to_string(t[i * 4 + 1]) + ":" + to_string(t[i * 4 + 2]) + ":" + to_string(t[i * 4 + 3]);

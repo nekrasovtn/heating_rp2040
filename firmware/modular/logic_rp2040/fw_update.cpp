@@ -52,7 +52,7 @@ void FwUpdate::poll(const SystemState& st, unsigned long nowMs) {
   if (cmd == 1 && ses != _lastSeenSession) {
     _lastSeenSession = ses; _session = ses;
     _err = 0; _off = 0; _size = size;
-    if (size < 1024 || size > 1024UL * 1024UL) { fail(6); return; }
+    if (size < 1024 || size > ((tgt && tgt != ESP32_HA_ADDR) ? 4UL : 1UL) * 1024UL * 1024UL) { fail(6); return; }   // модулям ESP32 - до 4 МБ
     char md5[33];
     for (int i = 0; i < 16; i++) {
       uint8_t v = (i & 1) ? (c[4 + i / 2] & 0xFF) : (c[4 + i / 2] >> 8);
@@ -192,6 +192,10 @@ void FwUpdate::stepModule(unsigned long nowMs) {
     pushStatus(); return;
   }
   if (ms[2] == 2) { _state = FW_VERIFY; pushStatus(); _waitUntilMs = nowMs + 200; return; }
+  if (ms[2] == 5) {                                 // модуль качает файл сам (экран/термостат по WiFi) - только ждём
+    if (moff != _off) { _off = moff; _lastProgressMs = nowMs; }
+    _state = FW_RECV; pushStatus(); _waitUntilMs = nowMs + 1000; return;
+  }
   if (moff != _off) { _off = moff; _lastProgressMs = nowMs; }
   pushStatus();                                     // ESP качает кусок для _off
   if (_off >= _size) { _waitUntilMs = nowMs + 200; return; }

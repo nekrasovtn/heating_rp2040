@@ -1,20 +1,40 @@
 #include "BnModule.h"
-#include <LittleFS.h>
-#include <Updater.h>
+#if defined(ARDUINO_ARCH_ESP32)
+  // ESP32 (экран схемы, термостаты): прошивка пишется во вторую OTA-область штатным Update
+  #include <Update.h>
+  #define BN_REBOOT()      ESP.restart()
+  #define BN_FW_CLEANUP()  do {} while (0)
+#else
+  #include <LittleFS.h>
+  #include <Updater.h>
+  #define BN_REBOOT()      rp2040.reboot()
+  #define BN_FW_CLEANUP()  do { if (LittleFS.exists("firmware.bin")) LittleFS.remove("firmware.bin"); } while (0)
+#endif
 
 // Коды ошибок приёма прошивки (как у классического RP2040):
 // 1 не удалось начать, 2 ошибка записи, 3 нет прогресса, 4 MD5 не сошёлся, 5 отменено, 6 неверные параметры
 #define BN_FW_STALL_MS  90000UL
+#if defined(ARDUINO_ARCH_ESP32)
+#define BN_FW_MAX_BYTES (4UL * 1024UL * 1024UL)   // приложение ESP32 (экран, термостат) - до 3 МБ
+#else
+#define BN_FW_MAX_BYTES (1024UL * 1024UL)
+#endif
 
+#if defined(ARDUINO_ARCH_ESP32)
+#include <esp_ota_ops.h>
+// ESP32: «область для обновления» - вторая OTA-область приложения (нет её - схема разделов без OTA)
+uint32_t bnFsBytes() { const esp_partition_t* p = esp_ota_get_next_update_partition(nullptr); return p ? p->size : 0; }
+#else
 extern uint8_t _FS_start;
 extern uint8_t _FS_end;
 uint32_t bnFsBytes() { return (uint32_t)(&_FS_end - &_FS_start); }
+#endif
 
 void BnSlave::begin(HardwareSerial& port, uint32_t baud, uint8_t address, BnRegs* regs, const BnModuleInfo& info, int de) {
   _port = &port; _addr = address; _regs = regs; _info = info; _de = de;
   _charUs = (11UL * 1000000UL) / baud;            // 1 старт + 8 + чётность/стоп ~ 11 бит
   if (_de >= 0) { pinMode(_de, OUTPUT); digitalWrite(_de, LOW); }
-  if (LittleFS.exists("firmware.bin")) LittleFS.remove("firmware.bin");   // остаток после обновления
+  BN_FW_CLEANUP();                                              // остаток после обновления
   if (bnFsBytes() < BN_FS_MIN_BYTES) {
     errorFlags |= BN_ERR_SMALL_FS;
     Serial.printf("[BN] ВНИМАНИЕ: область FS %lu КБ - обновление по шине невозможно. "
@@ -118,7 +138,7 @@ void BnSlave::fwCommit(uint16_t first, uint16_t count) {
   uint16_t last = first + count;
   if (first <= BN_REG_FWCTL && last > BN_REG_FWCTL) {                 // записали команду
     if (_fwCtl[0] == 2) {                                             // отмена
-      if (_fwState == BN_FW_RECV) { Update.end(false); if (LittleFS.exists("firmware.bin")) LittleFS.remove("firmware.bin"); }
+      if (_fwState == BN_FW_RECV) { Update.end(false); BN_FW_CLEANUP(); }
       if (_fwState == BN_FW_RECV || _fwState == BN_FW_VERIFY) { _fwState = BN_FW_ERROR; _fwErr = 5; }
     } else if (_fwCtl[0] == 1 && _fwCtl[1] != _fwSession && !fwBusy()) _fwStartReq = true;
   }
@@ -128,25 +148,30 @@ void BnSlave::fwCommit(uint16_t first, uint16_t count) {
 
 void BnSlave::fwStep() {
   unsigned long now = millis();
-  if (_fwState == BN_FW_REBOOT) { if ((long)(now - _fwRebootAtMs) >= 0) rp2040.reboot(); return; }
+  if (_fwState == BN_FW_REBOOT) { if ((long)(now - _fwRebootAtMs) >= 0) BN_REBOOT(); return; }
   if (_fwStartReq) {
     _fwStartReq = false;
     _fwSession = _fwCtl[1]; _fwErr = 0; _fwOff = 0;
     _fwSize = ((uint32_t)_fwCtl[2] << 16) | _fwCtl[3];
-    if (_fwSize < 1024 || _fwSize > 1024UL * 1024UL) { _fwState = BN_FW_ERROR; _fwErr = 6; return; }
+    if (_fwSize < 1024 || _fwSize > BN_FW_MAX_BYTES) { _fwState = BN_FW_ERROR; _fwErr = 6; return; }
     char md5[33];
     for (int i = 0; i < 16; i++) {
       uint8_t b = (i & 1) ? (_fwCtl[4 + i / 2] & 0xFF) : (_fwCtl[4 + i / 2] >> 8);
       sprintf(md5 + i * 2, "%02x", b);
+    }
+    bool skip = onFwStartSkip; onFwStartSkip = false;
+    if (!skip && onFwStart && onFwStart(_fwSize, md5)) {            // модуль скачает файл сам (по WiFi)
+      _fwState = BN_FW_SELF; _fwLastProgressMs = now; return;
     }
     if (!Update.begin(_fwSize, U_FLASH)) { _fwState = BN_FW_ERROR; _fwErr = 1; return; }
     Update.setMD5(md5);
     _fwState = BN_FW_RECV; _fwLastProgressMs = now;
     return;
   }
+  if (_fwState == BN_FW_SELF) return;                       // модуль качает сам - см. fwSelf*()
   if (_fwState != BN_FW_RECV) return;
   if (now - _fwLastProgressMs > BN_FW_STALL_MS) {
-    Update.end(false); if (LittleFS.exists("firmware.bin")) LittleFS.remove("firmware.bin");
+    Update.end(false); BN_FW_CLEANUP();
     _fwState = BN_FW_ERROR; _fwErr = 3; return;
   }
   if (!_fwChunkReady) return;
@@ -157,14 +182,14 @@ void BnSlave::fwStep() {
     uint8_t b[BN_FW_CHUNK_WORDS * 2];
     for (uint16_t i = 0; i < len; i++) b[i] = (i & 1) ? (_fwChunk[4 + i / 2] & 0xFF) : (_fwChunk[4 + i / 2] >> 8);
     if (Update.write(b, len) != len) {
-      Update.end(false); if (LittleFS.exists("firmware.bin")) LittleFS.remove("firmware.bin");
+      Update.end(false); BN_FW_CLEANUP();
       _fwState = BN_FW_ERROR; _fwErr = 2; _fwChunkReady = false; return;
     }
     _fwOff += len; _fwLastProgressMs = now;
     if (_fwOff >= _fwSize) {
       _fwState = BN_FW_VERIFY;
       if (!Update.end()) {                                    // MD5 и команда загрузчику
-        if (LittleFS.exists("firmware.bin")) LittleFS.remove("firmware.bin");
+        BN_FW_CLEANUP();
         _fwState = BN_FW_ERROR; _fwErr = 4;
       } else { _fwState = BN_FW_REBOOT; _fwRebootAtMs = now + 1500; }   // мастер успеет прочитать статус
     }
@@ -234,4 +259,12 @@ void BnSlave::handleFrame(uint8_t* f, uint16_t n) {
     }
     default: exception(fc, 1);
   }
+}
+
+void BnSlave::fwSelfProgress(uint32_t off) { if (_fwState == BN_FW_SELF) { _fwOff = off; _fwLastProgressMs = millis(); } }
+void BnSlave::fwSelfDone(bool ok, uint8_t err) {
+  if (_fwState != BN_FW_SELF) return;
+  if (ok) { _fwOff = _fwSize; _fwState = BN_FW_REBOOT; _fwRebootAtMs = millis() + 1500; }
+  else if (err == 0) { _fwState = BN_FW_IDLE; _fwStartReq = true; _fwSession = 0xFFFF; onFwStartSkip = true; }   // WiFi не вышел - принимаем по шине
+  else { _fwState = BN_FW_ERROR; _fwErr = err; }
 }

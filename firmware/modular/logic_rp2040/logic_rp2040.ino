@@ -16,12 +16,14 @@
 #include "legacy_screen.h"      // модульная: экран схемы прежней прошивки (адрес 66)
 #include "boiler_cfg.h"         // v7.2: котёл (OpenTherm/реле) и учёт энергии (газ)
 #include "modules.h"            // v7.3: таблица модулей на шине (версии прошивок)
+#include "thermostats.h"        // v7.4: термостаты комнат (адреса 80..86)
 
 ModbusRTUMaster modbus(Serial2);
 FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
 IoBoard   ioBoard(modbus);
 OtLink    otLink(modbus);      // модульная: котёл через модуль OpenTherm
 LegacyScreen screen(modbus);   // модульная: экран схемы
+Thermostats thermos(modbus);   // v7.4: термостаты комнат
 uint16_t  sugSeq = 0;          // счётчик изменений с экрана для шлюза
 HaLink    haLink(modbus);
 SensorHub sensors;
@@ -264,11 +266,12 @@ void loop() {
     OUT.poll(modbus, HW.espAddr(), ioBoard);   // v7.1: карта выходов из HA
     BOILER.poll(modbus, HW.espAddr(), otLink);  // v7.2: котёл и учёт энергии из HA, состояние котла в HA
     {   // v7.3: таблица модулей (модули температур, OpenTherm, экран, плата реле)
-      uint8_t a[TEMPS_MODULES_MAX + 3]; uint8_t n = 0;
+      uint8_t a[TEMPS_MODULES_MAX + 3 + ZONE_COUNT]; uint8_t n = 0;
       for (uint8_t i = 0; i < TEMPS_MODULES_MAX; i++) if (sensors.moduleAddr(i)) a[n++] = sensors.moduleAddr(i);
       if (BOILER.otEnabled()) a[n++] = OPENTHERM_ADDR;
       a[n++] = SCREEN_ADDR;
       a[n++] = HW.v().ioAddr;
+      for (uint8_t z = 0; z < ZONE_COUNT && n < sizeof(a); z++) if (thermos.present(z)) a[n++] = THERMO_BASE_ADDR + 1 + z;
       MODULES.setAddrs(a, n);
       MODULES.poll(modbus, HW.espAddr(), fwUpdate.busy());
     }
@@ -281,13 +284,15 @@ void loop() {
     static unsigned long sugAt = 0;
     static bool sugActive = false;
     if (!sugActive && !sugSeq) sugSeq = (uint16_t)(micros() | 1);   // после перезагрузки номер не повторяет прежний
-    if (!fwUpdate.busy() && screen.update(state, otLink, now)) { sugSeq++; sugAt = 0; sugActive = true; }
+    static uint8_t sugId = 0; static int16_t sugVal = 0;
+    if (!fwUpdate.busy() && screen.update(state, otLink, now)) { sugId = screen.pendingId; sugVal = screen.pendingVal; sugSeq++; sugAt = 0; sugActive = true; }
+    if (!fwUpdate.busy() && thermos.update(state, now)) { sugId = thermos.pendingId; sugVal = thermos.pendingVal; sugSeq++; sugAt = 0; sugActive = true; }
     if (sugActive && now - sugAt >= 2000UL) {      // повторяем, пока шлюз не подтвердит (0x05FB = наш номер)
       sugAt = now;
       uint16_t ack = 0;
       if (modbus.readHoldingRegisters(HW.espAddr(), REG_SUG_BASE + 3, &ack, 1) == 0 && ack == sugSeq) sugActive = false;
       else {
-        uint16_t m[3] = {sugSeq, screen.pendingId, (uint16_t)screen.pendingVal};
+        uint16_t m[3] = {sugSeq, sugId, (uint16_t)sugVal};
         modbus.writeMultipleHoldingRegisters(HW.espAddr(), REG_SUG_BASE, m, 3);   // шлюза нет - не страшно, уже применено
       }
     }

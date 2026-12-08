@@ -15,6 +15,7 @@
 #include "boiler_cfg.h"
 #include "fw_update.h"
 #include "modules.h"
+#include "thermostats.h"
 #include "legacy_screen.h"
 #include "control.h"
 #include "../../firmware/modular/temps_rp2040/temps_regs.h"
@@ -73,8 +74,13 @@ struct ScreenRegs : BnRegs { uint16_t hr[18] = {0}, ir[8] = {0, 50, 45, 30, 22, 
   bool readInput(uint16_t a, uint16_t& v) override { if (a >= 8) return false; v = ir[a]; return true; }
   bool readDiscrete(uint16_t a, bool& v) override { if (a) return false; v = di; return true; } };
 static ScreenRegs screenRegs; static HardwareSerial screenPort; static BnSlave screenSl;
+struct ThermoRegsT : BnRegs { uint16_t hr[24] = {0}; uint16_t seq = 0, sp = 0;
+  bool readHolding(uint16_t a, uint16_t& v) override { if (a >= 24) return false; v = hr[a]; return true; }
+  bool writeHolding(uint16_t a, uint16_t v) override { if (a >= 24) return false; hr[a] = v; return true; }
+  bool readInput(uint16_t a, uint16_t& v) override { if (a == 0) { v = seq; return true; } if (a == 1) { v = sp; return true; } if (a == 2) { v = 1; return true; } return false; } };
+static ThermoRegsT thermoRegs; static HardwareSerial thermoPort; static BnSlave thermoSl;
 static HardwareSerial relayPort, espPort; static BnSlave relay, esp; static RelayRegs relayRegs; static EspRegs espRegs;
-void g_pumpSlaves() { if (tempsOnline) tempsActive->poll(); else tempsPort.rx.clear(); other.poll(); relay.poll(); esp.poll(); screenSl.poll(); }
+void g_pumpSlaves() { if (tempsOnline) tempsActive->poll(); else tempsPort.rx.clear(); other.poll(); relay.poll(); esp.poll(); screenSl.poll(); thermoSl.poll(); }
 
 static void setDevices(std::vector<std::vector<uint8_t>> roms, std::vector<float> t) {
   for (size_t i = 0; i < roms.size(); i++) { for (int b = 0; b < 8; b++) g_rom[i][b] = roms[i][b]; g_temp[i] = (int16_t)lroundf(t[i] * 100); g_line[i] = 0; }
@@ -87,7 +93,9 @@ static std::vector<uint8_t> rom(uint8_t a, uint8_t b) {   // DS18B20 с прав
 }
 
 int main() {
-  masterPort.peers = {&tempsPort, &otherPort, &relayPort, &espPort, &screenPort};
+  masterPort.peers = {&tempsPort, &otherPort, &relayPort, &espPort, &screenPort, &thermoPort};
+  thermoPort.peers = {&masterPort};
+  thermoSl.begin(thermoPort, 9600, 80, &thermoRegs, BnModuleInfo{BN_TYPE_THERMOSTAT, 100, 1});
   screenPort.peers = {&masterPort};
   screenSl.begin(screenPort, 9600, 66, &screenRegs, BnModuleInfo{BN_TYPE_SCREEN, 100, 0});
   tempsPort.peers = {&masterPort}; otherPort.peers = {&masterPort}; relayPort.peers = {&masterPort}; espPort.peers = {&masterPort};
@@ -389,6 +397,19 @@ int main() {
     CHECK(ot.flame() && fabs(ot.boilerTemp() - 58) < 0.1 && fabs(ot.boilerSetpoint() - 65) < 0.1, "пламя, вода 58° (целое, как в примере), уставка 65°");
     uint16_t p[8]; CHECK(mb.readInputRegisters(56, 0xFF00, p, 8) == 0 && p[1] == BN_TYPE_OPENTHERM, "есть паспорт - модуль обновляется по шине");
     uint16_t x[2]; CHECK(mb.readInputRegisters(56, 0x10, x, 2) == 0 && x[0] == 587 && x[1] == 650, "новые регистры: вода и уставка с десятыми"); }
+
+  printf("15. Термостат комнаты (зона 1, адрес 80)\n");
+  { Thermostats th(mb); SystemState st{}; st.zoneAirSensorOk[0] = true; st.zoneAirTemp[0] = 21.4f; st.zoneSetpoint[0] = 22.0f;
+    st.zoneValveOn[0] = true; st.outdoorTemp = -7.2f; st.currentMinuteOfDay = 14 * 60 + 37;
+    for (int i = 0; i < 40; i++) { g_nowUs += 400000; th.update(st, millis()); }
+    CHECK(th.present(0) && !th.present(1), "термостат зоны 1 найден, зоны 2 - нет");
+    CHECK(thermoRegs.hr[1] == 214 && thermoRegs.hr[3] == 220 && (thermoRegs.hr[4] & 1) && (int16_t)thermoRegs.hr[5] == -72 && thermoRegs.hr[6] == 877,
+          "на термостате: воздух 21,4°, уставка 22°, греет, улица −7,2°, 14:37");
+    char nm[33] = {0}; for (int k = 0; k < 16; k++) { nm[k * 2] = thermoRegs.hr[8 + k] >> 8; nm[k * 2 + 1] = thermoRegs.hr[8 + k] & 0xFF; }
+    CHECK(strcmp(nm, "Кухня") == 0, "название зоны - «Кухня» (UTF-8, без пробела)");
+    thermoRegs.seq = 5; thermoRegs.sp = 235; bool ch = false;
+    for (int i = 0; i < 40 && !ch; i++) { g_nowUs += 400000; ch = th.update(st, millis()); }
+    CHECK(ch && fabs(st.zoneSetpoint[0] - 23.5f) < 0.01 && th.pendingId == 3 && th.pendingVal == 235, "уставку 23,5° с термостата логика применила и передаёт в HA"); }
 
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;

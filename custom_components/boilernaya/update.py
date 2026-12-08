@@ -163,6 +163,8 @@ class RpFirmwareUpdate(UpdateEntity):
 MODULE_TYPES = {   # тип модуля (паспорт) -> (папка прошивки в ota/modular/, название, адрес по умолчанию)
     2: ("temps", "Модуль температур", 144),
     3: ("ot", "Модуль OpenTherm", 56),
+    5: ("screen", "Экран схемы", 66),          # ESP32-S3: по WiFi из HA, без WiFi - по шине (~40 мин)
+    6: ("thermostat", "Термостаты комнат", 0),  # ESP32-S3, адреса 80..86 - обновляются по очереди
 }
 
 
@@ -189,19 +191,31 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
         self._attr_name = f"Прошивка: {title.lower()}"
         self._attr_title = title
         self._attr_unique_id = f"{hub.entry.entry_id}_fw_{folder}"
+        self._current: int | None = None          # адрес модуля, который сейчас обновляется
 
     @property
     def _base(self) -> str:
         return super()._base + self.folder + "/"
 
-    def _module(self) -> dict | None:
+    def _modules(self) -> list[dict]:
         st = self.hub.state(self.hub.h("mod_table"))
         mods = parse_modules(st.state if st else "")
-        for m in mods:
-            if m["type"] == self.mtype:
-                return m
+        own = [m for m in mods if m["type"] == self.mtype]
+        if own:
+            return own
         # прошивка примера (тип 255) - узнаём по штатному адресу
-        return next((m for m in mods if m["type"] == 0xFF and m["addr"] == self.default_addr), None)
+        return [m for m in mods if m["type"] == 0xFF and m["addr"] == self.default_addr][:1]
+
+    def _module(self) -> dict | None:
+        """Модуль с самой старой прошивкой (для нескольких термостатов) - по нему версия и статус."""
+        mods = self._modules()
+        if not mods:
+            return None
+        if self._current is not None:
+            cur = next((m for m in mods if m["addr"] == self._current), None)
+            if cur:
+                return cur
+        return min(mods, key=lambda m: (m["type"] != 0xFF, m["ver"]))
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -240,11 +254,7 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
 
     @callback
     def _ch(self, _ev) -> None:
-        s = self._status()
-        if self._installing and (s.startswith("обновлено") or s.startswith("ошибка") or s == "отменено"
-                                 or s.startswith("RP не начал")):
-            self._installing = False
-        self.async_write_ha_state()
+        self.async_write_ha_state()      # _installing снимает сам async_install (модулей может быть несколько)
 
     @property
     def in_progress(self) -> bool:
@@ -252,13 +262,14 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
         return self._installing or s.startswith("передача") or s.startswith("проверка") or "перезагруж" in s
 
     async def async_install(self, version, backup, **kwargs) -> None:
-        m = self._module()
-        if not m or not m["online"]:
+        mods = self._modules()
+        if not mods:
             raise HomeAssistantError("Модуль не на связи")
-        if m["type"] == 0xFF:
-            raise HomeAssistantError("Модуль прошит прошивкой примера - первый раз прошейте его по USB")
-        if m["small_fs"]:
-            raise HomeAssistantError("У модуля мала область FS - прошейте его по USB файлом из приложения")
+        for m in mods:
+            if m["type"] == 0xFF:
+                raise HomeAssistantError(f"Модуль {m['addr']} прошит прошивкой примера - первый раз прошейте его по USB")
+            if m["small_fs"]:
+                raise HomeAssistantError(f"У модуля {m['addr']} нет места для обновления - прошейте его по USB файлом из приложения")
         num, btn = self.hub.h("fw_mod_addr"), self.hub.h("fw_mod_button")
         if not num or not btn:
             raise HomeAssistantError("Нужна прошивка ESP отопления 3.16")
@@ -268,12 +279,24 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
             raise HomeAssistantError("Не удалось прочитать manifest.txt прошивки модуля")
         size, md5, code = self._manifest
         sess = async_get_clientsession(self.hass)
-        async with sess.get(self._base + "firmware.bin.gz" + self._nc(), timeout=60) as r:
+        async with sess.get(self._base + "firmware.bin.gz" + self._nc(), timeout=120) as r:
             if r.status != 200:
                 raise HomeAssistantError(f"Файл прошивки недоступен (HTTP {r.status})")
             data = await r.read()
         if len(data) != size or hashlib.md5(data).hexdigest() != md5:
             raise HomeAssistantError("Скачанный файл не совпадает с manifest.txt (размер/MD5)")
+        todo = [m for m in mods if m["online"] and m["ver"] != code] or [m for m in mods if m["online"]]
+        self._installing = True
+        self.async_write_ha_state()
+        try:
+            for m in todo:
+                await self._install_one(m, data, size, md5, code, num, btn)
+        finally:
+            self._installing = False
+            self._current = None
+            self.async_write_ha_state()
+
+    async def _install_one(self, m: dict, data: bytes, size: int, md5: str, code: int, num: str, btn: str) -> None:
         folder = self.hass.config.path("www", "rp2040", f"m{m['addr']}")
 
         def write() -> None:
@@ -284,11 +307,20 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
                     fh.write(payload)
                 os.replace(tmp, os.path.join(folder, name))
         await self.hass.async_add_executor_job(write)
-        self._installing = True
+        self._current = m["addr"]
         self.async_write_ha_state()
         await self.hass.services.async_call("number", "set_value", {"entity_id": num, "value": m["addr"]}, blocking=True)
         await asyncio.sleep(2)
         await self.hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
+        # ждём конца (по шине экран/термостат - до ~45 минут), чтобы следующий модуль не прервал этот
+        for _ in range(720):
+            await asyncio.sleep(5)
+            s = self._status()
+            if s.startswith("обновлено") or s.startswith("ошибка") or s == "отменено" or s.startswith("RP не начал"):
+                if not s.startswith("обновлено"):
+                    raise HomeAssistantError(f"Модуль {m['addr']}: {s}")
+                return
+        raise HomeAssistantError(f"Модуль {m['addr']}: обновление не закончилось за час")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:

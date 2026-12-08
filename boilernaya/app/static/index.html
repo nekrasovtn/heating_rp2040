@@ -328,6 +328,7 @@ function bindInputs(root) {
     catch (e) { toast(e.message, true); } });
   root.querySelectorAll("[data-rpm]").forEach(el => el.onclick = () => { rpSel[el.dataset.rpm] = el.dataset.k; render(); });
   root.querySelectorAll("[data-rpdisk]").forEach(el => el.onclick = () => rpDisk(el.dataset.rpdisk));
+  root.querySelectorAll("[data-espmod]").forEach(el => el.onclick = () => espModFlash(el.dataset.espmod));
   root.querySelectorAll("[data-rpscan]").forEach(el => el.onclick = async () => { const m = el.dataset.rpscan;
     try { const r = await api("api/rp/scan", {}); rpState[m] = r.boards.length ? `найдено плат в режиме BOOT: ${r.boards.length}` : "плата не найдена: зажмите BOOT и подключите USB к компьютеру с HA"; }
     catch (e) { rpState[m] = "ошибка: " + e.message; } render(); });
@@ -1738,16 +1739,46 @@ const RP_INFO = {
   logic: ["Модуль логики", "RS-485 на GP4/GP5, как на плате из примера. Настройки, назначенные датчики и выходы — во флеше, прошивка их не стирает."],
   temps: ["Модуль температур", "Тот же адрес 144 и те же выводы датчиков (GP4, GP2, GP14), экран как раньше. Датчики сами останутся на своих местах. После этого модуль обновляется по шине."],
   ot: ["Модуль OpenTherm", "Те же регистры (адрес 56), экран как раньше; читает больше данных котла. После этого модуль обновляется по шине."],
+  screen: ["Экран схемы (ESP32-S3)", "Тот же интерфейс и адрес 66. Обновляется из приложения: по WiFi за секунды, без WiFi — по шине (около 40 минут). Имя и пароль WiFi/MQTT из прежней прошивки здесь не прошиваются — чтобы экран остался в WiFi и MQTT, первый раз прошейте его из Arduino IDE со своим secrets.h (см. инструкцию). Настройки экрана сохраняются."],
+  thermo: ["Термостат комнаты (ESP32-S3)", "Та же плата 4\" 480×480. После прошивки: долгое нажатие на название → выберите зону (1–7). Обновляется из приложения."],
 };
+const ESP_MODS = ["screen", "thermo"];
+const ESP_PARTS = [["bootloader.bin", 0x0], ["partitions.bin", 0x8000], ["boot_app0.bin", 0xE000], ["firmware.bin.gz", 0x10000]];
+async function espModFlash(m) {
+  const say = t => { rpState[m] = t; render(); };
+  try {
+    if (!serialApi()) throw new Error("браузер не дал доступ к USB — откройте приложение в отдельной вкладке Chrome/Edge или скачайте файлы");
+    say("скачиваю прошивку…");
+    const parts = [];
+    for (const [n, a] of ESP_PARTS) { const r = await fetch(`api/esp32/${m}/${n}`); if (!r.ok) throw new Error("файл прошивки недоступен"); parts.push([new Uint8Array(await r.arrayBuffer()), a]); }
+    say("выберите порт платы (USB JTAG / CH340)…");
+    const port = await serialApi().requestPort();
+    const {ESPLoader, Transport} = await import("https://unpkg.com/esptool-js@0.5.4/bundle.js");
+    const loader = new ESPLoader({transport: new Transport(port, true), baudrate: 460800, terminal: {clean() {}, writeLine() {}, write() {}}});
+    say("подключаюсь к плате… (если не выходит — зажмите BOOT и нажмите RESET)");
+    await (loader.main || loader.main_fn).call(loader);
+    const fileArray = parts.map(([u8, address]) => { let bin = ""; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return {data: bin, address}; });
+    await (loader.writeFlash || loader.write_flash).call(loader, {fileArray, flashSize: "keep", flashMode: "keep", flashFreq: "keep", eraseAll: false, compress: true,
+      reportProgress: (i, w, t) => say(`записываю (${i + 1}/${fileArray.length}): ${Math.round(w / t * 100)} %`)});
+    if (loader.after) await loader.after("hard_reset"); else await loader.hard_reset();
+    try { await loader.transport.disconnect(); } catch (e) {}
+    say("готово — плата перезагрузилась в новую прошивку");
+  } catch (e) { say(e.name === "NotFoundError" ? "" : "ошибка: " + e.message); }
+}
 const rpSel = {}, rpState = {};
-function rpModules() { return isModular() ? ["logic", "temps", "ot"] : ["classic"]; }
+function rpModules() { return isModular() ? ["logic", "temps", "ot", "screen", "thermo"] : ["classic"]; }
 function rpFlashCard(title) {
   const mods = rpModules();
   return `<div class="dash"><b>${esc(title || "Первая прошивка плат RP2040 (один раз, по USB)")}</b>
-    <div class="hint">Один раз по USB — дальше всё обновляется из приложения («Обновления»): модуль логики по воздуху, остальные модули по шине RS-485.
+    <div class="hint">Один раз по USB — дальше всё обновляется из приложения («Обновления»): модуль логики по воздуху, остальные модули по шине RS-485 (экран и термостаты — по WiFi, если он есть).
     Файлы собраны с областью памяти для обновлений (Flash «2MB: Sketch 1.5MB, FS 512KB»), настройки в этой области прошивка не стирает.
     ${isModular() ? "<br>При переходе с рабочего примера обязательно прошить только модуль логики; модули температур и OpenTherm работают и на прошивках примера, но тогда их можно обновить только по USB." : ""}</div>
-    ${mods.map(m => { rpSel[m] = rpSel[m] || "ha"; const st = rpState[m] || "", sel = rpSel[m];
+    ${mods.map(m => { const esp = ESP_MODS.includes(m); rpSel[m] = rpSel[m] || (esp ? "browser" : "ha"); const st = rpState[m] || "", sel = rpSel[m];
+      if (esp) return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
+      <div class="opts" style="margin-top:6px">${[["browser", "USB к этому компьютеру", "плата подключена USB-кабелем сюда, браузер (Chrome/Edge) прошьёт сам"], ["download", "Скачать файлы", "4 файла с адресами — для esptool / ESP Flash Download Tool"]].map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${sel === "browser" ? `<button type="button" data-espmod="${m}">Прошить</button>` : ESP_PARTS.map(([n, a]) => `<a class="btn" style="background:var(--chip);color:var(--ink)" href="api/esp32/${m}/${n}">0x${a.toString(16).toUpperCase()}</a>`).join("")}
+        ${st ? `<span class="muted">${esc(st)}</span>` : ""}</div>
+      ${sel === "download" ? `<div class="hint">Записать по адресам 0x0, 0x8000, 0xE000, 0x10000 (не стирая всю память — так сохранятся настройки). Прошивка через USB к компьютеру с HA для плат ESP32 пока недоступна.</div>` : ""}</div>`;
       return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
       <div class="opts" style="margin-top:6px">${RP_FLASH.map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
       <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${

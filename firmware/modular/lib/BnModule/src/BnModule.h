@@ -42,7 +42,8 @@ uint32_t bnFsBytes();                 // размер области FS этой
 #define BN_FWCHUNK_COUNT     (4 + BN_FW_CHUNK_WORDS)
 #define BN_REG_FWSTAT        0xFE80   // input: 0-1 нужное смещение, 2 состояние, 3 ошибка, 4 прогресс ‰, 5 session, 6 версия
 #define BN_FWSTAT_COUNT      7
-enum BnFwState : uint8_t { BN_FW_IDLE = 0, BN_FW_RECV = 1, BN_FW_VERIFY = 2, BN_FW_REBOOT = 3, BN_FW_ERROR = 4 };
+enum BnFwState : uint8_t { BN_FW_IDLE = 0, BN_FW_RECV = 1, BN_FW_VERIFY = 2, BN_FW_REBOOT = 3, BN_FW_ERROR = 4,
+                           BN_FW_SELF = 5 };   // 5 - модуль сам качает файл (ESP32 по WiFi), мастер только ждёт
 
 // ---------- служебные настройки ----------
 #define BN_REG_SVC           0xFD00   // holding: 0 счётчик команды, 1 новый адрес на шине, 2.. по модулю
@@ -80,11 +81,18 @@ public:
   unsigned long lastRequestMs() const { return _lastReqMs; }   // когда мастер последний раз обращался к нам
   uint16_t errorFlags = 0;                   // флаги ошибок модуля - уходят в паспорт
   uint16_t settingsCrc = 0;                  // CRC настроек модуля - уходит в паспорт
-  bool fwBusy() const { return _fwState == BN_FW_RECV || _fwState == BN_FW_VERIFY || _fwState == BN_FW_REBOOT; }
+  bool fwBusy() const { return _fwState == BN_FW_RECV || _fwState == BN_FW_VERIFY || _fwState == BN_FW_REBOOT || _fwState == BN_FW_SELF; }
   // служебная команда (BN_REG_SVC): модуль получает новые значения через этот колбэк
   void (*onService)(const uint16_t* regs, uint8_t count) = nullptr;
   uint16_t svcStat[BN_SVCSTAT_COUNT] = {0};  // модуль заполняет статус служебных настроек
+  // Модуль с WiFi может скачать прошивку сам (быстрее шины): вернуть true - и дальше сообщать
+  // fwSelfProgress()/fwSelfDone(). fwSelfDone(false, 0) - не вышло, принять файл по шине.
+  bool (*onFwStart)(uint32_t size, const char* md5) = nullptr;
+  void fwSelfProgress(uint32_t off);
+  void fwSelfDone(bool ok, uint8_t err);
+  uint16_t fwSession() const { return _fwSession; }
 private:
+  bool onFwStartSkip = false;
   void handleFrame(uint8_t* f, uint16_t n);
   void reply(const uint8_t* f, uint16_t n);
   void exception(uint8_t fc, uint8_t code);
