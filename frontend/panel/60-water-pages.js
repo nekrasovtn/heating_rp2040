@@ -99,21 +99,27 @@ Object.assign(BoilernayaPanel.prototype, {
     const W = k => ctx.W(k), B = k => ctx.B(k);
     const pres = ctx.st(W("switch/Septic present"));
     if (!ctx.st(W("sensor/Septic 24h")) || (pres && pres.state === "off")) return "";
-    const bar = (label, eid, warnK, maxK) => {
+    const bar = (label, hint, eid, warnK, maxK) => {
+      if (!eid || !ctx.st(eid)) return "";
       const v = ctx.num(eid), wv = ctx.num(W(warnK)), mx = ctx.num(W(maxK));
-      const top = Math.max(mx || 0, wv || 0, v || 0) || 1, p = clamp((v || 0) / top * 100, 0, 100);
-      const lvl = mx && v >= mx ? "bad" : wv && v >= wv ? "warn" : "ok";
-      const fill = lvl === "bad" ? "var(--bad)" : lvl === "warn" ? "linear-gradient(90deg,var(--ok),var(--warn))" : "var(--ok)";
-      if (eid) this._hist.need(eid);
-      return `<div class="sept chartable" data-chart="${eid || ""}" data-color="${lvl === "ok" ? "ok" : "warn"}" data-title="Септик: ${label.toLowerCase()}"${mx != null ? ` data-ref="${mx}"` : ""}>
-        <div class="zt"><b>${label}</b><span class="sp"></span><span><b>${fmt(v, 0)} л</b>${mx != null ? ` <span class="muted">из ${fmt(mx, 0)}</span>` : ""}</span></div>
-        <div class="sbar"><i style="width:${p.toFixed(1)}%;background:${fill}"></i>${wv != null ? `<em style="left:${clamp(wv / top * 100, 0, 100).toFixed(1)}%" class="w"></em>` : ""}${mx != null ? `<em style="left:${clamp(mx / top * 100, 0, 100).toFixed(1)}%" class="m"></em>` : ""}</div>
-        <div class="slab"><span>0</span>${wv != null ? `<span style="left:${clamp(wv / top * 100, 0, 100).toFixed(1)}%">предупр. ${fmt(wv, 0)}</span>` : ""}${mx != null ? `<span style="left:${clamp(mx / top * 100, 0, 100).toFixed(1)}%">макс ${fmt(mx, 0)}</span>` : ""}</div></div>`;
+      // шкала с запасом за максимумом, чтобы метка «макс» не прилипала к краю
+      const top = Math.max((mx || wv || 0) * 1.15, v || 0) || 1, pc = x => clamp(x / top * 100, 0, 100).toFixed(1);
+      const lvl = mx != null && v >= mx ? "bad" : wv != null && v >= wv ? "warn" : "ok";
+      const col = lvl === "bad" ? "var(--bad)" : lvl === "warn" ? "var(--warn)" : "var(--ok)";
+      const fill = lvl === "ok" ? "var(--ok)" : `linear-gradient(90deg,var(--ok),${col})`;
+      this._hist.need(eid);
+      return `<div class="sept chartable" data-chart="${eid}" data-color="${lvl === "ok" ? "ok" : "warn"}" data-title="Септик: ${esc(label.toLowerCase())}"${mx != null ? ` data-ref="${mx}"` : ""}>
+        <div class="sh"><div><b>${label}</b><div class="muted">${hint}</div></div><span class="sp"></span>
+          <div class="sv"><b style="color:${lvl === "ok" ? "var(--ink)" : col}">${fmt(v, 0)}</b> <span class="muted">л${mx != null ? ` · ${Math.round((v || 0) / mx * 100)} %` : ""}</span></div></div>
+        <div class="sbar"><i style="width:${pc(v || 0)}%;background:${fill}"></i>
+          ${wv != null ? `<em class="w" style="left:${pc(wv)}%"></em>` : ""}${mx != null ? `<em class="m" style="left:${pc(mx)}%"></em>` : ""}</div>
+        <div class="slab">${wv != null ? `<span><i class="dw"></i>предупреждение ${fmt(wv, 0)} л</span>` : ""}${mx != null ? `<span><i class="dm"></i>максимум ${fmt(mx, 0)} л</span>` : ""}</div></div>`;
     };
     const day = ctx.num(B("septic_day")), mon = ctx.num(B("septic_month"));
-    return `<div class="card"><h3>${ico("septic")} Септик <span class="sp"></span>${day != null ? `<span class="muted" style="font-weight:600">сегодня ${fmt(day, 0)} л${mon != null ? ` · за месяц ${fmt(mon / 1000, 1)} м³` : ""}</span>` : ""}</h3>
-      ${bar("За час", W("sensor/Septic 1h"), "number/Septic 1h warning", "number/Septic 1h maximum")}
-      ${bar("За сутки", W("sensor/Septic 24h"), "number/Septic 24h warning", "number/Septic 24h maximum")}</div>`;
+    return `<div class="card"><h3>${ico("septic")} Септик <span class="sp"></span>${mon != null ? `<span class="muted" style="font-weight:600">за месяц ${fmt(mon / 1000, 1)} м³</span>` : ""}</h3>
+      ${bar("Залп за 1 ч", "разовый сброс", W("sensor/Septic 1h"), "number/Septic 1h warning", "number/Septic 1h maximum")}
+      ${bar("Нагрузка за 24 ч", "скользящие сутки", W("sensor/Septic 24h"), "number/Septic 24h warning", "number/Septic 24h maximum")}
+      ${bar("С полуночи", "по нему суточные уведомления", W("sensor/Septic today") || B("septic_day"), "number/Septic 24h warning", "number/Septic 24h maximum")}</div>`;
   },
   _p_w_overview(ctx) {
     const al = this._alertsW(ctx), vs = this._valves(ctx);

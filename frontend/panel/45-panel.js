@@ -17,7 +17,7 @@ class BoilernayaPanel extends HTMLElement {
     this._root = this.shadowRoot.querySelector(".root");
     this.shadowRoot.addEventListener("click", e => this._click(e));
     this.shadowRoot.addEventListener("change", e => this._change(e));
-    this.shadowRoot.addEventListener("input", e => { if (e.composedPath()[0].dataset.act === "blur") this._liveBlur(e.composedPath()[0].value); });
+    this.shadowRoot.addEventListener("input", e => { const el = e.composedPath()[0], a = el.dataset && el.dataset.act; if (a === "blur" || a === "glass") this._liveGlass(a, el.value); });
     this.shadowRoot.addEventListener("pointermove", e => this._hover(e));
     this.shadowRoot.addEventListener("pointerleave", e => this._hover(e), true);
     this._esc = e => { if (e.key === "Escape") { if (this._chart) this._closeChart(); else if (this._drawer) { this._drawer = false; this._render(); } } };
@@ -197,12 +197,18 @@ class BoilernayaPanel extends HTMLElement {
       <div class="opt o3" style="margin-top:10px">${PALETTES.map(palSw).join("")}</div>
       <div class="sec">Анимации</div>
       ${pills("anim", ANIMS, ui.anim || "full")}
-      <div class="sec">Матовое стекло карточек</div>
-      <input type="range" min="0" max="40" value="${ui.blur ?? 18}" data-act="blur" style="width:100%">
+      <div class="sec">Прозрачность карточек</div>
+      <div class="rng"><span class="muted">плотные</span><input type="range" min="0" max="90" step="5" value="${ui.glass ?? 28}" data-act="glass"><span class="muted">прозрачные</span></div>
+      <div class="sec">Размытие фона под карточками</div>
+      <div class="rng"><span class="muted">чётко</span><input type="range" min="0" max="40" value="${ui.blur ?? 18}" data-act="blur"><span class="muted">сильно</span></div>
       <div class="muted" style="margin-top:18px;font-size:12px">Панель «Бойлерной» ${BNP_VERSION}. Обычные панели «Отопление» и «Вода» остаются на месте.</div>
     </div></div>`;
   }
-  _liveBlur(v) { const w = this._root.querySelector(".wrap"); if (w) w.style.setProperty("--blur", v + "px"); }
+  _liveGlass(a, v) {
+    const w = this._root.querySelector(".wrap"); if (!w) return;
+    if (a === "blur") w.style.setProperty("--blur", v + "px");
+    else w.style.setProperty("--card", `color-mix(in srgb,var(--solid) ${100 - clamp(+v, 0, 90)}%,transparent)`);
+  }
   async _saveUi(patch) {
     this._cfg = {...this._cfg, ui: {...this._ui, ...patch}}; this._queue(true);   // сразу показываем
     try {
@@ -267,6 +273,7 @@ class BoilernayaPanel extends HTMLElement {
       case "number": h.callService("number", "set_value", {entity_id: d.eid, value: +el.value}); break;
       case "time": h.callService("time", "set_value", {entity_id: d.eid, time: el.value + ":00"}); break;
       case "blur": this._saveUi({blur: +el.value}); break;
+      case "glass": this._saveUi({glass: +el.value}); break;
       case "upload": {
         const f = el.files && el.files[0]; if (!f) break;
         const img = new Image(), url = URL.createObjectURL(f);

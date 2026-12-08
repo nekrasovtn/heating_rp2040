@@ -109,6 +109,8 @@ function themeVars(ui, darkMode) {
   const P = pal && pal[2] ? pal[2][th.dark ? 1 : 0] : [v.heat, v.cold, v.accent, v.warn, v.ok];
   const out = Object.entries(v).map(([k, x]) => `--${k}:${x}`);
   ["heat", "cold", "acc", "warn", "ok"].forEach((k, i) => out.push(`--ch-${k}:${P[i]}`));
+  // прозрачность карточек 0..90 % (по умолчанию - как в теме); заодно чуть сильнее граница, чтобы карточка читалась
+  if (ui.glass != null) { const g = clamp(+ui.glass, 0, 90); out.push(`--card:color-mix(in srgb,var(--solid) ${100 - g}%,transparent)`); }
   out.push(`--blur:${ui.blur ?? 18}px`, `--bgimg:${bgCss(ui.bg || "mist", ui.bg_image, {v, dark: th.dark})}`);
   return {css: out.join(";"), theme: th, name: t};
 }

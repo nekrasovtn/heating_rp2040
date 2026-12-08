@@ -25,7 +25,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .anim-soft .pg{animation-duration:.18s}.anim-soft .pg{animation-name:pgfade}@keyframes pgfade{from{opacity:0}}
 .anim-off *,.anim-off *:before,.anim-off *:after{animation:none!important;transition:none!important}
 .grid{display:grid;gap:14px}
-.g-hero{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.g-hero{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
 .g-z{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
 .g-2{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
 .g-3{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
@@ -55,7 +55,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .badge.bad{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
 .badge.ok{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
 .badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:color-mix(in srgb,var(--warn) 80%,var(--ink))}
-.zm{display:flex;align-items:flex-end;gap:10px}
+.zm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.zm .zn{min-width:0}.zm .zd{font-size:12px;margin-top:3px;white-space:nowrap}.zm .stepper{flex:0 0 auto;margin-left:auto}
 .zm .now{font-size:34px;font-weight:800;letter-spacing:-.03em;line-height:1}
 .zm .now small{font-size:16px;color:var(--muted);font-weight:600}
 .zm .sp{flex:1}
@@ -64,7 +64,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .stepper button:hover{background:color-mix(in srgb,var(--accent) 12%,var(--solid))}
 .stepper button:active{transform:scale(.9)}
 .stepper button .i{width:16px;height:16px}
-.stepper .sv{min-width:56px;text-align:center;font-weight:750;font-size:15px;transition:color .3s}
+.stepper .sv{min-width:50px;text-align:center;font-weight:750;font-size:15px;transition:color .3s}
 .stepper .sv.pend{color:var(--accent)}
 .spark{width:100%;display:block}
 .chartable{cursor:zoom-in;border-radius:8px;transition:background .2s}.chartable:hover{background:color-mix(in srgb,var(--chip) 60%,transparent)}
@@ -73,6 +73,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .bar.big{height:8px}
 .banner{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-radius:16px;background:color-mix(in srgb,var(--bad) 12%,var(--card));border:1px solid color-mix(in srgb,var(--bad) 35%,transparent);margin-bottom:14px}
 .banner .i{color:var(--bad)}.banner.info{background:color-mix(in srgb,var(--warn) 12%,var(--card));border-color:color-mix(in srgb,var(--warn) 35%,transparent)}.banner.info .i{color:var(--warn)}
+.rng{display:flex;align-items:center;gap:10px;font-size:12px}.rng input{flex:1;min-width:0}
 .schcard{padding:10px}.schcard.cmp>svg{display:block;max-width:500px;margin:0 auto}
 .rows .r{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--line)}
 .rows .r:last-child{border-bottom:0}.rows .r .k{flex:1;min-width:0}.rows .r .k small{display:block;color:var(--muted);font-size:12px}
@@ -130,14 +131,17 @@ select,input[type=time],input[type=number]{font:inherit;color:var(--ink);backgro
 .stats div{background:var(--chip);border-radius:12px;padding:8px 12px}.stats small{display:block;color:var(--muted);font-size:11.5px;font-weight:650}.stats b{font-size:15px}
 
 /* септик */
-.sept{padding:10px 4px 6px;margin:0 -4px}
-.sbar{position:relative;height:10px;border-radius:9px;background:var(--line);margin-top:8px;overflow:visible}
+.sept{padding:10px 4px 8px;margin:0 -4px;border-radius:12px}
+.sept+.sept{border-top:1px solid var(--line)}
+.sept .sh{display:flex;align-items:flex-end;gap:10px}.sept .sh .sp{flex:1}.sept .sh .muted{font-size:11.5px;margin-top:1px}
+.sept .sv{white-space:nowrap}.sept .sv b{font-size:20px;letter-spacing:-.02em}
+.sbar{position:relative;height:10px;border-radius:9px;background:var(--line);margin-top:8px}
 .sbar i{position:absolute;left:0;top:0;bottom:0;border-radius:9px;transition:width .8s}
-.sbar em{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:2px;transform:translateX(-1px)}
+.sbar em{position:absolute;top:-4px;bottom:-4px;width:3px;border-radius:2px;transform:translateX(-1.5px);box-shadow:0 0 0 2px var(--card-solid,var(--solid))}
 .sbar em.w{background:var(--warn)}.sbar em.m{background:var(--bad)}
-.slab{position:relative;height:16px;margin-top:4px;font-size:11.5px;color:var(--muted)}
-.slab span{position:absolute;transform:translateX(-50%);white-space:nowrap}.slab span:first-child{left:0;transform:none}
-.slab span:last-child:not(:first-child){transform:translateX(-100%)}
+.slab{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:7px;font-size:11.5px;color:var(--muted)}
+.slab span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.slab i{width:8px;height:8px;border-radius:3px;display:inline-block}.slab .dw{background:var(--warn)}.slab .dm{background:var(--bad)}
 /* погода */
 .wx{display:grid;grid-template-columns:170px 1fr;gap:12px;align-items:center}
 .wx svg.art{width:170px;height:127px}
@@ -238,8 +242,8 @@ function zoneCardHtml(ctx, hist, z, {big = false, pend = null} = {}) {
     <div class="zt"><b>${esc(z.name)}</b><span class="sp"></span>
       ${z.fault ? `<span class="badge bad">неисправность</span>` : ""}
       <span class="badge ${state === "on" ? "on" : ""}">${off ? "выключена" : z.real ? "греет" : "ожидание"}</span></div>
-    <div class="zm"><div class="now">${fmt(z.cur, 1)}<small>°</small></div>
-      <div class="muted" style="padding-bottom:4px">${diff == null || off ? "" : Math.abs(diff) < 0.15 ? "в норме" : diff > 0 ? `+${fmt(diff, 1)}°` : `${fmt(diff, 1)}°`}</div>
+    <div class="zm"><div class="zn"><div class="now">${fmt(z.cur, 1)}<small>°</small></div>
+      <div class="muted zd">${diff == null || off ? "&nbsp;" : Math.abs(diff) < 0.15 ? "в норме" : diff > 0 ? `+${fmt(diff, 1)}° к цели` : `${fmt(diff, 1)}° к цели`}</div></div>
       <span class="sp"></span>
       ${off ? `<button class="btn" data-act="hvac" data-eid="${z.clim}" data-mode="heat">${ico("power")}Включить</button>` :
         `<div class="stepper"><button data-act="step" data-eid="${z.clim}" data-d="-1">${ico("minus")}</button><div class="sv ${pend != null ? "pend" : ""}">${fmt(setv, 1)}°</div><button data-act="step" data-eid="${z.clim}" data-d="1">${ico("plus")}</button></div>`}

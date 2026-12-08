@@ -122,69 +122,123 @@ function wsFlowC(d) {
   return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}${s}${nodes.map(n => n.svg).join("")}${lbl}</svg>`;
 }
 /* --- Б «Колонны» */
-function colG(v, x, top, bot, cw) {
-  const h = bot - top, inner = h - 24, f = v.res == null ? .5 : clamp(v.res / 100, 0, 1), fh = Math.max(cw - 24, inner * f);
+const WATER_DEFS = id => `<defs>
+  <pattern id="${id}g" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.5" style="fill:color-mix(in srgb,var(--ink) 22%,transparent)"/><circle cx="5.5" cy="5.5" r="1.2" style="fill:color-mix(in srgb,var(--ink) 14%,transparent)"/></pattern>
+  <pattern id="${id}s" width="9" height="8" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="3.6" height="3.6" rx="1" style="fill:color-mix(in srgb,var(--ink) 16%,var(--solid))"/><rect x="5.4" y="4.6" width="3" height="3" rx="1" style="fill:color-mix(in srgb,var(--ink) 10%,var(--solid))"/></pattern>
+  <pattern id="${id}d" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" style="fill:color-mix(in srgb,var(--muted) 22%,transparent)"/></pattern>
+</defs>`;
+/** управляющая головка клапана: привод, корпус, экран, кнопки */
+function headG(v, x, top, hw, k) {
+  const bad = !v.link, y = top - 44 * k, h = 36 * k;
   return `<g data-nav="w_regen" class="hot">
-    <rect x="${x - Math.max(cw, 64) / 2 - 10}" y="${top - 40}" width="${Math.max(cw, 64) + 20}" height="30" rx="10" class="bg ${v.reg ? "onc" : !v.link ? "bad" : ""}"/>
-    <rect x="${x - Math.max(cw, 64) / 2}" y="${top - 34}" width="${Math.max(cw, 64)}" height="18" rx="5" class="lcd" opacity="${v.link ? 1 : .4}"/><text x="${x}" y="${top - 21}" text-anchor="middle" class="lcdt">${esc((v.link ? v.disp : "нет связи") || "—").slice(0, 9)}</text>
-    <rect x="${x - cw / 2}" y="${top}" width="${cw}" height="${h}" rx="${cw / 2}" class="bg ${v.reg ? "onc" : ""}"/>
-    <rect x="${x - cw / 2 + 12}" y="${bot - 12 - fh}" width="${cw - 24}" height="${fh}" rx="${(cw - 24) / 2}" style="fill:${vcol(v)};opacity:.75;transition:all .8s"/>
-    ${!v.reg ? `<circle class="rise" cx="${x - 6}" cy="${bot - 26}" r="2" fill="#fff"/><circle class="rise" cx="${x + 7}" cy="${bot - 30}" r="2" fill="#fff" style="animation-delay:.9s"/>` : ""}</g>`;
+    <rect x="${x - 12 * k}" y="${y - 10 * k}" width="${24 * k}" height="${12 * k}" rx="${4 * k}" class="bg"/>
+    <rect x="${x - hw / 2}" y="${y}" width="${hw}" height="${h}" rx="${10 * k}" class="bg ${v.reg ? "onc" : bad ? "bad" : ""}"/>
+    <rect x="${x - hw / 2 + 7 * k}" y="${y + 8 * k}" width="${hw - 26 * k}" height="${20 * k}" rx="${5 * k}" class="lcd" opacity="${bad ? .4 : 1}"/>
+    <text x="${x - 6.5 * k}" y="${y + 22 * k}" text-anchor="middle" class="lcdt" style="font-size:${11 * k}px">${esc((bad ? "нет связи" : v.disp) || "—").slice(0, 9)}</text>
+    <circle cx="${x + hw / 2 - 10 * k}" cy="${y + 12 * k}" r="${2.6 * k}" class="chip"/><circle cx="${x + hw / 2 - 10 * k}" cy="${y + 23 * k}" r="${2.6 * k}" class="chip"/></g>`;
 }
-function cartG(bb, x, y0, h) {
-  const f = bb.res == null ? .5 : clamp(bb.res / 100, 0, 1), ih = h - 20;
-  return `<g data-nav="w_filters" class="hot"><rect x="${x - 12}" y="${y0}" width="24" height="${h}" rx="12" class="bg ${bb.res != null && bb.res < 10 ? "bad" : ""}"/>
-    <rect x="${x - 6}" y="${y0 + 10 + ih * (1 - f)}" width="12" height="${Math.max(6, ih * f)}" rx="6" style="fill:${bbCol(bb.res)};opacity:.75"/></g>`;
+/** колонна: баллон, загрузка (ресурс - нижняя цветная часть), гравий, водоподъёмная труба, направление потока */
+function colG(v, x, top, bot, cw, id, flowing) {
+  const r = cw / 2, m0 = top + r * .9, m1 = bot - 16, f = v.res == null ? .5 : clamp(v.res / 100, 0, 1), mh = m1 - m0, rh = mh * f;
+  const cid = `${id}${v.id}c`, up = v.reg, arr = (yy, dir) => `<path d="M-4 ${dir * -3} L0 ${dir * 3} L4 ${dir * -3}" transform="translate(0,${yy})" fill="none" stroke-width="1.8" stroke-linecap="round" style="stroke:${up ? "var(--cold)" : "var(--ink)"};opacity:${up || flowing ? .7 : .25}"/>`;
+  return `<g data-nav="w_regen" class="hot">
+    <rect x="${x - r}" y="${top}" width="${cw}" height="${bot - top}" rx="${r}" class="bg ${v.reg ? "onc" : ""}"/>
+    <clipPath id="${cid}"><rect x="${x - r + 5}" y="${top + 5}" width="${cw - 10}" height="${bot - top - 10}" rx="${r - 5}"/></clipPath>
+    <g clip-path="url(#${cid})">
+      <rect x="${x - r}" y="${m0}" width="${cw}" height="${mh}" style="fill:color-mix(in srgb,var(--muted) 16%,transparent)"/>
+      <rect x="${x - r}" y="${m1 - rh}" width="${cw}" height="${rh}" style="fill:${vcol(v)};opacity:.55;transition:all .8s"/>
+      <rect x="${x - r}" y="${m0}" width="${cw}" height="${mh}" fill="url(#${id}g)"/>
+      <rect x="${x - r}" y="${m1}" width="${cw}" height="${bot - m1}" style="fill:color-mix(in srgb,var(--muted) 32%,transparent)"/>
+      <path d="M${x - r} ${m0} H${x + r}" stroke-width="1" stroke-dasharray="3 3" style="stroke:var(--muted);opacity:.5"/>
+    </g>
+    <path d="M${x} ${top - 6} V${bot - 10}" stroke-width="3" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--ink) 18%,transparent)"/>
+    <g transform="translate(${x - r * .5},0)">${arr(m0 + mh * .3, up ? -1 : 1)}${arr(m0 + mh * .62, up ? -1 : 1)}</g>
+    <g transform="translate(${x + r * .5},0)">${arr(m0 + mh * .3, up ? -1 : 1)}${arr(m0 + mh * .62, up ? -1 : 1)}</g>
+    ${up ? `<circle class="rise" cx="${x - 5}" cy="${m1 - 6}" r="2" fill="#fff"/><circle class="rise" cx="${x + 6}" cy="${m1 - 10}" r="2" fill="#fff" style="animation-delay:.9s"/>` : ""}
+    <rect x="${x - 19}" y="${top + 10}" width="38" height="18" rx="9" class="bg"/><text x="${x}" y="${top + 23}" text-anchor="middle" class="l" style="font-weight:750;fill:var(--ink)">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text></g>`;
 }
-function saltTankG(d, x, y, w, h, id) {
-  const sl = d.salt == null ? .5 : clamp(d.salt / 100, 0, 1), ih = h - 12;
-  return `<g data-nav="w_salt" class="hot"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="18" class="bg ${d.salt != null && d.salt < 15 ? "bad" : ""}"/>
-    <clipPath id="${id}"><rect x="${x + 6}" y="${y + 6}" width="${w - 12}" height="${ih}" rx="13"/></clipPath>
-    <g clip-path="url(#${id})"><rect x="${x + 6}" y="${y + 6 + ih * (1 - sl)}" width="${w - 12}" height="${ih * sl}" style="fill:color-mix(in srgb,var(--muted) 22%,transparent)"/>
-      <path class="wave" d="M${x} ${y + h * .62} q10 -4 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V${y + h} H${x}Z" style="fill:var(--cold)" opacity=".25"/></g>
-    <text x="${x + w / 2}" y="${y + 30}" text-anchor="middle" class="v">${d.salt != null ? fmt(d.salt, 0) + "%" : "—"}</text></g>`;
+/** корпус фильтра BB20 на магистрали: крышка на трубе, колба с картриджем */
+function bbG(bb, x, y0, h, capW) {
+  const f = bb.res == null ? .5 : clamp(bb.res / 100, 0, 1), ih = h - 14, bad = bb.res != null && bb.res < 10;
+  return `<g data-nav="w_filters" class="hot">
+    <rect x="${x - 12}" y="${y0 + 6}" width="24" height="${h}" rx="10" class="bg ${bad ? "bad" : ""}"/>
+    <rect x="${x - 6}" y="${y0 + 13 + ih * (1 - f)}" width="12" height="${Math.max(5, ih * f - 4)}" rx="5" style="fill:${bbCol(bb.res)};opacity:.7"/>
+    <rect x="${x - capW / 2}" y="${y0 - 9}" width="${capW}" height="18" rx="5" class="bg"/><path d="M${x} ${y0 - 9} V${y0 - 15}" stroke-width="3" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--ink) 25%,transparent)"/></g>`;
+}
+/** солевой бак: крышка с датчиком, соль, рассол, рассольная шахта */
+function saltG(d, x, y, w, h, id) {
+  const sl = d.salt == null ? .5 : clamp(d.salt / 100, 0, 1), ih = h - 12, bw = .32, cid = `${id}st`, low = d.salt != null && d.salt < 15;
+  return `<g data-nav="w_salt" class="hot">
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" class="bg ${low ? "bad" : ""}"/>
+    <clipPath id="${cid}"><rect x="${x + 5}" y="${y + 6}" width="${w - 10}" height="${ih}" rx="10"/></clipPath>
+    <g clip-path="url(#${cid})">
+      <rect x="${x}" y="${y + 6 + ih * (1 - bw)}" width="${w}" height="${ih * bw}" style="fill:var(--cold);opacity:.2"/>
+      <rect x="${x}" y="${y + 6 + ih * (1 - sl)}" width="${w}" height="${ih * sl}" fill="url(#${id}s)"/>
+      <path class="wave" d="M${x} ${y + 6 + ih * (1 - bw)} q8 -3 16 0 t16 0 t16 0 t16 0 t16 0 t16 0 t16 0 t16 0 V${y + h} H${x}Z" style="fill:var(--cold)" opacity=".18"/>
+    </g>
+    <rect x="${x + w - 20}" y="${y + 4}" width="10" height="${h - 10}" rx="5" style="fill:none;stroke:color-mix(in srgb,var(--ink) 22%,transparent)" stroke-width="1.5"/>
+    <rect x="${x - 4}" y="${y - 7}" width="${w + 8}" height="9" rx="4" class="bg"/>
+    <g transform="translate(${x + 18},${y - 7})"><rect x="-7" y="-6" width="14" height="7" rx="2" class="bg"/><path d="M-4 5 q4 3 8 0 M-6 9 q6 4 12 0" fill="none" stroke-width="1.2" style="stroke:var(--muted)"/></g>
+    <text x="${x + (w - 20) / 2}" y="${y + 26}" text-anchor="middle" class="v ${low ? "bc" : ""}">${d.salt != null ? fmt(d.salt, 0) + "%" : "—"}</text>
+    <text x="${x + (w - 20) / 2}" y="${y + 41}" text-anchor="middle" class="l">${d.saltKg != null ? fmt(d.saltKg, 0) + " кг" : "соль"}</text></g>`;
+}
+function drainG(x, y, on) {
+  return `<g transform="translate(${x},${y})"><path d="M-18 -8 H18 L8 8 H-8Z" class="bg"/><path d="M-6 12 V22 M6 12 V22" stroke-width="2" stroke-linecap="round" style="stroke:var(--muted);opacity:.5"/>
+    ${on ? `<circle class="drip" cx="-3" cy="10" r="2" style="fill:var(--cold)"/><circle class="drip" cx="4" cy="10" r="2" style="fill:var(--cold);animation-delay:.6s"/>` : ""}</g>`;
+}
+function wellG(x, y0, h, on) {
+  return `<g><rect x="${x - 9}" y="${y0 - 6}" width="18" height="${h}" rx="6" class="bg"/>
+    <rect x="${x - 5}" y="${y0 + h * .35}" width="10" height="${h * .65 - 10}" rx="3" style="fill:var(--cold);opacity:.22"/>
+    <rect x="${x - 4}" y="${y0 + h - 30}" width="8" height="16" rx="3" style="fill:${on ? "var(--accent)" : "color-mix(in srgb,var(--muted) 60%,transparent)"}"/>
+    <path d="M${x} ${y0} V${y0 + h - 30}" stroke-width="2" style="stroke:color-mix(in srgb,var(--ink) 20%,transparent)"/></g>`;
+}
+function houseG(x, y, k = 1) {
+  return `<g transform="translate(${x},${y}) scale(${k})"><path d="M-14 2 L0 -11 L14 2 V15 H-14Z" class="bg" style="stroke:var(--cold);stroke-opacity:.6"/><rect x="-4" y="5" width="8" height="10" rx="2" style="fill:var(--cold);opacity:.35"/></g>`;
 }
 function wsColsGeo(d, G) {
-  // G: W, y0 (магистраль), top, bot (колонны), cw, xs: {house, bbOut, so, tank:[x,w], ox, bbIn, well}, drainY, cartH, id
-  const v1 = d.so, v2 = d.ox, {y0, top, bot, cw} = G, hx = cw / 2 + 10;
-  const xO = G.xs.ox, xS = G.xs.so;
-  let s = "", lbl = "";
+  const v1 = d.so, v2 = d.ox, {y0, top, bot, cw, k} = G, hw = Math.max(cw, 64 * k) + 20 * k, id = G.id;
+  const xO = G.xs.ox, xS = G.xs.so, capW = 30 * k, hy = top - 44 * k;
   const regO = d.ox && d.ox.reg, regS = d.so && d.so.reg;
-  // магистраль: скважина -> оксидайзер -> умягчитель -> дом (входы в головки сверху, без разрывов)
-  const xin = d.ox ? xO + hx - 14 : null, xout = d.ox ? xO - hx + 14 : null;
-  if (d.ox) {
-    s += pp(`M${G.xs.well} ${y0} H${xin + 12} Q${xin} ${y0} ${xin} ${y0 + 12} V${top - 40}`, "C", d.flowing && !regO, {fast: d.flow > 6});
-    const target = d.so ? xS + hx - 14 : G.xs.house;
-    s += d.so ? pp(`M${xout} ${top - 40} V${y0 + 12} Q${xout} ${y0} ${xout - 12} ${y0} H${target + 12} Q${target} ${y0} ${target} ${y0 + 12} V${top - 40}`, "C", d.flowing && !regO && !regS)
-      : pp(`M${xout} ${top - 40} V${y0 + 12} Q${xout} ${y0} ${xout - 12} ${y0} H${G.xs.house}`, "C", d.flowing && !regO);
-  }
-  if (d.so) { const so = xS - hx + 14; s += pp(`M${so} ${top - 40} V${y0 + 12} Q${so} ${y0} ${so - 12} ${y0} H${G.xs.house}`, "C", d.flowing && !regS, {fast: d.flow > 6}); }
-  // дренаж
-  const dc = d.so && d.ox ? (xO + xS) / 2 : (xO || xS);
-  if (d.ox) s += pp(`M${xO} ${bot} V${G.drainY - 12} Q${xO} ${G.drainY} ${xO + (dc < xO ? -12 : 12)} ${G.drainY} H${dc}`, "M", regO);
-  if (d.so) s += pp(`M${xS} ${bot} V${G.drainY - 12} Q${xS} ${G.drainY} ${xS + (dc < xS ? -12 : 12)} ${G.drainY} H${dc}`, "M", regS);
-  // солевой бак: связь от колонны умягчителя
-  const [tx, tw] = G.xs.tank;
-  if (d.so && d.salt != null) s += pp(`M${xS + cw / 2} ${top + 40} H${tx + tw / 2 - 12} Q${tx + tw / 2} ${top + 40} ${tx + tw / 2} ${top + 52} V${G.tankY}`, "C", regS);
-  lbl += `<g transform="translate(${dc},${G.drainY})"><rect x="-28" y="-8" width="56" height="16" rx="8" class="chip"/>${d.anyReg ? `<circle class="drip" cx="-6" cy="10" r="2" style="fill:var(--cold)"/><circle class="drip" cx="7" cy="10" r="2" style="fill:var(--cold);animation-delay:.6s"/>` : ""}</g>
-    <text x="${dc}" y="${G.drainY + 30}" text-anchor="middle" class="cap">дренаж</text>`;
-  if (d.so && d.salt != null) lbl += saltTankG(d, tx, G.tankY, tw, G.tankH, G.id + "st") + (G.flowX ? `<text x="${tx + tw / 2}" y="${G.tankY + 48}" text-anchor="middle" class="l">${d.saltKg != null ? fmt(d.saltKg, 0) + " кг" : "соль"}</text>` :
-    `<text x="${tx + tw / 2}" y="${G.tankY + G.tankH + 18}" text-anchor="middle" class="l">соль${d.saltKg != null ? " · " + fmt(d.saltKg, 0) + " кг" : ""}</text>`);
-  if (d.ox) lbl += colG(d.ox, xO, top, bot, cw) + `<text x="${xO}" y="${bot + 24}" text-anchor="middle" class="n">Оксидайзер</text><text x="${xO}" y="${bot + 40}" text-anchor="middle" class="l ${regO ? "cc" : ""}">${d.ox.res != null && !regO ? fmt(d.ox.res, 0) + " % · " : ""}${esc(vsub(d.ox))}</text>`;
-  if (d.so) lbl += colG(d.so, xS, top, bot, cw) + `<text x="${xS}" y="${bot + 24}" text-anchor="middle" class="n">Умягчитель</text><text x="${xS}" y="${bot + 40}" text-anchor="middle" class="l ${regS ? "cc" : ""}">${d.so.res != null && !regS ? fmt(d.so.res, 0) + " % · " : ""}${esc(vsub(d.so))}</text>`;
-  if (d.bbIn) lbl += cartG(d.bbIn, G.xs.bbIn, y0 + 10, G.cartH) + `<text x="${G.xs.bbIn}" y="${y0 + G.cartH + 30}" text-anchor="middle" class="l">BB20 вход</text><text x="${G.xs.bbIn}" y="${y0 + G.cartH + 46}" text-anchor="middle" class="n ${d.bbIn.res < 10 ? "bc" : ""}">${d.bbIn.res != null ? fmt(d.bbIn.res, 0) + "%" : "—"}</text>`;
-  if (d.bbOut) lbl += cartG(d.bbOut, G.xs.bbOut, y0 + 10, G.cartH) + `<text x="${G.xs.bbOut}" y="${y0 + G.cartH + 30}" text-anchor="middle" class="l">BB20 выход</text><text x="${G.xs.bbOut}" y="${y0 + G.cartH + 46}" text-anchor="middle" class="n ${d.bbOut.res < 10 ? "bc" : ""}">${d.bbOut.res != null ? fmt(d.bbOut.res, 0) + "%" : "—"}</text>`;
-  lbl += `<text x="${G.xs.house}" y="${y0 - 14}" class="cap">дом</text><text x="${G.xs.well}" y="${y0 - 14}" text-anchor="end" class="cap">скважина</text>`;
-  if (d.flowing) lbl += `<text x="${G.flowX ?? (d.ox ? (G.xs.bbIn + xin) / 2 : (G.xs.well + G.xs.bbIn) / 2)}" y="${y0 - 14}" text-anchor="middle" class="n cc">${fmt(d.flow, 1)} ${esc(d.flowUnit)}</text>`;
-  return s + lbl;
+  let s = "", lbl = "";
+  // магистраль справа налево: скважина -> BB20 вход -> оксидайзер -> умягчитель -> BB20 выход -> дом; трубы заходят в головки сверху
+  const pts = [];   // [x вход справа, x выход слева] для узлов на линии
+  const seg = (x1, x2, cls, on) => { if (x1 - x2 > 1) s += pp(`M${x1} ${y0} H${x2}`, cls, on, {fast: d.flow > 6}); };
+  const vin = x => x + hw / 2 - 16 * k, vout = x => x - hw / 2 + 16 * k;
+  const drop = (x, cls, on, down) => pp(down ? `M${x + 12} ${y0} Q${x} ${y0} ${x} ${y0 + 12} V${hy}` : `M${x} ${hy} V${y0 + 12} Q${x} ${y0} ${x - 12} ${y0}`, cls, on);
+  let cur = G.xs.well, cls = d.ox ? "R" : "C", on = d.flowing && !regO;
+  if (d.bbIn) { seg(cur, G.xs.bbIn + capW / 2, cls, on); cur = G.xs.bbIn - capW / 2; }
+  if (d.ox) { seg(cur, vin(xO) + 12, "R", on); s += drop(vin(xO), "R", on, true); s += drop(vout(xO), "C", d.flowing && !regO && !regS, false); cur = vout(xO) - 12; cls = "C"; on = d.flowing && !regO && !regS; }
+  if (d.so) { seg(cur, vin(xS) + 12, cls, on); s += drop(vin(xS), cls, on, true); s += drop(vout(xS), "C", d.flowing && !regS, false); cur = vout(xS) - 12; cls = "C"; on = d.flowing && !regS; }
+  if (d.bbOut) { seg(cur, G.xs.bbOut + capW / 2, cls, on); cur = G.xs.bbOut - capW / 2; }
+  seg(cur, G.xs.house + 14 * k, cls, on);
+  // дренаж от головок к воронке под баком
+  const [tx, tw] = G.xs.tank, dc = d.so && d.ox ? tx + tw / 2 : (xO || xS) + (d.ox ? -90 : 90), dy = G.drainY;
+  const dS = xS + G.dOff, dO = xO - G.dOff;
+  if (d.so) s += pp(`M${xS + hw / 2} ${hy + 26 * k} H${dS} V${dy - 12} Q${dS} ${dy} ${dS + 12} ${dy} H${dc - 18}`, "M", regS);
+  if (d.ox) s += pp(`M${xO - hw / 2} ${hy + 26 * k} H${dO} V${dy - 12} Q${dO} ${dy} ${dO - 12} ${dy} H${dc + 18}`, "M", regO);
+  // рассол: от головки умягчителя к шахте бака
+  if (d.so && d.salt != null) s += pp(`M${xS + hw / 2} ${hy + 10 * k} H${tx + tw - 27} Q${tx + tw - 15} ${hy + 10 * k} ${tx + tw - 15} ${hy + 22 * k} V${G.tankY - 7}`, "B", regS);
+  lbl += drainG(dc, dy, d.anyReg) + `<text x="${dc}" y="${dy + 36}" text-anchor="middle" class="cap">дренаж${d.anyReg ? " · сброс" : ""}</text>`;
+  if (d.so && d.salt != null) lbl += saltG(d, tx, G.tankY, tw - 10, G.tankH, id) + (G.compact ? "" : `<text x="${tx + (tw - 10) / 2}" y="${G.tankY + G.tankH + 18}" text-anchor="middle" class="cap">солевой бак</text>`);
+  const vlabel = (v, x, reg) => `<text x="${x}" y="${bot + 22}" text-anchor="middle" class="n" ${G.compact ? `style="font-size:12px"` : ""}>${v.name}</text><text x="${x}" y="${bot + 38}" text-anchor="middle" class="l ${reg ? "cc" : ""}">${reg ? (G.compact ? "промывка" : esc((v.stage || "промывка").slice(0, 18))) : esc(vsub(v))}</text>${reg && !G.compact && v.left != null ? `<text x="${x}" y="${bot + 53}" text-anchor="middle" class="l cc">ещё ${fmt(v.left, 0)} мин</text>` : ""}`;
+  if (d.ox) lbl += colG(d.ox, xO, top, bot, cw, id, d.flowing && !regO) + headG(d.ox, xO, top, hw, k) + vlabel(d.ox, xO, regO);
+  if (d.so) lbl += colG(d.so, xS, top, bot, cw, id, d.flowing && !regS) + headG(d.so, xS, top, hw, k) + vlabel(d.so, xS, regS);
+  const bbl = (bb, x, t) => bbG(bb, x, y0, G.cartH, capW) + `<text x="${x}" y="${y0 + G.cartH + 24}" text-anchor="middle" class="l">${t}</text><text x="${x}" y="${y0 + G.cartH + 40}" text-anchor="middle" class="n ${bb.res < 10 ? "bc" : ""}">${bb.res != null ? fmt(bb.res, 0) + "%" : "—"}</text>`;
+  if (d.bbIn) lbl += bbl(d.bbIn, G.xs.bbIn, "BB20 вход");
+  if (d.bbOut) lbl += bbl(d.bbOut, G.xs.bbOut, "BB20 выход");
+  lbl += houseG(G.xs.house, y0 - 2, k) + `<text x="${G.xs.house}" y="${y0 + 32}" text-anchor="middle" class="cap">дом</text>`;
+  lbl += wellG(G.xs.well, y0, G.wellH, d.flowing) + `<text x="${G.xs.well + 10}" y="${y0 - 16}" text-anchor="end" class="cap">скважина</text>`;
+  const info = [d.flowing ? `${fmt(d.flow, 1)} ${esc(d.flowUnit)}` : "расхода нет", d.bypass != null ? `байпас ${fmt(d.bypass, 0)} %` : ""].filter(Boolean).join(" · ");
+  lbl += `<text x="${G.flowX ?? (d.so && d.ox ? (xS + xO) / 2 : 500)}" y="${y0 - 16}" text-anchor="middle" class="n ${d.flowing ? "cc" : ""}" style="${d.flowing ? "" : "fill:var(--muted)"}">${info}</text>`;
+  return `${WATER_DEFS(id)}<rect width="${G.W}" height="${G.H}" rx="16" fill="url(#${id}d)"/>` + s + lbl + planLegend(G.lx ?? 20, G.H - 14, [["R", "сырая вода"], ["C", "очищенная"], ["B", "рассол"], ["M", "дренаж"]]);
 }
 function wsCols(d) {
-  return `<svg class="bs" viewBox="0 0 1000 450">${BS_CSS}${wsColsGeo(d, {y0: 60, top: 140, bot: 340, cw: 72, drainY: 400, cartH: 96, tankY: 240, tankH: 110, id: "wcd",
-    xs: {house: 60, bbOut: 170, so: 340, tank: [460, 100], ox: 680, bbIn: 830, well: 940}})}</svg>`;
+  return `<svg class="bs" viewBox="0 0 1000 486">${BS_CSS}${wsColsGeo(d, {W: 1000, H: 486, k: 1, y0: 70, top: 160, bot: 352, cw: 74, drainY: 424, cartH: 96, tankY: 236, tankH: 112, wellH: 130, id: "wcd", lx: 30, dOff: 72,
+    xs: {house: 60, bbOut: 180, so: 340, tank: [452, 126], ox: 680, bbIn: 830, well: 940}})}</svg>`;
 }
 function wsColsC(d) {
-  return `<svg class="bs" viewBox="0 0 420 430">${BS_CSS}${wsColsGeo(d, {y0: 48, top: 130, bot: 300, cw: 50, drainY: 368, cartH: 64, tankY: 220, tankH: 84, id: "wcc", flowX: 210,
-    xs: {house: 14, bbOut: 50, so: 132, tank: [176, 66], ox: 290, bbIn: 372, well: 406}})}</svg>`;
+  return `<svg class="bs" viewBox="0 0 420 452">${BS_CSS}${wsColsGeo(d, {W: 420, H: 452, k: .8, y0: 54, top: 132, bot: 300, cw: 50, drainY: 368, cartH: 60, tankY: 206, tankH: 92, wellH: 92, id: "wcc", flowX: 210, lx: 14, dOff: 44, compact: true,
+    xs: {house: 24, bbOut: 64, so: 130, tank: [184, 68], ox: 298, bbIn: 354, well: 402}})}</svg>`;
 }
 /* --- В «Плитки» */
 function wCard(kind, v, x, y, w, h, d) {

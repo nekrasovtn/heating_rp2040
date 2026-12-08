@@ -109,6 +109,8 @@ function themeVars(ui, darkMode) {
   const P = pal && pal[2] ? pal[2][th.dark ? 1 : 0] : [v.heat, v.cold, v.accent, v.warn, v.ok];
   const out = Object.entries(v).map(([k, x]) => `--${k}:${x}`);
   ["heat", "cold", "acc", "warn", "ok"].forEach((k, i) => out.push(`--ch-${k}:${P[i]}`));
+  // прозрачность карточек 0..90 % (по умолчанию - как в теме); заодно чуть сильнее граница, чтобы карточка читалась
+  if (ui.glass != null) { const g = clamp(+ui.glass, 0, 90); out.push(`--card:color-mix(in srgb,var(--solid) ${100 - g}%,transparent)`); }
   out.push(`--blur:${ui.blur ?? 18}px`, `--bgimg:${bgCss(ui.bg || "mist", ui.bg_image, {v, dark: th.dark})}`);
   return {css: out.join(";"), theme: th, name: t};
 }
@@ -435,7 +437,7 @@ const BS_CSS = `<style>
   .bs .dt{fill:none;stroke-width:5.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:0 22;animation:bsmv 1.6s linear infinite}
   .bs .dt.f{animation-duration:1s} .bs .dt.s{stroke-width:4}
   @keyframes bsmv{to{stroke-dashoffset:-22}}
-  .bs .H{stroke:var(--heat)} .bs .C{stroke:var(--cold)} .bs .D{stroke:color-mix(in srgb,var(--heat) 60%,var(--warn))} .bs .M{stroke:color-mix(in srgb,var(--muted) 70%,transparent)} .bs .A{stroke:var(--accent)}
+  .bs .H{stroke:var(--heat)} .bs .C{stroke:var(--cold)} .bs .D{stroke:color-mix(in srgb,var(--heat) 60%,var(--warn))} .bs .M{stroke:color-mix(in srgb,var(--muted) 70%,transparent)} .bs .A{stroke:var(--accent)} .bs .R{stroke:color-mix(in srgb,var(--warn) 55%,var(--cold))} .bs .B{stroke:color-mix(in srgb,var(--muted) 60%,var(--cold))}
   .bs .bg{fill:var(--solid);stroke:color-mix(in srgb,var(--ink) 9%,transparent);stroke-width:1}
   .bs .bg.on{stroke:color-mix(in srgb,var(--heat) 45%,transparent)} .bs .bg.onc{stroke:color-mix(in srgb,var(--cold) 50%,transparent)} .bs .bg.bad{stroke:color-mix(in srgb,var(--bad) 50%,transparent)}
   .bs .chip{fill:var(--chip)} .bs .chipH{fill:color-mix(in srgb,var(--heat) 13%,transparent)} .bs .chipC{fill:color-mix(in srgb,var(--cold) 14%,transparent)}
@@ -502,6 +504,8 @@ function heatData(ctx) {
     tank: ctx.num(H("sensor/Boiler Бойлер: температура")), power: ctx.txt(H("select/Счётчик энергии: мощность котла")),
     zones: ctx.zones().map(z => ctx.zone(z)),
   };
+  d.recMode = ctx.txt(H("select/Рециркуляция: режим"));
+  d.recFrom = (ctx.txt(H("time/Рециркуляция: начало")) || "").slice(0, 5); d.recTo = (ctx.txt(H("time/Рециркуляция: конец")) || "").slice(0, 5);
   const bc = ctx.st(H("climate/Boiler Бойлер"));
   d.tankSet = bc && bc.attributes.temperature != null ? +bc.attributes.temperature : null;
   d.floorFlow = d.pumpFloor && !d.prio; d.dhwFlow = d.pumpBoiler || d.prio; d.any = d.floorFlow || d.dhwFlow || d.demand;
@@ -585,86 +589,152 @@ function hsFlowC(d) {
     ${d.zones.map((z, i) => roomChip(z, 52, R0 + i * 58, W - 64)).join("")}
   </svg>`;
 }
-/* --- Б «Чертёж»: подача и обратка, коллектор блоком, бойлер между трубами (без пересечений) */
+/* --- Б «Чертёж»: технологическая схема - подача/обратка, датчики, змеевик бойлера, ГВС с рециркуляцией, коллектор */
+const PLAN_DEFS = `<defs>
+  <pattern id="bsgrid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" style="fill:color-mix(in srgb,var(--muted) 22%,transparent)"/></pattern>
+  <linearGradient id="bstank" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb,var(--heat) 30%,transparent)"/><stop offset=".55" style="stop-color:color-mix(in srgb,var(--heat) 12%,transparent)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--cold) 20%,transparent)"/></linearGradient>
+</defs>`;
+function planGrid(w, h) { return `<rect x="0" y="0" width="${w}" height="${h}" rx="16" fill="url(#bsgrid)"/>`; }
+/** датчик температуры на трубе: кружок с риской и значение */
+function tSens(x, y, v, cls, dy = -12, anchor = "middle") {
+  return `<g transform="translate(${x},${y})"><circle r="6" class="bg" style="stroke:var(--ink);stroke-opacity:.35"/><path d="M0 -3 V2" style="stroke:var(--ink)" stroke-width="1.6" stroke-linecap="round"/></g>
+    <text x="${x}" y="${y + dy}" text-anchor="${anchor}" class="n ${cls}" style="font-size:12.5px">${T1(v)}</text>`;
+}
+/** стрелка направления на трубе */
+function chev(x, y, dir, on) {
+  const r = {r: 0, l: 180, d: 90, u: -90}[dir] || 0;
+  return `<path d="M-3 -4 L2 0 L-3 4" transform="translate(${x},${y}) rotate(${r})" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="stroke:var(--ink);opacity:${on ? .55 : .25}"/>`;
+}
 function planRoom(z, x, y, w) {
-  const s = zst(z);
-  return `<g transform="translate(${x},${y})" data-act="zone" class="hot" style="${s === "off" ? "opacity:.55" : ""}"><rect width="${w}" height="56" rx="16" class="bg ${s === "on" ? "on" : ""}"/>
-    <rect x="0" y="12" width="4" height="32" rx="2" style="fill:${s === "on" ? "var(--heat)" : "color-mix(in srgb,var(--ink) 12%,transparent)"}"/>
-    <text x="18" y="24" class="n">${esc(z.name)}</text><text x="18" y="42" class="l">${zsub(z)}${z.floorV != null && z.airV != null ? ` · пол ${fmt(z.floorV, 1)}°` : ""}</text>
-    <text x="${w - 18}" y="27" text-anchor="end" class="v">${T1(z.cur)}</text><text x="${w - 18}" y="43" text-anchor="end" class="l">→ ${T1(z.set)}</text></g>`;
+  const s = zst(z), p = clamp(z.pow || 0, 0, 100);
+  return `<g transform="translate(${x},${y})" data-act="zone" class="hot" style="${s === "off" ? "opacity:.55" : ""}"><rect width="${w}" height="52" rx="14" class="bg ${s === "on" ? "on" : ""}"/>
+    <text x="14" y="21" class="n">${esc(z.name)}</text><text x="14" y="38" class="l">${zsub(z)}${z.floorV != null && z.airV != null ? ` · пол ${fmt(z.floorV, 1)}°` : ""}</text>
+    <text x="${w - 14}" y="23" text-anchor="end" class="v">${T1(z.cur)}</text><text x="${w - 14}" y="39" text-anchor="end" class="l">→ ${T1(z.set)}</text>
+    <rect x="14" y="45" width="${w - 28}" height="3" rx="1.5" class="chip"/><rect x="14" y="45" width="${((w - 28) * p / 100).toFixed(1)}" height="3" rx="1.5" style="fill:var(--heat);opacity:${s === "on" ? .9 : .35}"/></g>`;
 }
+/** бойлер косвенного нагрева: слои воды (горячая сверху), змеевик, шкала, уставка */
 function planTank(d, x, y, w, h) {
-  const lvl = d.tankPct == null ? 0 : d.tankPct / 100, bh = h - 36;
-  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot"><rect width="${w}" height="${h}" rx="${Math.min(30, w / 3)}" class="bg ${d.dhwFlow ? "on" : ""}"/>
-    <rect x="${w - 18}" y="18" width="6" height="${bh}" rx="3" class="chip"/><rect x="${w - 18}" y="${18 + bh * (1 - lvl)}" width="6" height="${bh * lvl}" rx="3" style="fill:var(--heat)"/>
-    <text x="${(w - 18) / 2}" y="${h / 2 - 6}" text-anchor="middle" class="v">${T1(d.tank)}</text><text x="${(w - 18) / 2}" y="${h / 2 + 10}" text-anchor="middle" class="l">${d.tankSet != null ? `из ${fmt(d.tankSet, 0)}°` : ""}</text>
-    <text x="${(w - 18) / 2}" y="${h - 16}" text-anchor="middle" class="n">Бойлер</text></g>`;
+  const lvl = d.tankPct == null ? 0 : d.tankPct / 100, bh = h - 40, cx0 = 14, cx1 = w - 34;
+  const turns = Math.max(3, Math.floor((h - 90) / 18)), cy0 = 40;
+  let coil = `M0 ${cy0} H${cx0}`;
+  for (let i = 0; i < turns; i++) { const yy = cy0 + i * 18; coil += ` H${cx1} Q${cx1 + 9} ${yy} ${cx1 + 9} ${yy + 9} Q${cx1 + 9} ${yy + 18} ${cx1} ${yy + 18} H${cx0}`; }
+  const cyE = cy0 + turns * 18;
+  coil += ` V${h}`;
+  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot">
+    <rect width="${w}" height="${h}" rx="${Math.min(24, w / 3)}" class="bg ${d.dhwFlow ? "on" : ""}"/>
+    <rect x="4" y="4" width="${w - 8}" height="${h - 8}" rx="${Math.min(20, w / 3 - 4)}" fill="url(#bstank)"/>
+    <path d="${coil}" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="stroke:${d.dhwFlow ? "var(--heat)" : "color-mix(in srgb,var(--muted) 55%,transparent)"};${d.dhwFlow ? "" : "opacity:.7"}"/>
+    <rect x="${w - 16}" y="20" width="6" height="${bh}" rx="3" class="chip"/><rect x="${w - 16}" y="${20 + bh * (1 - lvl)}" width="6" height="${bh * lvl}" rx="3" style="fill:var(--heat)"/>
+    <g transform="translate(${(w - 18) / 2},${Math.min(cyE + 22, h - 30)})"><rect x="-30" y="-15" width="60" height="34" rx="9" class="bg"/>
+      <text y="1" text-anchor="middle" class="v">${T1(d.tank)}</text><text y="14" text-anchor="middle" class="l" style="font-size:10px">${d.tankSet != null ? `из ${fmt(d.tankSet, 0)}°` : ""}</text></g>
+    <text x="${w / 2}" y="${-10}" text-anchor="middle" class="n">Бойлер</text></g>`;
 }
+/** котёл: теплообменник и горелка/ТЭН */
 function planBoiler(d, x, y, w, h, temps = false) {
-  return `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="18" class="bg ${d.demand ? "on" : ""}"/>
-    <text x="${w / 2}" y="28" text-anchor="middle" class="n">Котёл</text>
-    <rect x="${w * .17}" y="42" width="${w * .66}" height="50" rx="10" class="chip"/>
-    ${[56, 67, 78].map(yy => `<path d="M${w * .28} ${yy} H${w * .72}" fill="none" style="stroke:${d.demand ? "var(--heat)" : "color-mix(in srgb,var(--muted) 55%,transparent)"}" stroke-width="3" stroke-linecap="round"/>`).join("")}
-    <text x="${w / 2}" y="${116}" text-anchor="middle" class="l ${d.demand ? "hc" : ""}" style="font-weight:700">${d.demand ? "греет" : "ожидание"}</text>
-    <text x="${w / 2}" y="${132}" text-anchor="middle" class="l">${esc(d.power || "")}</text>
-    ${temps ? `<text x="${w / 2}" y="${h - 14}" text-anchor="middle" class="l"><tspan class="hc" style="font-weight:700">${T1(d.sup)}</tspan> / <tspan class="cc" style="font-weight:700">${T1(d.ret)}</tspan></text>` : ""}</g>`;
+  const on = d.demand, c = on ? "var(--heat)" : "color-mix(in srgb,var(--muted) 55%,transparent)", hx = w * .2, hw = w * .6, q = hw / 8;
+  const wave = yy => `M${hx} ${yy} q${q} -9 ${2 * q} 0 t${2 * q} 0 t${2 * q} 0 t${2 * q} 0`;
+  return `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="18" class="bg ${on ? "on" : ""}"/>
+    <text x="${w / 2}" y="24" text-anchor="middle" class="n">Котёл</text>
+    <rect x="${hx - 8}" y="36" width="${hw + 16}" height="58" rx="10" class="${on ? "chipH" : "chip"}"/>
+    <path d="${wave(54)} ${wave(68)}" fill="none" stroke-width="2.2" stroke-linecap="round" style="stroke:${c}"/>
+    <path d="M${hx} 84 H${hx + hw}" stroke-width="3.2" stroke-linecap="round" style="stroke:${c};${on ? "" : "opacity:.6"}"/>
+    ${on ? `<circle class="rise" cx="${w / 2 - 10}" cy="62" r="2" style="fill:var(--heat)"/><circle class="rise" cx="${w / 2 + 8}" cy="66" r="2" style="fill:var(--heat);animation-delay:.8s"/>` : ""}
+    <text x="${w / 2}" y="114" text-anchor="middle" class="l ${on ? "hc" : ""}" style="font-weight:700">${on ? "греет" : "ожидание"}</text>
+    ${d.power ? `<text x="${w / 2}" y="130" text-anchor="middle" class="l">${esc(d.power)}</text>` : ""}
+    ${temps ? `<text x="${w / 2}" y="${h - 12}" text-anchor="middle" class="l"><tspan class="hc" style="font-weight:700">${T1(d.sup)}</tspan> / <tspan class="cc" style="font-weight:700">${T1(d.ret)}</tspan></text>` : ""}</g>`;
 }
 function planPump(on, x, y, r = 13) { return `<g transform="translate(${x},${y})"><circle r="${r}" class="bg"/>${impeller(on, "var(--accent)", r / 22)}</g>`; }
-function planValve(prio, x, y) { return `<g transform="translate(${x},${y})"><path d="M-12 -8 L0 0 L-12 8Z M12 -8 L0 0 L12 8Z M-8 12 L0 0 L8 12Z" style="fill:var(--solid);stroke:${prio ? "var(--warn)" : "var(--muted)"}" stroke-width="1.5" stroke-linejoin="round"/></g>`; }
+function planValve(prio, x, y) {
+  const c = prio ? "var(--warn)" : "var(--muted)";
+  return `<g transform="translate(${x},${y})"><path d="M-12 -8 L0 0 L-12 8Z M12 -8 L0 0 L12 8Z M-8 12 L0 0 L8 12Z" style="fill:var(--solid);stroke:${c}" stroke-width="1.5" stroke-linejoin="round"/>
+    <rect x="-6" y="-20" width="12" height="9" rx="2" style="fill:var(--solid);stroke:${c}" stroke-width="1.4"/><path d="M0 -11 V0" style="stroke:${c}" stroke-width="1.4"/></g>`;
+}
+/** точки разбора ГВС + рециркуляция */
+function planTaps(d, x, y, w, h) {
+  const rec = d.recMode && d.recMode !== "Выключено", sched = /Расписание/.test(d.recMode || "") && d.recFrom;
+  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot"><rect width="${w}" height="${h}" rx="16" class="bg ${d.pumpRec ? "on" : ""}"/>
+    <g transform="translate(22,24)" style="stroke:var(--heat)"><path class="ic" d="M-8 -6 h10 a4 4 0 0 1 4 4 v3 M-8 -9 v6 M-11 -9 h6 M6 4 v2"/>${d.pumpRec ? `<circle class="drip" cx="6" cy="8" r="1.8" style="fill:var(--cold)"/>` : ""}</g>
+    <text x="40" y="22" class="n">Краны ГВС</text><text x="40" y="37" class="l">горячая вода</text>
+    <text x="14" y="${h - 30}" class="l" style="font-weight:700;fill:${rec ? "var(--ink)" : "var(--muted)"}">рециркуляция</text>
+    <text x="14" y="${h - 14}" class="l ${d.pumpRec ? "hc" : ""}">${rec ? esc((d.recMode || "").toLowerCase()) + (d.pumpRec ? " · идёт" : "") : "выключена"}${sched ? ` · ${d.recFrom}–${d.recTo}` : ""}</text></g>`;
+}
+function planLegend(x, y, items) {
+  let cx = x;
+  return items.map(([cls, t, dash]) => { const s = `<g transform="translate(${cx},${y})"><path d="M0 0 H22" class="pf ${cls}" ${dash ? `stroke-dasharray="4 4"` : ""}/><text x="28" y="4" class="l">${t}</text></g>`; cx += 40 + t.length * 6.6; return s; }).join("");
+}
 function hsPlan(d) {
-  const n = Math.max(d.zones.length, 1), R0 = 44, RS = 72, RX = 620, RW = 340;
-  const rowsEnd = R0 + (n - 1) * RS + 56;
-  const yS = 108, yR = Math.max(326, rowsEnd - 10), Hh = Math.max(400, rowsEnd + 30, yR + 50);
-  const BX0 = 44, BX1 = 150, VX = 318, TX = 360, TW = 88, TY = yS + 40, TH = 140, MX0 = 540, MX1 = 592;
-  const BY0 = yS - 34, BH = Math.min(yR - yS + 68, 240), BXC = (BX0 + BX1) / 2;
-  const mTop = Math.min(R0 + 8, yS - 20), mBot = Math.max(rowsEnd - 8, yR + 20);
+  const n = Math.max(d.zones.length, 1), RS = 62, RH = 52, MX0 = 618, MX1 = 664, RX = 692, RW = 280;
+  const yS = 112, BX0 = 40, BX1 = 170, BXC = (BX0 + BX1) / 2, BY0 = 70, BH = 180;
+  const VX = 290, TX = 330, TW = 112, TY = 196, TH = 196, yR = TY + TH + 46, PX = 528;
+  const rowsH = n * RS - (RS - RH), R0 = Math.max(24, Math.round((yS + yR) / 2 - rowsH / 2)), rowsEnd = R0 + rowsH;
+  const mTop = Math.min(yS - 26, R0 - 6), mBot = Math.max(yR + 26, rowsEnd + 6), LY = Math.max(mBot, BY0 + BH) + 36, Hh = LY + 22;
+  const AX = 478, AW = 120, AY = TY + 6, AH = 132, hotY = TY + 34, recY = AY + AH - 28, cwY = TY + TH - 24;
+  const sup = d.floorFlow || d.dhwFlow, ret = d.floorFlow || d.dhwFlow;
   const rows = d.zones.map((z, i) => { const ry = R0 + i * RS, on = d.floorFlow && z.real && z.mode !== "off";
-    return pp(`M${MX1} ${ry + 18} H${RX}`, "H", on) + pp(`M${RX} ${ry + 38} H${MX1}`, "C", on); }).join("");
-  return `<svg class="bs" viewBox="0 0 1000 ${Hh}">${BS_CSS}
-    ${weatherChip(40, 20, d.out, d.sun)}
-    ${BY0 + BH >= yR + 20 ? pp(`M${MX0} ${yR} H${BX1}`, "C", d.floorFlow || d.dhwFlow) : pp(`M${MX0} ${yR} H${BXC + 12} Q${BXC} ${yR} ${BXC} ${yR - 12} V${BY0 + BH}`, "C", d.floorFlow || d.dhwFlow)}
-    ${pp(`M${TX + TW / 2} ${TY + TH} V${yR}`, "C", d.dhwFlow)}
-    ${pp(`M${BX1} ${yS} H${VX - 12}`, "H", d.any, {fast: true})}
-    ${pp(`M${VX} ${yS + 12} V${TY + 30} Q${VX} ${TY + 44} ${VX + 14} ${TY + 44} H${TX}`, "D", d.dhwFlow)}
+    return pp(`M${MX1} ${ry + 16} H${RX}`, "H", on) + pp(`M${RX} ${ry + 36} H${MX1}`, "C", on) +
+      `<rect x="${MX1 - 18}" y="${ry + 10}" width="12" height="12" rx="3" style="fill:${on ? "var(--heat)" : "var(--chip)"};stroke:color-mix(in srgb,var(--ink) 14%,transparent)"/>`; }).join("");
+  return `<svg class="bs" viewBox="0 0 1000 ${Hh}">${BS_CSS}${PLAN_DEFS}${planGrid(1000, Hh)}
+    ${weatherChip(BX0, 18, d.out, d.sun)}
+    ${pp(`M${MX0} ${yR} H${BXC + 14} Q${BXC} ${yR} ${BXC} ${yR - 14} V${BY0 + BH}`, "C", ret)}
+    ${pp(`M${TX + 14} ${TY + TH} V${yR}`, "C", d.dhwFlow)}
+    ${pp(`M${BX1} ${yS} H${VX - 12}`, "H", sup, {fast: true})}
+    ${pp(`M${VX} ${yS + 12} V${TY + 28} Q${VX} ${TY + 40} ${VX + 12} ${TY + 40} H${TX}`, "D", d.dhwFlow)}
     ${pp(`M${VX + 12} ${yS} H${MX0}`, "H", d.floorFlow)}
-    ${pp(`M${TX + TW} ${TY + 30} H${TX + TW + 52}`, "D", d.pumpRec)}
-    <path d="M${TX + TW + 52} ${TY + 30} h6 a5 5 0 0 1 5 5 v5" fill="none" stroke-width="3" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--muted) 70%,transparent)"/>${d.pumpRec ? `<circle class="drip" cx="${TX + TW + 63}" cy="${TY + 46}" r="2" style="fill:var(--cold)"/>` : ""}
+    ${pp(`M${TX + TW} ${hotY} H${AX}`, "D", d.pumpRec)}
+    ${pp(`M${AX} ${recY} H${TX + TW}`, "D", d.pumpRec)}
+    ${pp(`M${AX + 44} ${cwY} H${TX + TW}`, "C", false)}<circle cx="${AX + 44}" cy="${cwY}" r="4" class="bg" style="stroke:var(--cold)"/>
+    ${chev(220, yS, "r", sup)}${chev(VX + 60, yS, "r", d.floorFlow)}${chev(VX, TY + 4, "d", d.dhwFlow)}${chev(470, yR, "l", ret)}${chev(TX + TW + 14, hotY, "r", d.pumpRec)}${chev(AX - 8, recY, "l", d.pumpRec)}
     ${rows}
-    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${mBot - mTop}" rx="14" class="bg"/>
-    <path d="M${MX0 + 16} ${mTop + 14} V${mBot - 14} M${MX1 - 16} ${mTop + 14} V${mBot - 14}" fill="none" stroke-width="4" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--ink) 8%,transparent)"/>
+    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${mBot - mTop}" rx="13" class="bg"/>
+    <path d="M${MX0 + 13} ${mTop + 14} V${mBot - 14}" fill="none" stroke-width="5" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--heat) ${d.floorFlow ? 45 : 14}%,transparent)"/>
+    <path d="M${MX0 + 26} ${mTop + 14} V${mBot - 14}" fill="none" stroke-width="5" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--cold) ${d.floorFlow ? 45 : 14}%,transparent)"/>
     <text x="${(MX0 + MX1) / 2}" y="${mTop - 10}" text-anchor="middle" class="cap">коллектор</text>
     ${planBoiler(d, BX0, BY0, BX1 - BX0, BH)}
-    ${planValve(d.prio, VX, yS)}
+    ${planValve(d.prio, VX, yS)}<text x="${VX}" y="${yS - 28}" text-anchor="middle" class="l">${d.prio ? "приоритет ГВС" : "3-ход. клапан"}</text>
     ${planTank(d, TX, TY, TW, TH)}
-    ${planPump(d.pumpBoiler, VX, TY + 6, 12)}
-    ${planPump(d.pumpFloor, 466, yS, 14)}<text x="466" y="${yS + 32}" text-anchor="middle" class="l">насос пола</text>
-    ${planPump(d.pumpRec, TX + TW + 26, TY + 30, 10)}<text x="${TX + TW + 26}" y="${TY + 56}" text-anchor="middle" class="l">ГВС</text>
-    <text x="172" y="${yS - 12}" class="l">подача <tspan class="hc" style="font-weight:750;font-size:13px">${T1(d.sup)}</tspan></text>
-    <text x="${BY0 + BH >= yR + 20 ? 172 : BXC + 14}" y="${yR + 24}" class="l">обратка <tspan class="cc" style="font-weight:750;font-size:13px">${T1(d.ret)}</tspan></text>
+    ${planPump(d.pumpBoiler, VX, TY - 18, 11)}<text x="${VX - 18}" y="${TY - 14}" text-anchor="end" class="l">насос</text>
+    ${planPump(d.pumpFloor, PX, yS, 14)}<text x="${PX}" y="${yS + 32}" text-anchor="middle" class="l">насос пола</text>
+    ${planTaps(d, AX, AY, AW, AH)}
+    ${planPump(d.pumpRec, (TX + TW + AX) / 2, recY, 10)}
+    <text x="${AX + 54}" y="${cwY + 4}" class="l cc" style="font-weight:700">ХВС</text>
+    ${tSens(210, yS, d.sup, "hc")}${tSens(230, yR, d.ret, "cc", 22)}
+    <text x="${BX1 + 8}" y="${yS + 22}" class="l">подача</text><text x="${BX1 + 70}" y="${yR - 10}" class="l">обратка</text>
     ${d.zones.map((z, i) => planRoom(z, RX, R0 + i * RS, RW)).join("")}
+    ${planLegend(BX0, LY, [["H", "подача"], ["C", "обратка"], ["D", "контур бойлера и ГВС"]])}
   </svg>`;
 }
 function hsPlanC(d) {
-  const n = Math.max(d.zones.length, 1), W = 420, yS = 48, yR = 214, R0 = 258, RS = 66, CX = 72, CW = W - CX - 16;
-  const rowsEnd = R0 + (n - 1) * RS + 56, Hh = rowsEnd + 14, MX0 = 16, MX1 = 56, mTop = 244;
+  const n = Math.max(d.zones.length, 1), W = 420, yS = 56, BX0 = 14, BW = 92, BY0 = 40, BH = 160;
+  const VX = 138, TX = 164, TW = 84, TY = 92, TH = 130, yR = TY + TH + 30, yF = yR + 16, mTop = yF + 26;
+  const AX = 286, AW = 120, AY = TY, AH = 98, hotY = TY + 22, recY = AY + AH - 24, cwY = TY + TH - 16;
+  const RS = 62, R0 = mTop + 16, CX = 74, CW = W - CX - 14, rowsEnd = R0 + (n - 1) * RS + 52, LY = rowsEnd + 30, Hh = LY + 16;
+  const MX0 = 16, MX1 = 58, sup = d.floorFlow || d.dhwFlow;
   const rows = d.zones.map((z, i) => { const ry = R0 + i * RS, on = d.floorFlow && z.real && z.mode !== "off";
-    return pp(`M${MX1} ${ry + 18} H${CX}`, "H", on) + pp(`M${CX} ${ry + 38} H${MX1}`, "C", on); }).join("");
-  return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}
-    <text x="${W - 14}" y="22" text-anchor="end" class="l">улица <tspan style="font-weight:750;fill:var(--ink)">${T1(d.out)}</tspan></text>
-    ${pp(`M24 ${mTop} V${yR} H60`, "C", d.floorFlow)}
-    ${pp(`M196 180 V${yR} H60`, "C", d.dhwFlow)}
-    ${pp(`M60 ${yR} V184`, "C", d.floorFlow || d.dhwFlow)}
-    ${pp(`M104 ${yS} H130`, "H", d.any, {fast: true})}
-    ${pp(`M142 ${yS + 12} V96 Q142 108 154 108 H158`, "D", d.dhwFlow)}
-    ${pp(`M154 ${yS} H${W - 24} V${yR + 14} H44 V${mTop}`, "H", d.floorFlow)}
+    return pp(`M${MX1} ${ry + 16} H${CX}`, "H", on) + pp(`M${CX} ${ry + 36} H${MX1}`, "C", on) +
+      `<rect x="${MX1 - 12}" y="${ry + 11}" width="10" height="10" rx="3" style="fill:${on ? "var(--heat)" : "var(--chip)"};stroke:color-mix(in srgb,var(--ink) 14%,transparent)"/>`; }).join("");
+  return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}${PLAN_DEFS}${planGrid(W, Hh)}
+    <text x="14" y="22" class="l">улица <tspan style="font-weight:750;fill:var(--ink)">${T1(d.out)}</tspan></text>
+    ${pp(`M28 ${mTop} V${yR} H${BX0 + BW / 2}`, "C", d.floorFlow)}
+    ${pp(`M${TX + 14} ${TY + TH} V${yR} H${BX0 + BW / 2}`, "C", d.dhwFlow)}
+    ${pp(`M${BX0 + BW / 2} ${yR} V${BY0 + BH}`, "C", sup)}
+    ${pp(`M${BX0 + BW} ${yS} H${VX - 12}`, "H", sup, {fast: true})}
+    ${pp(`M${VX} ${yS + 12} V${TY + 16} Q${VX} ${TY + 28} ${VX + 12} ${TY + 28} H${TX}`, "D", d.dhwFlow)}
+    ${pp(`M${VX + 12} ${yS} H${W - 24} Q${W - 12} ${yS} ${W - 12} ${yS + 12} V${yF - 12} Q${W - 12} ${yF} ${W - 24} ${yF} H${48 + 12} Q48 ${yF} 48 ${yF + 12} V${mTop}`, "H", d.floorFlow)}
+    ${pp(`M${TX + TW} ${hotY} H${AX}`, "D", d.pumpRec)}
+    ${pp(`M${AX} ${recY} H${TX + TW}`, "D", d.pumpRec)}
+    ${pp(`M${TX + TW - 18} ${TY + TH} V${cwY + 30}`, "C", false)}
     ${rows}
-    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${rowsEnd - mTop - 4}" rx="12" class="bg"/>
-    ${planBoiler(d, 14, 24, 92, 160, true)}
-    ${planValve(d.prio, 142, yS)}
-    ${planTank(d, 158, 72, 76, 108)}
-    ${planPump(d.pumpBoiler, 142, 82, 10)}
-    ${planPump(d.pumpFloor, 290, yS, 13)}
+    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${rowsEnd - mTop + 4}" rx="12" class="bg"/>
+    ${planBoiler(d, BX0, BY0, BW, BH, true)}
+    ${planValve(d.prio, VX, yS)}
+    ${planTank(d, TX, TY, TW, TH)}
+    ${planPump(d.pumpBoiler, VX, TY - 8, 9)}
+    ${planPump(d.pumpFloor, 336, yS, 12)}<text x="336" y="${yS - 18}" text-anchor="middle" class="l">насос пола</text>
+    ${planTaps(d, AX, AY, AW, AH)}
+    ${planPump(d.pumpRec, (TX + TW + AX) / 2, recY, 9)}
+    <text x="${TX + TW - 12}" y="${cwY + 30}" class="l cc" style="font-weight:700">ХВС</text>
     ${d.zones.map((z, i) => planRoom(z, CX, R0 + i * RS, CW)).join("")}
+    ${planLegend(14, LY, [["H", "подача"], ["C", "обратка"], ["D", "бойлер и ГВС"]])}
   </svg>`;
 }
 /* --- В «Плитки»: карточки устройств с короткими соединениями */
@@ -842,69 +912,123 @@ function wsFlowC(d) {
   return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}${s}${nodes.map(n => n.svg).join("")}${lbl}</svg>`;
 }
 /* --- Б «Колонны» */
-function colG(v, x, top, bot, cw) {
-  const h = bot - top, inner = h - 24, f = v.res == null ? .5 : clamp(v.res / 100, 0, 1), fh = Math.max(cw - 24, inner * f);
+const WATER_DEFS = id => `<defs>
+  <pattern id="${id}g" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.5" style="fill:color-mix(in srgb,var(--ink) 22%,transparent)"/><circle cx="5.5" cy="5.5" r="1.2" style="fill:color-mix(in srgb,var(--ink) 14%,transparent)"/></pattern>
+  <pattern id="${id}s" width="9" height="8" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="3.6" height="3.6" rx="1" style="fill:color-mix(in srgb,var(--ink) 16%,var(--solid))"/><rect x="5.4" y="4.6" width="3" height="3" rx="1" style="fill:color-mix(in srgb,var(--ink) 10%,var(--solid))"/></pattern>
+  <pattern id="${id}d" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" style="fill:color-mix(in srgb,var(--muted) 22%,transparent)"/></pattern>
+</defs>`;
+/** управляющая головка клапана: привод, корпус, экран, кнопки */
+function headG(v, x, top, hw, k) {
+  const bad = !v.link, y = top - 44 * k, h = 36 * k;
   return `<g data-nav="w_regen" class="hot">
-    <rect x="${x - Math.max(cw, 64) / 2 - 10}" y="${top - 40}" width="${Math.max(cw, 64) + 20}" height="30" rx="10" class="bg ${v.reg ? "onc" : !v.link ? "bad" : ""}"/>
-    <rect x="${x - Math.max(cw, 64) / 2}" y="${top - 34}" width="${Math.max(cw, 64)}" height="18" rx="5" class="lcd" opacity="${v.link ? 1 : .4}"/><text x="${x}" y="${top - 21}" text-anchor="middle" class="lcdt">${esc((v.link ? v.disp : "нет связи") || "—").slice(0, 9)}</text>
-    <rect x="${x - cw / 2}" y="${top}" width="${cw}" height="${h}" rx="${cw / 2}" class="bg ${v.reg ? "onc" : ""}"/>
-    <rect x="${x - cw / 2 + 12}" y="${bot - 12 - fh}" width="${cw - 24}" height="${fh}" rx="${(cw - 24) / 2}" style="fill:${vcol(v)};opacity:.75;transition:all .8s"/>
-    ${!v.reg ? `<circle class="rise" cx="${x - 6}" cy="${bot - 26}" r="2" fill="#fff"/><circle class="rise" cx="${x + 7}" cy="${bot - 30}" r="2" fill="#fff" style="animation-delay:.9s"/>` : ""}</g>`;
+    <rect x="${x - 12 * k}" y="${y - 10 * k}" width="${24 * k}" height="${12 * k}" rx="${4 * k}" class="bg"/>
+    <rect x="${x - hw / 2}" y="${y}" width="${hw}" height="${h}" rx="${10 * k}" class="bg ${v.reg ? "onc" : bad ? "bad" : ""}"/>
+    <rect x="${x - hw / 2 + 7 * k}" y="${y + 8 * k}" width="${hw - 26 * k}" height="${20 * k}" rx="${5 * k}" class="lcd" opacity="${bad ? .4 : 1}"/>
+    <text x="${x - 6.5 * k}" y="${y + 22 * k}" text-anchor="middle" class="lcdt" style="font-size:${11 * k}px">${esc((bad ? "нет связи" : v.disp) || "—").slice(0, 9)}</text>
+    <circle cx="${x + hw / 2 - 10 * k}" cy="${y + 12 * k}" r="${2.6 * k}" class="chip"/><circle cx="${x + hw / 2 - 10 * k}" cy="${y + 23 * k}" r="${2.6 * k}" class="chip"/></g>`;
 }
-function cartG(bb, x, y0, h) {
-  const f = bb.res == null ? .5 : clamp(bb.res / 100, 0, 1), ih = h - 20;
-  return `<g data-nav="w_filters" class="hot"><rect x="${x - 12}" y="${y0}" width="24" height="${h}" rx="12" class="bg ${bb.res != null && bb.res < 10 ? "bad" : ""}"/>
-    <rect x="${x - 6}" y="${y0 + 10 + ih * (1 - f)}" width="12" height="${Math.max(6, ih * f)}" rx="6" style="fill:${bbCol(bb.res)};opacity:.75"/></g>`;
+/** колонна: баллон, загрузка (ресурс - нижняя цветная часть), гравий, водоподъёмная труба, направление потока */
+function colG(v, x, top, bot, cw, id, flowing) {
+  const r = cw / 2, m0 = top + r * .9, m1 = bot - 16, f = v.res == null ? .5 : clamp(v.res / 100, 0, 1), mh = m1 - m0, rh = mh * f;
+  const cid = `${id}${v.id}c`, up = v.reg, arr = (yy, dir) => `<path d="M-4 ${dir * -3} L0 ${dir * 3} L4 ${dir * -3}" transform="translate(0,${yy})" fill="none" stroke-width="1.8" stroke-linecap="round" style="stroke:${up ? "var(--cold)" : "var(--ink)"};opacity:${up || flowing ? .7 : .25}"/>`;
+  return `<g data-nav="w_regen" class="hot">
+    <rect x="${x - r}" y="${top}" width="${cw}" height="${bot - top}" rx="${r}" class="bg ${v.reg ? "onc" : ""}"/>
+    <clipPath id="${cid}"><rect x="${x - r + 5}" y="${top + 5}" width="${cw - 10}" height="${bot - top - 10}" rx="${r - 5}"/></clipPath>
+    <g clip-path="url(#${cid})">
+      <rect x="${x - r}" y="${m0}" width="${cw}" height="${mh}" style="fill:color-mix(in srgb,var(--muted) 16%,transparent)"/>
+      <rect x="${x - r}" y="${m1 - rh}" width="${cw}" height="${rh}" style="fill:${vcol(v)};opacity:.55;transition:all .8s"/>
+      <rect x="${x - r}" y="${m0}" width="${cw}" height="${mh}" fill="url(#${id}g)"/>
+      <rect x="${x - r}" y="${m1}" width="${cw}" height="${bot - m1}" style="fill:color-mix(in srgb,var(--muted) 32%,transparent)"/>
+      <path d="M${x - r} ${m0} H${x + r}" stroke-width="1" stroke-dasharray="3 3" style="stroke:var(--muted);opacity:.5"/>
+    </g>
+    <path d="M${x} ${top - 6} V${bot - 10}" stroke-width="3" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--ink) 18%,transparent)"/>
+    <g transform="translate(${x - r * .5},0)">${arr(m0 + mh * .3, up ? -1 : 1)}${arr(m0 + mh * .62, up ? -1 : 1)}</g>
+    <g transform="translate(${x + r * .5},0)">${arr(m0 + mh * .3, up ? -1 : 1)}${arr(m0 + mh * .62, up ? -1 : 1)}</g>
+    ${up ? `<circle class="rise" cx="${x - 5}" cy="${m1 - 6}" r="2" fill="#fff"/><circle class="rise" cx="${x + 6}" cy="${m1 - 10}" r="2" fill="#fff" style="animation-delay:.9s"/>` : ""}
+    <rect x="${x - 19}" y="${top + 10}" width="38" height="18" rx="9" class="bg"/><text x="${x}" y="${top + 23}" text-anchor="middle" class="l" style="font-weight:750;fill:var(--ink)">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text></g>`;
 }
-function saltTankG(d, x, y, w, h, id) {
-  const sl = d.salt == null ? .5 : clamp(d.salt / 100, 0, 1), ih = h - 12;
-  return `<g data-nav="w_salt" class="hot"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="18" class="bg ${d.salt != null && d.salt < 15 ? "bad" : ""}"/>
-    <clipPath id="${id}"><rect x="${x + 6}" y="${y + 6}" width="${w - 12}" height="${ih}" rx="13"/></clipPath>
-    <g clip-path="url(#${id})"><rect x="${x + 6}" y="${y + 6 + ih * (1 - sl)}" width="${w - 12}" height="${ih * sl}" style="fill:color-mix(in srgb,var(--muted) 22%,transparent)"/>
-      <path class="wave" d="M${x} ${y + h * .62} q10 -4 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V${y + h} H${x}Z" style="fill:var(--cold)" opacity=".25"/></g>
-    <text x="${x + w / 2}" y="${y + 30}" text-anchor="middle" class="v">${d.salt != null ? fmt(d.salt, 0) + "%" : "—"}</text></g>`;
+/** корпус фильтра BB20 на магистрали: крышка на трубе, колба с картриджем */
+function bbG(bb, x, y0, h, capW) {
+  const f = bb.res == null ? .5 : clamp(bb.res / 100, 0, 1), ih = h - 14, bad = bb.res != null && bb.res < 10;
+  return `<g data-nav="w_filters" class="hot">
+    <rect x="${x - 12}" y="${y0 + 6}" width="24" height="${h}" rx="10" class="bg ${bad ? "bad" : ""}"/>
+    <rect x="${x - 6}" y="${y0 + 13 + ih * (1 - f)}" width="12" height="${Math.max(5, ih * f - 4)}" rx="5" style="fill:${bbCol(bb.res)};opacity:.7"/>
+    <rect x="${x - capW / 2}" y="${y0 - 9}" width="${capW}" height="18" rx="5" class="bg"/><path d="M${x} ${y0 - 9} V${y0 - 15}" stroke-width="3" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--ink) 25%,transparent)"/></g>`;
+}
+/** солевой бак: крышка с датчиком, соль, рассол, рассольная шахта */
+function saltG(d, x, y, w, h, id) {
+  const sl = d.salt == null ? .5 : clamp(d.salt / 100, 0, 1), ih = h - 12, bw = .32, cid = `${id}st`, low = d.salt != null && d.salt < 15;
+  return `<g data-nav="w_salt" class="hot">
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" class="bg ${low ? "bad" : ""}"/>
+    <clipPath id="${cid}"><rect x="${x + 5}" y="${y + 6}" width="${w - 10}" height="${ih}" rx="10"/></clipPath>
+    <g clip-path="url(#${cid})">
+      <rect x="${x}" y="${y + 6 + ih * (1 - bw)}" width="${w}" height="${ih * bw}" style="fill:var(--cold);opacity:.2"/>
+      <rect x="${x}" y="${y + 6 + ih * (1 - sl)}" width="${w}" height="${ih * sl}" fill="url(#${id}s)"/>
+      <path class="wave" d="M${x} ${y + 6 + ih * (1 - bw)} q8 -3 16 0 t16 0 t16 0 t16 0 t16 0 t16 0 t16 0 t16 0 V${y + h} H${x}Z" style="fill:var(--cold)" opacity=".18"/>
+    </g>
+    <rect x="${x + w - 20}" y="${y + 4}" width="10" height="${h - 10}" rx="5" style="fill:none;stroke:color-mix(in srgb,var(--ink) 22%,transparent)" stroke-width="1.5"/>
+    <rect x="${x - 4}" y="${y - 7}" width="${w + 8}" height="9" rx="4" class="bg"/>
+    <g transform="translate(${x + 18},${y - 7})"><rect x="-7" y="-6" width="14" height="7" rx="2" class="bg"/><path d="M-4 5 q4 3 8 0 M-6 9 q6 4 12 0" fill="none" stroke-width="1.2" style="stroke:var(--muted)"/></g>
+    <text x="${x + (w - 20) / 2}" y="${y + 26}" text-anchor="middle" class="v ${low ? "bc" : ""}">${d.salt != null ? fmt(d.salt, 0) + "%" : "—"}</text>
+    <text x="${x + (w - 20) / 2}" y="${y + 41}" text-anchor="middle" class="l">${d.saltKg != null ? fmt(d.saltKg, 0) + " кг" : "соль"}</text></g>`;
+}
+function drainG(x, y, on) {
+  return `<g transform="translate(${x},${y})"><path d="M-18 -8 H18 L8 8 H-8Z" class="bg"/><path d="M-6 12 V22 M6 12 V22" stroke-width="2" stroke-linecap="round" style="stroke:var(--muted);opacity:.5"/>
+    ${on ? `<circle class="drip" cx="-3" cy="10" r="2" style="fill:var(--cold)"/><circle class="drip" cx="4" cy="10" r="2" style="fill:var(--cold);animation-delay:.6s"/>` : ""}</g>`;
+}
+function wellG(x, y0, h, on) {
+  return `<g><rect x="${x - 9}" y="${y0 - 6}" width="18" height="${h}" rx="6" class="bg"/>
+    <rect x="${x - 5}" y="${y0 + h * .35}" width="10" height="${h * .65 - 10}" rx="3" style="fill:var(--cold);opacity:.22"/>
+    <rect x="${x - 4}" y="${y0 + h - 30}" width="8" height="16" rx="3" style="fill:${on ? "var(--accent)" : "color-mix(in srgb,var(--muted) 60%,transparent)"}"/>
+    <path d="M${x} ${y0} V${y0 + h - 30}" stroke-width="2" style="stroke:color-mix(in srgb,var(--ink) 20%,transparent)"/></g>`;
+}
+function houseG(x, y, k = 1) {
+  return `<g transform="translate(${x},${y}) scale(${k})"><path d="M-14 2 L0 -11 L14 2 V15 H-14Z" class="bg" style="stroke:var(--cold);stroke-opacity:.6"/><rect x="-4" y="5" width="8" height="10" rx="2" style="fill:var(--cold);opacity:.35"/></g>`;
 }
 function wsColsGeo(d, G) {
-  // G: W, y0 (магистраль), top, bot (колонны), cw, xs: {house, bbOut, so, tank:[x,w], ox, bbIn, well}, drainY, cartH, id
-  const v1 = d.so, v2 = d.ox, {y0, top, bot, cw} = G, hx = cw / 2 + 10;
-  const xO = G.xs.ox, xS = G.xs.so;
-  let s = "", lbl = "";
+  const v1 = d.so, v2 = d.ox, {y0, top, bot, cw, k} = G, hw = Math.max(cw, 64 * k) + 20 * k, id = G.id;
+  const xO = G.xs.ox, xS = G.xs.so, capW = 30 * k, hy = top - 44 * k;
   const regO = d.ox && d.ox.reg, regS = d.so && d.so.reg;
-  // магистраль: скважина -> оксидайзер -> умягчитель -> дом (входы в головки сверху, без разрывов)
-  const xin = d.ox ? xO + hx - 14 : null, xout = d.ox ? xO - hx + 14 : null;
-  if (d.ox) {
-    s += pp(`M${G.xs.well} ${y0} H${xin + 12} Q${xin} ${y0} ${xin} ${y0 + 12} V${top - 40}`, "C", d.flowing && !regO, {fast: d.flow > 6});
-    const target = d.so ? xS + hx - 14 : G.xs.house;
-    s += d.so ? pp(`M${xout} ${top - 40} V${y0 + 12} Q${xout} ${y0} ${xout - 12} ${y0} H${target + 12} Q${target} ${y0} ${target} ${y0 + 12} V${top - 40}`, "C", d.flowing && !regO && !regS)
-      : pp(`M${xout} ${top - 40} V${y0 + 12} Q${xout} ${y0} ${xout - 12} ${y0} H${G.xs.house}`, "C", d.flowing && !regO);
-  }
-  if (d.so) { const so = xS - hx + 14; s += pp(`M${so} ${top - 40} V${y0 + 12} Q${so} ${y0} ${so - 12} ${y0} H${G.xs.house}`, "C", d.flowing && !regS, {fast: d.flow > 6}); }
-  // дренаж
-  const dc = d.so && d.ox ? (xO + xS) / 2 : (xO || xS);
-  if (d.ox) s += pp(`M${xO} ${bot} V${G.drainY - 12} Q${xO} ${G.drainY} ${xO + (dc < xO ? -12 : 12)} ${G.drainY} H${dc}`, "M", regO);
-  if (d.so) s += pp(`M${xS} ${bot} V${G.drainY - 12} Q${xS} ${G.drainY} ${xS + (dc < xS ? -12 : 12)} ${G.drainY} H${dc}`, "M", regS);
-  // солевой бак: связь от колонны умягчителя
-  const [tx, tw] = G.xs.tank;
-  if (d.so && d.salt != null) s += pp(`M${xS + cw / 2} ${top + 40} H${tx + tw / 2 - 12} Q${tx + tw / 2} ${top + 40} ${tx + tw / 2} ${top + 52} V${G.tankY}`, "C", regS);
-  lbl += `<g transform="translate(${dc},${G.drainY})"><rect x="-28" y="-8" width="56" height="16" rx="8" class="chip"/>${d.anyReg ? `<circle class="drip" cx="-6" cy="10" r="2" style="fill:var(--cold)"/><circle class="drip" cx="7" cy="10" r="2" style="fill:var(--cold);animation-delay:.6s"/>` : ""}</g>
-    <text x="${dc}" y="${G.drainY + 30}" text-anchor="middle" class="cap">дренаж</text>`;
-  if (d.so && d.salt != null) lbl += saltTankG(d, tx, G.tankY, tw, G.tankH, G.id + "st") + (G.flowX ? `<text x="${tx + tw / 2}" y="${G.tankY + 48}" text-anchor="middle" class="l">${d.saltKg != null ? fmt(d.saltKg, 0) + " кг" : "соль"}</text>` :
-    `<text x="${tx + tw / 2}" y="${G.tankY + G.tankH + 18}" text-anchor="middle" class="l">соль${d.saltKg != null ? " · " + fmt(d.saltKg, 0) + " кг" : ""}</text>`);
-  if (d.ox) lbl += colG(d.ox, xO, top, bot, cw) + `<text x="${xO}" y="${bot + 24}" text-anchor="middle" class="n">Оксидайзер</text><text x="${xO}" y="${bot + 40}" text-anchor="middle" class="l ${regO ? "cc" : ""}">${d.ox.res != null && !regO ? fmt(d.ox.res, 0) + " % · " : ""}${esc(vsub(d.ox))}</text>`;
-  if (d.so) lbl += colG(d.so, xS, top, bot, cw) + `<text x="${xS}" y="${bot + 24}" text-anchor="middle" class="n">Умягчитель</text><text x="${xS}" y="${bot + 40}" text-anchor="middle" class="l ${regS ? "cc" : ""}">${d.so.res != null && !regS ? fmt(d.so.res, 0) + " % · " : ""}${esc(vsub(d.so))}</text>`;
-  if (d.bbIn) lbl += cartG(d.bbIn, G.xs.bbIn, y0 + 10, G.cartH) + `<text x="${G.xs.bbIn}" y="${y0 + G.cartH + 30}" text-anchor="middle" class="l">BB20 вход</text><text x="${G.xs.bbIn}" y="${y0 + G.cartH + 46}" text-anchor="middle" class="n ${d.bbIn.res < 10 ? "bc" : ""}">${d.bbIn.res != null ? fmt(d.bbIn.res, 0) + "%" : "—"}</text>`;
-  if (d.bbOut) lbl += cartG(d.bbOut, G.xs.bbOut, y0 + 10, G.cartH) + `<text x="${G.xs.bbOut}" y="${y0 + G.cartH + 30}" text-anchor="middle" class="l">BB20 выход</text><text x="${G.xs.bbOut}" y="${y0 + G.cartH + 46}" text-anchor="middle" class="n ${d.bbOut.res < 10 ? "bc" : ""}">${d.bbOut.res != null ? fmt(d.bbOut.res, 0) + "%" : "—"}</text>`;
-  lbl += `<text x="${G.xs.house}" y="${y0 - 14}" class="cap">дом</text><text x="${G.xs.well}" y="${y0 - 14}" text-anchor="end" class="cap">скважина</text>`;
-  if (d.flowing) lbl += `<text x="${G.flowX ?? (d.ox ? (G.xs.bbIn + xin) / 2 : (G.xs.well + G.xs.bbIn) / 2)}" y="${y0 - 14}" text-anchor="middle" class="n cc">${fmt(d.flow, 1)} ${esc(d.flowUnit)}</text>`;
-  return s + lbl;
+  let s = "", lbl = "";
+  // магистраль справа налево: скважина -> BB20 вход -> оксидайзер -> умягчитель -> BB20 выход -> дом; трубы заходят в головки сверху
+  const pts = [];   // [x вход справа, x выход слева] для узлов на линии
+  const seg = (x1, x2, cls, on) => { if (x1 - x2 > 1) s += pp(`M${x1} ${y0} H${x2}`, cls, on, {fast: d.flow > 6}); };
+  const vin = x => x + hw / 2 - 16 * k, vout = x => x - hw / 2 + 16 * k;
+  const drop = (x, cls, on, down) => pp(down ? `M${x + 12} ${y0} Q${x} ${y0} ${x} ${y0 + 12} V${hy}` : `M${x} ${hy} V${y0 + 12} Q${x} ${y0} ${x - 12} ${y0}`, cls, on);
+  let cur = G.xs.well, cls = d.ox ? "R" : "C", on = d.flowing && !regO;
+  if (d.bbIn) { seg(cur, G.xs.bbIn + capW / 2, cls, on); cur = G.xs.bbIn - capW / 2; }
+  if (d.ox) { seg(cur, vin(xO) + 12, "R", on); s += drop(vin(xO), "R", on, true); s += drop(vout(xO), "C", d.flowing && !regO && !regS, false); cur = vout(xO) - 12; cls = "C"; on = d.flowing && !regO && !regS; }
+  if (d.so) { seg(cur, vin(xS) + 12, cls, on); s += drop(vin(xS), cls, on, true); s += drop(vout(xS), "C", d.flowing && !regS, false); cur = vout(xS) - 12; cls = "C"; on = d.flowing && !regS; }
+  if (d.bbOut) { seg(cur, G.xs.bbOut + capW / 2, cls, on); cur = G.xs.bbOut - capW / 2; }
+  seg(cur, G.xs.house + 14 * k, cls, on);
+  // дренаж от головок к воронке под баком
+  const [tx, tw] = G.xs.tank, dc = d.so && d.ox ? tx + tw / 2 : (xO || xS) + (d.ox ? -90 : 90), dy = G.drainY;
+  const dS = xS + G.dOff, dO = xO - G.dOff;
+  if (d.so) s += pp(`M${xS + hw / 2} ${hy + 26 * k} H${dS} V${dy - 12} Q${dS} ${dy} ${dS + 12} ${dy} H${dc - 18}`, "M", regS);
+  if (d.ox) s += pp(`M${xO - hw / 2} ${hy + 26 * k} H${dO} V${dy - 12} Q${dO} ${dy} ${dO - 12} ${dy} H${dc + 18}`, "M", regO);
+  // рассол: от головки умягчителя к шахте бака
+  if (d.so && d.salt != null) s += pp(`M${xS + hw / 2} ${hy + 10 * k} H${tx + tw - 27} Q${tx + tw - 15} ${hy + 10 * k} ${tx + tw - 15} ${hy + 22 * k} V${G.tankY - 7}`, "B", regS);
+  lbl += drainG(dc, dy, d.anyReg) + `<text x="${dc}" y="${dy + 36}" text-anchor="middle" class="cap">дренаж${d.anyReg ? " · сброс" : ""}</text>`;
+  if (d.so && d.salt != null) lbl += saltG(d, tx, G.tankY, tw - 10, G.tankH, id) + (G.compact ? "" : `<text x="${tx + (tw - 10) / 2}" y="${G.tankY + G.tankH + 18}" text-anchor="middle" class="cap">солевой бак</text>`);
+  const vlabel = (v, x, reg) => `<text x="${x}" y="${bot + 22}" text-anchor="middle" class="n" ${G.compact ? `style="font-size:12px"` : ""}>${v.name}</text><text x="${x}" y="${bot + 38}" text-anchor="middle" class="l ${reg ? "cc" : ""}">${reg ? (G.compact ? "промывка" : esc((v.stage || "промывка").slice(0, 18))) : esc(vsub(v))}</text>${reg && !G.compact && v.left != null ? `<text x="${x}" y="${bot + 53}" text-anchor="middle" class="l cc">ещё ${fmt(v.left, 0)} мин</text>` : ""}`;
+  if (d.ox) lbl += colG(d.ox, xO, top, bot, cw, id, d.flowing && !regO) + headG(d.ox, xO, top, hw, k) + vlabel(d.ox, xO, regO);
+  if (d.so) lbl += colG(d.so, xS, top, bot, cw, id, d.flowing && !regS) + headG(d.so, xS, top, hw, k) + vlabel(d.so, xS, regS);
+  const bbl = (bb, x, t) => bbG(bb, x, y0, G.cartH, capW) + `<text x="${x}" y="${y0 + G.cartH + 24}" text-anchor="middle" class="l">${t}</text><text x="${x}" y="${y0 + G.cartH + 40}" text-anchor="middle" class="n ${bb.res < 10 ? "bc" : ""}">${bb.res != null ? fmt(bb.res, 0) + "%" : "—"}</text>`;
+  if (d.bbIn) lbl += bbl(d.bbIn, G.xs.bbIn, "BB20 вход");
+  if (d.bbOut) lbl += bbl(d.bbOut, G.xs.bbOut, "BB20 выход");
+  lbl += houseG(G.xs.house, y0 - 2, k) + `<text x="${G.xs.house}" y="${y0 + 32}" text-anchor="middle" class="cap">дом</text>`;
+  lbl += wellG(G.xs.well, y0, G.wellH, d.flowing) + `<text x="${G.xs.well + 10}" y="${y0 - 16}" text-anchor="end" class="cap">скважина</text>`;
+  const info = [d.flowing ? `${fmt(d.flow, 1)} ${esc(d.flowUnit)}` : "расхода нет", d.bypass != null ? `байпас ${fmt(d.bypass, 0)} %` : ""].filter(Boolean).join(" · ");
+  lbl += `<text x="${G.flowX ?? (d.so && d.ox ? (xS + xO) / 2 : 500)}" y="${y0 - 16}" text-anchor="middle" class="n ${d.flowing ? "cc" : ""}" style="${d.flowing ? "" : "fill:var(--muted)"}">${info}</text>`;
+  return `${WATER_DEFS(id)}<rect width="${G.W}" height="${G.H}" rx="16" fill="url(#${id}d)"/>` + s + lbl + planLegend(G.lx ?? 20, G.H - 14, [["R", "сырая вода"], ["C", "очищенная"], ["B", "рассол"], ["M", "дренаж"]]);
 }
 function wsCols(d) {
-  return `<svg class="bs" viewBox="0 0 1000 450">${BS_CSS}${wsColsGeo(d, {y0: 60, top: 140, bot: 340, cw: 72, drainY: 400, cartH: 96, tankY: 240, tankH: 110, id: "wcd",
-    xs: {house: 60, bbOut: 170, so: 340, tank: [460, 100], ox: 680, bbIn: 830, well: 940}})}</svg>`;
+  return `<svg class="bs" viewBox="0 0 1000 486">${BS_CSS}${wsColsGeo(d, {W: 1000, H: 486, k: 1, y0: 70, top: 160, bot: 352, cw: 74, drainY: 424, cartH: 96, tankY: 236, tankH: 112, wellH: 130, id: "wcd", lx: 30, dOff: 72,
+    xs: {house: 60, bbOut: 180, so: 340, tank: [452, 126], ox: 680, bbIn: 830, well: 940}})}</svg>`;
 }
 function wsColsC(d) {
-  return `<svg class="bs" viewBox="0 0 420 430">${BS_CSS}${wsColsGeo(d, {y0: 48, top: 130, bot: 300, cw: 50, drainY: 368, cartH: 64, tankY: 220, tankH: 84, id: "wcc", flowX: 210,
-    xs: {house: 14, bbOut: 50, so: 132, tank: [176, 66], ox: 290, bbIn: 372, well: 406}})}</svg>`;
+  return `<svg class="bs" viewBox="0 0 420 452">${BS_CSS}${wsColsGeo(d, {W: 420, H: 452, k: .8, y0: 54, top: 132, bot: 300, cw: 50, drainY: 368, cartH: 60, tankY: 206, tankH: 92, wellH: 92, id: "wcc", flowX: 210, lx: 14, dOff: 44, compact: true,
+    xs: {house: 24, bbOut: 64, so: 130, tank: [184, 68], ox: 298, bbIn: 354, well: 402}})}</svg>`;
 }
 /* --- В «Плитки» */
 function wCard(kind, v, x, y, w, h, d) {
@@ -990,7 +1114,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .anim-soft .pg{animation-duration:.18s}.anim-soft .pg{animation-name:pgfade}@keyframes pgfade{from{opacity:0}}
 .anim-off *,.anim-off *:before,.anim-off *:after{animation:none!important;transition:none!important}
 .grid{display:grid;gap:14px}
-.g-hero{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.g-hero{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
 .g-z{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
 .g-2{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
 .g-3{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
@@ -1020,7 +1144,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .badge.bad{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
 .badge.ok{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
 .badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:color-mix(in srgb,var(--warn) 80%,var(--ink))}
-.zm{display:flex;align-items:flex-end;gap:10px}
+.zm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}.zm .zn{min-width:0}.zm .zd{font-size:12px;margin-top:3px;white-space:nowrap}.zm .stepper{flex:0 0 auto;margin-left:auto}
 .zm .now{font-size:34px;font-weight:800;letter-spacing:-.03em;line-height:1}
 .zm .now small{font-size:16px;color:var(--muted);font-weight:600}
 .zm .sp{flex:1}
@@ -1029,7 +1153,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .stepper button:hover{background:color-mix(in srgb,var(--accent) 12%,var(--solid))}
 .stepper button:active{transform:scale(.9)}
 .stepper button .i{width:16px;height:16px}
-.stepper .sv{min-width:56px;text-align:center;font-weight:750;font-size:15px;transition:color .3s}
+.stepper .sv{min-width:50px;text-align:center;font-weight:750;font-size:15px;transition:color .3s}
 .stepper .sv.pend{color:var(--accent)}
 .spark{width:100%;display:block}
 .chartable{cursor:zoom-in;border-radius:8px;transition:background .2s}.chartable:hover{background:color-mix(in srgb,var(--chip) 60%,transparent)}
@@ -1038,6 +1162,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .bar.big{height:8px}
 .banner{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-radius:16px;background:color-mix(in srgb,var(--bad) 12%,var(--card));border:1px solid color-mix(in srgb,var(--bad) 35%,transparent);margin-bottom:14px}
 .banner .i{color:var(--bad)}.banner.info{background:color-mix(in srgb,var(--warn) 12%,var(--card));border-color:color-mix(in srgb,var(--warn) 35%,transparent)}.banner.info .i{color:var(--warn)}
+.rng{display:flex;align-items:center;gap:10px;font-size:12px}.rng input{flex:1;min-width:0}
 .schcard{padding:10px}.schcard.cmp>svg{display:block;max-width:500px;margin:0 auto}
 .rows .r{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--line)}
 .rows .r:last-child{border-bottom:0}.rows .r .k{flex:1;min-width:0}.rows .r .k small{display:block;color:var(--muted);font-size:12px}
@@ -1095,14 +1220,17 @@ select,input[type=time],input[type=number]{font:inherit;color:var(--ink);backgro
 .stats div{background:var(--chip);border-radius:12px;padding:8px 12px}.stats small{display:block;color:var(--muted);font-size:11.5px;font-weight:650}.stats b{font-size:15px}
 
 /* септик */
-.sept{padding:10px 4px 6px;margin:0 -4px}
-.sbar{position:relative;height:10px;border-radius:9px;background:var(--line);margin-top:8px;overflow:visible}
+.sept{padding:10px 4px 8px;margin:0 -4px;border-radius:12px}
+.sept+.sept{border-top:1px solid var(--line)}
+.sept .sh{display:flex;align-items:flex-end;gap:10px}.sept .sh .sp{flex:1}.sept .sh .muted{font-size:11.5px;margin-top:1px}
+.sept .sv{white-space:nowrap}.sept .sv b{font-size:20px;letter-spacing:-.02em}
+.sbar{position:relative;height:10px;border-radius:9px;background:var(--line);margin-top:8px}
 .sbar i{position:absolute;left:0;top:0;bottom:0;border-radius:9px;transition:width .8s}
-.sbar em{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:2px;transform:translateX(-1px)}
+.sbar em{position:absolute;top:-4px;bottom:-4px;width:3px;border-radius:2px;transform:translateX(-1.5px);box-shadow:0 0 0 2px var(--card-solid,var(--solid))}
 .sbar em.w{background:var(--warn)}.sbar em.m{background:var(--bad)}
-.slab{position:relative;height:16px;margin-top:4px;font-size:11.5px;color:var(--muted)}
-.slab span{position:absolute;transform:translateX(-50%);white-space:nowrap}.slab span:first-child{left:0;transform:none}
-.slab span:last-child:not(:first-child){transform:translateX(-100%)}
+.slab{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:7px;font-size:11.5px;color:var(--muted)}
+.slab span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.slab i{width:8px;height:8px;border-radius:3px;display:inline-block}.slab .dw{background:var(--warn)}.slab .dm{background:var(--bad)}
 /* погода */
 .wx{display:grid;grid-template-columns:170px 1fr;gap:12px;align-items:center}
 .wx svg.art{width:170px;height:127px}
@@ -1203,8 +1331,8 @@ function zoneCardHtml(ctx, hist, z, {big = false, pend = null} = {}) {
     <div class="zt"><b>${esc(z.name)}</b><span class="sp"></span>
       ${z.fault ? `<span class="badge bad">неисправность</span>` : ""}
       <span class="badge ${state === "on" ? "on" : ""}">${off ? "выключена" : z.real ? "греет" : "ожидание"}</span></div>
-    <div class="zm"><div class="now">${fmt(z.cur, 1)}<small>°</small></div>
-      <div class="muted" style="padding-bottom:4px">${diff == null || off ? "" : Math.abs(diff) < 0.15 ? "в норме" : diff > 0 ? `+${fmt(diff, 1)}°` : `${fmt(diff, 1)}°`}</div>
+    <div class="zm"><div class="zn"><div class="now">${fmt(z.cur, 1)}<small>°</small></div>
+      <div class="muted zd">${diff == null || off ? "&nbsp;" : Math.abs(diff) < 0.15 ? "в норме" : diff > 0 ? `+${fmt(diff, 1)}° к цели` : `${fmt(diff, 1)}° к цели`}</div></div>
       <span class="sp"></span>
       ${off ? `<button class="btn" data-act="hvac" data-eid="${z.clim}" data-mode="heat">${ico("power")}Включить</button>` :
         `<div class="stepper"><button data-act="step" data-eid="${z.clim}" data-d="-1">${ico("minus")}</button><div class="sv ${pend != null ? "pend" : ""}">${fmt(setv, 1)}°</div><button data-act="step" data-eid="${z.clim}" data-d="1">${ico("plus")}</button></div>`}
@@ -1245,7 +1373,7 @@ class BoilernayaPanel extends HTMLElement {
     this._root = this.shadowRoot.querySelector(".root");
     this.shadowRoot.addEventListener("click", e => this._click(e));
     this.shadowRoot.addEventListener("change", e => this._change(e));
-    this.shadowRoot.addEventListener("input", e => { if (e.composedPath()[0].dataset.act === "blur") this._liveBlur(e.composedPath()[0].value); });
+    this.shadowRoot.addEventListener("input", e => { const el = e.composedPath()[0], a = el.dataset && el.dataset.act; if (a === "blur" || a === "glass") this._liveGlass(a, el.value); });
     this.shadowRoot.addEventListener("pointermove", e => this._hover(e));
     this.shadowRoot.addEventListener("pointerleave", e => this._hover(e), true);
     this._esc = e => { if (e.key === "Escape") { if (this._chart) this._closeChart(); else if (this._drawer) { this._drawer = false; this._render(); } } };
@@ -1425,12 +1553,18 @@ class BoilernayaPanel extends HTMLElement {
       <div class="opt o3" style="margin-top:10px">${PALETTES.map(palSw).join("")}</div>
       <div class="sec">Анимации</div>
       ${pills("anim", ANIMS, ui.anim || "full")}
-      <div class="sec">Матовое стекло карточек</div>
-      <input type="range" min="0" max="40" value="${ui.blur ?? 18}" data-act="blur" style="width:100%">
+      <div class="sec">Прозрачность карточек</div>
+      <div class="rng"><span class="muted">плотные</span><input type="range" min="0" max="90" step="5" value="${ui.glass ?? 28}" data-act="glass"><span class="muted">прозрачные</span></div>
+      <div class="sec">Размытие фона под карточками</div>
+      <div class="rng"><span class="muted">чётко</span><input type="range" min="0" max="40" value="${ui.blur ?? 18}" data-act="blur"><span class="muted">сильно</span></div>
       <div class="muted" style="margin-top:18px;font-size:12px">Панель «Бойлерной» ${BNP_VERSION}. Обычные панели «Отопление» и «Вода» остаются на месте.</div>
     </div></div>`;
   }
-  _liveBlur(v) { const w = this._root.querySelector(".wrap"); if (w) w.style.setProperty("--blur", v + "px"); }
+  _liveGlass(a, v) {
+    const w = this._root.querySelector(".wrap"); if (!w) return;
+    if (a === "blur") w.style.setProperty("--blur", v + "px");
+    else w.style.setProperty("--card", `color-mix(in srgb,var(--solid) ${100 - clamp(+v, 0, 90)}%,transparent)`);
+  }
   async _saveUi(patch) {
     this._cfg = {...this._cfg, ui: {...this._ui, ...patch}}; this._queue(true);   // сразу показываем
     try {
@@ -1495,6 +1629,7 @@ class BoilernayaPanel extends HTMLElement {
       case "number": h.callService("number", "set_value", {entity_id: d.eid, value: +el.value}); break;
       case "time": h.callService("time", "set_value", {entity_id: d.eid, time: el.value + ":00"}); break;
       case "blur": this._saveUi({blur: +el.value}); break;
+      case "glass": this._saveUi({glass: +el.value}); break;
       case "upload": {
         const f = el.files && el.files[0]; if (!f) break;
         const img = new Image(), url = URL.createObjectURL(f);
@@ -1892,21 +2027,27 @@ Object.assign(BoilernayaPanel.prototype, {
     const W = k => ctx.W(k), B = k => ctx.B(k);
     const pres = ctx.st(W("switch/Septic present"));
     if (!ctx.st(W("sensor/Septic 24h")) || (pres && pres.state === "off")) return "";
-    const bar = (label, eid, warnK, maxK) => {
+    const bar = (label, hint, eid, warnK, maxK) => {
+      if (!eid || !ctx.st(eid)) return "";
       const v = ctx.num(eid), wv = ctx.num(W(warnK)), mx = ctx.num(W(maxK));
-      const top = Math.max(mx || 0, wv || 0, v || 0) || 1, p = clamp((v || 0) / top * 100, 0, 100);
-      const lvl = mx && v >= mx ? "bad" : wv && v >= wv ? "warn" : "ok";
-      const fill = lvl === "bad" ? "var(--bad)" : lvl === "warn" ? "linear-gradient(90deg,var(--ok),var(--warn))" : "var(--ok)";
-      if (eid) this._hist.need(eid);
-      return `<div class="sept chartable" data-chart="${eid || ""}" data-color="${lvl === "ok" ? "ok" : "warn"}" data-title="Септик: ${label.toLowerCase()}"${mx != null ? ` data-ref="${mx}"` : ""}>
-        <div class="zt"><b>${label}</b><span class="sp"></span><span><b>${fmt(v, 0)} л</b>${mx != null ? ` <span class="muted">из ${fmt(mx, 0)}</span>` : ""}</span></div>
-        <div class="sbar"><i style="width:${p.toFixed(1)}%;background:${fill}"></i>${wv != null ? `<em style="left:${clamp(wv / top * 100, 0, 100).toFixed(1)}%" class="w"></em>` : ""}${mx != null ? `<em style="left:${clamp(mx / top * 100, 0, 100).toFixed(1)}%" class="m"></em>` : ""}</div>
-        <div class="slab"><span>0</span>${wv != null ? `<span style="left:${clamp(wv / top * 100, 0, 100).toFixed(1)}%">предупр. ${fmt(wv, 0)}</span>` : ""}${mx != null ? `<span style="left:${clamp(mx / top * 100, 0, 100).toFixed(1)}%">макс ${fmt(mx, 0)}</span>` : ""}</div></div>`;
+      // шкала с запасом за максимумом, чтобы метка «макс» не прилипала к краю
+      const top = Math.max((mx || wv || 0) * 1.15, v || 0) || 1, pc = x => clamp(x / top * 100, 0, 100).toFixed(1);
+      const lvl = mx != null && v >= mx ? "bad" : wv != null && v >= wv ? "warn" : "ok";
+      const col = lvl === "bad" ? "var(--bad)" : lvl === "warn" ? "var(--warn)" : "var(--ok)";
+      const fill = lvl === "ok" ? "var(--ok)" : `linear-gradient(90deg,var(--ok),${col})`;
+      this._hist.need(eid);
+      return `<div class="sept chartable" data-chart="${eid}" data-color="${lvl === "ok" ? "ok" : "warn"}" data-title="Септик: ${esc(label.toLowerCase())}"${mx != null ? ` data-ref="${mx}"` : ""}>
+        <div class="sh"><div><b>${label}</b><div class="muted">${hint}</div></div><span class="sp"></span>
+          <div class="sv"><b style="color:${lvl === "ok" ? "var(--ink)" : col}">${fmt(v, 0)}</b> <span class="muted">л${mx != null ? ` · ${Math.round((v || 0) / mx * 100)} %` : ""}</span></div></div>
+        <div class="sbar"><i style="width:${pc(v || 0)}%;background:${fill}"></i>
+          ${wv != null ? `<em class="w" style="left:${pc(wv)}%"></em>` : ""}${mx != null ? `<em class="m" style="left:${pc(mx)}%"></em>` : ""}</div>
+        <div class="slab">${wv != null ? `<span><i class="dw"></i>предупреждение ${fmt(wv, 0)} л</span>` : ""}${mx != null ? `<span><i class="dm"></i>максимум ${fmt(mx, 0)} л</span>` : ""}</div></div>`;
     };
     const day = ctx.num(B("septic_day")), mon = ctx.num(B("septic_month"));
-    return `<div class="card"><h3>${ico("septic")} Септик <span class="sp"></span>${day != null ? `<span class="muted" style="font-weight:600">сегодня ${fmt(day, 0)} л${mon != null ? ` · за месяц ${fmt(mon / 1000, 1)} м³` : ""}</span>` : ""}</h3>
-      ${bar("За час", W("sensor/Septic 1h"), "number/Septic 1h warning", "number/Septic 1h maximum")}
-      ${bar("За сутки", W("sensor/Septic 24h"), "number/Septic 24h warning", "number/Septic 24h maximum")}</div>`;
+    return `<div class="card"><h3>${ico("septic")} Септик <span class="sp"></span>${mon != null ? `<span class="muted" style="font-weight:600">за месяц ${fmt(mon / 1000, 1)} м³</span>` : ""}</h3>
+      ${bar("Залп за 1 ч", "разовый сброс", W("sensor/Septic 1h"), "number/Septic 1h warning", "number/Septic 1h maximum")}
+      ${bar("Нагрузка за 24 ч", "скользящие сутки", W("sensor/Septic 24h"), "number/Septic 24h warning", "number/Septic 24h maximum")}
+      ${bar("С полуночи", "по нему суточные уведомления", W("sensor/Septic today") || B("septic_day"), "number/Septic 24h warning", "number/Septic 24h maximum")}</div>`;
   },
   _p_w_overview(ctx) {
     const al = this._alertsW(ctx), vs = this._valves(ctx);

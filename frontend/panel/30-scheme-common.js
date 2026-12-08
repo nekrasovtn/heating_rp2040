@@ -12,7 +12,7 @@ const BS_CSS = `<style>
   .bs .dt{fill:none;stroke-width:5.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:0 22;animation:bsmv 1.6s linear infinite}
   .bs .dt.f{animation-duration:1s} .bs .dt.s{stroke-width:4}
   @keyframes bsmv{to{stroke-dashoffset:-22}}
-  .bs .H{stroke:var(--heat)} .bs .C{stroke:var(--cold)} .bs .D{stroke:color-mix(in srgb,var(--heat) 60%,var(--warn))} .bs .M{stroke:color-mix(in srgb,var(--muted) 70%,transparent)} .bs .A{stroke:var(--accent)}
+  .bs .H{stroke:var(--heat)} .bs .C{stroke:var(--cold)} .bs .D{stroke:color-mix(in srgb,var(--heat) 60%,var(--warn))} .bs .M{stroke:color-mix(in srgb,var(--muted) 70%,transparent)} .bs .A{stroke:var(--accent)} .bs .R{stroke:color-mix(in srgb,var(--warn) 55%,var(--cold))} .bs .B{stroke:color-mix(in srgb,var(--muted) 60%,var(--cold))}
   .bs .bg{fill:var(--solid);stroke:color-mix(in srgb,var(--ink) 9%,transparent);stroke-width:1}
   .bs .bg.on{stroke:color-mix(in srgb,var(--heat) 45%,transparent)} .bs .bg.onc{stroke:color-mix(in srgb,var(--cold) 50%,transparent)} .bs .bg.bad{stroke:color-mix(in srgb,var(--bad) 50%,transparent)}
   .bs .chip{fill:var(--chip)} .bs .chipH{fill:color-mix(in srgb,var(--heat) 13%,transparent)} .bs .chipC{fill:color-mix(in srgb,var(--cold) 14%,transparent)}

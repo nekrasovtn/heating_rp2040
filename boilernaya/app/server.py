@@ -1068,6 +1068,14 @@ async def api_state(_req):
     return ok(res)
 
 
+async def refresh_panels() -> None:
+    """Новые файлы панелей «Бойлерной» - перерегистрировать их с новым адресом скрипта (мимо кэша браузера, без перезапуска HA)."""
+    try:
+        await ha.call({"type": "boilernaya/ui_set", "ui": {"refresh": True}})
+    except Exception:  # noqa: BLE001 - интеграция ещё старая или HA недоступен
+        LOG.debug("Панели не перерегистрированы", exc_info=True)
+
+
 @routes.post("/api/install")
 async def api_install(_req):
     try:
@@ -1077,6 +1085,7 @@ async def api_install(_req):
     s = load_settings()
     s["restart_needed"] = True
     save_settings(s)
+    await refresh_panels()
     return ok(integration_files_state())
 
 
@@ -1957,6 +1966,8 @@ async def on_startup(_app) -> None:
             save_settings(s)
         except OSError:
             LOG.exception("Не удалось обновить интеграцию")
+        else:
+            await refresh_panels()
 
 
 def main() -> None:

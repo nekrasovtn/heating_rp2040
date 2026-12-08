@@ -166,6 +166,10 @@ button:disabled{opacity:.6;cursor:default}
 a{color:var(--accent)}
 .spinner{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;margin:40px auto}
 @keyframes s{to{transform:rotate(360deg)}}
+.pmodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px}
+.pmode{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:10px 12px;border-radius:14px;border:1px solid var(--line,#ddd);background:transparent;color:inherit;cursor:pointer;font:inherit}
+.pmode small{opacity:.7;font-size:12px;font-weight:400}
+.pmode.on{border-color:var(--accent,#c0703a);background:color-mix(in srgb,var(--accent,#c0703a) 10%,transparent)}
 </style>
 </head>
 <body>
@@ -221,7 +225,7 @@ function applyUi() {
   document.body.style.background = appBg(["mesh","ribbons","hills","orbs","contour","grain","waves","topo","rings","petals"].includes(UI.bg) ? "aurora" : (UI.bg || "mist"), UI.bg_image);
   document.body.style.backgroundAttachment = "fixed";
 }
-api("api/ui").then(u => { UI = u; applyUi(); }).catch(() => {});
+api("api/ui").then(u => { UI = u; applyUi(); if (S) render(); }).catch(() => {});
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", applyUi);
 function secLook() {
   if (!UI) return "";
@@ -394,6 +398,17 @@ function bindInputs(root) {
   root.querySelectorAll("[data-newtag]").forEach(i => i.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); addTag(i.dataset.newtag); } });
   root.querySelectorAll("[data-deltag]").forEach(b => b.onclick = () => { draft.options.alice_phrases[b.dataset.deltag].splice(+b.dataset.n, 1); render(); });
   const dash = async (body, msg) => { busy = true; render(); try { await api("api/dashboards", body); toast(msg); } catch (e) { toast(e.message, true); } busy = false; refresh(); };
+  root.querySelectorAll("[data-pmode]").forEach(b => b.onclick = async () => {
+    const [k, m] = b.dataset.pmode.split("|"), P = (S.plan || {})[k]; if (!P) return;
+    busy = true; render();
+    try {
+      if (m !== "own" && !P.exists) await api("api/dashboards", {action: "apply", names: [k]});
+      UI = await api("api/ui", {["side_" + k]: m !== "ha"});
+      if (P.exists || m !== "own") await api("api/dashboards", {action: "sidebar", url: P.url_path, show: m !== "own"});
+      toast(m === "both" ? "В меню обе панели" : m === "ha" ? "В меню штатная панель HA" : "В меню панель Бойлерной");
+    } catch (e) { toast(e.message, true); }
+    busy = false; refresh();
+  });
   root.querySelectorAll("[data-dapply]").forEach(b => b.onclick = () => dash({action: "apply", names: [b.dataset.dapply]}, "Панель обновлена, прежняя — в резервной копии"));
   root.querySelectorAll("[data-ddecline]").forEach(b => b.onclick = () => dash({action: "decline", name: b.dataset.ddecline}, "Оставили текущую панель"));
   root.querySelectorAll("[data-drestore]").forEach(b => b.onclick = () => { if (confirm("Вернуть эту версию панели? Текущая тоже сохранится в резервную копию.")) dash({action: "restore", name: b.dataset.drestore, backup: b.dataset.bid}, "Панель возвращена"); });
@@ -1109,18 +1124,28 @@ async function mountCardPreviews(root) {
     const el = document.createElement("boilernaya-valve-card"); el.setConfig({...cfg, style: b.dataset.cprev}); el.hass = hass; b.appendChild(el);
   }
 }
+function panelMode(kind) {
+  const P = (S.plan || {})[kind], d = P && (S.dashboards || []).find(x => x.url_path === P.url_path);
+  const ha = !!(d && d.show_in_sidebar), own = !UI || UI["side_" + kind] !== false;
+  return own && ha ? "both" : ha ? "ha" : "own";
+}
+function secPanelsChoice() {
+  const kinds = [...(hasH() ? [["heating", "Отопление", "/boilernaya-heat"]] : []), ...(hasW() ? [["water", "Водоочистка", "/boilernaya-voda"]] : [])];
+  if (!kinds.length) return "";
+  const M = [["own", "Панель Бойлерной", "своя панель приложения: схемы, графики, темы"], ["ha", "Штатная HA", "обычная панель Home Assistant из карточек"], ["both", "Обе", "в боковом меню будут две панели"]];
+  return `<h2 style="margin-top:22px">Какие панели показывать</h2><div class="hint">Для каждого раздела выберите, какая панель будет в боковом меню Home Assistant. Скрытая панель не удаляется — её можно вернуть здесь же.</div>
+  ${kinds.map(([k, t, url]) => { const m = panelMode(k), P = (S.plan || {})[k] || {};
+    return `<div class="dash"><div class="row spread"><b>${t}</b><span class="muted">${m === "ha" ? `<a target="_top" href="/${esc(P.url_path || "")}">открыть ↗</a>` : `<a target="_top" href="${url}">открыть ↗</a>`}</span></div>
+      <div class="pmodes">${M.map(([v, n, d]) => `<button class="pmode ${v === m ? "on" : ""}" data-pmode="${k}|${v}"><b>${n}</b><small>${d}</small></button>`).join("")}</div></div>`; }).join("")}`;
+}
 function secDashboards() {
   const P = S.plan || {};
-  const other = (S.dashboards || []).filter(d => !d.url_path.startsWith("boilernaya-"));
-  const hide = new Set(draft.hide_old);
   const rows = Object.entries(P).map(([n, d]) => `<div class="dash"><div class="row spread"><span><b>${esc(d.title)}</b> ${d.exists ? `<a target="_top" href="/${esc(d.url_path)}">открыть ↗</a>` : `<span class="muted">ещё не создана</span>`}</span>
       <span>${d.update ? `<span class="badge">есть новая версия</span>` : d.exists ? `<span class="muted">актуальная</span>` : ""}</span></div>
       <div class="row" style="margin-top:10px">${d.update || !d.exists ? `<button data-dapply="${n}">${d.exists ? "Обновить панель" : "Создать панель"}</button>` : `<button class="secondary" data-dapply="${n}">Пересобрать заново</button>`}</div>
       ${d.backups.length ? `<details style="margin-top:10px"><summary>Резервные копии (${d.backups.length})</summary>${d.backups.map(b => `<div class="item-row"><span class="lbl">${esc(b.time || b.id)}<small>${esc(b.reason || "")}</small></span><span class="ctl"><button class="secondary" data-drestore="${n}" data-bid="${esc(b.id)}">Вернуть эту</button></span></div>`).join("")}</details>` : ""}</div>`).join("");
-  const look = secLook();
-  return look + `<h2 style="margin-top:22px">Панели</h2><div class="hint">Панели «Отопление» и «Вода» приложение собирает само. Сами они никогда не меняются: когда выходит новая версия, здесь и сверху появится предложение обновить. Перед любым обновлением текущая панель сохраняется в резервную копию, её можно вернуть одной кнопкой.</div>
-  ${rows}
-  ${other.length && S.ha?.entry ? `<h3>Другие панели на боковой панели</h3><div class="hint">Выключенная панель просто пропадает с боковой панели, она не удаляется — её можно включить обратно.</div>${other.map(d => `<label class="switch"><span>${esc(d.title || d.url_path)}<small>/${esc(d.url_path)}</small></span><span class="toggle"><input type="checkbox" data-side="${esc(d.url_path)}" ${d.show_in_sidebar ? "checked" : ""}><i></i></span></label>`).join("")}` : ""}`;
+  return secPanelsChoice() + secLook() + `<h2 style="margin-top:22px">Штатные панели HA</h2><div class="hint">Штатные панели «Отопление» и «Вода» приложение собирает само. Сами они никогда не меняются: когда выходит новая версия, здесь и сверху появится предложение обновить. Перед любым обновлением текущая панель сохраняется в резервную копию, её можно вернуть одной кнопкой.</div>
+  ${rows}`;
 }
 
 // ---------- обзор ----------

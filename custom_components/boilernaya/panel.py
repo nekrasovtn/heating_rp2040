@@ -58,6 +58,7 @@ async def load_ui(hass: HomeAssistant) -> dict:
 async def async_setup_panels(hass: HomeAssistant, hub) -> None:
     """Зарегистрировать статику и панели (вызывается при настройке записи)."""
     st = hass.data.setdefault(_KEY, {"static": False, "panels": set()})
+    st["hub"] = hub
     if not st["static"]:
         try:
             from homeassistant.components.http import StaticPathConfig
@@ -74,10 +75,13 @@ async def async_setup_panels(hass: HomeAssistant, hub) -> None:
             st["panels"].discard(path)
         if not want.get(kind):
             continue
+        # side_heating / side_water = False - панель есть (по ссылке), но не показывается в боковом меню
+        side = ui.get(f"side_{kind}", True) is not False
         await panel_custom.async_register_panel(
             hass, frontend_url_path=path, webcomponent_name="boilernaya-panel",
-            module_url=f"{URL_BASE}/{PANEL_JS}?v={ver}", sidebar_title=(ui.get("titles") or {}).get(kind) or title,
-            sidebar_icon=icon, require_admin=False, config={"kind": kind}, embed_iframe=False)
+            module_url=f"{URL_BASE}/{PANEL_JS}?v={ver}",
+            sidebar_title=((ui.get("titles") or {}).get(kind) or title) if side else None,
+            sidebar_icon=icon if side else None, require_admin=False, config={"kind": kind}, embed_iframe=False)
         st["panels"].add(path)
 
 
@@ -161,7 +165,13 @@ async def ws_ui_set(hass: HomeAssistant, connection, msg) -> None:
         await hass.async_add_executor_job(_write)
         cur["bg_image"] = f"/local/boilernaya/{name}"
         cur["bg"] = "image"
+    cur.pop("refresh", None)
     await (await _store(hass)).async_save(cur)
+    # видимость в боковом меню или обновлённые файлы панели (refresh - новый адрес скрипта, мимо кэша браузера)
+    if new.get("refresh") or any(k.startswith("side_") for k in new):
+        st = hass.data.get(_KEY) or {}
+        if st.get("hub") is not None:
+            await async_setup_panels(hass, st["hub"])
     hass.bus.async_fire(f"{DOMAIN}_ui_updated", {})
     connection.send_result(msg["id"], cur)
 

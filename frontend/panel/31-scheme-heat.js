@@ -10,6 +10,8 @@ function heatData(ctx) {
     tank: ctx.num(H("sensor/Boiler Бойлер: температура")), power: ctx.txt(H("select/Счётчик энергии: мощность котла")),
     zones: ctx.zones().map(z => ctx.zone(z)),
   };
+  d.recMode = ctx.txt(H("select/Рециркуляция: режим"));
+  d.recFrom = (ctx.txt(H("time/Рециркуляция: начало")) || "").slice(0, 5); d.recTo = (ctx.txt(H("time/Рециркуляция: конец")) || "").slice(0, 5);
   const bc = ctx.st(H("climate/Boiler Бойлер"));
   d.tankSet = bc && bc.attributes.temperature != null ? +bc.attributes.temperature : null;
   d.floorFlow = d.pumpFloor && !d.prio; d.dhwFlow = d.pumpBoiler || d.prio; d.any = d.floorFlow || d.dhwFlow || d.demand;
@@ -93,86 +95,152 @@ function hsFlowC(d) {
     ${d.zones.map((z, i) => roomChip(z, 52, R0 + i * 58, W - 64)).join("")}
   </svg>`;
 }
-/* --- Б «Чертёж»: подача и обратка, коллектор блоком, бойлер между трубами (без пересечений) */
+/* --- Б «Чертёж»: технологическая схема - подача/обратка, датчики, змеевик бойлера, ГВС с рециркуляцией, коллектор */
+const PLAN_DEFS = `<defs>
+  <pattern id="bsgrid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" style="fill:color-mix(in srgb,var(--muted) 22%,transparent)"/></pattern>
+  <linearGradient id="bstank" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb,var(--heat) 30%,transparent)"/><stop offset=".55" style="stop-color:color-mix(in srgb,var(--heat) 12%,transparent)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--cold) 20%,transparent)"/></linearGradient>
+</defs>`;
+function planGrid(w, h) { return `<rect x="0" y="0" width="${w}" height="${h}" rx="16" fill="url(#bsgrid)"/>`; }
+/** датчик температуры на трубе: кружок с риской и значение */
+function tSens(x, y, v, cls, dy = -12, anchor = "middle") {
+  return `<g transform="translate(${x},${y})"><circle r="6" class="bg" style="stroke:var(--ink);stroke-opacity:.35"/><path d="M0 -3 V2" style="stroke:var(--ink)" stroke-width="1.6" stroke-linecap="round"/></g>
+    <text x="${x}" y="${y + dy}" text-anchor="${anchor}" class="n ${cls}" style="font-size:12.5px">${T1(v)}</text>`;
+}
+/** стрелка направления на трубе */
+function chev(x, y, dir, on) {
+  const r = {r: 0, l: 180, d: 90, u: -90}[dir] || 0;
+  return `<path d="M-3 -4 L2 0 L-3 4" transform="translate(${x},${y}) rotate(${r})" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="stroke:var(--ink);opacity:${on ? .55 : .25}"/>`;
+}
 function planRoom(z, x, y, w) {
-  const s = zst(z);
-  return `<g transform="translate(${x},${y})" data-act="zone" class="hot" style="${s === "off" ? "opacity:.55" : ""}"><rect width="${w}" height="56" rx="16" class="bg ${s === "on" ? "on" : ""}"/>
-    <rect x="0" y="12" width="4" height="32" rx="2" style="fill:${s === "on" ? "var(--heat)" : "color-mix(in srgb,var(--ink) 12%,transparent)"}"/>
-    <text x="18" y="24" class="n">${esc(z.name)}</text><text x="18" y="42" class="l">${zsub(z)}${z.floorV != null && z.airV != null ? ` · пол ${fmt(z.floorV, 1)}°` : ""}</text>
-    <text x="${w - 18}" y="27" text-anchor="end" class="v">${T1(z.cur)}</text><text x="${w - 18}" y="43" text-anchor="end" class="l">→ ${T1(z.set)}</text></g>`;
+  const s = zst(z), p = clamp(z.pow || 0, 0, 100);
+  return `<g transform="translate(${x},${y})" data-act="zone" class="hot" style="${s === "off" ? "opacity:.55" : ""}"><rect width="${w}" height="52" rx="14" class="bg ${s === "on" ? "on" : ""}"/>
+    <text x="14" y="21" class="n">${esc(z.name)}</text><text x="14" y="38" class="l">${zsub(z)}${z.floorV != null && z.airV != null ? ` · пол ${fmt(z.floorV, 1)}°` : ""}</text>
+    <text x="${w - 14}" y="23" text-anchor="end" class="v">${T1(z.cur)}</text><text x="${w - 14}" y="39" text-anchor="end" class="l">→ ${T1(z.set)}</text>
+    <rect x="14" y="45" width="${w - 28}" height="3" rx="1.5" class="chip"/><rect x="14" y="45" width="${((w - 28) * p / 100).toFixed(1)}" height="3" rx="1.5" style="fill:var(--heat);opacity:${s === "on" ? .9 : .35}"/></g>`;
 }
+/** бойлер косвенного нагрева: слои воды (горячая сверху), змеевик, шкала, уставка */
 function planTank(d, x, y, w, h) {
-  const lvl = d.tankPct == null ? 0 : d.tankPct / 100, bh = h - 36;
-  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot"><rect width="${w}" height="${h}" rx="${Math.min(30, w / 3)}" class="bg ${d.dhwFlow ? "on" : ""}"/>
-    <rect x="${w - 18}" y="18" width="6" height="${bh}" rx="3" class="chip"/><rect x="${w - 18}" y="${18 + bh * (1 - lvl)}" width="6" height="${bh * lvl}" rx="3" style="fill:var(--heat)"/>
-    <text x="${(w - 18) / 2}" y="${h / 2 - 6}" text-anchor="middle" class="v">${T1(d.tank)}</text><text x="${(w - 18) / 2}" y="${h / 2 + 10}" text-anchor="middle" class="l">${d.tankSet != null ? `из ${fmt(d.tankSet, 0)}°` : ""}</text>
-    <text x="${(w - 18) / 2}" y="${h - 16}" text-anchor="middle" class="n">Бойлер</text></g>`;
+  const lvl = d.tankPct == null ? 0 : d.tankPct / 100, bh = h - 40, cx0 = 14, cx1 = w - 34;
+  const turns = Math.max(3, Math.floor((h - 90) / 18)), cy0 = 40;
+  let coil = `M0 ${cy0} H${cx0}`;
+  for (let i = 0; i < turns; i++) { const yy = cy0 + i * 18; coil += ` H${cx1} Q${cx1 + 9} ${yy} ${cx1 + 9} ${yy + 9} Q${cx1 + 9} ${yy + 18} ${cx1} ${yy + 18} H${cx0}`; }
+  const cyE = cy0 + turns * 18;
+  coil += ` V${h}`;
+  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot">
+    <rect width="${w}" height="${h}" rx="${Math.min(24, w / 3)}" class="bg ${d.dhwFlow ? "on" : ""}"/>
+    <rect x="4" y="4" width="${w - 8}" height="${h - 8}" rx="${Math.min(20, w / 3 - 4)}" fill="url(#bstank)"/>
+    <path d="${coil}" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="stroke:${d.dhwFlow ? "var(--heat)" : "color-mix(in srgb,var(--muted) 55%,transparent)"};${d.dhwFlow ? "" : "opacity:.7"}"/>
+    <rect x="${w - 16}" y="20" width="6" height="${bh}" rx="3" class="chip"/><rect x="${w - 16}" y="${20 + bh * (1 - lvl)}" width="6" height="${bh * lvl}" rx="3" style="fill:var(--heat)"/>
+    <g transform="translate(${(w - 18) / 2},${Math.min(cyE + 22, h - 30)})"><rect x="-30" y="-15" width="60" height="34" rx="9" class="bg"/>
+      <text y="1" text-anchor="middle" class="v">${T1(d.tank)}</text><text y="14" text-anchor="middle" class="l" style="font-size:10px">${d.tankSet != null ? `из ${fmt(d.tankSet, 0)}°` : ""}</text></g>
+    <text x="${w / 2}" y="${-10}" text-anchor="middle" class="n">Бойлер</text></g>`;
 }
+/** котёл: теплообменник и горелка/ТЭН */
 function planBoiler(d, x, y, w, h, temps = false) {
-  return `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="18" class="bg ${d.demand ? "on" : ""}"/>
-    <text x="${w / 2}" y="28" text-anchor="middle" class="n">Котёл</text>
-    <rect x="${w * .17}" y="42" width="${w * .66}" height="50" rx="10" class="chip"/>
-    ${[56, 67, 78].map(yy => `<path d="M${w * .28} ${yy} H${w * .72}" fill="none" style="stroke:${d.demand ? "var(--heat)" : "color-mix(in srgb,var(--muted) 55%,transparent)"}" stroke-width="3" stroke-linecap="round"/>`).join("")}
-    <text x="${w / 2}" y="${116}" text-anchor="middle" class="l ${d.demand ? "hc" : ""}" style="font-weight:700">${d.demand ? "греет" : "ожидание"}</text>
-    <text x="${w / 2}" y="${132}" text-anchor="middle" class="l">${esc(d.power || "")}</text>
-    ${temps ? `<text x="${w / 2}" y="${h - 14}" text-anchor="middle" class="l"><tspan class="hc" style="font-weight:700">${T1(d.sup)}</tspan> / <tspan class="cc" style="font-weight:700">${T1(d.ret)}</tspan></text>` : ""}</g>`;
+  const on = d.demand, c = on ? "var(--heat)" : "color-mix(in srgb,var(--muted) 55%,transparent)", hx = w * .2, hw = w * .6, q = hw / 8;
+  const wave = yy => `M${hx} ${yy} q${q} -9 ${2 * q} 0 t${2 * q} 0 t${2 * q} 0 t${2 * q} 0`;
+  return `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="18" class="bg ${on ? "on" : ""}"/>
+    <text x="${w / 2}" y="24" text-anchor="middle" class="n">Котёл</text>
+    <rect x="${hx - 8}" y="36" width="${hw + 16}" height="58" rx="10" class="${on ? "chipH" : "chip"}"/>
+    <path d="${wave(54)} ${wave(68)}" fill="none" stroke-width="2.2" stroke-linecap="round" style="stroke:${c}"/>
+    <path d="M${hx} 84 H${hx + hw}" stroke-width="3.2" stroke-linecap="round" style="stroke:${c};${on ? "" : "opacity:.6"}"/>
+    ${on ? `<circle class="rise" cx="${w / 2 - 10}" cy="62" r="2" style="fill:var(--heat)"/><circle class="rise" cx="${w / 2 + 8}" cy="66" r="2" style="fill:var(--heat);animation-delay:.8s"/>` : ""}
+    <text x="${w / 2}" y="114" text-anchor="middle" class="l ${on ? "hc" : ""}" style="font-weight:700">${on ? "греет" : "ожидание"}</text>
+    ${d.power ? `<text x="${w / 2}" y="130" text-anchor="middle" class="l">${esc(d.power)}</text>` : ""}
+    ${temps ? `<text x="${w / 2}" y="${h - 12}" text-anchor="middle" class="l"><tspan class="hc" style="font-weight:700">${T1(d.sup)}</tspan> / <tspan class="cc" style="font-weight:700">${T1(d.ret)}</tspan></text>` : ""}</g>`;
 }
 function planPump(on, x, y, r = 13) { return `<g transform="translate(${x},${y})"><circle r="${r}" class="bg"/>${impeller(on, "var(--accent)", r / 22)}</g>`; }
-function planValve(prio, x, y) { return `<g transform="translate(${x},${y})"><path d="M-12 -8 L0 0 L-12 8Z M12 -8 L0 0 L12 8Z M-8 12 L0 0 L8 12Z" style="fill:var(--solid);stroke:${prio ? "var(--warn)" : "var(--muted)"}" stroke-width="1.5" stroke-linejoin="round"/></g>`; }
+function planValve(prio, x, y) {
+  const c = prio ? "var(--warn)" : "var(--muted)";
+  return `<g transform="translate(${x},${y})"><path d="M-12 -8 L0 0 L-12 8Z M12 -8 L0 0 L12 8Z M-8 12 L0 0 L8 12Z" style="fill:var(--solid);stroke:${c}" stroke-width="1.5" stroke-linejoin="round"/>
+    <rect x="-6" y="-20" width="12" height="9" rx="2" style="fill:var(--solid);stroke:${c}" stroke-width="1.4"/><path d="M0 -11 V0" style="stroke:${c}" stroke-width="1.4"/></g>`;
+}
+/** точки разбора ГВС + рециркуляция */
+function planTaps(d, x, y, w, h) {
+  const rec = d.recMode && d.recMode !== "Выключено", sched = /Расписание/.test(d.recMode || "") && d.recFrom;
+  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot"><rect width="${w}" height="${h}" rx="16" class="bg ${d.pumpRec ? "on" : ""}"/>
+    <g transform="translate(22,24)" style="stroke:var(--heat)"><path class="ic" d="M-8 -6 h10 a4 4 0 0 1 4 4 v3 M-8 -9 v6 M-11 -9 h6 M6 4 v2"/>${d.pumpRec ? `<circle class="drip" cx="6" cy="8" r="1.8" style="fill:var(--cold)"/>` : ""}</g>
+    <text x="40" y="22" class="n">Краны ГВС</text><text x="40" y="37" class="l">горячая вода</text>
+    <text x="14" y="${h - 30}" class="l" style="font-weight:700;fill:${rec ? "var(--ink)" : "var(--muted)"}">рециркуляция</text>
+    <text x="14" y="${h - 14}" class="l ${d.pumpRec ? "hc" : ""}">${rec ? esc((d.recMode || "").toLowerCase()) + (d.pumpRec ? " · идёт" : "") : "выключена"}${sched ? ` · ${d.recFrom}–${d.recTo}` : ""}</text></g>`;
+}
+function planLegend(x, y, items) {
+  let cx = x;
+  return items.map(([cls, t, dash]) => { const s = `<g transform="translate(${cx},${y})"><path d="M0 0 H22" class="pf ${cls}" ${dash ? `stroke-dasharray="4 4"` : ""}/><text x="28" y="4" class="l">${t}</text></g>`; cx += 40 + t.length * 6.6; return s; }).join("");
+}
 function hsPlan(d) {
-  const n = Math.max(d.zones.length, 1), R0 = 44, RS = 72, RX = 620, RW = 340;
-  const rowsEnd = R0 + (n - 1) * RS + 56;
-  const yS = 108, yR = Math.max(326, rowsEnd - 10), Hh = Math.max(400, rowsEnd + 30, yR + 50);
-  const BX0 = 44, BX1 = 150, VX = 318, TX = 360, TW = 88, TY = yS + 40, TH = 140, MX0 = 540, MX1 = 592;
-  const BY0 = yS - 34, BH = Math.min(yR - yS + 68, 240), BXC = (BX0 + BX1) / 2;
-  const mTop = Math.min(R0 + 8, yS - 20), mBot = Math.max(rowsEnd - 8, yR + 20);
+  const n = Math.max(d.zones.length, 1), RS = 62, RH = 52, MX0 = 618, MX1 = 664, RX = 692, RW = 280;
+  const yS = 112, BX0 = 40, BX1 = 170, BXC = (BX0 + BX1) / 2, BY0 = 70, BH = 180;
+  const VX = 290, TX = 330, TW = 112, TY = 196, TH = 196, yR = TY + TH + 46, PX = 528;
+  const rowsH = n * RS - (RS - RH), R0 = Math.max(24, Math.round((yS + yR) / 2 - rowsH / 2)), rowsEnd = R0 + rowsH;
+  const mTop = Math.min(yS - 26, R0 - 6), mBot = Math.max(yR + 26, rowsEnd + 6), LY = Math.max(mBot, BY0 + BH) + 36, Hh = LY + 22;
+  const AX = 478, AW = 120, AY = TY + 6, AH = 132, hotY = TY + 34, recY = AY + AH - 28, cwY = TY + TH - 24;
+  const sup = d.floorFlow || d.dhwFlow, ret = d.floorFlow || d.dhwFlow;
   const rows = d.zones.map((z, i) => { const ry = R0 + i * RS, on = d.floorFlow && z.real && z.mode !== "off";
-    return pp(`M${MX1} ${ry + 18} H${RX}`, "H", on) + pp(`M${RX} ${ry + 38} H${MX1}`, "C", on); }).join("");
-  return `<svg class="bs" viewBox="0 0 1000 ${Hh}">${BS_CSS}
-    ${weatherChip(40, 20, d.out, d.sun)}
-    ${BY0 + BH >= yR + 20 ? pp(`M${MX0} ${yR} H${BX1}`, "C", d.floorFlow || d.dhwFlow) : pp(`M${MX0} ${yR} H${BXC + 12} Q${BXC} ${yR} ${BXC} ${yR - 12} V${BY0 + BH}`, "C", d.floorFlow || d.dhwFlow)}
-    ${pp(`M${TX + TW / 2} ${TY + TH} V${yR}`, "C", d.dhwFlow)}
-    ${pp(`M${BX1} ${yS} H${VX - 12}`, "H", d.any, {fast: true})}
-    ${pp(`M${VX} ${yS + 12} V${TY + 30} Q${VX} ${TY + 44} ${VX + 14} ${TY + 44} H${TX}`, "D", d.dhwFlow)}
+    return pp(`M${MX1} ${ry + 16} H${RX}`, "H", on) + pp(`M${RX} ${ry + 36} H${MX1}`, "C", on) +
+      `<rect x="${MX1 - 18}" y="${ry + 10}" width="12" height="12" rx="3" style="fill:${on ? "var(--heat)" : "var(--chip)"};stroke:color-mix(in srgb,var(--ink) 14%,transparent)"/>`; }).join("");
+  return `<svg class="bs" viewBox="0 0 1000 ${Hh}">${BS_CSS}${PLAN_DEFS}${planGrid(1000, Hh)}
+    ${weatherChip(BX0, 18, d.out, d.sun)}
+    ${pp(`M${MX0} ${yR} H${BXC + 14} Q${BXC} ${yR} ${BXC} ${yR - 14} V${BY0 + BH}`, "C", ret)}
+    ${pp(`M${TX + 14} ${TY + TH} V${yR}`, "C", d.dhwFlow)}
+    ${pp(`M${BX1} ${yS} H${VX - 12}`, "H", sup, {fast: true})}
+    ${pp(`M${VX} ${yS + 12} V${TY + 28} Q${VX} ${TY + 40} ${VX + 12} ${TY + 40} H${TX}`, "D", d.dhwFlow)}
     ${pp(`M${VX + 12} ${yS} H${MX0}`, "H", d.floorFlow)}
-    ${pp(`M${TX + TW} ${TY + 30} H${TX + TW + 52}`, "D", d.pumpRec)}
-    <path d="M${TX + TW + 52} ${TY + 30} h6 a5 5 0 0 1 5 5 v5" fill="none" stroke-width="3" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--muted) 70%,transparent)"/>${d.pumpRec ? `<circle class="drip" cx="${TX + TW + 63}" cy="${TY + 46}" r="2" style="fill:var(--cold)"/>` : ""}
+    ${pp(`M${TX + TW} ${hotY} H${AX}`, "D", d.pumpRec)}
+    ${pp(`M${AX} ${recY} H${TX + TW}`, "D", d.pumpRec)}
+    ${pp(`M${AX + 44} ${cwY} H${TX + TW}`, "C", false)}<circle cx="${AX + 44}" cy="${cwY}" r="4" class="bg" style="stroke:var(--cold)"/>
+    ${chev(220, yS, "r", sup)}${chev(VX + 60, yS, "r", d.floorFlow)}${chev(VX, TY + 4, "d", d.dhwFlow)}${chev(470, yR, "l", ret)}${chev(TX + TW + 14, hotY, "r", d.pumpRec)}${chev(AX - 8, recY, "l", d.pumpRec)}
     ${rows}
-    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${mBot - mTop}" rx="14" class="bg"/>
-    <path d="M${MX0 + 16} ${mTop + 14} V${mBot - 14} M${MX1 - 16} ${mTop + 14} V${mBot - 14}" fill="none" stroke-width="4" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--ink) 8%,transparent)"/>
+    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${mBot - mTop}" rx="13" class="bg"/>
+    <path d="M${MX0 + 13} ${mTop + 14} V${mBot - 14}" fill="none" stroke-width="5" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--heat) ${d.floorFlow ? 45 : 14}%,transparent)"/>
+    <path d="M${MX0 + 26} ${mTop + 14} V${mBot - 14}" fill="none" stroke-width="5" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--cold) ${d.floorFlow ? 45 : 14}%,transparent)"/>
     <text x="${(MX0 + MX1) / 2}" y="${mTop - 10}" text-anchor="middle" class="cap">коллектор</text>
     ${planBoiler(d, BX0, BY0, BX1 - BX0, BH)}
-    ${planValve(d.prio, VX, yS)}
+    ${planValve(d.prio, VX, yS)}<text x="${VX}" y="${yS - 28}" text-anchor="middle" class="l">${d.prio ? "приоритет ГВС" : "3-ход. клапан"}</text>
     ${planTank(d, TX, TY, TW, TH)}
-    ${planPump(d.pumpBoiler, VX, TY + 6, 12)}
-    ${planPump(d.pumpFloor, 466, yS, 14)}<text x="466" y="${yS + 32}" text-anchor="middle" class="l">насос пола</text>
-    ${planPump(d.pumpRec, TX + TW + 26, TY + 30, 10)}<text x="${TX + TW + 26}" y="${TY + 56}" text-anchor="middle" class="l">ГВС</text>
-    <text x="172" y="${yS - 12}" class="l">подача <tspan class="hc" style="font-weight:750;font-size:13px">${T1(d.sup)}</tspan></text>
-    <text x="${BY0 + BH >= yR + 20 ? 172 : BXC + 14}" y="${yR + 24}" class="l">обратка <tspan class="cc" style="font-weight:750;font-size:13px">${T1(d.ret)}</tspan></text>
+    ${planPump(d.pumpBoiler, VX, TY - 18, 11)}<text x="${VX - 18}" y="${TY - 14}" text-anchor="end" class="l">насос</text>
+    ${planPump(d.pumpFloor, PX, yS, 14)}<text x="${PX}" y="${yS + 32}" text-anchor="middle" class="l">насос пола</text>
+    ${planTaps(d, AX, AY, AW, AH)}
+    ${planPump(d.pumpRec, (TX + TW + AX) / 2, recY, 10)}
+    <text x="${AX + 54}" y="${cwY + 4}" class="l cc" style="font-weight:700">ХВС</text>
+    ${tSens(210, yS, d.sup, "hc")}${tSens(230, yR, d.ret, "cc", 22)}
+    <text x="${BX1 + 8}" y="${yS + 22}" class="l">подача</text><text x="${BX1 + 70}" y="${yR - 10}" class="l">обратка</text>
     ${d.zones.map((z, i) => planRoom(z, RX, R0 + i * RS, RW)).join("")}
+    ${planLegend(BX0, LY, [["H", "подача"], ["C", "обратка"], ["D", "контур бойлера и ГВС"]])}
   </svg>`;
 }
 function hsPlanC(d) {
-  const n = Math.max(d.zones.length, 1), W = 420, yS = 48, yR = 214, R0 = 258, RS = 66, CX = 72, CW = W - CX - 16;
-  const rowsEnd = R0 + (n - 1) * RS + 56, Hh = rowsEnd + 14, MX0 = 16, MX1 = 56, mTop = 244;
+  const n = Math.max(d.zones.length, 1), W = 420, yS = 56, BX0 = 14, BW = 92, BY0 = 40, BH = 160;
+  const VX = 138, TX = 164, TW = 84, TY = 92, TH = 130, yR = TY + TH + 30, yF = yR + 16, mTop = yF + 26;
+  const AX = 286, AW = 120, AY = TY, AH = 98, hotY = TY + 22, recY = AY + AH - 24, cwY = TY + TH - 16;
+  const RS = 62, R0 = mTop + 16, CX = 74, CW = W - CX - 14, rowsEnd = R0 + (n - 1) * RS + 52, LY = rowsEnd + 30, Hh = LY + 16;
+  const MX0 = 16, MX1 = 58, sup = d.floorFlow || d.dhwFlow;
   const rows = d.zones.map((z, i) => { const ry = R0 + i * RS, on = d.floorFlow && z.real && z.mode !== "off";
-    return pp(`M${MX1} ${ry + 18} H${CX}`, "H", on) + pp(`M${CX} ${ry + 38} H${MX1}`, "C", on); }).join("");
-  return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}
-    <text x="${W - 14}" y="22" text-anchor="end" class="l">улица <tspan style="font-weight:750;fill:var(--ink)">${T1(d.out)}</tspan></text>
-    ${pp(`M24 ${mTop} V${yR} H60`, "C", d.floorFlow)}
-    ${pp(`M196 180 V${yR} H60`, "C", d.dhwFlow)}
-    ${pp(`M60 ${yR} V184`, "C", d.floorFlow || d.dhwFlow)}
-    ${pp(`M104 ${yS} H130`, "H", d.any, {fast: true})}
-    ${pp(`M142 ${yS + 12} V96 Q142 108 154 108 H158`, "D", d.dhwFlow)}
-    ${pp(`M154 ${yS} H${W - 24} V${yR + 14} H44 V${mTop}`, "H", d.floorFlow)}
+    return pp(`M${MX1} ${ry + 16} H${CX}`, "H", on) + pp(`M${CX} ${ry + 36} H${MX1}`, "C", on) +
+      `<rect x="${MX1 - 12}" y="${ry + 11}" width="10" height="10" rx="3" style="fill:${on ? "var(--heat)" : "var(--chip)"};stroke:color-mix(in srgb,var(--ink) 14%,transparent)"/>`; }).join("");
+  return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}${PLAN_DEFS}${planGrid(W, Hh)}
+    <text x="14" y="22" class="l">улица <tspan style="font-weight:750;fill:var(--ink)">${T1(d.out)}</tspan></text>
+    ${pp(`M28 ${mTop} V${yR} H${BX0 + BW / 2}`, "C", d.floorFlow)}
+    ${pp(`M${TX + 14} ${TY + TH} V${yR} H${BX0 + BW / 2}`, "C", d.dhwFlow)}
+    ${pp(`M${BX0 + BW / 2} ${yR} V${BY0 + BH}`, "C", sup)}
+    ${pp(`M${BX0 + BW} ${yS} H${VX - 12}`, "H", sup, {fast: true})}
+    ${pp(`M${VX} ${yS + 12} V${TY + 16} Q${VX} ${TY + 28} ${VX + 12} ${TY + 28} H${TX}`, "D", d.dhwFlow)}
+    ${pp(`M${VX + 12} ${yS} H${W - 24} Q${W - 12} ${yS} ${W - 12} ${yS + 12} V${yF - 12} Q${W - 12} ${yF} ${W - 24} ${yF} H${48 + 12} Q48 ${yF} 48 ${yF + 12} V${mTop}`, "H", d.floorFlow)}
+    ${pp(`M${TX + TW} ${hotY} H${AX}`, "D", d.pumpRec)}
+    ${pp(`M${AX} ${recY} H${TX + TW}`, "D", d.pumpRec)}
+    ${pp(`M${TX + TW - 18} ${TY + TH} V${cwY + 30}`, "C", false)}
     ${rows}
-    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${rowsEnd - mTop - 4}" rx="12" class="bg"/>
-    ${planBoiler(d, 14, 24, 92, 160, true)}
-    ${planValve(d.prio, 142, yS)}
-    ${planTank(d, 158, 72, 76, 108)}
-    ${planPump(d.pumpBoiler, 142, 82, 10)}
-    ${planPump(d.pumpFloor, 290, yS, 13)}
+    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${rowsEnd - mTop + 4}" rx="12" class="bg"/>
+    ${planBoiler(d, BX0, BY0, BW, BH, true)}
+    ${planValve(d.prio, VX, yS)}
+    ${planTank(d, TX, TY, TW, TH)}
+    ${planPump(d.pumpBoiler, VX, TY - 8, 9)}
+    ${planPump(d.pumpFloor, 336, yS, 12)}<text x="336" y="${yS - 18}" text-anchor="middle" class="l">насос пола</text>
+    ${planTaps(d, AX, AY, AW, AH)}
+    ${planPump(d.pumpRec, (TX + TW + AX) / 2, recY, 9)}
+    <text x="${TX + TW - 12}" y="${cwY + 30}" class="l cc" style="font-weight:700">ХВС</text>
     ${d.zones.map((z, i) => planRoom(z, CX, R0 + i * RS, CW)).join("")}
+    ${planLegend(14, LY, [["H", "подача"], ["C", "обратка"], ["D", "бойлер и ГВС"]])}
   </svg>`;
 }
 /* --- В «Плитки»: карточки устройств с короткими соединениями */
