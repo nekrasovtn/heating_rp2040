@@ -27,7 +27,7 @@
 #define ST7735_SCLK   2
 #define ST7735_MOSI   3
 #define ST7735_BL     5
-#define ST7735_BRIGHT 255      // яркость подсветки 0..255 (как в тестовой прошивке экрана)
+#define ST7735_BRIGHT 153      // яркость подсветки 0..255: 153 = 60 % (ШИМ 500 Гц)
 #define SMALL_DISPLAY_ADDR     0x3C
 #define SMALL_DISPLAY_SDA      26
 #define SMALL_DISPLAY_SCL      27
