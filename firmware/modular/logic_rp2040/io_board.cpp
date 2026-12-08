@@ -1,9 +1,12 @@
 #include "io_board.h"
 #include "hw_config.h"
+#include "out_map.h"
 
 IoBoard::IoBoard(ModbusRTUMaster& modbus) : _modbus(modbus) {}
 
 bool IoBoard::writeChannelRaw(uint8_t channel, bool on) {
+  if (OUT.proto() == OUT_PROTO_COILS)                          // плата реле с катушками: coil = выход - 1
+    return _modbus.writeSingleCoil(HW.v().ioAddr, channel - 1, on) == 0;
   uint16_t reg = channel;
   uint16_t value = on ? 0x0100 : 0x0200;
   uint8_t err = _modbus.writeSingleHoldingRegister(HW.v().ioAddr, reg, value);
@@ -12,6 +15,11 @@ bool IoBoard::writeChannelRaw(uint8_t channel, bool on) {
 
 bool IoBoard::readChannelRaw(uint8_t channel, bool& outOn) {
 #if IO_BOARD_SUPPORTS_READBACK
+  if (OUT.proto() == OUT_PROTO_COILS) {
+    bool v = false;
+    if (_modbus.readCoils(HW.v().ioAddr, channel - 1, &v, 1) != 0) return false;
+    outOn = v; return true;
+  }
   uint16_t reg = channel;
   uint16_t value = 0;
   uint8_t err = _modbus.readHoldingRegisters(HW.v().ioAddr, reg, &value, 1);
@@ -24,10 +32,12 @@ bool IoBoard::readChannelRaw(uint8_t channel, bool& outOn) {
 #endif
 }
 
-bool IoBoard::setOutput(uint8_t channel, bool on) {
+bool IoBoard::setOutput(uint8_t func, bool on) {
+  uint8_t channel = OUT.ch(func);
+  if (channel == 0 || channel > OUT_MAX_CHANNEL) return true;   // функция не подключена
   // ОПТИМИЗАЦИЯ: не шлём команду, если состояние не изменилось.
   // Убирает 90%+ транзакций Modbus в установившемся режиме.
-  if (getKnownState(channel) == on) return true;
+  if ((_knownValid & (1ul << (channel - 1))) && getKnownState(channel) == on) return true;
 
   bool ok = false;
   for (uint8_t attempt = 0; attempt < MODBUS_RETRY_COUNT && !ok; attempt++) {
@@ -51,18 +61,30 @@ bool IoBoard::setOutput(uint8_t channel, bool on) {
 
   _failCount = 0;
   _lastOkMs = millis();
-  if (on) _knownMask |=  (1u << (channel - 1));
-  else    _knownMask &= ~(1u << (channel - 1));
+  if (on) _knownMask |=  (1ul << (channel - 1));
+  else    _knownMask &= ~(1ul << (channel - 1));
+  _knownValid |= (1ul << (channel - 1));
   return true;
 }
 
-// v6.9: проверка связи (повторяет известное состояние канала 1 - на реле не влияет)
+void IoBoard::allOff() {
+  // выключаем выходы текущей (старой) карты и всё, что по нашим данным включено
+  for (uint8_t c = 1; c <= OUT_MAX_CHANNEL; c++) {
+    bool mapped = false;
+    for (uint8_t f = 1; f <= OUT_FUNC_COUNT; f++) if (OUT.ch(f) == c) mapped = true;
+    if (mapped || getKnownState(c)) writeChannelRaw(c, false);
+  }
+  _knownMask = 0; _knownValid = 0;                          // дальше всё отправится заново
+}
+
+// v6.9: проверка связи (повторяет известное состояние первого подключённого выхода - на реле не влияет)
 bool IoBoard::probe() {
-  bool ok = writeChannelRaw(1, getKnownState(1));
+  uint8_t c = OUT.ch(CH_ZONE_1); if (!c) c = 1;
+  bool ok = writeChannelRaw(c, getKnownState(c));
   if (ok) _lastOkMs = millis();
   return ok;
 }
 
 bool IoBoard::getKnownState(uint8_t channel) const {
-  return _knownMask & (1u << (channel - 1));
+  return _knownMask & (1ul << (channel - 1));
 }

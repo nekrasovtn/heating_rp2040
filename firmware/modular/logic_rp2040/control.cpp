@@ -1,3 +1,4 @@
+#include "out_map.h"
 #include "control.h"
 #include "climate.h"
 
@@ -398,7 +399,8 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
   if (_phase == IDLE) {
     if (_knownPosition == target) {
       state.valve3wPosition = target;
-      io.setOutput(CH_VALVE3W_OPEN,  false);
+      // v7.1: однопроводной клапан держим включённым, пока он на бойлере
+      io.setOutput(CH_VALVE3W_OPEN,  OUT.valveMode() == OUT_VALVE_SINGLE && target == 1);
       io.setOutput(CH_VALVE3W_CLOSE, false);
       return;
     }
@@ -412,7 +414,7 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
     if (!pumpClear) {
       // Насос ещё крутится - остаёмся на месте и ждём.
       state.valve3wPosition = (_knownPosition < 0) ? 0 : _knownPosition;
-      io.setOutput(CH_VALVE3W_OPEN,  false);
+      io.setOutput(CH_VALVE3W_OPEN,  OUT.valveMode() == OUT_VALVE_SINGLE && _knownPosition == 1);
       io.setOutput(CH_VALVE3W_CLOSE, false);
       return;
     }
@@ -424,11 +426,12 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
 
   unsigned long moveTime = VALVE3W_TRAVEL_TIME_MS + VALVE3W_OVERRUN_MS;
   bool toDhw = (_phase == MOVING_TO_DHW);
+  const bool single = OUT.valveMode() == OUT_VALVE_SINGLE;
   io.setOutput(CH_VALVE3W_OPEN,  toDhw);
-  io.setOutput(CH_VALVE3W_CLOSE, !toDhw);
+  io.setOutput(CH_VALVE3W_CLOSE, !toDhw && !single);
 
   if (nowMs - _moveStartMs >= moveTime) {
-    io.setOutput(CH_VALVE3W_OPEN,  false);
+    io.setOutput(CH_VALVE3W_OPEN,  single && toDhw);
     io.setOutput(CH_VALVE3W_CLOSE, false);
     _knownPosition = toDhw ? 1 : 0;
     state.valve3wPosition = _knownPosition;

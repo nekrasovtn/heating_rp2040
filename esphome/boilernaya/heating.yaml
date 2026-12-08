@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.13.0"
+    version: "3.14.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -94,6 +94,16 @@ globals:
   - id: g_hw_stat
     type: std::array<uint16_t, 8>
     initial_value: '{0,0,0,0,0,0,0,0}'
+  # v3.14: карта выходов платы реле (out_map.h в прошивке RP 7.1)
+  - id: g_out_seq
+    type: uint16_t
+    initial_value: '0'
+  - id: g_out_cmd
+    type: std::array<uint16_t, 15>
+    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
+  - id: g_out_stat
+    type: std::array<uint16_t, 17>
+    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
   - id: g_zone1_air
     type: float
     initial_value: 'NAN'
@@ -1202,6 +1212,124 @@ modbus_server:
         value_type: U_WORD
         read_lambda: 'return id(g_hw_stat)[7];'
         write_lambda: 'id(g_hw_stat)[7] = x; return true;'
+      # v3.14: карта выходов: команда (RP читает) 0x05C0 счётчик, 0x05C1..0x05CD выходы функций, 0x05CE тип платы, 0x05CF тип клапана
+      - address: 0x05C0
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_seq);'
+      - address: 0x05C1
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[0];'
+      - address: 0x05C2
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[1];'
+      - address: 0x05C3
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[2];'
+      - address: 0x05C4
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[3];'
+      - address: 0x05C5
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[4];'
+      - address: 0x05C6
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[5];'
+      - address: 0x05C7
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[6];'
+      - address: 0x05C8
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[7];'
+      - address: 0x05C9
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[8];'
+      - address: 0x05CA
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[9];'
+      - address: 0x05CB
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[10];'
+      - address: 0x05CC
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[11];'
+      - address: 0x05CD
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[12];'
+      - address: 0x05CE
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[13];'
+      - address: 0x05CF
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[14];'
+      # v3.14: карта выходов: состояние (RP пишет) 0x05D0 магия 0x0C7A, 0x05D1 результат, 0x05D2..0x05DE выходы, 0x05DF тип платы, 0x05E0 тип клапана
+      - address: 0x05D0
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[0];'
+        write_lambda: 'id(g_out_stat)[0] = x; return true;'
+      - address: 0x05D1
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[1];'
+        write_lambda: 'id(g_out_stat)[1] = x; return true;'
+      - address: 0x05D2
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[2];'
+        write_lambda: 'id(g_out_stat)[2] = x; return true;'
+      - address: 0x05D3
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[3];'
+        write_lambda: 'id(g_out_stat)[3] = x; return true;'
+      - address: 0x05D4
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[4];'
+        write_lambda: 'id(g_out_stat)[4] = x; return true;'
+      - address: 0x05D5
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[5];'
+        write_lambda: 'id(g_out_stat)[5] = x; return true;'
+      - address: 0x05D6
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[6];'
+        write_lambda: 'id(g_out_stat)[6] = x; return true;'
+      - address: 0x05D7
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[7];'
+        write_lambda: 'id(g_out_stat)[7] = x; return true;'
+      - address: 0x05D8
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[8];'
+        write_lambda: 'id(g_out_stat)[8] = x; return true;'
+      - address: 0x05D9
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[9];'
+        write_lambda: 'id(g_out_stat)[9] = x; return true;'
+      - address: 0x05DA
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[10];'
+        write_lambda: 'id(g_out_stat)[10] = x; return true;'
+      - address: 0x05DB
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[11];'
+        write_lambda: 'id(g_out_stat)[11] = x; return true;'
+      - address: 0x05DC
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[12];'
+        write_lambda: 'id(g_out_stat)[12] = x; return true;'
+      - address: 0x05DD
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[13];'
+        write_lambda: 'id(g_out_stat)[13] = x; return true;'
+      - address: 0x05DE
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[14];'
+        write_lambda: 'id(g_out_stat)[14] = x; return true;'
+      - address: 0x05DF
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[15];'
+        write_lambda: 'id(g_out_stat)[15] = x; return true;'
+      - address: 0x05E0
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[16];'
+        write_lambda: 'id(g_out_stat)[16] = x; return true;'
       # v6.5: настройки прогноза/тревог из HA (хранятся на ESP), RP читает одним блоком
       - address: 0x004C
         value_type: U_WORD
@@ -3637,6 +3765,23 @@ switch:
 # "реальное нажатие" (счётчик вырос) и "ESP перезагрузился" (счётчик
 # обнулился) - см. EnergyMeter::handleResetRequest в energy_meter.cpp.
 button:
+  # v3.14: применить карту выходов из «OUT RP: новая карта выходов» (13 номеров через запятую; тип платы; тип клапана)
+  - platform: template
+    name: "OUT2 RP: применить выходы"
+    icon: "mdi:electric-switch"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          std::string t = id(out_new_map).state;
+          std::array<uint16_t, 15> v{}; int n = 0; uint32_t cur = 0; bool num = false;
+          for (size_t i = 0; i <= t.size() && n < 15; i++) {
+            char c = i < t.size() ? t[i] : ',';
+            if (c >= '0' && c <= '9') { cur = cur * 10 + (c - '0'); num = true; }
+            else if (c == ',' || c == ';' || c == ' ') { if (num) { v[n++] = (uint16_t)std::min<uint32_t>(cur, 999); } cur = 0; num = false; }
+          }
+          if (n != 15) { ESP_LOGW("out", "нужно 15 чисел, получено %d", n); return; }
+          id(g_out_cmd) = v;
+          id(g_out_seq) = id(g_out_seq) + 1; if (id(g_out_seq) == 0) id(g_out_seq) = 1;
   # v3.12: применить адреса/выводы на RP2040 (RP перезагрузится и проверит связь; нет связи 2 мин - вернёт старые)
   - platform: template
     name: "HW5 RP: применить адреса и выводы"
@@ -4104,6 +4249,32 @@ interval:
 
 # НОВОЕ: наглядный индикатор фактически применённого режима по зоне
 text_sensor:
+  # v3.14: карта выходов платы реле, как её применил RP (те же 15 чисел)
+  - platform: template
+    name: "OUT3 RP: выходы сейчас"
+    icon: "mdi:electric-switch"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto &h = id(g_out_stat);
+      if (h[0] != 0x0C7A) return std::string("");
+      std::string r;
+      for (int i = 2; i < 17; i++) { if (i > 2) r += ","; r += std::to_string(h[i]); }
+      return r;
+  - platform: template
+    name: "OUT4 RP: смена выходов"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto &h = id(g_out_stat);
+      if (h[0] != 0x0C7A) return std::string("нет данных (прошивка RP старше 7.1)");
+      switch (h[1]) {
+        case 1: return std::string("применено");
+        case 2: return std::string("ошибка: один выход на две функции или номер вне 0–16");
+        case 3: return std::string("ничего не изменилось");
+        case 4: return std::string("ошибка записи во flash");
+      }
+      return std::string("работает");
   # v3.12: что происходит со сменой адресов/выводов
   - platform: template
     name: "HW11 RP: смена адресов и выводов"
@@ -4563,6 +4734,16 @@ text:
     initial_value: "${rp_fw_url}"
     mode: text
     max_length: 120
+    entity_category: config
+  # v3.14: новая карта выходов (заполняет приложение «Бойлерная»), потом кнопка «OUT2 RP: применить выходы»
+  - platform: template
+    name: "OUT1 RP: новая карта выходов"
+    id: out_new_map
+    optimistic: true
+    restore_value: false
+    initial_value: ""
+    mode: text
+    max_length: 80
     entity_category: config
 
 captive_portal:

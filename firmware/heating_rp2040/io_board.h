@@ -17,10 +17,12 @@ class IoBoard {
 public:
     explicit IoBoard(ModbusRTUMaster& modbus);
 
-    // Установить состояние одного выхода (канал 1..16). Возвращает true при успехе.
-    bool setOutput(uint8_t channel, bool on);
+    // Установить состояние ФУНКЦИИ (CH_ZONE_1..CH_VALVE3W_CLOSE). v7.1: номер выхода
+    // платы берётся из карты выходов (out_map.h); функция без выхода - ничего не шлём.
+    bool setOutput(uint8_t func, bool on);
+    void allOff();                                        // v7.1: выключить всё (смена карты выходов)
 
-    // Текущее известное (последнее применённое и подтверждённое) состояние канала.
+    // Текущее известное (последнее применённое и подтверждённое) состояние выхода платы.
     bool getKnownState(uint8_t channel) const;
 
     // Счётчик подряд идущих неудачных обменов с платой (для FAULT_BIT_IO_BOARD_COMM).
@@ -32,7 +34,8 @@ public:
 private:
     ModbusRTUMaster& _modbus;
     unsigned long _lastOkMs = 0;
-    uint16_t _knownMask = 0;      // бит = 1, если канал включен (по нашим данным)
+    uint32_t _knownMask = 0;      // бит = 1, если выход включен (по нашим данным)
+    uint32_t _knownValid = 0;     // бит = 1, если состояние выхода известно (после allOff - нет)
     uint16_t _failCount = 0;
 
     bool writeChannelRaw(uint8_t channel, bool on);

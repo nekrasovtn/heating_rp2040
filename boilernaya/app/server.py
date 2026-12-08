@@ -270,7 +270,7 @@ async def collect() -> dict:
                and (e.get("device_id") in our_devs or e.get("platform") == DOMAIN)]
     want |= set(updates)
     import re as _re
-    want |= {e for k, e in maps["H"].items() if _re.search(r"/(K\d+ |Ветер|Прогноз|HA \d|HW\d+ )", k)}
+    want |= {e for k, e in maps["H"].items() if _re.search(r"/(K\d+ |Ветер|Прогноз|HA \d|HW\d+ |OUT\d+ )", k)}
     want |= {s["entity_id"] for s in states if s["entity_id"].startswith("weather.") or s["entity_id"] == "sun.sun"}
     for mk in ("H", "W", "S"):   # для «Обзора»: все показания контроллеров
         want |= {e for k, e in maps[mk].items() if k.split("/", 1)[0] in ("sensor", "binary_sensor", "text_sensor", "climate")}
@@ -1219,7 +1219,9 @@ async def api_esp(_req):
     ver = await esp_versions()
     return ok({"versions": ver, "addon": await esphome_addon(), "wrappers": esp_wrappers(ver),
                "wifi_ok": bool(read_secrets().get("wifi_ssid")), "wifi_ssid": read_secrets().get("wifi_ssid", ""),
-               "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2"})
+               "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2",
+               "uf2_modular": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/firmware.uf2",
+               "uf2_temps": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/temps/firmware.uf2"})
 
 
 # ---------------------------------------------------------------- сканер кнопок клапана

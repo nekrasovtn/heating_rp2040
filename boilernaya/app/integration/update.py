@@ -49,7 +49,11 @@ class RpFirmwareUpdate(UpdateEntity):
     @property
     def _base(self) -> str:
         b = (self.hub.opts.get(CONF_FW_URL) or DEFAULT_FW_URL).strip()
-        return b if b.endswith("/") else b + "/"
+        b = b if b.endswith("/") else b + "/"
+        # модульная система: прошивка модуля логики лежит в ota/modular/ (классическую ставить нельзя)
+        if self.hub.opts.get("system") == "modular" and not b.endswith("/modular/"):
+            b += "modular/"
+        return b
 
     def _nc(self) -> str:
         """Обход кеша GitHub (raw-файлы ветки кешируются ~5 минут)."""

@@ -8,6 +8,9 @@
 #include "BnModule.h"
 #include "sensors.h"
 #include "hw_config.h"
+#include "io_board.h"
+#include "out_map.h"
+#include "ot_link.h"
 #include "../../firmware/modular/temps_rp2040/temps_regs.h"
 
 unsigned long g_nowUs = 1000000;
@@ -31,7 +34,22 @@ static BnSlave temps, other;
 static BnSlave* tempsActive = &temps;
 static TempRegs tempRegs;
 static bool tempsOnline = true;
-void g_pumpSlaves() { if (tempsOnline) tempsActive->poll(); else tempsPort.rx.clear(); other.poll(); }
+// плата реле с катушками (адрес 1) и ESP-шлюз (адрес 16) с регистрами-«почтовым ящиком»
+struct RelayRegs : BnRegs { bool c[16] = {}; int writes = 0;
+  bool readCoil(uint16_t a, bool& v) override { if (a >= 16) return false; v = c[a]; return true; }
+  bool writeCoil(uint16_t a, bool v) override { if (a >= 16) return false; c[a] = v; writes++; return true; } };
+struct EspRegs : BnRegs { std::map<uint16_t, uint16_t> h;
+  bool readHolding(uint16_t a, uint16_t& v) override { v = h.count(a) ? h[a] : 0; return true; }
+  bool writeHolding(uint16_t a, uint16_t v) override { h[a] = v; return true; } };
+struct OtRegs : BnRegs { bool permit = false, flame = true; uint16_t temp = 61, set = 65;
+  bool readCoil(uint16_t a, bool& v) override { if (a) return false; v = permit; return true; }
+  bool writeCoil(uint16_t a, bool v) override { if (a) return false; permit = v; return true; }
+  bool readDiscrete(uint16_t a, bool& v) override { if (a) return false; v = flame; return true; }
+  bool readInput(uint16_t a, uint16_t& v) override { if (a) return false; v = temp; return true; }
+  bool readHolding(uint16_t a, uint16_t& v) override { if (a) return false; v = set; return true; } };
+static OtRegs otRegs;
+static HardwareSerial relayPort, espPort; static BnSlave relay, esp; static RelayRegs relayRegs; static EspRegs espRegs;
+void g_pumpSlaves() { if (tempsOnline) tempsActive->poll(); else tempsPort.rx.clear(); other.poll(); relay.poll(); esp.poll(); }
 
 static void setDevices(std::vector<std::vector<uint8_t>> roms, std::vector<float> t) {
   for (size_t i = 0; i < roms.size(); i++) { for (int b = 0; b < 8; b++) g_rom[i][b] = roms[i][b]; g_temp[i] = (int16_t)lroundf(t[i] * 100); g_line[i] = 0; }
@@ -44,10 +62,12 @@ static std::vector<uint8_t> rom(uint8_t a, uint8_t b) {   // DS18B20 с прав
 }
 
 int main() {
-  masterPort.peers = {&tempsPort, &otherPort};
-  tempsPort.peers = {&masterPort}; otherPort.peers = {&masterPort};
+  masterPort.peers = {&tempsPort, &otherPort, &relayPort, &espPort};
+  tempsPort.peers = {&masterPort}; otherPort.peers = {&masterPort}; relayPort.peers = {&masterPort}; espPort.peers = {&masterPort};
+  relay.begin(relayPort, 9600, 1, &relayRegs, BnModuleInfo{BN_TYPE_RELAY, 100, 16});
+  esp.begin(espPort, 9600, 16, &espRegs, BnModuleInfo{BN_TYPE_GATEWAY, 100, 0});
   temps.begin(tempsPort, 9600, 144, &tempRegs, BnModuleInfo{BN_TYPE_TEMPS, 100, 32});
-  other.begin(otherPort, 9600, 56, nullptr, BnModuleInfo{BN_TYPE_OPENTHERM, 100, 0});
+  other.begin(otherPort, 9600, 56, &otRegs, BnModuleInfo{BN_TYPE_OPENTHERM, 100, 0});
   ModbusRTUMaster mb(masterPort);
   HW.begin();
 
@@ -141,6 +161,39 @@ int main() {
   uint16_t cancel = 2; mb.writeMultipleHoldingRegisters(144, 0xFE00, &cancel, 1);
   mb.readInputRegisters(144, 0xFE80, st, 7);
   CHECK(st[2] == BN_FW_ERROR && st[3] == 5, "отмена из HA прерывает передачу");
+
+  printf("4. Выходы платы реле\n");
+  OUT.begin();
+  IoBoard io(mb);
+  CHECK(OUT.proto() == OUT_PROTO_COILS && OUT.ch(CH_PUMP_RECIRC) == 9 && OUT.ch(CH_ZONE_7) == 0, "заводская карта модульной системы: катушки, рециркуляция на выходе 9, зоны 7 нет");
+  io.setOutput(CH_ZONE_1, true); io.setOutput(CH_PUMP_RECIRC, true); io.setOutput(CH_ZONE_7, true);
+  CHECK(relayRegs.c[0] && relayRegs.c[8] && relayRegs.writes == 2, "зона 1 -> катушка 0, рециркуляция -> катушка 8, неподключённая зона 7 не шлётся");
+  int w = relayRegs.writes; io.setOutput(CH_ZONE_1, true);
+  CHECK(relayRegs.writes == w, "повторная команда без изменений не отправляется");
+  // из приложения: зону 1 перенести на выход 12, рециркуляцию на 10
+  OUT.poll(mb, 16, io);                                       // первое чтение - только база
+  uint16_t cmd[16] = {5, 12, 2, 3, 4, 5, 6, 0, 7, 0, 10, 0, 8, 0, 1, 1};
+  for (int i = 0; i < 16; i++) espRegs.h[0x05C0 + i] = cmd[i];
+  OUT.poll(mb, 16, io);
+  CHECK(espRegs.h[0x05D0] == OUT_MAGIC && espRegs.h[0x05D1] == OUT_RES_APPLIED && espRegs.h[0x05D2] == 12, "новая карта принята, ответ в шлюзе");
+  CHECK(!relayRegs.c[0] && !relayRegs.c[8], "старые выходы выключены при смене карты");
+  io.setOutput(CH_ZONE_1, true); io.setOutput(CH_PUMP_RECIRC, true);
+  CHECK(relayRegs.c[11] && relayRegs.c[9], "зона 1 теперь на выходе 12, рециркуляция на 10");
+  espRegs.h[0x05C0] = 6; espRegs.h[0x05C2] = 12;               // два раза выход 12
+  OUT.poll(mb, 16, io);
+  CHECK(espRegs.h[0x05D1] == OUT_RES_INVALID && OUT.ch(CH_ZONE_2) == 2, "один выход на две функции - отклонено, карта прежняя");
+  OutMap fresh; fresh.begin();
+  CHECK(fresh.ch(CH_ZONE_1) == 12, "карта выходов сохранилась во flash");
+
+  printf("5. Котёл через модуль OpenTherm\n");
+  { OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true;
+    ot.update(st, millis());
+    CHECK(otRegs.permit && ot.linkOk(), "запрос тепла -> разрешение котлу (катушка 0 модуля 56)");
+    CHECK(ot.flame() && fabs(ot.boilerTemp() - 61) < 0.1 && fabs(ot.boilerSetpoint() - 65) < 0.1, "читаются пламя, температура и уставка котла");
+    st.boilerDemandOn = false; g_nowUs += 100000; ot.update(st, millis());
+    CHECK(!otRegs.permit, "запрос снят - котлу запрещено");
+    otRegs.permit = true; g_nowUs += 11000000; ot.update(st, millis());
+    CHECK(!otRegs.permit, "если модуль OpenTherm перезагрузился - команда повторяется (раз в 10 с)"); }
 
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;

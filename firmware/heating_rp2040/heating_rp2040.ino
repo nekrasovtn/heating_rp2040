@@ -10,7 +10,8 @@
 #include "energy_meter.h"     // НОВОЕ: косвенный счётчик электроэнергии
 #include "climate.h"
 #include "sterilize.h"
-#include "hw_config.h"          // v6.9: адреса и выводы, меняемые из HA          // v6: уличный датчик, солнце, упреждение, обучение, теплопотери
+#include "hw_config.h"          // v6.9: адреса и выводы, меняемые из HA
+#include "out_map.h"            // v7.1: карта выходов платы реле
 
 ModbusRTUMaster modbus(Serial2);
 FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
@@ -140,6 +141,7 @@ void setup() {
   // energy_meter.h. Порядок относительно settingsStore.begin() не важен
   // (разные файлы, друг с другом не связаны).
   energyMeter.begin();
+  OUT.begin();                 // v7.1: карта выходов (после монтирования LittleFS)
 
   sensors.begin();
   // v6: климат (настройки -> state, обученные таблицы из /climate.dat).
@@ -236,6 +238,7 @@ void loop() {
       bool espOk = haLink.lastOkMs() && (long)(now - haLink.lastOkMs()) < 10000L;   // v7.0.1: отметка может быть позже now
       HW.poll(modbus, ioOk, espOk, now);
     }
+    OUT.poll(modbus, HW.espAddr(), ioBoard);   // v7.1: карта выходов из HA
     lastClimSync = now;
   }
 

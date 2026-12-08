@@ -10,11 +10,14 @@
 #include "energy_meter.h"     // НОВОЕ: косвенный счётчик электроэнергии
 #include "climate.h"
 #include "sterilize.h"
-#include "hw_config.h"          // v6.9: адреса и выводы, меняемые из HA          // v6: уличный датчик, солнце, упреждение, обучение, теплопотери
+#include "hw_config.h"
+#include "out_map.h"            // v7.1: карта выходов платы реле
+#include "ot_link.h"            // модульная: котёл через модуль OpenTherm
 
 ModbusRTUMaster modbus(Serial2);
 FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
 IoBoard   ioBoard(modbus);
+OtLink    otLink(modbus);      // модульная: котёл через модуль OpenTherm
 HaLink    haLink(modbus);
 SensorHub sensors;
 
@@ -112,6 +115,7 @@ void applyOutputs() {
   ok &= ioBoard.setOutput(CH_PUMP_RECIRC,   state.pumpRecircOn);
   ok &= ioBoard.setOutput(CH_BOILER_DEMAND, state.boilerDemandOn);
 
+  otLink.update(state, millis());   // модульная: «запрос тепла» -> разрешение котлу по OpenTherm
   if (!ok || !ioBoard.isLinkHealthy())
        state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
   else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;
@@ -140,6 +144,7 @@ void setup() {
   // energy_meter.h. Порядок относительно settingsStore.begin() не важен
   // (разные файлы, друг с другом не связаны).
   energyMeter.begin();
+  OUT.begin();                 // v7.1: карта выходов (после монтирования LittleFS)
 
   sensors.attach(&modbus);     // МОДУЛЬНАЯ: датчики - на модуле температур (шина RS-485)
   sensors.begin();
@@ -237,6 +242,7 @@ void loop() {
       bool espOk = haLink.lastOkMs() && (long)(now - haLink.lastOkMs()) < 10000L;   // v7.0.1: отметка может быть позже now
       HW.poll(modbus, ioOk, espOk, now);
     }
+    OUT.poll(modbus, HW.espAddr(), ioBoard);   // v7.1: карта выходов из HA
     lastClimSync = now;
   }
 
