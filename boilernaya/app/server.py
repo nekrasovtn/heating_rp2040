@@ -275,7 +275,7 @@ async def collect() -> dict:
     for mk in ("H", "W", "S"):   # для «Обзора»: все показания контроллеров
         want |= {e for k, e in maps[mk].items() if k.split("/", 1)[0] in ("sensor", "binary_sensor", "text_sensor", "climate")}
     ATTRS = ("friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
-             "installed_version", "latest_version", "in_progress", "update_percentage", "title",
+             "installed_version", "latest_version", "in_progress", "update_percentage", "title", "release_summary",
              "device_class", "release_url", "temperature", "humidity", "cloud_coverage", "wind_speed",
              "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution",
              "current_temperature", "hvac_action", "target_temp_low")
@@ -545,6 +545,21 @@ RUNNING_BETA = os.path.abspath(HERE).startswith(BETA_DIR)
 
 def update_channel() -> str:
     return "beta" if load_settings().get("channel") == "beta" else "stable"
+
+
+async def sync_channel_to_integration() -> None:
+    """Канал обновлений -> интеграции: прошивки RP и модулей в бета-канале берутся из ветки beta."""
+    try:
+        ch = update_channel()
+        entries = await ha.call({"type": "config_entries/get", "domain": DOMAIN})
+        if not entries:
+            return
+        info = await ha.call({"type": "boilernaya/info"})
+        if ((info or {}).get("options") or {}).get("channel", "stable") == ch:
+            return
+        await ha.call({"type": "boilernaya/configure", "data": {}, "options": {"channel": ch}})
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("channel -> integration: %s", err)
 
 
 def channel_branch(ch: str | None = None) -> str:
@@ -1248,7 +1263,7 @@ async def rp_uf2(module: str) -> bytes:
     hit = _uf2_cache.get(module)
     if hit and _t.time() - hit[0] < 600:
         return hit[1]
-    url = f"https://raw.githubusercontent.com/{GH_REPO}/main/{RP_MODULES[module][0]}?t={int(_t.time() // 60)}"
+    url = f"https://raw.githubusercontent.com/{GH_REPO}/{channel_branch()}/{RP_MODULES[module][0]}?t={int(_t.time() // 60)}"
     async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=60)) as r:
         if r.status != 200:
             raise HAError(str(r.status), f"Файл прошивки недоступен (HTTP {r.status})")
@@ -1265,7 +1280,7 @@ async def esp_part(module: str, name: str) -> bytes:
     hit = _uf2_cache.get(key)
     if hit and _t.time() - hit[0] < 600:
         return hit[1]
-    url = f"https://raw.githubusercontent.com/{GH_REPO}/main/{ESP_MODULES[module]}{name}?t={int(_t.time() // 60)}"
+    url = f"https://raw.githubusercontent.com/{GH_REPO}/{channel_branch()}/{ESP_MODULES[module]}{name}?t={int(_t.time() // 60)}"
     async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
         if r.status != 200:
             raise HAError(str(r.status), f"Файл прошивки недоступен (HTTP {r.status})")
@@ -1738,6 +1753,7 @@ async def api_channel(req):
     save_settings(s)
     _versions_cache.update(t=0, data=None)
     _changelog_cache.update(t=0, data=None)
+    await sync_channel_to_integration()
     if restart:
         asyncio.get_running_loop().create_task(restart_self())
     return ok({"restart": restart, "app": await app_info()})
@@ -2113,6 +2129,7 @@ async def api_cards_set(req):
 
 async def on_startup(_app) -> None:
     await ha.start()
+    asyncio.get_running_loop().call_later(60, lambda: asyncio.ensure_future(sync_channel_to_integration()))
     asyncio.get_running_loop().create_task(notify_updates_loop())
     if RUNNING_BETA:
         LOG.info("Работает бета-версия приложения")

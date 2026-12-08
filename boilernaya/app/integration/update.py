@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+import time
 import hashlib
 import logging
 import os
@@ -45,11 +46,22 @@ class RpFirmwareUpdate(UpdateEntity):
         self._manifest: tuple[int, str, int] | None = None
         self._installing = False
         self._retried = False
+        self._t0 = 0.0             # когда нажата кнопка обновления
+        self._t_act = 0.0          # когда последний раз была видна передача/проверка
+        self._seen = False         # передача хоть раз была видна
+        self._ver0: str | None = None
+
+    def _done(self) -> None:
+        self._installing = False
+        self._seen = False
 
     @property
     def _base(self) -> str:
         b = (self.hub.opts.get(CONF_FW_URL) or DEFAULT_FW_URL).strip()
         b = b if b.endswith("/") else b + "/"
+        # бета-канал приложения: прошивки из ветки beta (если адрес не менялся вручную)
+        if self.hub.opts.get("channel") == "beta" and "/heating_rp2040/main/" in b:
+            b = b.replace("/heating_rp2040/main/", "/heating_rp2040/beta/")
         # модульная система: прошивка модуля логики лежит в ota/modular/ (классическую ставить нельзя)
         if self.hub.opts.get("system") == "modular" and not b.endswith("/modular/"):
             b += "modular/"
@@ -65,12 +77,36 @@ class RpFirmwareUpdate(UpdateEntity):
         if ids:
             self.async_on_remove(async_track_state_change_event(self.hass, ids, self._ch))
         self.async_on_remove(async_track_time_interval(self.hass, self._check, timedelta(hours=1)))
+        self.async_on_remove(async_track_time_interval(self.hass, self._watchdog, timedelta(seconds=30)))
         self.hass.async_create_task(self._check())
+
+    @staticmethod
+    def _active(s: str) -> bool:
+        return s.startswith("передача") or s.startswith("проверка") or "перезагруж" in s or s.startswith("ожидание")
+
+    @callback
+    def _watchdog(self, _now=None) -> None:
+        """Обновление не может «висеть» вечно: ESP перезагрузился посреди обновления, RP не ответил и т.п."""
+        if not self._installing:
+            return
+        now = time.monotonic()
+        if (not self._seen and now - self._t0 > 180) or (self._seen and now - self._t_act > 600):
+            _LOGGER.warning("%s: обновление не идёт - снимаю отметку «идёт обновление»", self.entity_id)
+            self._done()
+            self.async_write_ha_state()
 
     @callback
     def _ch(self, _ev) -> None:
         st = self.hub.state(self.hub.h("fw_status"))
         s = st.state if st else ""
+        if self._installing:
+            if self._active(s):
+                self._seen, self._t_act = True, time.monotonic()
+            elif self._seen and s == "готово":
+                # ESP перезагрузился (статус сбросился) - дальше судим по версии
+                self._done()
+            if self.installed_version and self._ver0 and self.installed_version != self._ver0:
+                self._done()
         if self._installing and s.startswith("RP не начал") and not self._retried:
             # бывает, что RP пропускает команду (занята шина) - один повтор
             self._retried = True
@@ -155,9 +191,17 @@ class RpFirmwareUpdate(UpdateEntity):
             raise HomeAssistantError("На контроллере нет кнопки обновления RP (нужна прошивка ESP с поддержкой OTA)")
         self._installing = True
         self._retried = False
+        self._seen = False
+        self._t0 = self._t_act = time.monotonic()
+        self._ver0 = self.installed_version
         self.async_write_ha_state()
-        await asyncio.sleep(2)
-        await self.hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
+        try:
+            await asyncio.sleep(2)
+            await self.hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
+        except Exception:
+            self._done()
+            self.async_write_ha_state()
+            raise
 
 
 MODULE_TYPES = {   # тип модуля (паспорт) -> (папка прошивки в ota/modular/, название, адрес по умолчанию)
@@ -253,6 +297,10 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
         return s[len(pre):] if s.startswith(pre) else ""
 
     @callback
+    def _watchdog(self, _now=None) -> None:
+        """Ход обновления модулей ведёт сам async_install (с ограничением в час на модуль)."""
+
+    @callback
     def _ch(self, _ev) -> None:
         self.async_write_ha_state()      # _installing снимает сам async_install (модулей может быть несколько)
 
@@ -313,6 +361,7 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
         await asyncio.sleep(2)
         await self.hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
         # ждём конца (по шине экран/термостат - до ~45 минут), чтобы следующий модуль не прервал этот
+        seen, idle = False, 0
         for _ in range(720):
             await asyncio.sleep(5)
             s = self._status()
@@ -320,6 +369,16 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
                 if not s.startswith("обновлено"):
                     raise HomeAssistantError(f"Модуль {m['addr']}: {s}")
                 return
+            if self._active(s):
+                seen, idle = True, 0
+                continue
+            idle += 1
+            # ESP перезагрузился посреди обновления (строка статуса сбросилась) - смотрим версию модуля
+            if idle >= (18 if seen else 36):
+                cur = next((x for x in self._modules() if x["addr"] == m["addr"]), None)
+                if cur and cur["ver"] == code:
+                    return
+                raise HomeAssistantError(f"Модуль {m['addr']}: обновление прервалось (ESP перезагрузился или модуль не ответил) - запустите ещё раз")
         raise HomeAssistantError(f"Модуль {m['addr']}: обновление не закончилось за час")
 
 

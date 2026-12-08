@@ -493,6 +493,7 @@ function discBlock() {
         ${k.need ? `<div class="hint" style="flex-basis:100%">Нужен ключ шифрования, с которым плата была прошита (в старом файле secrets.yaml ESPHome: строки boilernaya_…_api_key). Если ключа нет — прошейте плату заново через USB: отметьте её ниже и выберите «Прошить новую плату».</div>` : ""}</div>`; }).join("")
       : `<div class="hint">${DISC === "…" ? "Ищу…" : "Ничего не найдено. Если плата уже прошита и включена, но её здесь нет — проверьте, что она в той же сети, и нажмите «Искать ещё раз»."}</div>`}`;
 }
+const isModularHA = () => (S.ha?.options?.system) === "modular";
 const isModular = () => (draft?.options?.system || S.ha?.options?.system) === "modular";
 // модульная система: какие модули есть в доме и какие прошить сейчас (по USB, на шаге «Прошивка»)
 const MOD_LIST = [
@@ -1113,10 +1114,14 @@ function updRow(title, sub, btn, cl) {
 }
 function secUpdates() {
   const ha = S.ha, app = S.app, f = S.files;
-  const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {}, rp = /RP2040/.test(a.title || "");
+  const CLK = {"Модуль температур": "mod-temps", "Модуль OpenTherm": "mod-ot", "Экран схемы": "mod-screen", "Термостаты комнат": "mod-thermostat"};
+  const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {};
+    const clk = /RP2040/.test(a.title || "") ? (isModularHA() ? "rp2040-modular" : "rp2040") : CLK[a.title];
     return updRow(esc(a.title || a.friendly_name || st.name || e), `${esc(a.installed_version || "—")}${a.latest_version && a.latest_version !== a.installed_version ? " → доступна " + esc(a.latest_version) : ""}`,
       a.in_progress ? `<span class="ro val">идёт обновление${a.update_percentage != null ? " · " + Math.round(a.update_percentage) + " %" : ""}</span>`
-        : st.state === "on" ? `<button data-press="${e}">Обновить</button>` : `<span class="okpill">актуальна</span>`, rp ? whatsNew("rp2040", a.installed_version, a.latest_version) : ""); }).join("");
+        : st.state === "unavailable" ? `<span class="badpill">нет на связи</span>`
+        : st.state === "on" ? `<button data-press="${e}">Обновить</button>` : `<span class="okpill">актуальна</span>`,
+      (a.release_summary ? `<div class="hint" style="margin-top:6px">${esc(a.release_summary)}</div>` : "") + (clk ? whatsNew(clk, a.installed_version, a.latest_version) : "")); }).join("");
   return `<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>
   <div class="row" style="margin:8px 0 14px"><button id="chk">Проверить обновления</button></div>
   ${ups || ""}
@@ -1875,19 +1880,23 @@ async function espModFlash(m) {
   } catch (e) { say(e.name === "NotFoundError" ? "" : "ошибка: " + e.message); }
 }
 const rpSel = {}, rpState = {};
-function rpModules(wizard) {
-  if (!isModular()) return ["classic"];
+function rpModules(wizard, rest) {
+  if (!isModular()) return rest ? [] : ["classic"];
   const all = ["logic", "temps", "ot", "screen", "thermo"];
-  if (!wizard) return all;
-  const M = modsCfg(); return all.filter(k => M[k].on && M[k].flash);
+  if (!wizard) return rest ? [] : all;
+  const M = modsCfg(); return all.filter(k => M[k].on && (rest ? !M[k].flash : M[k].flash));
 }
 function rpFlashCard(title, wizard) {
-  const mods = rpModules(wizard);
+  const mods = rpModules(wizard), rest = rpModules(wizard, true);
+  const R = rpModCard;
   return `<div class="dash"><b>${esc(title || "Первая прошивка плат RP2040 (один раз, по USB)")}</b>
     <div class="hint">Один раз по USB — дальше всё обновляется из приложения («Обновления»): модуль логики по воздуху, остальные модули по шине RS-485 (экран и термостаты — по WiFi, если он есть).
     Файлы собраны с областью памяти для обновлений (Flash «2MB: Sketch 1.5MB, FS 512KB»), настройки в этой области прошивка не стирает.
     ${isModular() ? "<br>При переходе с рабочего примера обязательно прошить только модуль логики; модули температур и OpenTherm работают и на прошивках примера, но тогда их можно обновить только по USB." : ""}</div>
-    ${mods.map(m => { const esp = ESP_MODS.includes(m); rpSel[m] = rpSel[m] || (esp ? "browser" : "ha"); const st = rpState[m] || "", sel = rpSel[m];
+    ${mods.map(R).join("")}
+    ${rest.length ? `<details class="cl" style="margin-top:10px"><summary>Уже работают (${rest.map(m => esc(RP_INFO[m][0].replace(/ \(.*\)$/, "").toLowerCase())).join(", ")}) — прошить при необходимости</summary>${rest.map(R).join("")}</details>` : ""}</div>`;
+}
+function rpModCard(m) { const esp = ESP_MODS.includes(m); rpSel[m] = rpSel[m] || (esp ? "browser" : "ha"); const st = rpState[m] || "", sel = rpSel[m];
       if (esp) return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
       <div class="opts" style="margin-top:6px">${[["browser", "USB к этому компьютеру", "плата подключена USB-кабелем сюда, браузер (Chrome/Edge) прошьёт сам"], ["download", "Скачать файлы", "4 файла с адресами — для esptool / ESP Flash Download Tool"]].map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
       <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${sel === "browser" ? `<button type="button" data-espmod="${m}">Прошить</button>` : ESP_PARTS.map(([n, a]) => `<a class="btn" style="background:var(--chip);color:var(--ink)" href="api/esp32/${m}/${n}">0x${a.toString(16).toUpperCase()}</a>`).join("")}
@@ -1900,8 +1909,7 @@ function rpFlashCard(title, wizard) {
         : sel === "browser" ? (window.showDirectoryPicker ? `<button type="button" data-rpdisk="${m}">Выбрать диск RPI-RP2 и записать</button>` : `<span class="badpill">этот браузер не умеет записывать на диск — используйте Chrome/Edge или «Скачать файл»</span>`)
         : `<a class="btn" href="api/rp/uf2/${m}" download="${m}_firmware.uf2">Скачать ${m}_firmware.uf2</a>`}
         ${st ? `<span class="muted">${esc(st)}</span>` : ""}</div>
-      ${sel === "download" ? `<div class="hint">Зажмите BOOT на плате, подключите её USB к компьютеру — появится диск RPI-RP2. Скопируйте на него файл; плата перезагрузится сама.</div>` : ""}</div>`; }).join("")}</div>`;
-}
+      ${sel === "download" ? `<div class="hint">Зажмите BOOT на плате, подключите её USB к компьютеру — появится диск RPI-RP2. Скопируйте на него файл; плата перезагрузится сама.</div>` : ""}</div>`; }
 async function rpDisk(m) {
   try {
     rpState[m] = "скачиваю прошивку…"; render();
@@ -2033,6 +2041,15 @@ setInterval(async () => {
     else if (v !== LOADED_VER && !document.querySelector(".modal") && !busy) location.reload(); } catch (e) {}
 }, 60000);
 setInterval(() => { if (!busy && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state?light=1").then(s => { s.plan = S.plan; S = s; render(); }).catch(() => {}); }, 30000);
+// вкладка «Обновления»: ход обновления виден сразу, без выхода из приложения
+let UPD_T = 0;
+const updRunning = () => (S?.ha?.updates || []).some(e => S.ha.states[e]?.attr?.in_progress);
+setInterval(() => {
+  if (busy || tab !== "upd" || !S?.ha?.entry || document.hidden || document.querySelector(".modal") || rewiz) return;
+  const now = Date.now(); if (now - UPD_T < (updRunning() ? 3000 : 20000)) return; UPD_T = now;
+  if (document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  api("api/state?light=1").then(s => { if (tab !== "upd") return; s.plan = S.plan; S = s; render(); }).catch(() => {});
+}, 1000);
 </script>
 </body>
 </html>
