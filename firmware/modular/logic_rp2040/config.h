@@ -452,7 +452,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE 750     // модульная логика 7.5.0: маленький экран на плате
+#define FW_VERSION_CODE 751     // модульная логика 7.5.1: маленький экран на плате
 // v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
 #ifndef ZONE_NOSENSOR_FOLLOW
 #define ZONE_NOSENSOR_FOLLOW        1
