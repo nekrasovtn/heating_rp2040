@@ -11,6 +11,7 @@
 #include "io_board.h"
 #include "out_map.h"
 #include "ot_link.h"
+#include "boiler_cfg.h"
 #include "legacy_screen.h"
 #include "control.h"
 #include "../../firmware/modular/temps_rp2040/temps_regs.h"
@@ -262,6 +263,44 @@ int main() {
     g_nowUs += 3000000; scr.update(st, ot, millis());
     CHECK(st.boilerSetpoint == 52 && st.recircPulsePeriodMin == 25 && st.zoneSetpoint[4] == 21 && st.systemMode == SYS_MODE_SUMMER,
           "бойлер 52°, рециркуляция 25 мин, Саша 21°, «лето» - как стояло на экране"); }
+
+  printf("10. Котёл Mizudo M20TH: учёт газа по OpenTherm, без модуля OpenTherm\n");
+  { g_fs.files.erase("/boiler.dat"); BoilerCfg b; b.begin();
+    CHECK(b.otEnabled() && b.s().fuel == 1 && b.s().pmin10 == 68 && b.s().pmax10 == 200, "по умолчанию: газ, модуль OpenTherm, 6,8–20 кВт");
+    OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true; st.valve3wPosition = 0;
+    otRegs.temp = 61; otRegs.set = 65; otRegs.flame = true; g_nowUs += 6000000; ot.update(st, millis());
+    float kw = b.update(st, ot, 3.0f, millis());
+    CHECK(b.heating() && fabs(kw - (6.8f + 13.2f * 0.4f)) < 0.01, "пламя, вода 61° при уставке 65° -> модуляция 40 %, 12,1 кВт");
+    otRegs.temp = 40; g_nowUs += 6000000; ot.update(st, millis());
+    CHECK(fabs(b.update(st, ot, 3.0f, millis()) - 20.0f) < 0.01, "вода далеко ниже уставки - полная мощность 20 кВт");
+    otRegs.flame = false; g_nowUs += 6000000; ot.update(st, millis());
+    CHECK(b.update(st, ot, 3.0f, millis()) == 0.0f && !b.heating(), "запрос есть, но пламени нет (котёл добрал до уставки) - газ не идёт");
+    otRegs.flame = true; st.valve3wPosition = 1; g_nowUs += 6000000; ot.update(st, millis()); b.update(st, ot, 3, millis());
+    g_nowUs += 30000000; b.update(st, ot, 3, millis());
+    b.poll(mb, 16, ot);
+    uint32_t dhw = espRegs.h[0x0618 + 17] | (uint32_t)espRegs.h[0x0618 + 18] << 16;
+    CHECK(espRegs.h[0x0618] == BOIL_MAGIC && espRegs.h[0x0618 + 9] == 1 && espRegs.h[0x0618 + 10] == 1, "в шлюзе: связь с OpenTherm, пламя");
+    CHECK(dhw >= 29 && dhw <= 31, "наработка горелки на ГВС (по НАШЕМУ 3-ходовому клапану) - 30 с");
+    // приложение: без модуля OpenTherm, косвенный учёт, поправка 1,2
+    uint16_t c[8] = {0, 1, 0, 0, 68, 200, 50, 1200};
+    for (int i = 0; i < 8; i++) espRegs.h[0x0610 + i] = c[i];
+    b.poll(mb, 16, ot);                                   // первое чтение - только запомнить
+    espRegs.h[0x0610] = 1; b.poll(mb, 16, ot);
+    CHECK(espRegs.h[0x0619] == BOIL_RES_APPLIED && !b.otEnabled() && b.s().k1000 == 1200, "настройки из HA применены: реле вместо OpenTherm, k=1,2");
+    otRegs.permit = false; ot.disable(); st.valve3wPosition = 0; st.boilerDemandOn = true;
+    kw = b.update(st, ot, 3, millis());
+    CHECK(fabs(kw - 20.0f * 0.5f * 1.2f) < 0.01 && b.heating(), "косвенно: запрос тепла × 20 кВт × 50 % × 1,2 = 12 кВт");
+    b.poll(mb, 16, ot);
+    CHECK(espRegs.h[0x0618 + 9] == 2, "в шлюзе: модуль OpenTherm не используется");
+    espRegs.h[0x0610] = 2; espRegs.h[0x0616] = 0; b.poll(mb, 16, ot);
+    CHECK(espRegs.h[0x0619] == BOIL_RES_INVALID && b.s().load == 50, "загрузка 0 % - отклонено, настройки прежние");
+    BoilerCfg b2; b2.begin();
+    CHECK(!b2.otEnabled() && b2.s().k1000 == 1200, "настройки котла сохранились во flash");
+    st.boilerDemandOn = true; c[1] = 0;
+    BoilerCfg el; g_fs.files.erase("/boiler.dat"); el.begin();
+    espRegs.h[0x0610] = 3; for (int i = 1; i < 8; i++) espRegs.h[0x0610 + i] = (uint16_t[]){0, 0, 1, 0, 68, 200, 50, 1000}[i];
+    el.poll(mb, 16, ot); espRegs.h[0x0610] = 4; el.poll(mb, 16, ot);
+    CHECK(el.s().fuel == 0 && fabs(el.update(st, ot, 6.0f, millis()) - 6.0f) < 0.01, "электрокотёл: ступень 6 кВт, как раньше"); }
 
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;

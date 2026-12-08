@@ -187,7 +187,7 @@ const ZONE_DEF = [["Z1","Гостиная"],["Z2","Спальня 1"],["Z3","С�
 const DEFAULTS = {notify_targets:[],notify_persistent:true,alice_speaker:"",alice_from:"08:00:00",alice_to:"22:00:00",
   notify_faults:true,notify_alerts:true,notify_water:true,notify_load:true,load_threshold:70,weather_entity:"",
   forecast_enabled:true,weather_interval:30,forecast_hours:3,wind_sensor:"",outdoor_ha_sensor:"",solar_source:"auto",solar_sensor:"",solar_lux_full:60000,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
-  tariff:0,system:"classic",alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10,zone_names:{},texts:{},water_texts:{},alice_phrases:{},alice_answers:{}};
+  tariff:0,boiler_fuel:"electric",boiler_model:"mizudo_m20th",boiler_ctrl:"opentherm",gas_method:"opentherm",gas_meter:"",gas_kwh_m3:9.3,gas_eff:90.5,gas_pmin:6.8,gas_pmax:20,gas_load:50,gas_tariff:0,system:"classic",alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10,zone_names:{},texts:{},water_texts:{},alice_phrases:{},alice_answers:{}};
 let S = null, draft = null, tab = "overview", step = 0, busy = false;
 
 function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (bad ? " bad" : ""); clearTimeout(t._h); t._h = setTimeout(() => t.className = "toast", 3500); }
@@ -326,6 +326,10 @@ function bindInputs(root) {
       await api("api/set", {entity_id: hk(/RP: новый вывод RS-485 RX/), value: rx}); await api("api/set", {entity_id: hk(/RP: новый вывод датчиков/), value: ow});
       await new Promise(r => setTimeout(r, 1500)); await api("api/press", {entity_id: hk(/RP: применить адреса/)}); toast("Отправлено. RP2040 перезагрузится — статус обновится через минуту."); setTimeout(refresh, 60000); }
     catch (e) { toast(e.message, true); } });
+  on2("gasread", async () => { const v = $("#gasm3").value; if (v === "") return toast("Введите показание счётчика", true);
+    try { GAS = await api("api/gas", {action: "reading", m3: v}); toast("Показание записано"); render(); } catch (e) { toast(e.message, true); } });
+  on2("gasclear", async () => { if (!confirm("Удалить введённые показания и сбросить поправку на 1,00?")) return;
+    try { GAS = await api("api/gas", {action: "clear"}); render(); } catch (e) { toast(e.message, true); } });
   on2("outapply", async () => { const H = S.ha.maps?.H || {}, hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
     const ch = [...document.querySelectorAll("[data-outfn]")].sort((a, b) => a.dataset.outfn - b.dataset.outfn).map(e => +e.value);
     const used = ch.filter(Boolean); if (new Set(used).size !== used.length) return toast("Один выход выбран для двух функций", true);
@@ -366,6 +370,8 @@ function bindInputs(root) {
     if (b.dataset.sys === "modular" && !Object.values(draft.options.zone_names || {}).some(Boolean)) {   // как в рабочем примере модульной системы
       draft.options.zone_names = {1: "Кухня", 2: "Зал", 3: "Гостевая", 4: "Комната Тихона", 5: "Комната Саши", 6: "Коридор"};
       draft.options.inactive_zones = ["7"]; }
+    if (b.dataset.sys === "modular" && draft.options.boiler_fuel !== "gas")   // модульная: газовый Mizudo M20TH через OpenTherm
+      Object.assign(draft.options, {boiler_fuel: "gas", boiler_model: "mizudo_m20th", boiler_ctrl: "opentherm", gas_method: "opentherm", gas_pmin: 6.8, gas_pmax: 20, gas_eff: 90.5});
     render(); });
   root.querySelectorAll("[data-use]").forEach(el => el.onclick = e => { e.preventDefault(); const k = el.dataset.use, wasSolo = soloSoft();
     draft.use[k] = !draft.use[k];
@@ -427,10 +433,14 @@ function bindInputs(root) {
   root.querySelectorAll("[data-ddecline]").forEach(b => b.onclick = () => dash({action: "decline", name: b.dataset.ddecline}, "Оставили текущую панель"));
   root.querySelectorAll("[data-drestore]").forEach(b => b.onclick = () => { if (confirm("Вернуть эту версию панели? Текущая тоже сохранится в резервную копию.")) dash({action: "restore", name: b.dataset.drestore, backup: b.dataset.bid}, "Панель возвращена"); });
   root.querySelectorAll("[data-source]").forEach(el => el.addEventListener("click", () => { draft.options.energy_source = el.dataset.source; render(); }));
+  root.querySelectorAll("[data-ochoose]").forEach(el => el.addEventListener("click", () => { const [k, v] = el.dataset.ochoose.split("|"); draft.options[k] = v;
+    if (k === "boiler_model" && BOILERS[v]) Object.assign(draft.options, {gas_pmin: BOILERS[v].pmin, gas_pmax: BOILERS[v].pmax, gas_eff: BOILERS[v].eff});
+    if (k === "boiler_ctrl" && v === "relay" && draft.options.gas_method === "opentherm") draft.options.gas_method = "indirect";
+    render(); }));
 }
 
 // ---------- разделы настроек ----------
-const C = () => S.ha?.candidates || {energy:[],power:[],notify:[],media_player:[],weather:[]};
+const C = () => S.ha?.candidates || {energy:[],power:[],notify:[],media_player:[],weather:[],gas:[]};
 const ROLES3 = [["heating_device", "🔥", "Отопление", "контроллер котельной (RP2040 + ESP32)"],
   ["water_device", "💧", "Обезжелезивание (оксидайзер)", "клапан без соли"],
   ["softener_device", "🧂", "Умягчитель или комбинированный фильтр", "клапан с солью"]];
@@ -1028,7 +1038,31 @@ function espRows() {
 function toggleRaw(id, on, title, small) {
   return `<label class="switch"><span>${esc(title)}${small ? `<small>${esc(small)}</small>` : ""}</span><span class="toggle"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></span></label>`;
 }
+const BOILERS = {mizudo_m20th: {title: "Mizudo M20TH", pmin: 6.8, pmax: 20, eff: 90.5}};
+let GAS = null, gasLoading = false;
+async function loadGas() { if (gasLoading) return; gasLoading = true; try { GAS = await api("api/gas", {action: "info"}); } catch (e) { GAS = {error: e.message}; } gasLoading = false; if (tab === "energy") render(); }
 function secEnergy() {
+  const o = draft.options, gas = o.boiler_fuel === "gas";
+  const ch = (k, v, t, sub, dis) => `<div class="radio ${o[k] === v ? "on" : ""}${dis ? " dis" : ""}" ${dis ? "" : `data-ochoose="${k}|${v}"`} style="${dis ? "opacity:.45" : ""}"><input type="radio" ${o[k] === v ? "checked" : ""} ${dis ? "disabled" : ""}><span><b>${t}</b><small>${sub}</small></span></div>`;
+  return `<h2>Котёл</h2><div class="hint">Какой котёл стоит — от этого зависит, как считается расход и деньги.</div>
+  ${ch("boiler_fuel", "electric", "Электрокотёл", "Расход в кВт·ч: косвенно по ступени 3/6/9 кВт или по счётчикам.")}
+  ${ch("boiler_fuel", "gas", "Газовый котёл", "Расход в м³ газа: по счётчику газа, по OpenTherm или косвенно.")}
+  ${gas ? secGas() : secElectric()}
+  <h3>Вводной счётчик дома (необязательно)</h3><div class="hint">Счётчики электроэнергии всех фаз на вводе — покажем расход всего дома${gas ? "" : " и «дом без котла»"}.</div>
+  ${picker("house_meters", o.house_meters, C().energy)}
+  <h3>Мощность на вводе (необязательно)</h3>${picker("house_power", o.house_power, C().power)}
+  <label class="field"><span>Тариф на электроэнергию, ₽ за кВт·ч (0 — брать цену из настроек контроллера)</span><input type="number" min="0" step="0.01" data-opt="tariff" value="${o.tariff}"></label>`;
+}
+function energyBad() {
+  const o = draft.options;
+  if (o.boiler_fuel === "gas") {
+    if (o.gas_method === "meter" && !o.gas_meter) return "Выберите счётчик газа или другой способ учёта";
+    if (!(o.gas_pmin > 0 && o.gas_pmax >= o.gas_pmin)) return "Проверьте мощность котла: мин. больше 0 и не больше макс.";
+    return "";
+  }
+  return o.energy_source !== "rp" && !o.boiler_meters.length ? "Отметьте счётчики котла или выберите косвенный учёт" : "";
+}
+function secElectric() {
   const o = draft.options, c = C(), src = o.energy_source;
   const radio = (v, t, s) => `<div class="radio ${src === v ? "on" : ""}" data-source="${v}"><input type="radio" ${src === v ? "checked" : ""}><span><b>${t}</b><small>${s}</small></span></div>`;
   let meters = "";
@@ -1040,11 +1074,42 @@ function secEnergy() {
   ${meters}
   <h3>Мощность котла по фазам (необязательно)</h3><div class="hint">Если отметить датчики мощности фаз, приложение само будет выставлять ступень котла 3/6/9 кВт для косвенного учёта и уведомлений.</div>
   ${picker("boiler_power", o.boiler_power, c.power)}
-  ${toggle("auto_stage", o.auto_stage, "Определять ступень котла автоматически")}
-  <h3>Вводной счётчик дома (необязательно)</h3><div class="hint">Счётчики всех фаз на вводе — покажем расход всего дома и «дом без котла».</div>
-  ${picker("house_meters", o.house_meters, c.energy)}
-  <h3>Мощность на вводе (необязательно)</h3>${picker("house_power", o.house_power, c.power)}
-  <label class="field"><span>Тариф, ₽ за кВт·ч (0 — брать цену из настроек контроллера)</span><input type="number" min="0" step="0.01" data-opt="tariff" value="${o.tariff}"></label>`;
+  ${toggle("auto_stage", o.auto_stage, "Определять ступень котла автоматически")}`;
+}
+function secGas() {
+  const o = draft.options, c = C(), relay = o.boiler_ctrl === "relay", m = o.gas_method;
+  const ch = (k, v, t, sub, dis) => `<div class="radio ${o[k] === v ? "on" : ""}" ${dis ? "" : `data-ochoose="${k}|${v}"`} style="${dis ? "opacity:.45" : ""}"><input type="radio" ${o[k] === v ? "checked" : ""} ${dis ? "disabled" : ""}><span><b>${t}</b><small>${sub}</small></span></div>`;
+  const num = (k, t, min, max, step) => `<label class="field"><span>${t}</span><input type="number" min="${min}" max="${max}" step="${step}" data-opt="${k}" value="${o[k]}"></label>`;
+  const H = S.ha.maps?.H || {}, st = S.ha.states, hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
+  const outs = String(st[hk(/OUT3 RP: выходы сейчас/)]?.state || "").split(",").map(Number);
+  const demandOut = outs.length >= 13 ? outs[10] : null;
+  const rpCur = st[hk(/BOIL3 RP: котёл сейчас/)]?.state, otState = st[hk(/BOIL5 Котёл: OpenTherm/)]?.state, rpRes = st[hk(/BOIL4 RP: смена настроек котла/)]?.state;
+  if (!GAS && !gasLoading) loadGas();
+  const g = GAS && !GAS.error ? GAS : null;
+  const models = Object.entries(BOILERS).map(([id, b]) => ch("boiler_model", id, b.title, `${b.pmin}–${b.pmax} кВт, КПД ${b.eff} %. Управление — OpenTherm (модуль 56) или «запрос тепла» на реле; встроенный 3-ходовой клапан котла не используется — ГВС делится по клапану системы.`)).join("")
+    + ch("boiler_model", "custom", "Другой котёл", "Мощность и КПД — вручную, по паспорту котла.");
+  let h = `<h2>Газовый котёл</h2>${models}
+  <div class="row" style="gap:10px;flex-wrap:wrap">${num("gas_pmin", "Мощность мин., кВт", 1, 100, 0.1)}${num("gas_pmax", "Мощность макс., кВт", 1, 100, 0.1)}${num("gas_eff", "КПД, %", 50, 110, 0.1)}</div>
+  <h3>Управление котлом</h3>
+  ${ch("boiler_ctrl", "opentherm", "Через модуль OpenTherm", "Модуль на шине RS-485 (адрес 56) разрешает котлу греть и сообщает пламя, температуру воды и уставку котла.")}
+  ${ch("boiler_ctrl", "relay", "Без модуля OpenTherm — реле «запрос тепла»", "Сухой контакт реле на клеммы комнатного термостата котла. Модуль OpenTherm не опрашивается.")}
+  ${relay && demandOut === 0 ? `<div class="hint" style="color:var(--warn,#c77)">⚠ Выход «Запрос тепла котлу» сейчас не подключён — назначьте его в «Настройки отопления → Выходы и входы платы реле», иначе котёл не включится.</div>` : ""}
+  <h3>Как считать газ</h3>
+  ${ch("gas_method", "meter", "По счётчику газа", "Точно, как в квитанции. Нужен счётчик с импульсным выходом (геркон), подключённый к Home Assistant. Оценка контроллера сама подстраивается под счётчик — по ней же считаются теплопотери дома.")}
+  ${ch("gas_method", "opentherm", "По OpenTherm (оценка)", "Пока горит пламя: мощность от мин. до макс. по разнице «уставка котла − температура воды». Точность ±15–25 %, улучшается показаниями счётчика ниже.", relay)}
+  ${ch("gas_method", "indirect", "Совсем косвенно", "Время запроса тепла × макс. мощность × средняя загрузка. Грубо (±30–50 %), подходит без модуля OpenTherm; уточняется показаниями счётчика.")}
+  ${m === "meter" ? `<h3>Счётчик газа (м³)</h3>${picker("gas_meter", o.gas_meter ? [o.gas_meter] : [], c.gas || [], false)}` : ""}
+  ${m === "indirect" ? num("gas_load", "Средняя загрузка котла во время запроса тепла, %", 5, 100, 1) : ""}
+  <div class="row" style="gap:10px;flex-wrap:wrap">${num("gas_kwh_m3", "Теплота сгорания, кВт·ч/м³ (обычно 9,2–9,4)", 7, 12, 0.01)}${num("gas_tariff", "Тариф на газ, ₽ за м³", 0, 1000, 0.01)}</div>
+  <h3>Поправка по показаниям счётчика</h3>
+  <div class="hint">${m === "meter" ? "При учёте по счётчику поправка считается сама (окно до 14 суток). Вводить показания не нужно." : "Раз в неделю–месяц перепишите показание со счётчика газа. Со второго показания (расход от 10 м³) оценка подстроится под реальный расход."}</div>`;
+  if (g) h += `<div class="ucard"><div class="row spread"><div><b>Поправка: ${(+g.k).toFixed(2)}</b><div class="muted">${esc(g.status || "показаний пока нет")}${g.estimate != null ? ` · сейчас на счётчике должно быть ≈ ${(+g.estimate).toLocaleString("ru")} м³` : ""}</div>
+    ${(g.readings || []).length ? `<div class="muted">Показания: ${g.readings.map(r => `${new Date(r.t * 1000).toLocaleDateString("ru")} — ${(+r.m3).toLocaleString("ru")} м³`).join("; ")}</div>` : ""}</div></div>
+    ${m !== "meter" ? `<div class="row" style="gap:8px;margin-top:8px"><input type="number" id="gasm3" min="0" step="0.001" placeholder="показание, м³" style="width:160px"><button type="button" id="gasread">Записать показание</button>${(g.readings || []).length ? `<button type="button" class="ghost" id="gasclear">Сбросить</button>` : ""}</div>` : ""}</div>`;
+  else if (GAS?.error) h += `<div class="hint">${esc(GAS.error)}</div>`;
+  else if (!g) h += `<div class="hint">Поправка появится после сохранения настроек.</div>`;
+  h += `<h3>Контроллер</h3><div class="hint">${rpCur ? `Модуль логики получил настройки котла (${esc(rpRes || "")}). OpenTherm: <b>${esc(otState || "—")}</b>. Настройки уходят в контроллер сами после «Сохранить» и хранятся в нём — работают и без Home Assistant.` : "Настройки котла в контроллере — у модульной системы (прошивка модуля логики 7.2 и ESP 3.15). У классической системы газ считается по счётчику газа из Home Assistant."}</div>`;
+  return h;
 }
 // ---------- погода ----------
 const wxMode = {};
@@ -1704,6 +1769,7 @@ async function saveAll(withDash) {
     rewiz = false;
     if (withDash) await api("api/dashboards", {action: "apply", names: null, hide_old: draft.hide_old});
     toast(withDash ? "Готово: настройки применены, панели созданы" : "Сохранено");
+    GAS = null;
     draft = null; await new Promise(r => setTimeout(r, 1500));
   } catch (e) { toast(e.message, true); }
   busy = false; await refresh();
@@ -1744,12 +1810,12 @@ function render() {
     if (step === 0) { const u = draft.use || {};
       if (!ROLES3.some(([k]) => u[k])) return toast("Отметьте хотя бы одно устройство", true);
       const miss = ROLES3.find(([k]) => u[k] && !draft.devices[slot(k)]); if (miss) return toast(`«${miss[2]}»: выберите контроллер или «Прошить новую плату»`, true); }
-    if (step === 4 && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true);
+    if (step === 4 && energyBad()) return toast(energyBad(), true);
     if (step === 1 && Object.values(draft.devices).includes("__new__")) return toast("Сначала прошейте новые платы (или вернитесь и выберите «— нет —»)", true);
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
   on("cancelwiz", () => { rewiz = false; draft = null; initDraft(); tab = "devices"; render(); });
-  on("save", () => { if (tab === "energy" && draft.options.energy_source !== "rp" && !draft.options.boiler_meters.length) return toast("Отметьте счётчики котла или выберите косвенный учёт", true); saveAll(false); });
+  on("save", () => { if (tab === "energy" && energyBad()) return toast(energyBad(), true); saveAll(false); });
   on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
   document.querySelectorAll("[data-chan]").forEach(b => b.onclick = async () => { const v = b.dataset.chan; if (v === (S.app?.channel || "stable")) return;

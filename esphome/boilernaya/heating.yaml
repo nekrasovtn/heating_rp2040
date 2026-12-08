@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.14.0"
+    version: "3.15.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -111,6 +111,16 @@ globals:
   - id: g_sug_done
     type: uint16_t
     initial_value: '0'
+  # v3.15: котёл и учёт энергии (boiler_cfg.h в модульной прошивке RP 7.2)
+  - id: g_boil_seq
+    type: uint16_t
+    initial_value: '0'
+  - id: g_boil_cmd
+    type: std::array<uint16_t, 7>
+    initial_value: '{0,0,0,0,0,0,0}'
+  - id: g_boil_stat
+    type: std::array<uint16_t, 21>
+    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
   - id: g_zone1_air
     type: float
     initial_value: 'NAN'
@@ -1402,6 +1412,116 @@ modbus_server:
       - address: 0x05FB
         value_type: U_WORD
         read_lambda: 'return id(g_sug_done);'
+      # v3.15: котёл и учёт энергии: команда (RP читает) 0x0610 счётчик, 0x0611..0x0617 топливо, управление, учёт, Pmin×10, Pmax×10, загрузка %, k×1000
+      - address: 0x0610
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_seq);'
+      - address: 0x0611
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_cmd)[0];'
+      - address: 0x0612
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_cmd)[1];'
+      - address: 0x0613
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_cmd)[2];'
+      - address: 0x0614
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_cmd)[3];'
+      - address: 0x0615
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_cmd)[4];'
+      - address: 0x0616
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_cmd)[5];'
+      - address: 0x0617
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_cmd)[6];'
+      # v3.15: котёл: состояние (RP пишет) 0x0618 магия 0xB01A ... (см. boiler_cfg.h)
+      - address: 0x0618
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[0];'
+        write_lambda: 'id(g_boil_stat)[0] = x; return true;'
+      - address: 0x0619
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[1];'
+        write_lambda: 'id(g_boil_stat)[1] = x; return true;'
+      - address: 0x061A
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[2];'
+        write_lambda: 'id(g_boil_stat)[2] = x; return true;'
+      - address: 0x061B
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[3];'
+        write_lambda: 'id(g_boil_stat)[3] = x; return true;'
+      - address: 0x061C
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[4];'
+        write_lambda: 'id(g_boil_stat)[4] = x; return true;'
+      - address: 0x061D
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[5];'
+        write_lambda: 'id(g_boil_stat)[5] = x; return true;'
+      - address: 0x061E
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[6];'
+        write_lambda: 'id(g_boil_stat)[6] = x; return true;'
+      - address: 0x061F
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[7];'
+        write_lambda: 'id(g_boil_stat)[7] = x; return true;'
+      - address: 0x0620
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[8];'
+        write_lambda: 'id(g_boil_stat)[8] = x; return true;'
+      - address: 0x0621
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[9];'
+        write_lambda: 'id(g_boil_stat)[9] = x; return true;'
+      - address: 0x0622
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[10];'
+        write_lambda: 'id(g_boil_stat)[10] = x; return true;'
+      - address: 0x0623
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[11];'
+        write_lambda: 'id(g_boil_stat)[11] = x; return true;'
+      - address: 0x0624
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[12];'
+        write_lambda: 'id(g_boil_stat)[12] = x; return true;'
+      - address: 0x0625
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[13];'
+        write_lambda: 'id(g_boil_stat)[13] = x; return true;'
+      - address: 0x0626
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[14];'
+        write_lambda: 'id(g_boil_stat)[14] = x; return true;'
+      - address: 0x0627
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[15];'
+        write_lambda: 'id(g_boil_stat)[15] = x; return true;'
+      - address: 0x0628
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[16];'
+        write_lambda: 'id(g_boil_stat)[16] = x; return true;'
+      - address: 0x0629
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[17];'
+        write_lambda: 'id(g_boil_stat)[17] = x; return true;'
+      - address: 0x062A
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[18];'
+        write_lambda: 'id(g_boil_stat)[18] = x; return true;'
+      - address: 0x062B
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[19];'
+        write_lambda: 'id(g_boil_stat)[19] = x; return true;'
+      - address: 0x062C
+        value_type: U_WORD
+        read_lambda: 'return id(g_boil_stat)[20];'
+        write_lambda: 'id(g_boil_stat)[20] = x; return true;'
       # v6.5: настройки прогноза/тревог из HA (хранятся на ESP), RP читает одним блоком
       - address: 0x004C
         value_type: U_WORD
@@ -2811,6 +2931,86 @@ sensor:
       if (!id(g_clim_echo_received)) return {};
       if (id(g_clim_solar_src) != 2 && id(g_clim_solar_src) != 3) return {};
       return (float)id(g_clim_lux);
+  # v3.15: котёл (модульная прошивка RP 7.2+): OpenTherm и оценка мощности
+  - platform: template
+    name: "BOIL7 Котёл: температура воды"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A || !(true)) return {};
+      if (h[11] == 0x8000) return {};
+      return (int16_t)h[11] / 10.0f;
+  - platform: template
+    name: "BOIL8 Котёл: уставка котла"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A || !(true)) return {};
+      if (h[12] == 0x8000) return {};
+      return (int16_t)h[12] / 10.0f;
+  - platform: template
+    name: "BOIL9 Котёл: модуляция (оценка)"
+    unit_of_measurement: "%"
+    icon: "mdi:fire"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A || !(true)) return {};
+      if (h[13] == 0xFFFF) return {};
+      return (float)h[13];
+  - platform: template
+    name: "BOIL10 Котёл: мощность (оценка)"
+    unit_of_measurement: "kW"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A || !(true)) return {};
+      return h[14] / 10.0f;
+  - platform: template
+    name: "BOIL11 Горелка: наработка на отопление"
+    unit_of_measurement: "h"
+    icon: "mdi:fire"
+    state_class: total_increasing
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A || !(true)) return {};
+      return ((uint32_t)h[16] << 16 | h[15]) / 3600.0f;
+  - platform: template
+    name: "BOIL12 Горелка: наработка на ГВС"
+    unit_of_measurement: "h"
+    icon: "mdi:fire"
+    state_class: total_increasing
+    accuracy_decimals: 2
+    update_interval: 10s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A || !(true)) return {};
+      return ((uint32_t)h[18] << 16 | h[17]) / 3600.0f;
+  - platform: template
+    name: "BOIL13 Горелка: включений"
+    icon: "mdi:counter"
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A || !(true)) return {};
+      return (float)((uint32_t)h[20] << 16 | h[19]);
   - platform: template
     name: "K4 Дом: теряет сейчас"
     icon: "mdi:home-thermometer-outline"
@@ -3854,6 +4054,23 @@ button:
           if (n != 15 && n != 22) { ESP_LOGW("out", "нужно 22 числа, получено %d", n); return; }
           id(g_out_cmd) = v;
           id(g_out_seq) = id(g_out_seq) + 1; if (id(g_out_seq) == 0) id(g_out_seq) = 1;
+  # v3.15: применить «BOIL1 RP: котёл и учёт» (7 чисел: топливо, управление, учёт, Pmin×10, Pmax×10, загрузка %, k×1000)
+  - platform: template
+    name: "BOIL2 RP: применить котёл"
+    icon: "mdi:water-boiler"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          std::string t = id(boil_new_cfg).state;
+          std::array<uint16_t, 7> v{}; int n = 0; uint32_t cur = 0; bool num = false;
+          for (size_t i = 0; i <= t.size() && n < 7; i++) {
+            char c = i < t.size() ? t[i] : ',';
+            if (c >= '0' && c <= '9') { cur = cur * 10 + (c - '0'); num = true; }
+            else if (c == ',' || c == ';' || c == ' ') { if (num) { v[n++] = (uint16_t)std::min<uint32_t>(cur, 9999); } cur = 0; num = false; }
+          }
+          if (n != 7) { ESP_LOGW("boil", "нужно 7 чисел, получено %d", n); return; }
+          id(g_boil_cmd) = v;
+          id(g_boil_seq) = id(g_boil_seq) + 1; if (id(g_boil_seq) == 0) id(g_boil_seq) = 1;
   # v3.12: применить адреса/выводы на RP2040 (RP перезагрузится и проверит связь; нет связи 2 мин - вернёт старые)
   - platform: template
     name: "HW5 RP: применить адреса и выводы"
@@ -3992,6 +4209,14 @@ binary_sensor:
     name: "Бойлер: идёт зарядка 5"
     id: boiler_charging
     lambda: 'return id(g_boiler_flags) & (1 << 1);'
+
+  - platform: template
+    name: "BOIL6 Котёл: пламя"
+    icon: "mdi:fire"
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A || h[9] != 1) return {};
+      return h[10] != 0;
 
   - platform: template
     name: "Котёл: запрос тепла 6"
@@ -4362,6 +4587,40 @@ text_sensor:
         case 4: return std::string("ошибка записи во flash");
       }
       return std::string("работает");
+  # v3.15: котёл и учёт энергии, как их применил RP (те же 7 чисел)
+  - platform: template
+    name: "BOIL3 RP: котёл сейчас"
+    icon: "mdi:water-boiler"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A) return std::string("");
+      std::string r;
+      for (int i = 2; i < 9; i++) { if (i > 2) r += ","; r += std::to_string(h[i]); }
+      return r;
+  - platform: template
+    name: "BOIL4 RP: смена настроек котла"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A) return std::string("нет данных (не модульная прошивка RP 7.2+)");
+      switch (h[1]) {
+        case 1: return std::string("применено");
+        case 2: return std::string("ошибка: недопустимые значения");
+        case 3: return std::string("ничего не изменилось");
+      }
+      return std::string("работает");
+  - platform: template
+    name: "BOIL5 Котёл: OpenTherm"
+    icon: "mdi:swap-horizontal"
+    update_interval: 5s
+    lambda: |-
+      auto &h = id(g_boil_stat);
+      if (h[0] != 0xB01A) return std::string("");
+      if (h[9] == 2) return std::string("не используется (реле)");
+      return std::string(h[9] ? "есть связь" : "нет связи");
   # v3.12: что происходит со сменой адресов/выводов
   - platform: template
     name: "HW11 RP: смена адресов и выводов"
@@ -4821,6 +5080,16 @@ text:
     initial_value: "${rp_fw_url}"
     mode: text
     max_length: 120
+    entity_category: config
+  # v3.15: котёл и учёт энергии (заполняет приложение «Бойлерная»), потом кнопка «BOIL2 RP: применить котёл»
+  - platform: template
+    name: "BOIL1 RP: котёл и учёт"
+    id: boil_new_cfg
+    optimistic: true
+    restore_value: false
+    initial_value: ""
+    mode: text
+    max_length: 60
     entity_category: config
   # v3.14: новая карта выходов (заполняет приложение «Бойлерная»): 13 выходов, тип платы, тип клапана, 7 входов термостатов зон, потом кнопка «OUT2 RP: применить выходы»
   - platform: template

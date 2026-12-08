@@ -9,6 +9,7 @@ from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .gas import is_gas, kwh_per_m3
 from .hub import Hub
 
 E = SensorDeviceClass.ENERGY
@@ -89,7 +90,11 @@ def _rub(kwh: float | None, tariff: float | None) -> float | None:
 def _heating_sensors(hub: Hub) -> list[SensorEntity]:
     s = hub.services
     load, energy, costs = s["load"], s["energy"], s["costs"]
-    src_names = {"rp": "косвенный (RP2040)", "ha": "счётчики из HA", "rs485": "счётчик RS485"}
+    src_names = {"rp": "косвенный (RP2040)", "ha": "счётчики из HA", "rs485": "счётчик RS485",
+                 "gasmeter": "счётчик газа из HA"}
+    if is_gas(hub.opts):
+        src_names["rp"] = {"meter": "RP2040 (поправка по счётчику газа)", "indirect": "косвенный (RP2040)"}.get(
+            hub.opts.get("gas_method"), "OpenTherm (RP2040)")
     out: list[SensorEntity] = [
         ValueSensor(hub, "boiler_load_24h", "Загрузка котла на отопление за 24 ч", "heating",
                     lambda: load.value, [load.listeners], unit=PERCENTAGE, precision=0, icon="mdi:fire",
@@ -147,6 +152,30 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
                                    (lambda: {"через_часов": wf.v.get("hours")}) if key in ("outdoor_ahead", "delta", "wind_ahead")
                                    else None,
                                    fixed_unit=key.startswith("wind")))
+    gc = s.get("gas")
+    if gc is not None and is_gas(hub.opts):
+        q = lambda: kwh_per_m3(hub.opts)                                  # noqa: E731
+        m3 = lambda v: None if v is None else round(v / q(), 3)           # noqa: E731
+        G = SensorDeviceClass.GAS
+        out += [
+            ValueSensor(hub, "gas_heat", "Газ: отопление", "heating", lambda: m3(energy.values()[0]),
+                        [energy.listeners], unit="m³", device_class=G,
+                        state_class=SensorStateClass.TOTAL_INCREASING, precision=2, icon="mdi:fire"),
+            ValueSensor(hub, "gas_dhw", "Газ: горячая вода", "heating", lambda: m3(energy.values()[1]),
+                        [energy.listeners], unit="m³", device_class=G,
+                        state_class=SensorStateClass.TOTAL_INCREASING, precision=2, icon="mdi:fire"),
+            ValueSensor(hub, "gas_day", "Газ за сегодня", "heating", lambda: m3(costs.today()),
+                        [energy.listeners], unit="m³", device_class=G,
+                        state_class=SensorStateClass.TOTAL, precision=2, icon="mdi:fire"),
+            ValueSensor(hub, "gas_month", "Газ за месяц", "heating", lambda: m3(costs.month()),
+                        [energy.listeners], unit="m³", device_class=G,
+                        state_class=SensorStateClass.TOTAL, precision=1, icon="mdi:fire"),
+            ValueSensor(hub, "gas_reading", "Газ: показание счётчика (расчёт)", "heating",
+                        gc.estimate_reading, [energy.listeners, gc.listeners], unit="m³",
+                        device_class=G, state_class=SensorStateClass.TOTAL_INCREASING, precision=2,
+                        icon="mdi:meter-gas",
+                        attrs_fn=lambda: {"поправка": gc.k, "поправка_в_RP": gc.rp_k(), "статус": gc.status}),
+        ]
     bp = s.get("boiler_power")
     if bp and bp.entities:
         out.append(ValueSensor(hub, "boiler_power", "Котёл: мощность сейчас", "heating", bp.power,
@@ -155,7 +184,7 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
                                attrs_fn=lambda: {"фазы_кВт": bp.phases()}))
     house, hp = s.get("house"), s.get("house_period")
     if house and house.configured:
-        t = energy._tariff
+        t = energy.elec_tariff
         out += [
             ValueSensor(hub, "house_energy", "Дом: энергия", "hub", house.total, [house.listeners],
                         unit=KWH, device_class=E, state_class=SensorStateClass.TOTAL_INCREASING, precision=1),

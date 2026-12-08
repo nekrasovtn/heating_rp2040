@@ -28,6 +28,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_configure)
     websocket_api.async_register_command(hass, ws_alice_preview)
     websocket_api.async_register_command(hass, ws_notify)
+    websocket_api.async_register_command(hass, ws_gas)
     from .panel import async_register_ws as _panel_ws
     _panel_ws(hass)
 
@@ -39,9 +40,15 @@ def _entry(hass: HomeAssistant):
 
 def _candidates(hass: HomeAssistant) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {"energy": [], "power": [], "notify": [], "media_player": [],
-                                            "weather": []}
+                                            "weather": [], "gas": []}
     for st in hass.states.async_all("sensor"):
         dc = st.attributes.get("device_class")
+        # счётчик газа: класс «газ» или растущий датчик в м³ (кроме воды и своих датчиков «Газ: …»)
+        if (dc == "gas" or (st.attributes.get("unit_of_measurement") in ("m³", "m3") and dc != "water"
+                            and st.attributes.get("state_class") in ("total", "total_increasing"))) \
+                and not any(w in str(st.attributes.get("friendly_name", "")) for w in ("Газ:", "Газ за")):
+            out["gas"].append({"entity_id": st.entity_id, "name": st.attributes.get("friendly_name", st.entity_id),
+                               "state": st.state, "unit": st.attributes.get("unit_of_measurement")})
         if dc in ("energy", "power"):
             out[dc].append({"entity_id": st.entity_id, "name": st.attributes.get("friendly_name", st.entity_id),
                             "state": st.state, "unit": st.attributes.get("unit_of_measurement")})
@@ -167,3 +174,30 @@ async def ws_notify(hass: HomeAssistant, connection, msg) -> None:
     title, message = rd.text(msg["key"], **{k: str(v) for k, v in msg["vals"].items()})
     await notifier.send(title, message, speak=False)
     connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "boilernaya/gas",
+                                  vol.Optional("action", default="info"): vol.In(["info", "reading", "clear"]),
+                                  vol.Optional("m3"): vol.Coerce(float)})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_gas(hass: HomeAssistant, connection, msg) -> None:
+    """Газ: поправка по счётчику, ввод показания, что сейчас в RP."""
+    from .const import BOILER_MODELS
+    entry = _entry(hass)
+    rd = getattr(entry, "runtime_data", None) if entry else None
+    gc = rd.services.get("gas") if rd else None
+    if gc is None:
+        connection.send_result(msg["id"], {"loaded": False, "models": BOILER_MODELS})
+        return
+    try:
+        if msg["action"] == "reading":
+            if msg.get("m3") is None or msg["m3"] < 0:
+                raise ValueError("Введите показание счётчика, м³")
+            gc.add_reading(msg["m3"])
+        elif msg["action"] == "clear":
+            gc.clear_readings()
+    except ValueError as err:
+        connection.send_error(msg["id"], "bad_value", str(err))
+        return
+    connection.send_result(msg["id"], {"loaded": True, "models": BOILER_MODELS, **gc.info()})

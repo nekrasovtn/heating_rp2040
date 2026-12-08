@@ -27,8 +27,13 @@ from .const import (
     CONF_TARIFF,
     CONF_WEATHER,
     DOMAIN,
+    ENERGY_GAS_METER,
     ENERGY_RP,
+    CONF_GAS_METER,
+    CONF_GAS_METHOD,
+    CONF_GAS_TARIFF,
 )
+from .gas import is_gas, kwh_per_m3
 from .hub import Hub, fnum
 from .logic import (
     MultiAccumulator,
@@ -172,12 +177,27 @@ class EnergyCounter:
 
     @property
     def source(self) -> str:
-        return self.hub.opts.get(CONF_ENERGY_SOURCE) or ENERGY_RP
+        o = self.hub.opts
+        if is_gas(o):   # газ: оценка RP (OpenTherm/косвенно) или счётчик газа из HA
+            return ENERGY_GAS_METER if o.get(CONF_GAS_METHOD) == "meter" and o.get(CONF_GAS_METER) else ENERGY_RP
+        return o.get(CONF_ENERGY_SOURCE) or ENERGY_RP
 
     @property
     def meters(self) -> list[str]:
         o = self.hub.opts
+        if self.source == ENERGY_GAS_METER:
+            return _listify(o.get(CONF_GAS_METER))
         return _listify(o.get(CONF_BOILER_METERS)) or _listify(o.get(CONF_ENERGY_ENTITY))
+
+    def _val(self, state) -> float | None:
+        """Показание счётчика -> кВт·ч тепла (газ: м³ × теплота сгорания × КПД)."""
+        if self.source == ENERGY_GAS_METER:
+            v = fnum(state)
+            return None if v is None else v * kwh_per_m3(self.hub.opts)
+        return _kwh(state)
+
+    def stat_scale(self) -> float:
+        return kwh_per_m3(self.hub.opts) if self.source == ENERGY_GAS_METER else 1.0
 
     def values(self) -> tuple[float | None, float | None]:
         if self.source == ENERGY_RP:
@@ -203,7 +223,7 @@ class EnergyCounter:
         if self.source != ENERGY_RP:
             ents += self.meters
             for m in self.meters:            # базовые значения, чтобы не терять первое приращение
-                if m not in self.acc.last and (v := _kwh(self.hass.states.get(m))) is not None:
+                if m not in self.acc.last and (v := self._val(self.hass.states.get(m))) is not None:
                     self.acc.last[m] = v
         ents = [e for e in ents if e]
         h, d = self.values()
@@ -213,6 +233,13 @@ class EnergyCounter:
         self.hub.unsubs.append(async_track_time_interval(self.hass, self._save, timedelta(minutes=10)))
 
     def _tariff(self) -> float | None:
+        """Цена 1 кВт·ч тепла котла: электричество - тариф, газ - ₽/м³ / (кВт·ч из 1 м³)."""
+        if is_gas(self.hub.opts):
+            g = float(self.hub.opts.get(CONF_GAS_TARIFF) or 0)
+            return g / kwh_per_m3(self.hub.opts) if g > 0 else None
+        return self.elec_tariff()
+
+    def elec_tariff(self) -> float | None:
         t = float(self.hub.opts.get(CONF_TARIFF) or 0)
         if t > 0:
             return t
@@ -224,7 +251,7 @@ class EnergyCounter:
         eid = ev.data["entity_id"]
         if self.source != ENERGY_RP and eid in self.meters:
             c = self.hub.state(self.hub.h("dhw_charging"))
-            self.acc.update(eid, _kwh(ev.data.get("new_state")), bool(c and c.state == "on"))
+            self.acc.update(eid, self._val(ev.data.get("new_state")), bool(c and c.state == "on"))
         h, d = self.values()
         if h is not None and d is not None:
             if self._prev is not None and (t := self._tariff()):
@@ -290,7 +317,7 @@ class HouseMeter:
         eid = ev.data["entity_id"]
         if eid in self.meters:
             d = self.acc.update(eid, _kwh(ev.data.get("new_state")))
-            t = self.hub.services["energy"]._tariff() if "energy" in self.hub.services else None
+            t = self.hub.services["energy"].elec_tariff() if "energy" in self.hub.services else None
             if d and t:
                 self.rub += d * t
         for cb in self.listeners:

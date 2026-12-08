@@ -14,6 +14,7 @@
 #include "out_map.h"            // v7.1: карта выходов платы реле
 #include "ot_link.h"            // модульная: котёл через модуль OpenTherm
 #include "legacy_screen.h"      // модульная: экран схемы прежней прошивки (адрес 66)
+#include "boiler_cfg.h"         // v7.2: котёл (OpenTherm/реле) и учёт энергии (газ)
 
 ModbusRTUMaster modbus(Serial2);
 FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
@@ -118,7 +119,8 @@ void applyOutputs() {
   ok &= ioBoard.setOutput(CH_PUMP_RECIRC,   state.pumpRecircOn);
   ok &= ioBoard.setOutput(CH_BOILER_DEMAND, state.boilerDemandOn);
 
-  otLink.update(state, millis());   // модульная: «запрос тепла» -> разрешение котлу по OpenTherm
+  if (BOILER.otEnabled()) otLink.update(state, millis());   // модульная: «запрос тепла» -> разрешение котлу по OpenTherm
+  else otLink.disable();            // v7.2: без модуля OpenTherm - только реле «запрос тепла»
   if (!ok || !ioBoard.isLinkHealthy())
        state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
   else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;
@@ -160,6 +162,7 @@ void setup() {
   // (разные файлы, друг с другом не связаны).
   energyMeter.begin();
   OUT.begin();                 // v7.1: карта выходов (после монтирования LittleFS)
+  BOILER.begin();              // v7.2: котёл и учёт энергии
 
   sensors.attach(&modbus);     // МОДУЛЬНАЯ: датчики - на модуле температур (шина RS-485)
   sensors.begin();
@@ -258,6 +261,7 @@ void loop() {
       HW.poll(modbus, ioOk, espOk, now);
     }
     OUT.poll(modbus, HW.espAddr(), ioBoard);   // v7.1: карта выходов из HA
+    BOILER.poll(modbus, HW.espAddr(), otLink);  // v7.2: котёл и учёт энергии из HA, состояние котла в HA
     lastClimSync = now;
   }
 
@@ -316,8 +320,10 @@ void loop() {
     // ПРЕДЫДУЩЕГО тика раздела 4 - лаг в пределах десятков мс, не
     // критично при таких масштабах времени). Мощность берётся по
     // выбранному в HA уровню (0=3кВт,1=6кВт,2=9кВт).
-    energyMeter.update(state.boilerDemandOn, state.valve3wPosition,
-                        BOILER_POWER_LEVELS_KW[state.boilerPowerLevel], now);
+    {   // v7.2: мощность по типу котла и способу учёта (электро - ступень, газ - OpenTherm/косвенно)
+      float kw = BOILER.update(state, otLink, BOILER_POWER_LEVELS_KW[state.boilerPowerLevel], now);
+      energyMeter.update(BOILER.heating(), state.valve3wPosition, kw, now);
+    }
     energyMeter.handleResetRequest(state.energyResetCounterEcho, now);
     state.energyHeatingKwh = energyMeter.heatingKwh();
     state.energyDhwKwh     = energyMeter.dhwKwh();

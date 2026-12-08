@@ -21,6 +21,7 @@ from .const import DOMAIN, LIVE_OPTIONS, PLATFORMS
 from .hub import Hub
 from .notifier import Notifier
 from .weather import WeatherFeeder
+from .gas import GasCalib
 from .services_core import (
     BoilerPower,
     EnergyCounter,
@@ -58,14 +59,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hub.services.update({
             "load": LoadTracker(hub),
             "energy": energy,
-            "costs": PeriodTracker(hub, "costs", lambda: _sum(energy.values()), energy.stat_ids),
+            "costs": PeriodTracker(hub, "costs", lambda: _sum(energy.values()), energy.stat_ids,
+                                   scale=energy.stat_scale()),
+            "gas": GasCalib(hub),
             "forecast": WeatherFeeder(hub),
             "boiler_power": BoilerPower(hub),
         })
         house = HouseMeter(hub)
         hub.services["house"] = house
         hub.services["house_period"] = PeriodTracker(hub, "house", house.total, house.stat_ids)
-        starts += ["load", "energy", "costs", "forecast", "boiler_power", "house", "house_period"]
+        starts += ["load", "energy", "gas", "costs", "forecast", "boiler_power", "house", "house_period"]
     if hub.has_water:
         hub.services.update({
             "water_ox": PeriodTracker(hub, "water_ox", lambda: hub.num(hub.w("water_used")),

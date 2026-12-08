@@ -44,10 +44,27 @@ CONF_AUTO_STAGE = "auto_stage"             # определять ступень
 CONF_HOUSE_METERS = "house_meters"         # счётчики кВт·ч на вводе в дом (по фазам)
 CONF_HOUSE_POWER = "house_power"           # мощность на вводе (по фазам)
 CONF_LOCK_MINUTES = "lock_minutes"         # через сколько минут снова блокировать настройки
+# --- котёл и газ (0.10) ---
+CONF_BOILER_FUEL = "boiler_fuel"           # electric | gas
+CONF_BOILER_MODEL = "boiler_model"         # mizudo_m20th | custom (подставляет мощность и КПД)
+CONF_BOILER_CTRL = "boiler_ctrl"           # opentherm | relay (модульная: есть ли модуль OpenTherm)
+CONF_GAS_METHOD = "gas_method"             # meter | opentherm | indirect
+CONF_GAS_METER = "gas_meter"               # счётчик газа из HA (растущий, м³)
+CONF_GAS_KWH_M3 = "gas_kwh_m3"             # теплота сгорания, кВт·ч/м³
+CONF_GAS_EFF = "gas_eff"                   # КПД котла, %
+CONF_GAS_PMIN = "gas_pmin"                 # мощность котла мин/макс, кВт (тепловая)
+CONF_GAS_PMAX = "gas_pmax"
+CONF_GAS_LOAD = "gas_load"                 # средняя загрузка для косвенного учёта, %
+CONF_GAS_TARIFF = "gas_tariff"             # ₽ за м³
 
 ENERGY_RP = "rp"
 ENERGY_HA = "ha"
 ENERGY_RS485 = "rs485"
+ENERGY_GAS_METER = "gasmeter"              # газ по счётчику из HA (внутреннее, выбирается через CONF_GAS_METHOD)
+
+BOILER_MODELS = {   # тепловая мощность мин/макс, кВт; КПД, %
+    "mizudo_m20th": {"title": "Mizudo M20TH (20 кВт)", "pmin": 6.8, "pmax": 20.0, "eff": 90.5},
+}
 
 DEFAULT_FW_URL = "https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/main/ota/"
 DEFAULT_OPTIONS = {
@@ -83,6 +100,17 @@ DEFAULT_OPTIONS = {
     CONF_HOUSE_METERS: [],
     CONF_HOUSE_POWER: [],
     CONF_LOCK_MINUTES: 10,
+    CONF_BOILER_FUEL: "electric",
+    CONF_BOILER_MODEL: "mizudo_m20th",
+    CONF_BOILER_CTRL: "opentherm",
+    CONF_GAS_METHOD: "opentherm",
+    CONF_GAS_METER: "",
+    CONF_GAS_KWH_M3: 9.3,
+    CONF_GAS_EFF: 90.5,
+    CONF_GAS_PMIN: 6.8,
+    CONF_GAS_PMAX: 20.0,
+    CONF_GAS_LOAD: 50,
+    CONF_GAS_TARIFF: 0.0,
     "zone_names": {},
     "texts": {},
     "water_texts": {},
@@ -123,6 +151,21 @@ H = {  # отопление (termo2)
     "fw_progress": "sensor/RP прошивка: прогресс обновления",
     "fw_button": "button/RP прошивка: обновить",
     "fw_avail": "text_sensor/RP прошивка: файл в HA",
+    # модульная прошивка RP 7.2+ / ESP 3.15+: котёл и учёт энергии
+    "boil_new": "text/BOIL1 RP: котёл и учёт",
+    "boil_apply": "button/BOIL2 RP: применить котёл",
+    "boil_cur": "text_sensor/BOIL3 RP: котёл сейчас",
+    "boil_res": "text_sensor/BOIL4 RP: смена настроек котла",
+    "ot_link": "text_sensor/BOIL5 Котёл: OpenTherm",
+    "flame": "binary_sensor/BOIL6 Котёл: пламя",
+    "boil_water": "sensor/BOIL7 Котёл: температура воды",
+    "boil_set": "sensor/BOIL8 Котёл: уставка котла",
+    "boil_mod": "sensor/BOIL9 Котёл: модуляция (оценка)",
+    "boil_kw": "sensor/BOIL10 Котёл: мощность (оценка)",
+    "burner_heat_h": "sensor/BOIL11 Горелка: наработка на отопление",
+    "burner_dhw_h": "sensor/BOIL12 Горелка: наработка на ГВС",
+    "burner_starts": "sensor/BOIL13 Горелка: включений",
+    "ua": "sensor/K5 Дом: коэффициент потерь",
 }
 FAULTS = {  # неисправности: ключ ESP -> понятное имя
     "binary_sensor/Связь: плата гальваноразвязки 7": "Нет связи с платой гальваноразвязки",

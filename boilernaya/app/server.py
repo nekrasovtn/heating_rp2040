@@ -1959,6 +1959,24 @@ async def api_ui_set(req):
         return fail(err.message)
 
 
+@routes.post("/api/gas")
+async def api_gas(req):
+    """Газ: поправка по счётчику (сведения, ввод показания, сброс) - через интеграцию."""
+    b = await req.json()
+    msg = {"type": "boilernaya/gas", "action": b.get("action", "info")}
+    if b.get("m3") is not None:
+        try:
+            msg["m3"] = float(str(b["m3"]).replace(",", "."))
+        except ValueError:
+            return fail("Введите показание счётчика числом, м³")
+    try:
+        return ok(await ha.call(msg, timeout=20))
+    except HAError as err:
+        if err.code == "unknown_command":
+            return fail("Обновите компонент «Бойлерная» (перезапустите приложение и Home Assistant)")
+        return fail(err.message)
+
+
 @routes.get("/api/cards")
 async def api_cards_get(_req):
     return ok({"style": cards_style(), "url": f"/local/boilernaya/{CARDS_JS}?v={cards_version()}"})

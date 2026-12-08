@@ -44,6 +44,14 @@
 #define OUT_DEFAULT_INPUTS {1, 2, 3, 4, 0, 6, 0}
 #define OUT_DEFAULT_VALVE 1     // однопроводной клапан
 #define OPENTHERM_ADDR    56    // модуль OpenTherm (как в рабочем примере)
+// v7.2: котёл и учёт энергии по умолчанию (меняется из приложения, см. boiler_cfg.h):
+// газовый Mizudo M20TH через модуль OpenTherm - 6,8…20 кВт, учёт по OpenTherm
+#define BOILER_DEFAULT_FUEL    1      // 0 электро, 1 газ
+#define BOILER_DEFAULT_CTRL    1      // 0 реле «запрос тепла», 1 модуль OpenTherm
+#define BOILER_DEFAULT_METHOD  1      // 0 косвенный, 1 OpenTherm
+#define BOILER_DEFAULT_PMIN10  68     // кВт ×10
+#define BOILER_DEFAULT_PMAX10  200
+#define BOILER_DEFAULT_LOAD    50     // % - средняя загрузка для косвенного учёта
 #define SCREEN_ADDR       66    // экран схемы (как в рабочем примере): логика пишет ему данные и берёт уставки
 // Настройки по умолчанию - как в рабочем примере (применяются при первом запуске, дальше - из HA/экрана)
 #define DEFAULT_BOILER_SETPOINT    50.0f   // уставка бойлера ГВС
@@ -444,7 +452,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE 710     // модульная логика 7.1.0 (на основе классической 7.1.0)
+#define FW_VERSION_CODE 720     // модульная логика 7.2.0 (классическая 7.1.0 + котёл/газ)
 // v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
 #ifndef ZONE_NOSENSOR_FOLLOW
 #define ZONE_NOSENSOR_FOLLOW        1

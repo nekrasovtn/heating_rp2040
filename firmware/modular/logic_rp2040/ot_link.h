@@ -21,6 +21,7 @@ public:
   // раз в 5 с прочитать состояние котла.
   void update(const SystemState& st, unsigned long nowMs);
   bool  linkOk() const { return _ok; }
+  void  disable() { _ok = false; _sent = false; _flame = false; _temp = _set = NAN; }   // v7.2: котёл без модуля OpenTherm
   bool  flame() const { return _flame; }
   float boilerTemp() const { return _temp; }
   float boilerSetpoint() const { return _set; }
