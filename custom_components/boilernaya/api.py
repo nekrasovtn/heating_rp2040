@@ -28,6 +28,8 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_configure)
     websocket_api.async_register_command(hass, ws_alice_preview)
     websocket_api.async_register_command(hass, ws_notify)
+    from .panel import async_register_ws as _panel_ws
+    _panel_ws(hass)
 
 
 def _entry(hass: HomeAssistant):

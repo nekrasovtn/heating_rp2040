@@ -112,6 +112,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 _LOGGER.exception("Не удалось восстановить историю расходов")
         entry.async_on_unload(async_call_later(hass, 60, _import))
     try:
+        from .panel import async_setup_panels
+        await async_setup_panels(hass, hub)
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("Не удалось зарегистрировать панели")
+    try:
         await async_apply_zones(hub)
     except Exception:  # noqa: BLE001
         _LOGGER.exception("Не удалось применить неактивные зоны")
@@ -140,6 +145,8 @@ async def _updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub: Hub = entry.runtime_data
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    from .panel import async_remove_panels
+    async_remove_panels(hass)
     for unsub in hub.unsubs:
         unsub()
     hub.unsubs.clear()

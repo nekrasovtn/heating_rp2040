@@ -193,6 +193,42 @@ async function api(path, body) {
   if (!j.ok) throw new Error(j.error || "Ошибка");
   return j.data;
 }
+// ---------- оформление (общее с панелями «Бойлерной») ----------
+const APP_THEMES = {
+  warm: {bg:"#f5f1eb",card:"#fffdfa",ink:"#2b2622",muted:"#857b71",line:"#ebe4da",chip:"#f1ebe3",accent:"#b9825a",g1:"#f3dcc7",g2:"#e8e2f0",g3:"#dbe8e2",dark:false},
+  nord: {bg:"#eef2f6",card:"#fbfcfe",ink:"#24303c",muted:"#6c7a88",line:"#dde4ec",chip:"#e8eef5",accent:"#5e81ac",g1:"#d7e3f0",g2:"#e4e0ef",g3:"#d9ebe8",dark:false},
+  graphite: {bg:"#14171b",card:"#1f2328",ink:"#e6e9ed",muted:"#99a3ad",line:"#2c3238",chip:"#262b31",accent:"#8fb0d6",g1:"#22303d",g2:"#2c2636",g3:"#1f3330",dark:true}};
+const APP_BGS = [["plain","Однотонный"],["mist","Туман"],["dawn","Рассвет"],["aurora","Сияние"],["dunes","Дюны"],["dusk","Сумерки"],["image","Своя картинка"]];
+let UI = null;
+function appBg(id, img) {
+  return {plain:"var(--bg)", mist:"linear-gradient(165deg,var(--g1) 0%,var(--bg) 45%,var(--bg) 60%,var(--g2) 100%)",
+    dawn:"linear-gradient(200deg,var(--g3) 0%,var(--bg) 50%,var(--g1) 100%)",
+    aurora:"radial-gradient(42% 52% at 12% 18%,var(--g1) 0%,transparent 70%),radial-gradient(38% 46% at 88% 22%,var(--g2) 0%,transparent 72%),radial-gradient(46% 50% at 62% 96%,var(--g3) 0%,transparent 70%),var(--bg)",
+    dunes:"radial-gradient(120% 60% at 50% 115%,var(--g1) 0%,transparent 60%),radial-gradient(90% 50% at 0% 100%,var(--g2) 0%,transparent 55%),var(--bg)",
+    dusk:"radial-gradient(60% 60% at 100% 0%,var(--g2) 0%,transparent 65%),radial-gradient(55% 55% at 0% 30%,var(--g3) 0%,transparent 65%),var(--bg)",
+    image: img ? `linear-gradient(color-mix(in srgb,var(--bg) 40%,transparent),color-mix(in srgb,var(--bg) 40%,transparent)),url("${img}") center/cover` : "var(--bg)"}[id] || "var(--bg)";
+}
+function applyUi() {
+  if (!UI) return;
+  let t = UI.theme || "auto";
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  if (t === "auto") t = dark ? "graphite" : "warm";
+  const T = APP_THEMES[t] || APP_THEMES.warm, r = document.documentElement.style;
+  for (const k of ["bg","card","ink","muted","line","chip","accent","g1","g2","g3"]) r.setProperty("--" + k, T[k]);
+  r.setProperty("--shadow", T.dark ? "none" : "0 1px 2px rgba(40,30,20,.05),0 6px 20px -14px rgba(40,30,20,.18)");
+  document.body.style.background = appBg(UI.bg || "mist", UI.bg_image);
+  document.body.style.backgroundAttachment = "fixed";
+}
+api("api/ui").then(u => { UI = u; applyUi(); }).catch(() => {});
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", applyUi);
+function secLook() {
+  if (!UI) return "";
+  const th = UI.theme || "auto", bg = UI.bg || "mist";
+  const pill = (attr, v, t, on) => `<button class="pill ${on ? "on" : ""}" ${attr}="${v}">${t}</button>`;
+  return `<h3 style="margin-top:22px">Оформление</h3><div class="hint">Тема и фон — общие для приложения и новых панелей «Бойлерной» на всех устройствах. Свою картинку фона можно загрузить в панели (кнопка ⚙).${hasH() ? ` <a target="_top" href="/boilernaya-heat">Открыть новую панель «Отопление» ↗</a>` : ""}</div>
+    <div class="pills">${[["auto","Авто по системе"],["warm","Светлая тёплая"],["nord","Северная"],["graphite","Тёмная графитовая"]].map(([v, t]) => pill("data-uith", v, t, v === th)).join("")}</div>
+    <div class="pills" style="margin-top:8px">${APP_BGS.filter(([v]) => v !== "image" || UI.bg_image).map(([v, t]) => pill("data-uibg", v, t, v === bg)).join("")}</div>`;
+}
 async function refresh() {
   try { S = await api("api/state"); } catch (e) { $("#app").innerHTML = `<div class="card banner bad"><div>${esc(e.message)}</div></div>`; return; }
   if (!draft) initDraft();
@@ -1074,7 +1110,8 @@ function secDashboards() {
       <span>${d.update ? `<span class="badge">есть новая версия</span>` : d.exists ? `<span class="muted">актуальная</span>` : ""}</span></div>
       <div class="row" style="margin-top:10px">${d.update || !d.exists ? `<button data-dapply="${n}">${d.exists ? "Обновить панель" : "Создать панель"}</button>` : `<button class="secondary" data-dapply="${n}">Пересобрать заново</button>`}</div>
       ${d.backups.length ? `<details style="margin-top:10px"><summary>Резервные копии (${d.backups.length})</summary>${d.backups.map(b => `<div class="item-row"><span class="lbl">${esc(b.time || b.id)}<small>${esc(b.reason || "")}</small></span><span class="ctl"><button class="secondary" data-drestore="${n}" data-bid="${esc(b.id)}">Вернуть эту</button></span></div>`).join("")}</details>` : ""}</div>`).join("");
-  return `<h2>Панели</h2><div class="hint">Панели «Отопление» и «Вода» приложение собирает само. Сами они никогда не меняются: когда выходит новая версия, здесь и сверху появится предложение обновить. Перед любым обновлением текущая панель сохраняется в резервную копию, её можно вернуть одной кнопкой.</div>
+  const look = secLook();
+  return look + `<h2 style="margin-top:22px">Панели</h2><div class="hint">Панели «Отопление» и «Вода» приложение собирает само. Сами они никогда не меняются: когда выходит новая версия, здесь и сверху появится предложение обновить. Перед любым обновлением текущая панель сохраняется в резервную копию, её можно вернуть одной кнопкой.</div>
   ${rows}
   ${other.length && S.ha?.entry ? `<h3>Другие панели на боковой панели</h3><div class="hint">Выключенная панель просто пропадает с боковой панели, она не удаляется — её можно включить обратно.</div>${other.map(d => `<label class="switch"><span>${esc(d.title || d.url_path)}<small>/${esc(d.url_path)}</small></span><span class="toggle"><input type="checkbox" data-side="${esc(d.url_path)}" ${d.show_in_sidebar ? "checked" : ""}><i></i></span></label>`).join("")}` : ""}`;
 }
@@ -1639,6 +1676,9 @@ function render() {
     try { const r = await api("api/channel", {channel: v}); toast(r.restart ? "Перезапуск приложения… обновите страницу через минуту" : "Канал изменён"); if (r.restart) setTimeout(() => location.reload(), 45000); else refresh(); } catch (e) { toast(e.message, true); } });
   const bu = $("#betaupd"); if (bu) bu.onclick = async () => { try { await api("api/channel", {channel: "beta", update: true}); toast("Скачано, перезапуск… обновите страницу через минуту"); setTimeout(() => location.reload(), 45000); } catch (e) { toast(e.message, true); } };
   for (const [id, k] of [["notifupd", "notify_updates"], ["notifbeta", "notify_beta"]]) { const t = $("#" + id); if (t) t.onchange = async () => { try { await api("api/channel", {[k]: t.checked}); S.settings = {...(S.settings || {}), [k]: t.checked}; toast("Сохранено"); } catch (e) { toast(e.message, true); } }; }
+  document.querySelectorAll("[data-uith],[data-uibg]").forEach(b => b.onclick = async () => {
+    const patch = b.dataset.uith ? {theme: b.dataset.uith} : {bg: b.dataset.uibg};
+    try { UI = await api("api/ui", patch); applyUi(); render(); } catch (e) { toast(e.message, true); } });
   const au = $("#appauto"); if (au) au.onchange = async () => { try { await api("api/app", {auto_update: au.checked}); toast(au.checked ? "Автообновление включено" : "Автообновление выключено"); } catch (e) { toast(e.message, true); } };
 
 }

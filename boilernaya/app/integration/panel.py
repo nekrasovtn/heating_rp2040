@@ -1,0 +1,163 @@
+"""Свои панели «Бойлерной» на боковой панели HA (без Lovelace): «Отопление» и «Вода».
+
+JS лежит в папке компонента (www/), отдаётся по /boilernaya_ui/ без кеша, поэтому новая
+версия панели приходит вместе с обновлением компонента без перезапуска браузера.
+Настройки вида (тема, фон) хранятся в .storage/boilernaya_ui и общие для всех устройств.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import os
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
+
+from .const import DOMAIN, ZONES
+
+_LOGGER = logging.getLogger(__name__)
+URL_BASE = "/boilernaya_ui"
+WWW = os.path.join(os.path.dirname(__file__), "www")
+PANEL_JS = "boilernaya-panel.js"
+PANELS = {"heating": ("boilernaya-heat", "Отопление", "mdi:radiator"),
+          "water": ("boilernaya-voda", "Водоочистка", "mdi:water-check")}
+_KEY = f"{DOMAIN}_panels"
+_STORE: Store | None = None
+UI_DEFAULTS = {"theme": "auto", "bg": "mist", "bg_image": None, "blur": 18, "titles": {}}
+THEMES = ("auto", "warm", "nord", "graphite")
+
+
+def _js_version() -> str:
+    try:
+        with open(os.path.join(WWW, PANEL_JS), "rb") as fh:
+            return hashlib.md5(fh.read()).hexdigest()[:8]
+    except OSError:
+        return "0"
+
+
+async def _store(hass: HomeAssistant) -> Store:
+    global _STORE
+    if _STORE is None:
+        _STORE = Store(hass, 1, f"{DOMAIN}_ui")
+    return _STORE
+
+
+async def load_ui(hass: HomeAssistant) -> dict:
+    data = await (await _store(hass)).async_load() or {}
+    return {**UI_DEFAULTS, **data}
+
+
+async def async_setup_panels(hass: HomeAssistant, hub) -> None:
+    """Зарегистрировать статику и панели (вызывается при настройке записи)."""
+    st = hass.data.setdefault(_KEY, {"static": False, "panels": set()})
+    if not st["static"]:
+        try:
+            from homeassistant.components.http import StaticPathConfig
+            await hass.http.async_register_static_paths([StaticPathConfig(URL_BASE, WWW, False)])
+        except ImportError:      # старый HA
+            hass.http.register_static_path(URL_BASE, WWW, cache_headers=False)
+        st["static"] = True
+    ui = await load_ui(hass)
+    want = {"heating": hub.has_heating, "water": False}   # «Вода» - следующим шагом
+    ver = _js_version()
+    for kind, (path, title, icon) in PANELS.items():
+        if path in st["panels"]:
+            frontend.async_remove_panel(hass, path)
+            st["panels"].discard(path)
+        if not want.get(kind):
+            continue
+        await panel_custom.async_register_panel(
+            hass, frontend_url_path=path, webcomponent_name="boilernaya-panel",
+            module_url=f"{URL_BASE}/{PANEL_JS}?v={ver}", sidebar_title=(ui.get("titles") or {}).get(kind) or title,
+            sidebar_icon=icon, require_admin=False, config={"kind": kind}, embed_iframe=False)
+        st["panels"].add(path)
+
+
+@callback
+def async_remove_panels(hass: HomeAssistant) -> None:
+    st = hass.data.get(_KEY) or {}
+    for path in list(st.get("panels", ())):
+        frontend.async_remove_panel(hass, path)
+        st["panels"].discard(path)
+
+
+def _own_map(hass: HomeAssistant, entry) -> dict[str, str]:
+    reg = er.async_get(hass)
+    pre = entry.entry_id + "_"
+    return {e.unique_id[len(pre):]: e.entity_id for e in er.async_entries_for_config_entry(reg, entry.entry_id)
+            if e.unique_id.startswith(pre)}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "boilernaya/ui"})
+@websocket_api.async_response
+async def ws_ui(hass: HomeAssistant, connection, msg) -> None:
+    """Всё, что нужно панели: сущности по ключам ESP, зоны, настройки вида."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    entry = entries[0] if entries else None
+    hub = getattr(entry, "runtime_data", None) if entry else None
+    if hub is None:
+        connection.send_error(msg["id"], "not_ready", "Бойлерная не настроена")
+        return
+    opts = hub.opts
+    inactive = {str(z) for z in (opts.get("inactive_zones") or [])}
+    names = opts.get("zone_names") or {}
+    zones = [{"n": i + 1, "code": code, "base": base, "name": names.get(str(i + 1)) or base,
+              "inactive": str(i + 1) in inactive} for i, (code, base) in enumerate(ZONES)]
+    connection.send_result(msg["id"], {
+        "maps": {"H": hub.heat, "W": hub.water, "S": hub.soft, "B": _own_map(hass, entry)},
+        "zones": zones, "ui": await load_ui(hass), "admin": connection.user.is_admin,
+        "forecast_hours": opts.get("forecast_hours") or 3,
+    })
+
+
+@websocket_api.websocket_command({vol.Required("type"): "boilernaya/ui_set", vol.Required("ui"): dict})
+@websocket_api.async_response
+async def ws_ui_set(hass: HomeAssistant, connection, msg) -> None:
+    """Тема, фон, своя картинка фона (data:image/...;base64 - сохраняется в папку www)."""
+    cur = await load_ui(hass)
+    new = msg["ui"]
+    if new.get("theme") in THEMES:
+        cur["theme"] = new["theme"]
+    if isinstance(new.get("bg"), str) and len(new["bg"]) < 40:
+        cur["bg"] = new["bg"]
+    if isinstance(new.get("blur"), (int, float)):
+        cur["blur"] = max(0, min(40, int(new["blur"])))
+    img = new.get("bg_image_data")
+    if isinstance(img, str) and img.startswith("data:image/"):
+        head, _, b64 = img.partition(",")
+        ext = "png" if "png" in head else "webp" if "webp" in head else "jpg"
+        raw = base64.b64decode(b64)
+        if len(raw) > 6_000_000:
+            connection.send_error(msg["id"], "too_big", "Картинка больше 6 МБ")
+            return
+        folder = hass.config.path("www", "boilernaya")
+        name = f"bg-{hashlib.md5(raw).hexdigest()[:10]}.{ext}"
+
+        def _write() -> None:
+            os.makedirs(folder, exist_ok=True)
+            for f in os.listdir(folder):
+                if f.startswith("bg-") and f != name:
+                    try:
+                        os.remove(os.path.join(folder, f))
+                    except OSError:
+                        pass
+            with open(os.path.join(folder, name), "wb") as fh:
+                fh.write(raw)
+        await hass.async_add_executor_job(_write)
+        cur["bg_image"] = f"/local/boilernaya/{name}"
+        cur["bg"] = "image"
+    await (await _store(hass)).async_save(cur)
+    hass.bus.async_fire(f"{DOMAIN}_ui_updated", {})
+    connection.send_result(msg["id"], cur)
+
+
+@callback
+def async_register_ws(hass: HomeAssistant) -> None:
+    websocket_api.async_register_command(hass, ws_ui)
+    websocket_api.async_register_command(hass, ws_ui_set)

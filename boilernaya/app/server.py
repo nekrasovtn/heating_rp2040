@@ -1842,6 +1842,48 @@ async def install_cards() -> str:
     return url
 
 
+PANEL_JS = "boilernaya-panel.js"
+
+
+async def install_panel_resource() -> None:
+    """Карточка «Бойлерная: схема отопления» для обычных панелей (JS лежит в компоненте, /boilernaya_ui/)."""
+    import hashlib
+    path = os.path.join(INTEG_SRC, "www", PANEL_JS)
+    if not os.path.exists(path):
+        return
+    with open(path, "rb") as fh:
+        ver = hashlib.md5(fh.read()).hexdigest()[:8]
+    url = f"/boilernaya_ui/{PANEL_JS}?v={ver}"
+    try:
+        res = await ha.call({"type": "lovelace/resources"})
+        mine = [r for r in res if f"/boilernaya_ui/{PANEL_JS}" in r.get("url", "")]
+        if not mine:
+            await ha.call({"type": "lovelace/resources/create", "res_type": "module", "url": url})
+        elif mine[0]["url"] != url:
+            await ha.call({"type": "lovelace/resources/update", "resource_id": mine[0]["id"], "res_type": "module", "url": url})
+    except HAError as err:
+        LOG.warning("Не удалось зарегистрировать карточку схемы: %s", err.message)
+
+
+@routes.get("/api/ui")
+async def api_ui_get(_req):
+    """Оформление (тема, фон) - общее с панелями «Бойлерной»."""
+    try:
+        r = await ha.call({"type": "boilernaya/ui"})
+        return ok(r.get("ui") or {})
+    except HAError:
+        return ok({})
+
+
+@routes.post("/api/ui")
+async def api_ui_set(req):
+    b = await req.json()
+    try:
+        return ok(await ha.call({"type": "boilernaya/ui_set", "ui": b}))
+    except HAError as err:
+        return fail(err.message)
+
+
 @routes.get("/api/cards")
 async def api_cards_get(_req):
     return ok({"style": cards_style(), "url": f"/local/boilernaya/{CARDS_JS}?v={cards_version()}"})
@@ -1865,6 +1907,10 @@ async def on_startup(_app) -> None:
         await install_cards()
     except Exception:  # noqa: BLE001
         LOG.exception("Карточки водоочистки не установлены")
+    try:
+        await install_panel_resource()
+    except Exception:  # noqa: BLE001
+        LOG.exception("Карточка схемы не зарегистрирована")
     files = integration_files_state()
     if files["installed"] and not files["up_to_date"]:
         # уже установлена, но устарела: обновляем файлы, перезапуск - кнопкой в интерфейсе
