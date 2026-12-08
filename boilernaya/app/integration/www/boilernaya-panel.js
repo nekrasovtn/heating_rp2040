@@ -1255,7 +1255,7 @@ class BoilernayaPanel extends HTMLElement {
   set narrow(v) { if (this._narrow !== v) { this._narrow = v; this._queue(true); } }
   set hass(h) { this._hass = h; if (!this._cfg && !this._loading) this._load(); this._queue(); }
   connectedCallback() {
-    this._ro = new ResizeObserver(() => { const c = (this.clientWidth || 1000) < 700; if (c !== this._compact) { this._compact = c; this._queue(true); } });
+    this._ro = new ResizeObserver(() => { const c = (this.clientWidth || 1000) < 820; if (c !== this._compact) { this._compact = c; this._queue(true); } });
     this._ro.observe(this);
     this._iv = setInterval(() => this._refreshHist(), 60000);
     window.addEventListener("keydown", this._esc);
