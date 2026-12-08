@@ -20,7 +20,7 @@ class BoilernayaPanel extends HTMLElement {
     this.shadowRoot.addEventListener("input", e => { if (e.composedPath()[0].dataset.act === "blur") this._liveBlur(e.composedPath()[0].value); });
     this.shadowRoot.addEventListener("pointermove", e => this._hover(e));
     this.shadowRoot.addEventListener("pointerleave", e => this._hover(e), true);
-    this._esc = e => { if (e.key === "Escape" && (this._chart || this._drawer)) { this._chart = null; this._drawer = false; this._render(); } };
+    this._esc = e => { if (e.key === "Escape") { if (this._chart) this._closeChart(); else if (this._drawer) { this._drawer = false; this._render(); } } };
   }
   set panel(p) { this._panel = p; }
   get kind() { return (this._panel && this._panel.config && this._panel.config.kind) || "heating"; }
@@ -104,39 +104,52 @@ class BoilernayaPanel extends HTMLElement {
     if (!d.chart) return;
     const st = this._hass.states[d.chart];
     const unit = st ? (UNITS[st.attributes.unit_of_measurement] ?? st.attributes.unit_of_measurement ?? "") : "";
+    this._chartEl = el;
     this._chart = {eid: d.chart, title: d.title || (st && st.attributes.friendly_name) || "", color: d.color || "acc",
-      ref: d.ref !== undefined && d.ref !== "" ? +d.ref : null, spansEid: d.spans || null, unit, hours: this._chart ? this._chart.hours : 24,
-      data: null, stamp: Date.now(), flip: this._ui.anim === "off" ? null : el.getBoundingClientRect()};
+      ref: d.ref !== undefined && d.ref !== "" ? +d.ref : null, spansEid: d.spans || null, unit, hours: this._lastHours || 24,
+      data: null, loading: true, stamp: Date.now(), flip: this._ui.anim === "off" ? null : el.getBoundingClientRect()};
     this._render();
     this._loadChart();
   }
+  _closeChart() {
+    const c = this._chart; if (!c) return;
+    const card = this._root.querySelector(".cmc"), ov = this._root.querySelector(".cm");
+    const el = this._chartEl && this._chartEl.isConnected ? this._chartEl : null;
+    const done = () => { this._chart = null; this._chartEl = null; this._render(); };
+    if (!card || !card.animate || this._ui.anim === "off") return done();
+    const f = card.getBoundingClientRect(), r = el ? el.getBoundingClientRect() : null;
+    const dur = this._ui.anim === "soft" ? 160 : 280;
+    const to = r && r.width ? `translate(${r.left - f.left}px,${r.top - f.top}px) scale(${r.width / f.width},${r.height / f.height})` : "scale(.96)";
+    card.animate([{transform: "none", opacity: 1}, {transform: to, opacity: 0}], {duration: dur, easing: "cubic-bezier(.4,0,.6,1)", fill: "forwards"});
+    if (ov) ov.animate([{background: "rgba(0,0,0,.32)"}, {background: "rgba(0,0,0,0)"}], {duration: dur, fill: "forwards"});
+    setTimeout(done, dur);
+  }
   async _loadChart() {
     const c = this._chart; if (!c) return;
-    c.data = null; c.stamp = Date.now(); this._render();
+    c.loading = true; c.stamp = Date.now(); this._render();
     try {
       const [data, sp] = await Promise.all([chartData(this._hass, c.eid, c.hours), c.spansEid ? chartData(this._hass, c.spansEid, c.hours) : null]);
       if (this._chart !== c) return;
-      c.data = data; c.spans = sp ? sp.spans : null;
+      c.data = data; c.spans = sp ? sp.spans : null; c.dataHours = c.hours;
     } catch (e) { c.data = {pts: [], kind: "hist", err: e.message}; }
-    c.stamp = Date.now(); this._render();
+    c.loading = false; c.stamp = Date.now(); this._render();
   }
   _chartHtml() {
     const c = this._chart, st = this._hass.states[c.eid];
     let cur = st ? st.state : "—"; const n = parseFloat(cur);
     if (st && c.eid.startsWith("binary_sensor.")) cur = st.state === "on" ? "вкл" : "выкл";
     else if (Number.isFinite(n)) cur = fmtAuto(n);
-    let body = `<div class="loading">Загрузка…</div>`, stats = [];
-    if (c.data) {
-      const W = Math.min(980, Math.max(320, (this.clientWidth || 900) - 70));
-      const r = bigChart(c.data, {color: c.color, ref: c.ref, hours: c.hours, unit: c.unit, spans: c.spans, W, H: W < 500 ? 240 : 300});
-      body = r.svg; stats = r.stats;
-    }
+    // размер графика не меняется между загрузкой и данными - ничего не прыгает
+    const W = Math.min(980, Math.max(320, (this.clientWidth || 900) - 70)), Hc = W < 500 ? 240 : 300;
+    let body, stats;
+    if (c.data) { const r = bigChart(c.data, {color: c.color, ref: c.ref, hours: c.dataHours || c.hours, unit: c.unit, spans: c.spans, W, H: Hc}); body = r.svg; stats = r.stats; }
+    else { body = `<svg viewBox="0 0 ${W} ${Hc}" class="big"><text x="${W / 2}" y="${Hc / 2}" text-anchor="middle" class="ax">Загрузка…</text></svg>`; stats = [["Мин", "—"], ["Макс", "—"], ["Среднее", "—"], ["Сейчас", "—"]]; }
     return `<div class="cm" data-act="chartclose"><div class="cmc" data-stop="1">
       <div class="cmh"><div><div class="t">${esc(c.title)}</div><div class="v">${esc(cur)} <span class="muted" style="font-size:16px">${esc(c.unit)}</span></div></div><span class="sp"></span>
         <button class="ib" data-act="chartclose2">${ico("close")}</button></div>
       <div class="pills" style="margin-bottom:10px">${PERIODS.map(([hh, t]) => `<button class="pill ${hh === c.hours ? "on" : ""}" data-act="period" data-v="${hh}">${t}</button>`).join("")}</div>
-      <div class="cmb" data-sig="${c.stamp}">${body}<div class="tip"></div></div>
-      ${stats.length ? `<div class="stats">${stats.map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join("")}</div>` : ""}
+      <div class="cmb ${c.loading && c.data ? "busy" : ""}" data-sig="${c.stamp}${c.loading ? "l" : ""}">${body}<div class="tip"></div></div>
+      <div class="stats">${(stats.length ? stats : [["", ""]]).map(([k, v]) => `<div><small>${k || "&nbsp;"}</small><b>${esc(v) || "&nbsp;"}</b></div>`).join("")}</div>
       ${c.data && c.data.kind === "stat" ? `<div class="muted" style="font-size:12px;margin-top:8px">Средние значения по долгосрочной статистике; полоса — разброс от минимума до максимума.</div>` : ""}
     </div></div>`;
   }
@@ -176,6 +189,9 @@ class BoilernayaPanel extends HTMLElement {
       <div class="sec">Фон</div>
       <div class="opt o3">${BGS.map(([id, n]) => `<div class="sw ${id === bg ? "on" : ""}" data-act="ui" data-k="bg" data-v="${id}"><div class="pv" style="${pv(th, id)}"></div><span>${n}</span></div>`).join("")}</div>
       <label class="btn">${ico("image")} Загрузить свою картинку<input type="file" accept="image/*" data-act="upload" hidden></label>
+      <div class="sec">Схемы</div>
+      <div class="muted" style="font-size:12.5px;margin-bottom:6px">Отопление</div>${pills("scheme_heat", HEAT_SCHEMES, ui.scheme_heat || "flow")}
+      <div class="muted" style="font-size:12.5px;margin:10px 0 6px">Водоочистка</div>${pills("scheme_water", WATER_SCHEMES, ui.scheme_water || "flow")}
       <div class="sec">Графики</div>
       ${pills("chart", CHARTS, ui.chart || "smooth")}
       <div class="opt o3" style="margin-top:10px">${PALETTES.map(palSw).join("")}</div>
@@ -214,9 +230,9 @@ class BoilernayaPanel extends HTMLElement {
       case "drawer": this._drawer = true; this._render(); break;
       case "close": if (path[0] !== el) return; this._drawer = false; this._render(); break;
       case "close2": this._drawer = false; this._render(); break;
-      case "chartclose": if (path[0] !== el) return; this._chart = null; this._render(); break;
-      case "chartclose2": this._chart = null; this._render(); break;
-      case "period": this._chart.hours = +d.v; this._loadChart(); break;
+      case "chartclose": if (path[0] !== el) return; this._closeChart(); break;
+      case "chartclose2": this._closeChart(); break;
+      case "period": this._chart.hours = this._lastHours = +d.v; this._loadChart(); break;
       case "ui": if (d.k === "bg" && d.v === "image" && !this._ui.bg_image) { this._root.querySelector('[data-act="upload"]').click(); break; } this._saveUi({[d.k]: d.v}); break;
       case "zone": this._go("zones"); break;
       case "step": {

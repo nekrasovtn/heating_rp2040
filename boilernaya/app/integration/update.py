@@ -51,6 +51,11 @@ class RpFirmwareUpdate(UpdateEntity):
         b = (self.hub.opts.get(CONF_FW_URL) or DEFAULT_FW_URL).strip()
         return b if b.endswith("/") else b + "/"
 
+    def _nc(self) -> str:
+        """Обход кеша GitHub (raw-файлы ветки кешируются ~5 минут)."""
+        import time as _t
+        return f"?t={int(_t.time() // 30)}" if "githubusercontent" in self._base else ""
+
     async def async_added_to_hass(self) -> None:
         ids = [e for e in (self.hub.h("fw_version"), self.hub.h("fw_status"), self.hub.h("fw_progress")) if e]
         if ids:
@@ -77,7 +82,7 @@ class RpFirmwareUpdate(UpdateEntity):
     async def _check(self, _now=None) -> None:
         try:
             sess = async_get_clientsession(self.hass)
-            async with sess.get(self._base + "manifest.txt", timeout=20) as r:
+            async with sess.get(self._base + "manifest.txt" + self._nc(), timeout=20) as r:
                 if r.status != 200:
                     return
                 parts = (await r.text()).split()
@@ -124,7 +129,7 @@ class RpFirmwareUpdate(UpdateEntity):
             raise HomeAssistantError("Не удалось прочитать manifest.txt с адреса прошивки")
         size, md5, _code = self._manifest
         sess = async_get_clientsession(self.hass)
-        async with sess.get(self._base + "firmware.bin.gz", timeout=60) as r:
+        async with sess.get(self._base + "firmware.bin.gz" + self._nc(), timeout=60) as r:
             if r.status != 200:
                 raise HomeAssistantError(f"Файл прошивки недоступен (HTTP {r.status})")
             data = await r.read()

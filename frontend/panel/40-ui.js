@@ -120,6 +120,7 @@ select,input[type=time],input[type=number]{font:inherit;color:var(--ink);backgro
 .cmb{position:relative}
 .cmb svg.big{width:100%;height:auto;display:block;touch-action:pan-y}
 .cmb .gl{stroke:var(--line);stroke-width:1}.cmb .ax{font-size:11px;fill:var(--muted)}
+.cmb{transition:opacity .2s}.cmb.busy{opacity:.45}
 .cmb .line{animation:drawln .7s ease-out both}.cmb .area{animation:ovin .6s both;animation-name:fadein}
 @keyframes drawln{from{stroke-dasharray:3000;stroke-dashoffset:3000}to{stroke-dasharray:3000;stroke-dashoffset:0}}
 @keyframes fadein{from{opacity:0}}
@@ -127,7 +128,16 @@ select,input[type=time],input[type=number]{font:inherit;color:var(--ink);backgro
 .tip b{display:block;font-size:14px}.tip span{opacity:.8}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px}
 .stats div{background:var(--chip);border-radius:12px;padding:8px 12px}.stats small{display:block;color:var(--muted);font-size:11.5px;font-weight:650}.stats b{font-size:15px}
-.loading{height:280px;display:grid;place-items:center;color:var(--muted)}
+
+/* септик */
+.sept{padding:10px 4px 6px;margin:0 -4px}
+.sbar{position:relative;height:10px;border-radius:9px;background:var(--line);margin-top:8px;overflow:visible}
+.sbar i{position:absolute;left:0;top:0;bottom:0;border-radius:9px;transition:width .8s}
+.sbar em{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:2px;transform:translateX(-1px)}
+.sbar em.w{background:var(--warn)}.sbar em.m{background:var(--bad)}
+.slab{position:relative;height:16px;margin-top:4px;font-size:11.5px;color:var(--muted)}
+.slab span{position:absolute;transform:translateX(-50%);white-space:nowrap}.slab span:first-child{left:0;transform:none}
+.slab span:last-child:not(:first-child){transform:translateX(-100%)}
 /* погода */
 .wx{display:grid;grid-template-columns:170px 1fr;gap:12px;align-items:center}
 .wx svg.art{width:170px;height:127px}

@@ -218,7 +218,7 @@ function applyUi() {
   const ACC = {terracotta:["#b9825a","#dba57c"], sage:["#6f9a7e","#92c1a1"], ocean:["#4f86b5","#88b4dd"], lavender:["#8577b5","#b2a6df"], slate:["#5d6b79","#a9b6c3"], amber:["#b98a3e","#dcb46a"]};
   if (ACC[UI.accent]) r.setProperty("--accent", ACC[UI.accent][T.dark ? 1 : 0]);
   r.setProperty("--shadow", T.dark ? "none" : "0 1px 2px rgba(40,30,20,.05),0 6px 20px -14px rgba(40,30,20,.18)");
-  document.body.style.background = appBg(["waves","topo","rings","petals"].includes(UI.bg) ? "mist" : (UI.bg || "mist"), UI.bg_image);
+  document.body.style.background = appBg(["mesh","ribbons","hills","orbs","contour","grain","waves","topo","rings","petals"].includes(UI.bg) ? "aurora" : (UI.bg || "mist"), UI.bg_image);
   document.body.style.backgroundAttachment = "fixed";
 }
 api("api/ui").then(u => { UI = u; applyUi(); }).catch(() => {});
@@ -943,10 +943,15 @@ function secChannel(app) {
     <div class="muted" style="margin:4px 0 8px">${app.running_beta ? `Сейчас работает бета-версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
     ${radio("stable", "Стабильный", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
     ${radio("beta", "Бета", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
-    ${ch === "beta" && bt.app && bt.app !== app.beta_version ? `<div class="row" style="margin-top:8px"><button id="betaupd">Обновить бета-версию до ${esc(bt.app)}</button></div>` : ""}
+    ${ch === "beta" && bt.app && (!app.running_beta || vcmp(bt.app, app.beta_version) > 0) ? `<div class="row" style="margin-top:8px"><button id="betaupd">Обновить бета-версию до ${esc(bt.app)}</button></div>` : ""}
     <div class="hint" style="margin-top:6px">В бета-канале прошивки ESP и приложение берутся из ветки beta. Вернуться на стабильный можно в любой момент — приложение перезапустится на версии из магазина; прошивки обновятся до стабильных при следующем обновлении.</div>
     ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "приложение и прошивки, раз в 6 часов")}
     ${toggleRaw("notifbeta", s.notify_beta ?? ch === "beta", "Сообщать и о бета-версиях", "даже если стоит стабильный канал")}</div>`;
+}
+function vcmp(a, b) {   // сравнение версий «1.6.10» > «1.6.9»
+  const A = String(a || "").split(".").map(Number), B = String(b || "").split(".").map(Number);
+  for (let i = 0; i < Math.max(A.length, B.length); i++) { const x = A[i] || 0, y = B[i] || 0; if (x !== y) return x > y ? 1 : -1; }
+  return 0;
 }
 function espRows() {
   if (!ESP) { loadEsp().then(() => tab === "upd" && render()); return ""; }
@@ -954,9 +959,9 @@ function espRows() {
   const roleOf = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener"};
   return Object.entries(E).map(([k, d]) => { const role = roleOf[k]; if (!role) return "";
     const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
-    const need = latest && (!cur || cur !== latest);
+    const need = latest && (!cur || vcmp(latest, cur) > 0), newer = latest && cur && vcmp(cur, latest) > 0;
     return updRow(`${esc(roleTitle(role))}${d.name && d.name !== roleTitle(role) ? ": " + esc(d.name) : ""}`,
-      `${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : ""}`,
+      `${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : newer ? ` (новее, чем ${esc(latest)} в этом канале)` : ""}`,
       `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>${need ? `<button data-espupd="${role}" data-haname="${esc(d.orig || d.name || "")}">${cur ? "Обновить" : "Перейти на версию с GitHub"}</button>` : `<span class="okpill">актуальна</span>`}`,
       whatsNew(role, cur, latest)); }).join("");
 }

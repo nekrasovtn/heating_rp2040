@@ -26,11 +26,11 @@ class BnCardBase extends HTMLElement {
 }
 class BoilernayaHeatingSchemeCard extends BnCardBase {
   static getStubConfig() { return {}; }
-  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${heatingScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, id: "hc"})}</div>`; }
+  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${heatingScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, kind: this._c.kind || (this._cfg.ui || {}).scheme_heat || "flow"})}</div>`; }
 }
 class BoilernayaWaterSchemeCard extends BnCardBase {
   static getStubConfig() { return {}; }
-  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${waterScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, id: "wc"})}</div>`; }
+  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${waterScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, kind: this._c.kind || (this._cfg.ui || {}).scheme_water || "flow"})}</div>`; }
 }
 /** Термостат зоны - такой же, как на панели «Отопление». */
 class BoilernayaZoneCard extends BnCardBase {

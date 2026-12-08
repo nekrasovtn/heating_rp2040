@@ -38,29 +38,50 @@ const PALETTES = [["theme", "Как в теме", null],
   ["dusk", "Сумерки", [["#b47aa0", "#7b85c4", "#9b84b8", "#c99567", "#78a496"], ["#d7a0c4", "#a4aee6", "#bfa9dc", "#e2b58a", "#9ccab9"]]],
   ["mono", "Монохром", [["#4b5560", "#7d8894", "#606b77", "#9a7f5a", "#6e8a78"], ["#d4dbe2", "#9aa6b2", "#b8c2cc", "#d8bf94", "#a8c4b2"]]]];
 const BGS = [["plain", "Однотонный"], ["mist", "Туман"], ["dawn", "Рассвет"], ["aurora", "Сияние"], ["dunes", "Дюны"],
-  ["dusk", "Сумерки"], ["waves", "Волны"], ["topo", "Рельеф"], ["rings", "Круги"], ["petals", "Лепестки"], ["image", "Своя картинка"]];
+  ["dusk", "Сумерки"], ["mesh", "Акварель"], ["ribbons", "Ленты"], ["hills", "Холмы"], ["orbs", "Сферы"], ["contour", "Рельеф"], ["grain", "Зерно"], ["image", "Своя картинка"]];
 const ANIMS = [["full", "Плавные"], ["soft", "Сдержанные"], ["off", "Выключены"]];
 const CHARTS = [["smooth", "Плавные линии"], ["step", "Точные (ступеньки)"]];
 
-/** Рисунки фона: тонкие линии цветом текста, почти незаметные. */
-function bgPattern(id, ink, dark) {
-  const op = dark ? 0.09 : 0.08, s = `stroke="${ink}" stroke-opacity="${op}" fill="none"`;
-  let svg = "";
-  if (id === "waves") {
-    let p = ""; for (let i = 0; i < 9; i++) { const y = 40 + i * 70; p += `<path d="M-50 ${y} C 150 ${y - 40}, 350 ${y + 40}, 550 ${y} S 950 ${y - 40}, 1250 ${y}" ${s} stroke-width="1.4"/>`; }
-    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640">${p}</svg>`;
-  } else if (id === "topo") {
-    let p = ""; for (let i = 1; i < 9; i++) { const r = i * 34; p += `<ellipse cx="260" cy="210" rx="${r * 1.25}" ry="${r}" ${s} stroke-width="1.2" transform="rotate(${i * 4} 260 210)"/><ellipse cx="900" cy="560" rx="${r * 1.1}" ry="${r * 0.8}" ${s} stroke-width="1.2" transform="rotate(${-i * 5} 900 560)"/>`; }
-    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">${p}</svg>`;
-  } else if (id === "rings") {
-    let p = ""; [[160, 140, 120], [980, 220, 180], [620, 700, 220], [1100, 760, 90]].forEach(([x, y, r]) => { for (let k = 0; k < 3; k++) p += `<circle cx="${x}" cy="${y}" r="${r + k * 26}" ${s} stroke-width="1.3"/>`; });
-    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">${p}</svg>`;
-  } else if (id === "petals") {
-    let p = ""; for (let i = 0; i < 12; i++) { const a = i * 30; p += `<ellipse cx="0" cy="-90" rx="34" ry="90" ${s} stroke-width="1.2" transform="translate(1000 180) rotate(${a})"/>`; }
-    for (let i = 0; i < 8; i++) { const a = i * 45; p += `<ellipse cx="0" cy="-60" rx="22" ry="60" ${s} stroke-width="1.2" transform="translate(180 720) rotate(${a})"/>`; }
-    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">${p}</svg>`;
+/** Фоны-абстракции: мягкие формы цветами темы (собираются в SVG и кешируются). */
+const BG_CACHE = {};
+function bgPattern(id, v, dark) {
+  const key = id + "|" + v.bg + v.accent + v.g1 + v.g2 + v.g3 + v.heat + v.cold + dark;
+  if (key in BG_CACHE) return BG_CACHE[key];
+  const W = 1600, H = 1000, A = dark ? 1 : 0.85;
+  let body = "", defs = "";
+  const rnd = (seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647)(id.length * 9973 + 17);
+  if (id === "mesh") {
+    defs = `<filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="90"/></filter>`;
+    body = `<g filter="url(#b)" opacity="${A}">${[[220, 160, 420, v.g1, .95], [1350, 220, 380, v.g2, .95], [820, 520, 360, v.accent, dark ? .22 : .16], [260, 860, 420, v.g3, .9], [1380, 880, 360, v.heat, dark ? .16 : .12], [760, 40, 260, v.cold, dark ? .14 : .1]]
+      .map(([x, y, r, c, o]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" fill-opacity="${o}"/>`).join("")}</g>`;
+  } else if (id === "ribbons") {
+    defs = `<linearGradient id="r1" x1="0" x2="1"><stop offset="0" stop-color="${v.accent}" stop-opacity="${dark ? .28 : .2}"/><stop offset="1" stop-color="${v.g2}" stop-opacity="${dark ? .55 : .7}"/></linearGradient>
+      <linearGradient id="r2" x1="0" x2="1"><stop offset="0" stop-color="${v.g1}" stop-opacity="${dark ? .6 : .8}"/><stop offset="1" stop-color="${v.heat}" stop-opacity="${dark ? .18 : .12}"/></linearGradient>
+      <linearGradient id="r3" x1="0" x2="1"><stop offset="0" stop-color="${v.g3}" stop-opacity="${dark ? .6 : .8}"/><stop offset="1" stop-color="${v.cold}" stop-opacity="${dark ? .18 : .12}"/></linearGradient>
+      <filter id="s"><feGaussianBlur stdDeviation="1.2"/></filter>`;
+    const band = (y, a, th, g) => `<path d="M-100 ${y} C 300 ${y - a}, 700 ${y + a}, 1100 ${y - a * .3} S 1500 ${y - a}, 1800 ${y} V ${y + th} C 1500 ${y + th - a * .8}, 1200 ${y + th + a * .6}, 800 ${y + th + a * .2} S 200 ${y + th - a * .6}, -100 ${y + th} Z" fill="url(#${g})"/>
+      <path d="M-100 ${y} C 300 ${y - a}, 700 ${y + a}, 1100 ${y - a * .3} S 1500 ${y - a}, 1800 ${y}" fill="none" stroke="#fff" stroke-opacity="${dark ? .06 : .35}" stroke-width="1.5" filter="url(#s)"/>`;
+    body = band(180, 120, 160, "r2") + band(470, 160, 140, "r1") + band(760, 120, 180, "r3");
+  } else if (id === "hills") {
+    defs = `<filter id="b"><feGaussianBlur stdDeviation="40"/></filter>`;
+    const hill = (y, a, c, o, ph) => `<path d="M0 ${y} C 300 ${y - a}, 500 ${y + a * .4}, 800 ${y - a * .5} S 1300 ${y + a * .3}, 1600 ${y - a * ph} V1000 H0Z" fill="${c}" fill-opacity="${o}"/>`;
+    body = `<circle cx="1180" cy="260" r="150" fill="${v.warn || v.heat}" fill-opacity="${dark ? .12 : .18}" filter="url(#b)"/>` +
+      hill(560, 120, v.g2, dark ? .55 : .7, .2) + hill(680, 140, v.g3, dark ? .6 : .75, .6) + hill(800, 110, v.g1, dark ? .7 : .85, .1) + hill(900, 90, v.accent, dark ? .14 : .1, .4);
+  } else if (id === "orbs") {
+    defs = [[v.g1, "o1"], [v.g2, "o2"], [v.g3, "o3"], [v.accent, "o4"]].map(([c, i]) => `<radialGradient id="${i}" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff" stop-opacity="${dark ? .12 : .7}"/><stop offset=".45" stop-color="${c}" stop-opacity="${i === "o4" ? (dark ? .3 : .22) : .9}"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`).join("") + `<filter id="b"><feGaussianBlur stdDeviation="6"/></filter>`;
+    body = [[260, 220, 230, "o1"], [1340, 180, 180, "o2"], [1120, 780, 280, "o3"], [520, 820, 150, "o4"], [880, 330, 90, "o2"]].map(([x, y, r, g], i) => `<circle cx="${x}" cy="${y}" r="${r}" fill="url(#${g})" ${i % 2 ? `filter="url(#b)"` : ""}/>`).join("");
+  } else if (id === "contour") {
+    const loop = (cx, cy, R, k) => { let d = ""; for (let i = 0; i <= 72; i++) { const t = i / 72 * Math.PI * 2, r = R * (1 + .08 * Math.sin(3 * t + k) + .05 * Math.sin(5 * t + k * 2) + .03 * Math.cos(7 * t + k)); d += `${i ? "L" : "M"}${(cx + r * Math.cos(t) * 1.25).toFixed(1)} ${(cy + r * Math.sin(t)).toFixed(1)}`; } return d + "Z"; };
+    let p = ""; for (let i = 1; i <= 12; i++) { p += `<path d="${loop(380, 320, i * 34, i * .4)}"/>`; if (i <= 9) p += `<path d="${loop(1260, 760, i * 38, i * .5 + 1)}"/>`; }
+    body = `<rect width="${W}" height="${H}" fill="${v.g1}" fill-opacity="${dark ? .25 : .35}"/><g fill="none" stroke="${v.ink}" stroke-opacity="${dark ? .09 : .08}" stroke-width="1.3">${p}</g>`;
+  } else if (id === "grain") {
+    defs = `<filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 ${dark ? 1 : 0}  0 0 0 0 ${dark ? 1 : 0}  0 0 0 0 ${dark ? 1 : 0}  0 0 0 ${dark ? .05 : .07} 0"/></filter>
+      <radialGradient id="g1"><stop offset="0" stop-color="${v.g1}"/><stop offset="1" stop-color="${v.g1}" stop-opacity="0"/></radialGradient><radialGradient id="g2"><stop offset="0" stop-color="${v.g2}"/><stop offset="1" stop-color="${v.g2}" stop-opacity="0"/></radialGradient>`;
+    body = `<circle cx="200" cy="150" r="700" fill="url(#g1)"/><circle cx="1450" cy="900" r="750" fill="url(#g2)"/><rect width="${W}" height="${H}" filter="url(#n)"/>`;
   }
-  return svg ? `url('data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, "%27")}')` : "";
+  const svg = body ? `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice"><defs>${defs}</defs>${body}</svg>` : "";
+  BG_CACHE[key] = svg ? `url('data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, "%27")}')` : "";
+  return BG_CACHE[key];
 }
 function bgCss(id, img, theme) {
   const base = {
@@ -73,8 +94,8 @@ function bgCss(id, img, theme) {
   };
   if (base[id]) return base[id];
   if (id === "image") return img ? `linear-gradient(color-mix(in srgb,var(--bg) 35%,transparent),color-mix(in srgb,var(--bg) 35%,transparent)),url('${String(img).replace(/'/g, "%27")}') center/cover` : base.mist;
-  const pat = bgPattern(id, theme.v.ink, theme.dark);
-  return pat ? `${pat} center/cover no-repeat,${base.mist}` : base.mist;
+  const pat = bgPattern(id, theme.v, theme.dark);
+  return pat ? `${pat} center/cover no-repeat,var(--bg)` : base.mist;
 }
 /** Все CSS-переменные оформления для выбранных темы/акцента/палитры. */
 function themeVars(ui, darkMode) {
@@ -88,7 +109,7 @@ function themeVars(ui, darkMode) {
   const P = pal && pal[2] ? pal[2][th.dark ? 1 : 0] : [v.heat, v.cold, v.accent, v.warn, v.ok];
   const out = Object.entries(v).map(([k, x]) => `--${k}:${x}`);
   ["heat", "cold", "acc", "warn", "ok"].forEach((k, i) => out.push(`--ch-${k}:${P[i]}`));
-  out.push(`--blur:${ui.blur ?? 18}px`, `--bgimg:${bgCss(ui.bg || "mist", ui.bg_image, th)}`);
+  out.push(`--blur:${ui.blur ?? 18}px`, `--bgimg:${bgCss(ui.bg || "mist", ui.bg_image, {v, dark: th.dark})}`);
   return {css: out.join(";"), theme: th, name: t};
 }
 
@@ -400,268 +421,547 @@ function chartHover(svg, ev, tip) {
   const left = px / H.W * r.width, top = py / H.H * r.height;
   tip.style.transform = `translate(${clamp(left - 60, 0, r.width - 120)}px, ${Math.max(0, top - 52)}px)`;
 }
-/* ================================================================== общие детали схем (объём, анимация) */
-const SCH_CSS = `<style>
-  .sch{width:100%;height:auto;display:block;overflow:visible}
-  .sch text{font-family:inherit;fill:var(--ink)} .sch .lbl{font-size:11px;fill:var(--muted)} .sch .cap{font-size:10px;fill:var(--muted);letter-spacing:.08em;text-transform:uppercase;font-weight:700}
-  .sch .pc{fill:none;stroke:color-mix(in srgb,var(--ink) 14%,transparent);stroke-linecap:round;stroke-linejoin:round}
-  .sch .pb{fill:none;stroke:var(--solid);stroke-linecap:round;stroke-linejoin:round}
-  .sch .pf{fill:none;stroke-linecap:round;stroke-linejoin:round;transition:opacity .6s}
-  .sch .pf.off{opacity:.28}
-  .sch .pp{fill:none;stroke:#fff;stroke-opacity:.85;stroke-linecap:round;stroke-dasharray:.1 16;animation:bnflow 1.25s linear infinite}
-  .sch .pp.fast{animation-duration:.8s}
-  @keyframes bnflow{to{stroke-dashoffset:-16.1}}
-  .sch .sup{stroke:var(--heat)} .sch .ret{stroke:var(--cold)} .sch .dhw{stroke:color-mix(in srgb,var(--heat) 65%,var(--warn))} .sch .wat{stroke:var(--cold)} .sch .drn{stroke:color-mix(in srgb,var(--muted) 70%,var(--cold))}
-  .sch .unit{stroke:color-mix(in srgb,var(--ink) 10%,transparent);stroke-width:1}
-  .sch .shadow{fill:#000;opacity:.12;filter:blur(6px)}
-  .sch .on .halo{opacity:.55} .sch .halo{opacity:0;transition:opacity .8s}
-  .sch .uname{font-size:13px;font-weight:750} .sch .ustate{font-size:11.5px;fill:var(--muted)} .sch .on .ustate{fill:var(--heat);font-weight:700}
-  .sch .big{font-size:20px;font-weight:800} .sch .mid{font-size:15px;font-weight:800} .sch .tval{font-size:12.5px;font-weight:750}
-  .sch .coilw{fill:none;stroke-width:3;stroke-linecap:round;stroke:color-mix(in srgb,var(--muted) 45%,transparent);transition:stroke .8s}
-  .sch .on .coilw{stroke:var(--heat)}
-  .sch .on .glow{animation:bnglow 2.4s ease-in-out infinite}
-  @keyframes bnglow{50%{opacity:.45}}
-  .sch .imp{transform-box:fill-box;transform-origin:center}
-  .sch .pump.on .imp{animation:bnspin 1.1s linear infinite}
-  @keyframes bnspin{to{transform:rotate(360deg)}}
-  .sch .pump .ring{fill:none;stroke-width:2;stroke:color-mix(in srgb,var(--ink) 12%,transparent);transition:stroke .5s}
-  .sch .pump.on .ring{stroke:var(--accent)}
-  .sch .pump .blades{fill:color-mix(in srgb,var(--muted) 60%,transparent)} .sch .pump.on .blades{fill:var(--accent)}
-  .sch .wave{animation:bnwave 6s linear infinite} @keyframes bnwave{to{transform:translateX(-60px)}}
-  .sch .bub{animation:bnbub 3.2s ease-in infinite;opacity:0} .sch .bub:nth-child(2){animation-delay:1.1s} .sch .bub:nth-child(3){animation-delay:2.1s} .sch .bub:nth-child(4){animation-delay:.6s}
-  @keyframes bnbub{0%{transform:translateY(0);opacity:0}15%{opacity:.7}100%{transform:translateY(-90px);opacity:0}}
-  .sch .zrow{cursor:pointer} .sch .zrow .zbox{stroke:color-mix(in srgb,var(--ink) 9%,transparent)} .sch .zrow.on .zbox{stroke:color-mix(in srgb,var(--heat) 50%,transparent)}
-  .sch .zrow.off{opacity:.55} .sch .zname{font-size:13px;font-weight:700} .sch .zsub{font-size:10.5px;fill:var(--muted)} .sch .ztemp{font-size:16px;font-weight:800} .sch .zset{font-size:10.5px;fill:var(--muted)}
-  .sch .loop{fill:none;stroke-width:2;stroke-linecap:round;stroke:color-mix(in srgb,var(--muted) 35%,transparent);transition:stroke .8s} .sch .zrow.on .loop{stroke:var(--heat)}
-  .sch .head{fill:color-mix(in srgb,var(--muted) 30%,var(--solid));stroke:color-mix(in srgb,var(--ink) 12%,transparent)} .sch .zrow.on .head,.sch .head.on{fill:var(--heat)}
-  .sch .media{transition:opacity .6s} .sch .lcd{fill:#1d2a22} .sch .lcdt{font:700 12px ui-monospace,Menlo,Consolas,monospace;fill:#b9f5c8;letter-spacing:.06em}
-  .sch .drip{animation:bndrip 1.4s linear infinite} @keyframes bndrip{0%{transform:translateY(0);opacity:0}20%{opacity:.8}100%{transform:translateY(22px);opacity:0}}
-  .sch .rise{animation:bnrise 2.6s linear infinite} @keyframes bnrise{to{transform:translateY(-140px)}}
-  .anim-off .sch *{animation:none!important} .anim-soft .sch .pp{animation-duration:2.4s} .anim-soft .sch .bub,.anim-soft .sch .rise{display:none}
+/* ================================================================== схемы: общее */
+const BS_CSS = `<style>
+  .bs{width:100%;height:auto;display:block;overflow:visible}
+  .bs text{font-family:inherit;fill:var(--ink)}
+  .bs .l{font-size:11.5px;fill:var(--muted)} .bs .cap{font-size:10.5px;fill:var(--muted);letter-spacing:.09em;font-weight:700;text-transform:uppercase}
+  .bs .n{font-size:13px;font-weight:700} .bs .v{font-size:15px;font-weight:780} .bs .vb{font-size:22px;font-weight:800;letter-spacing:-.02em}
+  .bs .hc{fill:var(--heat)!important} .bs .cc{fill:var(--cold)!important} .bs .bc{fill:var(--bad)!important} .bs .wc{fill:var(--warn)!important} .bs .ac{fill:var(--accent)!important}
+  .bs .ln{fill:none;stroke:color-mix(in srgb,var(--ink) 10%,transparent);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+  .bs .ln.dash{stroke-dasharray:3 7}
+  .bs .pf{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;transition:opacity .6s}
+  .bs .pf.off{opacity:.3}
+  .bs .dt{fill:none;stroke-width:5.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:0 22;animation:bsmv 1.6s linear infinite}
+  .bs .dt.f{animation-duration:1s} .bs .dt.s{stroke-width:4}
+  @keyframes bsmv{to{stroke-dashoffset:-22}}
+  .bs .H{stroke:var(--heat)} .bs .C{stroke:var(--cold)} .bs .D{stroke:color-mix(in srgb,var(--heat) 60%,var(--warn))} .bs .M{stroke:color-mix(in srgb,var(--muted) 70%,transparent)} .bs .A{stroke:var(--accent)}
+  .bs .bg{fill:var(--solid);stroke:color-mix(in srgb,var(--ink) 9%,transparent);stroke-width:1}
+  .bs .bg.on{stroke:color-mix(in srgb,var(--heat) 45%,transparent)} .bs .bg.onc{stroke:color-mix(in srgb,var(--cold) 50%,transparent)} .bs .bg.bad{stroke:color-mix(in srgb,var(--bad) 50%,transparent)}
+  .bs .chip{fill:var(--chip)} .bs .chipH{fill:color-mix(in srgb,var(--heat) 13%,transparent)} .bs .chipC{fill:color-mix(in srgb,var(--cold) 14%,transparent)}
+  .bs .halo{fill:none;stroke-width:10;opacity:.16;transform-box:fill-box;transform-origin:center;animation:bspulse 2.8s ease-in-out infinite}
+  @keyframes bspulse{50%{opacity:.05;transform:scale(1.08)}}
+  .bs .ic{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .bs .spin{transform-box:fill-box;transform-origin:center;animation:bssp 1.4s linear infinite} @keyframes bssp{to{transform:rotate(360deg)}}
+  .bs .orbit{transform-box:fill-box;transform-origin:center;animation:bssp 6s linear infinite}
+  .bs .rbg{fill:none;stroke:color-mix(in srgb,var(--ink) 9%,transparent)} .bs .rg{fill:none;stroke-linecap:round;transition:stroke-dasharray .8s}
+  .bs .wave{animation:bswv 5s linear infinite} @keyframes bswv{to{transform:translateX(-40px)}}
+  .bs .rise{animation:bsrs 2.4s ease-in infinite;opacity:0} @keyframes bsrs{0%{transform:translateY(0);opacity:0}20%{opacity:.8}100%{transform:translateY(-36px);opacity:0}}
+  .bs .drip{animation:bsdr 1.3s linear infinite} @keyframes bsdr{0%{transform:translateY(-4px);opacity:0}25%{opacity:.9}100%{transform:translateY(16px);opacity:0}}
+  .bs .lcd{fill:#1e2b23} .bs .lcdt{font:700 11px ui-monospace,Menlo,Consolas,monospace;fill:#bff5cc;letter-spacing:.08em}
+  .bs .hot{cursor:pointer}
+  .anim-off .bs *{animation:none!important} .anim-soft .bs .dt{animation-duration:2.6s} .anim-soft .bs .halo,.anim-soft .bs .rise{animation:none}
 </style>`;
-let SID = 0;
-/** Общие градиенты: объём корпуса, металл, вода, стекло. id уникальны на каждую схему. */
-function schDefs(p) {
-  return `<defs>
-    <linearGradient id="${p}u" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb,var(--solid) var(--hlp,70%),#fff)"/><stop offset=".55" style="stop-color:var(--solid)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--solid) 88%,var(--ink))"/></linearGradient>
-    <linearGradient id="${p}m" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:color-mix(in srgb,var(--muted) 30%,var(--solid))"/><stop offset=".45" style="stop-color:color-mix(in srgb,var(--solid) var(--hlp,70%),#fff)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--muted) 40%,var(--solid))"/></linearGradient>
-    <linearGradient id="${p}g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".25" stop-color="#fff" stop-opacity=".35"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/></linearGradient>
-    <linearGradient id="${p}w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--heat)" stop-opacity=".95"/><stop offset="1" style="stop-color:var(--cold)" stop-opacity=".9"/></linearGradient>
-    <linearGradient id="${p}c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb,var(--cold) 55%,#fff)"/><stop offset="1" style="stop-color:var(--cold)"/></linearGradient>
-    <radialGradient id="${p}h"><stop offset="0" style="stop-color:var(--heat)" stop-opacity=".55"/><stop offset="1" style="stop-color:var(--heat)" stop-opacity="0"/></radialGradient>
-    <radialGradient id="${p}hc"><stop offset="0" style="stop-color:var(--cold)" stop-opacity=".45"/><stop offset="1" style="stop-color:var(--cold)" stop-opacity="0"/></radialGradient>
-    <radialGradient id="${p}pb" cx=".35" cy=".3" r=".8"><stop offset="0" style="stop-color:color-mix(in srgb,var(--solid) var(--hlp,70%),#fff)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--solid) 85%,var(--ink))"/></radialGradient>
-    <pattern id="${p}beads" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="3.5" cy="3.5" r="2.2" fill="#fff" fill-opacity=".28"/></pattern>
-    <clipPath id="${p}tk"><rect x="0" y="0" width="100" height="180" rx="44"/></clipPath>
-  </defs>`;
+const HEAT_SCHEMES = [["flow", "Поток"], ["plan", "Чертёж"], ["tiles", "Плитки"]];
+const WATER_SCHEMES = [["flow", "Поток"], ["columns", "Колонны"], ["tiles", "Плитки"]];
+const T1 = v => (v == null ? "—" : fmt(v, 1) + "°");
+/** Линия: подложка + (если идёт поток) бегущие точки. */
+function fl(d, cls, on, {fast = false, dash = false, small = false} = {}) {
+  return `<path class="ln ${dash ? "dash" : ""}" d="${d}"/>${on ? `<path class="dt ${cls} ${fast ? "f" : ""} ${small ? "s" : ""}" d="${d}"/>` : ""}`;
 }
-/** Труба: кожух, цветная жила и бегущие капли потока; bridge - разрыв на пересечении. */
-function pipe(d, kind, on, {w = 6, bridge = false, fast = false} = {}) {
-  return `${bridge ? `<path d="${d}" class="pb" stroke-width="${w + 8}"/>` : ""}<path d="${d}" class="pc" stroke-width="${w + 4}"/><path d="${d}" class="pf ${kind} ${on ? "" : "off"}" stroke-width="${w}"/>${on ? `<path d="${d}" class="pp ${fast ? "fast" : ""}" stroke-width="${Math.max(2.4, w - 2.5)}"/>` : ""}`;
+/** Труба чертежа: цветная, бледная без потока, точки при потоке. */
+function pp(d, cls, on, {fast = false} = {}) {
+  return `<path class="pf ${cls} ${on ? "" : "off"}" d="${d}"/>${on ? `<path class="dt s ${cls} ${fast ? "f" : ""}" d="${d}"/>` : ""}`;
 }
-function pumpG(p, x, y, on, label = "", r = 15) {
-  const b = [0, 90, 180, 270].map(a => `<path d="M0 0 C${r * .25} ${-r * .2},${r * .55} ${-r * .35},${r * .62} ${-r * .05} L${r * .1} ${r * .08}Z" transform="rotate(${a})"/>`).join("");
-  return `<g class="pump ${on ? "on" : ""}" transform="translate(${x},${y})">
-    <ellipse cx="0" cy="${r + 4}" rx="${r}" ry="3.5" class="shadow"/>
-    <circle r="${r}" fill="url(#${p}pb)" class="unit"/><circle r="${r - 3}" class="ring"/>
-    <g class="imp"><g class="blades">${b}</g><circle r="2.6" fill="var(--solid)"/></g>
-    ${label ? `<text y="${r + 18}" text-anchor="middle" class="lbl">${label}</text>` : ""}</g>`;
+/** Кольцо прогресса (0..100). */
+function ringS(r, pct, color, w = 6) {
+  const p = clamp(pct ?? 0, 0, 100);
+  return `<circle r="${r}" class="rbg" stroke-width="${w}"/><circle r="${r}" class="rg" stroke-width="${w}" style="stroke:${color}" pathLength="100" stroke-dasharray="${p.toFixed(1)} 100" transform="rotate(-90)"/>`;
 }
-
-/* ================================================================== схема отопления */
-function heatingScheme(ctx, {compact = false, id = "hs"} = {}) {
-  const H = k => ctx.H(k), p = id;
-  const pumpFloor = ctx.on(H("binary_sensor/Насос: тёплый пол 1")), pumpBoiler = ctx.on(H("binary_sensor/Насос: бойлер 2"));
-  const pumpRec = ctx.on(H("binary_sensor/Насос: рециркуляция ГВС 3")), prio = ctx.on(H("binary_sensor/Бойлер: приоритет активен 4"));
-  const demand = ctx.on(H("binary_sensor/Котёл: запрос тепла 6")), charging = ctx.on(H("binary_sensor/Бойлер: идёт зарядка 5"));
-  const sup = ctx.num(H("sensor/Подача (общая)")), ret = ctx.num(H("sensor/Обратка (общая)"));
-  const out = ctx.num(H("sensor/K1 Улица: температура")), sun = ctx.num(H("sensor/K2 Солнце: индекс"));
-  const tank = ctx.num(H("sensor/Boiler Бойлер: температура"));
-  const bc = ctx.st(H("climate/Boiler Бойлер")), tankSet = bc ? +bc.attributes.temperature : null;
-  const power = ctx.txt(H("select/Счётчик энергии: мощность котла"));
-  const zones = ctx.zones().map(z => ctx.zone(z));
-  const floorFlow = pumpFloor && !prio, dhwFlow = pumpBoiler || prio, anyFlow = floorFlow || dhwFlow;
-  const T = v => (v == null ? "—" : fmt(v, 1) + "°");
-  const boiler = (x, y, s = 1) => `<g class="boiler ${demand ? "on" : ""}" transform="translate(${x},${y}) scale(${s})">
-      <ellipse cx="65" cy="214" rx="58" ry="7" class="shadow"/>
-      <circle cx="65" cy="110" r="90" fill="url(#${p}h)" class="halo glow"/>
-      <rect width="130" height="210" rx="22" fill="url(#${p}u)" class="unit"/>
-      <text x="65" y="30" text-anchor="middle" class="uname">Котёл</text>
-      <rect x="22" y="44" width="86" height="96" rx="14" fill="color-mix(in srgb,var(--ink) 6%,var(--solid))" class="unit"/>
-      <path d="M36 62 h58 v12 h-58 v12 h58 v12 h-58 v12 h58 v12 h-58" class="coilw glow"/>
-      <circle cx="104" cy="158" r="4" fill="${demand ? "var(--heat)" : "color-mix(in srgb,var(--muted) 50%,transparent)"}"/>
-      <text x="65" y="166" text-anchor="middle" class="ustate">${demand ? "греет" : "ожидание"}</text>
-      <text x="65" y="186" text-anchor="middle" class="lbl">${esc(power || "электрокотёл")}</text></g>`;
-  const tankG = (x, y, s = 1) => {
-    const lvl = tank == null ? 0.5 : clamp((tank - 15) / 55, 0.12, 1);
-    const wy = 180 - 180 * lvl;
-    return `<g class="tank ${charging || dhwFlow ? "on" : ""}" transform="translate(${x},${y}) scale(${s})" data-nav="boiler" style="cursor:pointer">
-      <ellipse cx="50" cy="186" rx="44" ry="6" class="shadow"/>
-      <rect width="100" height="180" rx="44" fill="url(#${p}u)" class="unit"/>
-      <g clip-path="url(#${p}tk)">
-        <rect x="0" y="${wy}" width="100" height="${180 - wy}" fill="url(#${p}w)" opacity=".55"/>
-        <path class="wave" d="M0 ${wy} q15 -5 30 0 t30 0 t30 0 t30 0 t30 0 V180 H0Z" fill="var(--heat)" opacity=".18"/>
-        <g opacity="${charging ? 1 : 0}"><circle class="bub" cx="30" cy="170" r="3" fill="#fff"/><circle class="bub" cx="58" cy="172" r="2.4" fill="#fff"/><circle class="bub" cx="72" cy="168" r="2" fill="#fff"/><circle class="bub" cx="44" cy="174" r="2.6" fill="#fff"/></g>
-        <path d="M22 120 q14 -10 28 0 t28 0 M22 136 q14 -10 28 0 t28 0 M22 152 q14 -10 28 0 t28 0" class="coilw" opacity=".9"/>
-      </g>
-      <rect x="10" y="14" width="22" height="152" rx="11" fill="url(#${p}g)" opacity=".55"/>
-      <text x="50" y="34" text-anchor="middle" class="uname">Бойлер</text>
-      <text x="50" y="70" text-anchor="middle" class="big">${T(tank)}</text>
-      <text x="50" y="88" text-anchor="middle" class="lbl">${tankSet != null ? `уставка ${fmt(tankSet, 0)}°` : ""}</text></g>`;
+const ICONS_S = {
+  bolt: `<path class="ic" d="M3 -18 L-9 3 h8 l-3 15 L12 -6 h-8 l3 -12z"/>`,
+  drop: `<path class="ic" d="M0 -16 C 8 -6, 12 0, 12 5 a12 12 0 0 1 -24 0 C -12 0, -8 -6, 0 -16Z"/>`,
+  wave: `<path class="ic" d="M-12 -3 q6 -6 12 0 t12 0 M-12 5 q6 -6 12 0 t12 0"/>`,
+  home: `<path class="ic" d="M-11 2 L0 -9 L11 2 V11 H-11Z"/>`,
+  filter: `<path class="ic" d="M-11 -9 h22 l-8 10 v8 l-6 3 v-11z"/>`,
+  salt: `<path class="ic" d="M-8 12 h16 l-2 -16 h-12z M-4 -4 v-5 a4 4 0 0 1 8 0 v5"/>`,
+  drain: `<path class="ic" d="M-10 -4 h20 M-6 2 h12"/>`,
+  cloud: `<path d="M-10 6h18a5 5 0 0 0 0-10 7 7 0 0 0-13 2 4 4 0 0 0-5 8Z" fill="color-mix(in srgb,var(--muted) 55%,transparent)"/>`,
+  sun: `<circle r="8" fill="var(--warn)" opacity=".9"/>`,
+};
+/** Крыльчатка насоса (вращается, если работает). */
+function impeller(on, color = "var(--accent)", s = 1) {
+  const b = `M0 -4 C 4 -14, 14 -14, 16 -8 C 10 -6, 6 -4, 0 -4Z`;
+  const c = on ? color : "color-mix(in srgb,var(--muted) 70%,transparent)";
+  return `<g transform="scale(${s})"><g class="${on ? "spin" : ""}"><path d="${b}" style="fill:${c}"/><path d="${b}" style="fill:${c}" transform="rotate(120)"/><path d="${b}" style="fill:${c}" transform="rotate(240)"/></g><circle r="4" fill="var(--solid)" style="stroke:${c}" stroke-width="2"/></g>`;
+}
+function weatherChip(x, y, out, sun, nav = true) {
+  const sunny = sun != null && sun > 0.05;
+  return `<g transform="translate(${x},${y})" ${nav ? `data-nav="climate" class="hot"` : ""}><circle cx="16" cy="16" r="16" class="chip"/><g transform="translate(16,17)">${sunny ? ICONS_S.sun : ICONS_S.cloud}</g>
+    <text x="42" y="15" class="v">${T1(out)}</text><text x="42" y="31" class="l">улица${sunny ? ` · солнце ${fmt(sun * 100, 0)} %` : ""}</text></g>`;
+}
+/* ================================================================== схема отопления: три вида */
+function heatData(ctx) {
+  const H = k => ctx.H(k);
+  const d = {
+    pumpFloor: ctx.on(H("binary_sensor/Насос: тёплый пол 1")), pumpBoiler: ctx.on(H("binary_sensor/Насос: бойлер 2")),
+    pumpRec: ctx.on(H("binary_sensor/Насос: рециркуляция ГВС 3")), prio: ctx.on(H("binary_sensor/Бойлер: приоритет активен 4")),
+    demand: ctx.on(H("binary_sensor/Котёл: запрос тепла 6")), charging: ctx.on(H("binary_sensor/Бойлер: идёт зарядка 5")),
+    sup: ctx.num(H("sensor/Подача (общая)")), ret: ctx.num(H("sensor/Обратка (общая)")),
+    out: ctx.num(H("sensor/K1 Улица: температура")), sun: ctx.num(H("sensor/K2 Солнце: индекс")),
+    tank: ctx.num(H("sensor/Boiler Бойлер: температура")), power: ctx.txt(H("select/Счётчик энергии: мощность котла")),
+    zones: ctx.zones().map(z => ctx.zone(z)),
   };
-  const valveG = (x, y, up = true) => `<g transform="translate(${x},${y})"><circle r="15" fill="url(#${p}pb)" class="unit"/><path d="M-9 -6 L0 0 L-9 6Z M9 -6 L0 0 L9 6Z M-6 ${up ? -9 : 9} L0 0 L6 ${up ? -9 : 9}Z" fill="color-mix(in srgb,var(--muted) 70%,transparent)"/><circle r="3" fill="${prio ? "var(--warn)" : "var(--accent)"}"/></g>`;
-  const weatherG = (x, y) => `<g transform="translate(${x},${y})" data-nav="climate" style="cursor:pointer"><rect width="150" height="64" rx="16" fill="url(#${p}u)" class="unit"/>
-      ${sun != null && sun > 0.05 ? `<circle cx="28" cy="32" r="10" fill="var(--warn)" opacity=".85"/>` : `<path d="M16 40h22a7 7 0 0 0 1-14 10 10 0 0 0-19 3 6 6 0 0 0-4 11Z" fill="color-mix(in srgb,var(--muted) 45%,transparent)"/>`}
-      <text x="54" y="32" class="mid">${T(out)}</text><text x="54" y="48" class="lbl">улица${sun != null && sun > 0.05 ? ` · солнце ${fmt(sun * 100, 0)} %` : ""}</text></g>`;
-  const tap = (x, y) => `<g transform="translate(${x},${y})"><path d="M0 0h14a6 6 0 0 1 6 6v6" fill="none" stroke="var(--muted)" stroke-width="4" stroke-linecap="round"/>${pumpRec ? `<circle class="drip" cx="20" cy="16" r="2.2" fill="var(--cold)"/>` : ""}</g>`;
-  const zrow = (z, x, y, wz) => {
-    const st = z.mode === "off" ? "off" : z.real ? "on" : "idle", pw = clamp(z.pow || 0, 0, 100);
-    return `<g class="zrow ${st}" transform="translate(${x},${y})" data-act="zone" data-zone="${z.n}">
-      <rect class="zbox" width="${wz}" height="44" rx="14" fill="url(#${p}u)"/>
-      <path class="loop" d="M12 12 h22 v5 h-22 v5 h22 v5 h-22 v5 h22"/>
-      <text x="46" y="19" class="zname">${esc(z.name)}</text>
-      <text x="46" y="34" class="zsub">${st === "off" ? "выключена" : st === "on" ? `греет · ${fmt(pw, 0)} %` : "ожидание"}${z.floorV != null && z.airV != null ? ` · пол ${fmt(z.floorV, 1)}°` : ""}</text>
-      <text x="${wz - 12}" y="21" class="ztemp" text-anchor="end">${T(z.cur)}</text>
-      <text x="${wz - 12}" y="35" class="zset" text-anchor="end">→ ${T(z.set)}</text>
-      <rect x="46" y="39" width="${wz - 60}" height="2.5" rx="1.2" fill="var(--line)"/><rect x="46" y="39" width="${((wz - 60) * pw / 100).toFixed(1)}" height="2.5" rx="1.2" fill="var(--heat)"/></g>`;
-  };
-  if (!compact) {
-    const n = Math.max(zones.length, 1), gap = 54, zTop = 22, MS = 572, MR = 600, ZX = 640, WZ = 340;
-    const zc = i => zTop + i * gap + 22, ys = 180, yr = Math.max(320, zc(n - 1) + 30);
-    const sTop = Math.min(ys, zc(0) - 7), sBot = Math.max(ys, zc(n - 1) - 7), rTop = zc(0) + 7, rBot = Math.max(yr, zc(n - 1) + 7);
-    const Hh = Math.max(zTop + n * gap + 20, yr + 60, 380);
-    const zp = zones.map((z, i) => { const on = z.mode !== "off" && floorFlow && z.real;
-      return pipe(`M${MS} ${zc(i) - 7}H${ZX}`, "sup", on, {w: 4}) + pipe(`M${ZX} ${zc(i) + 7}H${MR}`, "ret", on, {w: 4}) +
-        `<circle cx="${MS}" cy="${zc(i) - 7}" r="5" class="head ${on ? "on" : ""}"/>`; }).join("");
-    return `<svg class="sch" viewBox="0 0 1000 ${Hh}" xmlns="http://www.w3.org/2000/svg">${SCH_CSS}${schDefs(p)}
-      ${weatherG(400, 250)}
-      ${pipe(`M250 200H200V${yr}H170`, "ret", dhwFlow)}
-      ${pipe(`M${MR} ${rBot}V${yr}H170`, "ret", floorFlow)}
-      ${pipe("M170 180H215", "sup", demand || anyFlow, {fast: true})}
-      ${pipe("M230 165V90H250", "dhw", dhwFlow)}
-      ${pipe(`M245 180H${MS}`, "sup", floorFlow, {bridge: true})}
-      ${pipe("M350 54H470M470 84H350", "dhw", pumpRec, {w: 4})}
-      <rect x="${MS - 9}" y="${sTop - 14}" width="18" height="${sBot - sTop + 28}" rx="8" fill="url(#${p}m)" class="unit"/>
-      <rect x="${MR - 9}" y="${rTop - 14}" width="18" height="${rBot - rTop + 28}" rx="8" fill="url(#${p}m)" class="unit"/>
-      ${zp}
-      ${boiler(40, 130)}
-      ${valveG(230, 180)}
-      ${prio ? `<text x="258" y="226" class="lbl" fill="var(--warn)">приоритет ГВС</text>` : ""}
-      ${tankG(250, 24)}
-      ${pumpG(p, 230, 126, pumpBoiler)}
-      ${pumpG(p, 430, 69, pumpRec, "", 12)}${tap(476, 62)}<text x="476" y="100" class="lbl">ГВС в дом</text>
-      ${pumpG(p, 470, 180, pumpFloor, "тёплый пол")}
-      <text x="176" y="160" class="lbl">подача</text><text x="176" y="174" class="tval" fill="var(--heat)">${T(sup)}</text>
-      <text x="${MR + 16}" y="${yr + 4}" class="tval" fill="var(--cold)">${T(ret)}</text><text x="${MR + 16}" y="${yr + 18}" class="lbl">обратка</text>
-      <text x="${MS - 10}" y="${sTop - 22}" class="cap">коллектор</text>
-      ${zones.map((z, i) => zrow(z, ZX, zTop + i * gap, WZ)).join("")}
-    </svg>`;
-  }
-  // телефон: котёл и бойлер сверху, зоны списком
-  const n = Math.max(zones.length, 1), gap = 52, top = 250, W = 420;
-  const zc = i => top + i * gap + 22, Hh = top + n * gap + 14;
-  const zp = zones.map((z, i) => { const on = z.mode !== "off" && floorFlow && z.real;
-    return pipe(`M30 ${zc(i) - 7}H72`, "sup", on, {w: 4}) + pipe(`M72 ${zc(i) + 7}H50`, "ret", on, {w: 4}); }).join("");
-  return `<svg class="sch" viewBox="0 0 ${W} ${Hh}" xmlns="http://www.w3.org/2000/svg">${SCH_CSS}${schDefs(p)}
-    ${pipe("M262 148V196H122V150H100", "ret", dhwFlow)}
-    ${pipe(`M50 ${zc(n - 1) + 7}V196H122`, "ret", floorFlow)}
-    ${pipe("M100 60H140", "sup", demand || anyFlow, {fast: true})}
-    ${pipe("M160 60H262", "dhw", dhwFlow)}
-    ${pipe(`M150 75V218H30V${zc(n - 1) - 7}`, "sup", floorFlow, {bridge: true})}
-    <rect x="21" y="${zc(0) - 20}" width="18" height="${zc(n - 1) - zc(0) + 26}" rx="8" fill="url(#${p}m)" class="unit"/>
-    <rect x="41" y="${zc(0) - 6}" width="18" height="${zc(n - 1) - zc(0) + 26}" rx="8" fill="url(#${p}m)" class="unit"/>
-    ${zp}
-    ${boiler(14, 18, 0.66)}
-    ${valveG(150, 60, false)}
-    ${tankG(262, 8, 0.78)}
-    ${pumpG(p, 210, 60, pumpBoiler, "", 12)}
-    ${pumpG(p, 92, 218, pumpFloor, "", 12)}
-    <text x="102" y="48" class="tval" fill="var(--heat)">${T(sup)}</text><text x="170" y="214" class="tval" fill="var(--cold)">${T(ret)}</text>
-    <text x="410" y="236" text-anchor="end" class="lbl">улица ${T(out)}</text>
-    ${zones.map((z, i) => zrow(z, 72, top + i * gap, W - 82)).join("")}
+  const bc = ctx.st(H("climate/Boiler Бойлер"));
+  d.tankSet = bc && bc.attributes.temperature != null ? +bc.attributes.temperature : null;
+  d.floorFlow = d.pumpFloor && !d.prio; d.dhwFlow = d.pumpBoiler || d.prio; d.any = d.floorFlow || d.dhwFlow || d.demand;
+  d.tankPct = d.tank != null && d.tankSet ? clamp(d.tank / d.tankSet * 100, 0, 100) : null;
+  d.tankState = d.charging || d.dhwFlow ? "греется" : "готов";
+  d.heating = d.zones.filter(z => z.real && z.mode !== "off").length;
+  return d;
+}
+function zst(z) { return z.mode === "off" ? "off" : z.real ? "on" : "idle"; }
+function zsub(z) { const s = zst(z); return s === "off" ? "выключена" : s === "on" ? `греет · ${fmt(clamp(z.pow || 0, 0, 100), 0)} %` : "ожидание"; }
+function heatingScheme(ctx, {compact = false, kind = "flow"} = {}) {
+  const d = heatData(ctx);
+  const f = kind === "plan" ? (compact ? hsPlanC : hsPlan) : kind === "tiles" ? (compact ? hsTilesC : hsTiles) : (compact ? hsFlowC : hsFlow);
+  return f(d);
+}
+/* --- общие элементы «Потока» */
+function nodeBoiler(d, x, y, r = 48) {
+  return `<g transform="translate(${x},${y})">${d.demand ? `<circle r="${r + 8}" class="halo H"/>` : ""}<circle r="${r}" class="bg ${d.demand ? "on" : ""}"/>
+    <g style="stroke:${d.demand ? "var(--heat)" : "var(--muted)"}" transform="scale(${r / 48})">${ICONS_S.bolt}</g></g>`;
+}
+function nodeTank(d, x, y, r = 48) {
+  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot"><circle r="${r}" class="bg ${d.dhwFlow ? "on" : ""}"/>${ringS(r - 8, d.tankPct, "var(--heat)", 6)}
+    <text y="4" text-anchor="middle" class="v">${T1(d.tank)}</text><text y="20" text-anchor="middle" class="l">${d.tankSet != null ? `из ${fmt(d.tankSet, 0)}°` : ""}</text></g>`;
+}
+function nodePump(d, x, y, r = 48) {
+  return `<g transform="translate(${x},${y})">${d.floorFlow ? `<circle r="${r + 8}" class="halo A"/>` : ""}<circle r="${r}" class="bg"/>
+    <circle r="${r * .46}" fill="none" style="stroke:color-mix(in srgb,var(--accent) 28%,transparent)" stroke-width="2"/>${impeller(d.pumpFloor, "var(--accent)", r / 48)}</g>`;
+}
+function roomChip(z, x, y, w) {
+  const s = zst(z);
+  return `<g transform="translate(${x},${y})" data-act="zone" class="hot" style="${s === "off" ? "opacity:.55" : ""}"><rect width="${w}" height="48" rx="24" class="bg ${s === "on" ? "on" : ""}"/>
+    <circle cx="24" cy="24" r="6" style="fill:${s === "on" ? "var(--heat)" : "color-mix(in srgb,var(--muted) 45%,transparent)"}"/>
+    <text x="40" y="21" class="n">${esc(z.name)}</text><text x="40" y="37" class="l">${zsub(z)}${z.floorV != null && z.airV != null ? ` · пол ${fmt(z.floorV, 1)}°` : ""}</text>
+    <text x="${w - 18}" y="23" text-anchor="end" class="v">${T1(z.cur)}</text><text x="${w - 18}" y="38" text-anchor="end" class="l">→ ${T1(z.set)}</text></g>`;
+}
+/* --- А «Поток», компьютер */
+function hsFlow(d) {
+  const n = Math.max(d.zones.length, 1), colH = n * 62 - 14, Hh = Math.max(420, colH + 60);
+  const vy = Math.round(Hh / 2), tankY = 100, floorY = Hh - 120, BX = 120, VX = 330, NX = 520, RX = 712, RW = 252;
+  const top = Math.round((Hh - colH) / 2);
+  const rooms = d.zones.map((z, i) => {
+    const ry = top + i * 62 + 24, on = d.floorFlow && z.real && z.mode !== "off";
+    return fl(`M${NX + 48} ${floorY} C ${NX + 120} ${floorY}, ${RX - 72} ${ry}, ${RX} ${ry}`, "H", on);
+  }).join("");
+  return `<svg class="bs" viewBox="0 0 1000 ${Hh}">${BS_CSS}
+    ${weatherChip(36, 24, d.out, d.sun)}
+    ${fl(`M${BX + 48} ${vy} H${VX - 14}`, "H", d.any, {fast: true})}
+    ${fl(`M${VX + 14} ${vy} C ${VX + 80} ${vy}, ${NX - 110} ${tankY}, ${NX - 48} ${tankY}`, "D", d.dhwFlow)}
+    ${fl(`M${VX + 14} ${vy} C ${VX + 80} ${vy}, ${NX - 110} ${floorY}, ${NX - 48} ${floorY}`, "H", d.floorFlow)}
+    ${rooms}
+    ${nodeBoiler(d, BX, vy)}
+    <text x="${BX}" y="${vy + 76}" text-anchor="middle" class="n">Котёл</text><text x="${BX}" y="${vy + 92}" text-anchor="middle" class="l">${esc(d.power || "")}${d.power ? " · " : ""}${d.demand ? "греет" : "ожидание"}</text>
+    <text x="${BX + 66}" y="${vy - 12}" class="v hc">${T1(d.sup)}</text><text x="${BX + 66}" y="${vy + 24}" class="l">обратка ${T1(d.ret)}</text>
+    <g transform="translate(${VX},${vy})"><circle r="14" class="bg"/><path class="ic" style="stroke:${d.prio ? "var(--warn)" : "var(--muted)"}" d="M-6 -4 L0 0 L-6 4 M6 -4 L0 0 L6 4"/></g>
+    <text x="${VX}" y="${vy + 34}" text-anchor="middle" class="l">${d.prio ? "приоритет ГВС" : "клапан"}</text>
+    ${nodeTank(d, NX, tankY)}
+    <text x="${NX}" y="${tankY + 68}" text-anchor="middle" class="n">Бойлер</text><text x="${NX}" y="${tankY + 84}" text-anchor="middle" class="l">${d.tankState}${d.pumpRec ? " · рециркуляция" : ""}</text>
+    ${nodePump(d, NX, floorY)}
+    <text x="${NX}" y="${floorY + 70}" text-anchor="middle" class="n">Тёплый пол</text><text x="${NX}" y="${floorY + 86}" text-anchor="middle" class="l">${d.pumpFloor ? "насос работает" : "насос стоит"}</text>
+    ${d.zones.map((z, i) => roomChip(z, RX, top + i * 62, RW)).join("")}
   </svg>`;
 }
-/* ================================================================== схема водоочистки */
-function waterScheme(ctx, {compact = false, id = "ws"} = {}) {
-  const W = k => ctx.W(k), S = k => ctx.S(k), p = id;
+/* --- А «Поток», телефон */
+function hsFlowC(d) {
+  const n = Math.max(d.zones.length, 1), Y = 112, PY = 236, R0 = 316, W = 420, Hh = R0 + n * 58 + 8;
+  const rooms = d.zones.map((z, i) => { const ry = R0 + i * 58 + 24, on = d.floorFlow && z.real && z.mode !== "off";
+    return fl(`M24 ${ry} H52`, "H", on); }).join("");
+  const last = R0 + (n - 1) * 58 + 24;
+  return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}
+    ${weatherChip(14, 10, d.out, d.sun)}
+    ${fl(`M108 ${Y} H186`, "H", d.any, {fast: true})}
+    ${fl(`M214 ${Y} H298`, "D", d.dhwFlow)}
+    ${fl(`M200 ${Y + 14} V${PY - 38}`, "H", d.floorFlow)}
+    ${fl(`M200 ${PY + 38} V${R0 - 30} Q200 ${R0 - 18} 188 ${R0 - 18} H36 Q24 ${R0 - 18} 24 ${R0 - 6} V${last}`, "H", d.floorFlow)}
+    ${rooms}
+    ${nodeBoiler(d, 70, Y, 38)}<text x="70" y="${Y + 58}" text-anchor="middle" class="n">Котёл</text><text x="70" y="${Y + 74}" text-anchor="middle" class="l">${d.demand ? "греет" : "ожидание"}</text>
+    <text x="146" y="${Y - 12}" text-anchor="middle" class="n hc">${T1(d.sup)}</text>
+    <g transform="translate(200,${Y})"><circle r="14" class="bg"/><path class="ic" style="stroke:${d.prio ? "var(--warn)" : "var(--muted)"}" d="M-6 -4 L0 0 L-6 4 M6 -4 L0 0 L6 4"/></g>
+    ${nodeTank(d, 338, Y, 40)}<text x="338" y="${Y + 60}" text-anchor="middle" class="n">Бойлер</text><text x="338" y="${Y + 76}" text-anchor="middle" class="l">${d.tankState}</text>
+    ${nodePump(d, 200, PY, 38)}<text x="252" y="${PY - 4}" class="n">Тёплый пол</text><text x="252" y="${PY + 12}" class="l">обратка ${T1(d.ret)}</text>
+    ${d.zones.map((z, i) => roomChip(z, 52, R0 + i * 58, W - 64)).join("")}
+  </svg>`;
+}
+/* --- Б «Чертёж»: подача и обратка, коллектор блоком, бойлер между трубами (без пересечений) */
+function planRoom(z, x, y, w) {
+  const s = zst(z);
+  return `<g transform="translate(${x},${y})" data-act="zone" class="hot" style="${s === "off" ? "opacity:.55" : ""}"><rect width="${w}" height="56" rx="16" class="bg ${s === "on" ? "on" : ""}"/>
+    <rect x="0" y="12" width="4" height="32" rx="2" style="fill:${s === "on" ? "var(--heat)" : "color-mix(in srgb,var(--ink) 12%,transparent)"}"/>
+    <text x="18" y="24" class="n">${esc(z.name)}</text><text x="18" y="42" class="l">${zsub(z)}${z.floorV != null && z.airV != null ? ` · пол ${fmt(z.floorV, 1)}°` : ""}</text>
+    <text x="${w - 18}" y="27" text-anchor="end" class="v">${T1(z.cur)}</text><text x="${w - 18}" y="43" text-anchor="end" class="l">→ ${T1(z.set)}</text></g>`;
+}
+function planTank(d, x, y, w, h) {
+  const lvl = d.tankPct == null ? 0 : d.tankPct / 100, bh = h - 36;
+  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot"><rect width="${w}" height="${h}" rx="${Math.min(30, w / 3)}" class="bg ${d.dhwFlow ? "on" : ""}"/>
+    <rect x="${w - 18}" y="18" width="6" height="${bh}" rx="3" class="chip"/><rect x="${w - 18}" y="${18 + bh * (1 - lvl)}" width="6" height="${bh * lvl}" rx="3" style="fill:var(--heat)"/>
+    <text x="${(w - 18) / 2}" y="${h / 2 - 6}" text-anchor="middle" class="v">${T1(d.tank)}</text><text x="${(w - 18) / 2}" y="${h / 2 + 10}" text-anchor="middle" class="l">${d.tankSet != null ? `из ${fmt(d.tankSet, 0)}°` : ""}</text>
+    <text x="${(w - 18) / 2}" y="${h - 16}" text-anchor="middle" class="n">Бойлер</text></g>`;
+}
+function planBoiler(d, x, y, w, h, temps = false) {
+  return `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="18" class="bg ${d.demand ? "on" : ""}"/>
+    <text x="${w / 2}" y="28" text-anchor="middle" class="n">Котёл</text>
+    <rect x="${w * .17}" y="42" width="${w * .66}" height="50" rx="10" class="chip"/>
+    ${[56, 67, 78].map(yy => `<path d="M${w * .28} ${yy} H${w * .72}" fill="none" style="stroke:${d.demand ? "var(--heat)" : "color-mix(in srgb,var(--muted) 55%,transparent)"}" stroke-width="3" stroke-linecap="round"/>`).join("")}
+    <text x="${w / 2}" y="${116}" text-anchor="middle" class="l ${d.demand ? "hc" : ""}" style="font-weight:700">${d.demand ? "греет" : "ожидание"}</text>
+    <text x="${w / 2}" y="${132}" text-anchor="middle" class="l">${esc(d.power || "")}</text>
+    ${temps ? `<text x="${w / 2}" y="${h - 14}" text-anchor="middle" class="l"><tspan class="hc" style="font-weight:700">${T1(d.sup)}</tspan> / <tspan class="cc" style="font-weight:700">${T1(d.ret)}</tspan></text>` : ""}</g>`;
+}
+function planPump(on, x, y, r = 13) { return `<g transform="translate(${x},${y})"><circle r="${r}" class="bg"/>${impeller(on, "var(--accent)", r / 22)}</g>`; }
+function planValve(prio, x, y) { return `<g transform="translate(${x},${y})"><path d="M-12 -8 L0 0 L-12 8Z M12 -8 L0 0 L12 8Z M-8 12 L0 0 L8 12Z" style="fill:var(--solid);stroke:${prio ? "var(--warn)" : "var(--muted)"}" stroke-width="1.5" stroke-linejoin="round"/></g>`; }
+function hsPlan(d) {
+  const n = Math.max(d.zones.length, 1), R0 = 44, RS = 72, RX = 620, RW = 340;
+  const rowsEnd = R0 + (n - 1) * RS + 56;
+  const yS = 108, yR = Math.max(326, rowsEnd - 10), Hh = Math.max(400, rowsEnd + 30, yR + 50);
+  const BX0 = 44, BX1 = 150, VX = 318, TX = 360, TW = 88, TY = yS + 40, TH = 140, MX0 = 540, MX1 = 592;
+  const BY0 = yS - 34, BH = Math.min(yR - yS + 68, 240), BXC = (BX0 + BX1) / 2;
+  const mTop = Math.min(R0 + 8, yS - 20), mBot = Math.max(rowsEnd - 8, yR + 20);
+  const rows = d.zones.map((z, i) => { const ry = R0 + i * RS, on = d.floorFlow && z.real && z.mode !== "off";
+    return pp(`M${MX1} ${ry + 18} H${RX}`, "H", on) + pp(`M${RX} ${ry + 38} H${MX1}`, "C", on); }).join("");
+  return `<svg class="bs" viewBox="0 0 1000 ${Hh}">${BS_CSS}
+    ${weatherChip(40, 20, d.out, d.sun)}
+    ${BY0 + BH >= yR + 20 ? pp(`M${MX0} ${yR} H${BX1}`, "C", d.floorFlow || d.dhwFlow) : pp(`M${MX0} ${yR} H${BXC + 12} Q${BXC} ${yR} ${BXC} ${yR - 12} V${BY0 + BH}`, "C", d.floorFlow || d.dhwFlow)}
+    ${pp(`M${TX + TW / 2} ${TY + TH} V${yR}`, "C", d.dhwFlow)}
+    ${pp(`M${BX1} ${yS} H${VX - 12}`, "H", d.any, {fast: true})}
+    ${pp(`M${VX} ${yS + 12} V${TY + 30} Q${VX} ${TY + 44} ${VX + 14} ${TY + 44} H${TX}`, "D", d.dhwFlow)}
+    ${pp(`M${VX + 12} ${yS} H${MX0}`, "H", d.floorFlow)}
+    ${pp(`M${TX + TW} ${TY + 30} H${TX + TW + 52}`, "D", d.pumpRec)}
+    <path d="M${TX + TW + 52} ${TY + 30} h6 a5 5 0 0 1 5 5 v5" fill="none" stroke-width="3" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--muted) 70%,transparent)"/>${d.pumpRec ? `<circle class="drip" cx="${TX + TW + 63}" cy="${TY + 46}" r="2" style="fill:var(--cold)"/>` : ""}
+    ${rows}
+    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${mBot - mTop}" rx="14" class="bg"/>
+    <path d="M${MX0 + 16} ${mTop + 14} V${mBot - 14} M${MX1 - 16} ${mTop + 14} V${mBot - 14}" fill="none" stroke-width="4" stroke-linecap="round" style="stroke:color-mix(in srgb,var(--ink) 8%,transparent)"/>
+    <text x="${(MX0 + MX1) / 2}" y="${mTop - 10}" text-anchor="middle" class="cap">коллектор</text>
+    ${planBoiler(d, BX0, BY0, BX1 - BX0, BH)}
+    ${planValve(d.prio, VX, yS)}
+    ${planTank(d, TX, TY, TW, TH)}
+    ${planPump(d.pumpBoiler, VX, TY + 6, 12)}
+    ${planPump(d.pumpFloor, 466, yS, 14)}<text x="466" y="${yS + 32}" text-anchor="middle" class="l">насос пола</text>
+    ${planPump(d.pumpRec, TX + TW + 26, TY + 30, 10)}<text x="${TX + TW + 26}" y="${TY + 56}" text-anchor="middle" class="l">ГВС</text>
+    <text x="172" y="${yS - 12}" class="l">подача <tspan class="hc" style="font-weight:750;font-size:13px">${T1(d.sup)}</tspan></text>
+    <text x="${BY0 + BH >= yR + 20 ? 172 : BXC + 14}" y="${yR + 24}" class="l">обратка <tspan class="cc" style="font-weight:750;font-size:13px">${T1(d.ret)}</tspan></text>
+    ${d.zones.map((z, i) => planRoom(z, RX, R0 + i * RS, RW)).join("")}
+  </svg>`;
+}
+function hsPlanC(d) {
+  const n = Math.max(d.zones.length, 1), W = 420, yS = 48, yR = 214, R0 = 258, RS = 66, CX = 72, CW = W - CX - 16;
+  const rowsEnd = R0 + (n - 1) * RS + 56, Hh = rowsEnd + 14, MX0 = 16, MX1 = 56, mTop = 244;
+  const rows = d.zones.map((z, i) => { const ry = R0 + i * RS, on = d.floorFlow && z.real && z.mode !== "off";
+    return pp(`M${MX1} ${ry + 18} H${CX}`, "H", on) + pp(`M${CX} ${ry + 38} H${MX1}`, "C", on); }).join("");
+  return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}
+    <text x="${W - 14}" y="22" text-anchor="end" class="l">улица <tspan style="font-weight:750;fill:var(--ink)">${T1(d.out)}</tspan></text>
+    ${pp(`M24 ${mTop} V${yR} H60`, "C", d.floorFlow)}
+    ${pp(`M196 180 V${yR} H60`, "C", d.dhwFlow)}
+    ${pp(`M60 ${yR} V184`, "C", d.floorFlow || d.dhwFlow)}
+    ${pp(`M104 ${yS} H130`, "H", d.any, {fast: true})}
+    ${pp(`M142 ${yS + 12} V96 Q142 108 154 108 H158`, "D", d.dhwFlow)}
+    ${pp(`M154 ${yS} H${W - 24} V${yR + 14} H44 V${mTop}`, "H", d.floorFlow)}
+    ${rows}
+    <rect x="${MX0}" y="${mTop}" width="${MX1 - MX0}" height="${rowsEnd - mTop - 4}" rx="12" class="bg"/>
+    ${planBoiler(d, 14, 24, 92, 160, true)}
+    ${planValve(d.prio, 142, yS)}
+    ${planTank(d, 158, 72, 76, 108)}
+    ${planPump(d.pumpBoiler, 142, 82, 10)}
+    ${planPump(d.pumpFloor, 290, yS, 13)}
+    ${d.zones.map((z, i) => planRoom(z, CX, R0 + i * RS, CW)).join("")}
+  </svg>`;
+}
+/* --- В «Плитки»: карточки устройств с короткими соединениями */
+function tileBoiler(d, x, y, w, h) {
+  return `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="22" class="bg ${d.demand ? "on" : ""}"/>
+    <g transform="translate(36,38)"><circle r="18" class="${d.demand ? "chipH" : "chip"}"/><g style="stroke:${d.demand ? "var(--heat)" : "var(--muted)"}" transform="scale(.6)">${ICONS_S.bolt}</g></g>
+    <text x="64" y="34" class="n">Котёл</text><text x="64" y="50" class="l">${esc(d.power || "")}${d.power ? " · " : ""}${d.demand ? "греет" : "ожидание"}</text>
+    <text x="20" y="${h - 36}" class="vb hc">${T1(d.sup)}</text><text x="20" y="${h - 16}" class="l">подача · обратка ${T1(d.ret)}</text></g>`;
+}
+function tileDist(d, x, y, w, h) {
+  const pill = (yy, label, on, state, icon) => `<g transform="translate(20,${yy})"><rect width="${w - 40}" height="28" rx="14" class="${on ? "chipH" : "chip"}"/>
+    <text x="14" y="18" class="l ${on ? "hc" : ""}" style="${on ? "font-weight:700" : ""}">${label}</text>${icon ? `<g transform="translate(${w - 58},14)">${impeller(on, "var(--heat)", .5)}</g>` : `<text x="${w - 54}" y="18" text-anchor="end" class="l">${state}</text>`}</g>`;
+  return `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="22" class="bg"/>
+    <text x="20" y="32" class="n">Распределение</text>
+    ${pill(h - 80, "бойлер", d.dhwFlow, d.dhwFlow ? "греется" : "ждёт")}${pill(h - 44, "тёплый пол", d.floorFlow, "", true)}</g>`;
+}
+function tileTank(d, x, y, w, h) {
+  const bw = Math.min(140, w - 220), p = d.tankPct ?? 0;
+  return `<g transform="translate(${x},${y})" data-nav="boiler" class="hot"><rect width="${w}" height="${h}" rx="22" class="bg ${d.dhwFlow ? "on" : ""}"/>
+    <text x="20" y="32" class="n">Бойлер</text><text x="${w - 20}" y="32" text-anchor="end" class="l">${d.tankState}${d.pumpRec ? " · рециркуляция" : ""}</text>
+    <text x="20" y="${h - 22}" class="vb">${T1(d.tank)}</text><text x="104" y="${h - 22}" class="l">${d.tankSet != null ? `из ${fmt(d.tankSet, 0)}°` : ""}</text>
+    ${bw > 40 ? `<rect x="${w - 20 - bw}" y="${h - 36}" width="${bw}" height="10" rx="5" class="chip"/><rect x="${w - 20 - bw}" y="${h - 36}" width="${(bw * p / 100).toFixed(1)}" height="10" rx="5" style="fill:var(--heat)"/>` : ""}</g>`;
+}
+function tileRooms(d, x, y, w, cols) {
+  const cw = (w - 40 - (cols - 1) * 8) / cols, rows = Math.ceil(Math.max(d.zones.length, 1) / cols), h = 56 + rows * 50;
+  const chips = d.zones.map((z, i) => { const s = zst(z), cx = 20 + (i % cols) * (cw + 8), cy = 46 + Math.floor(i / cols) * 50;
+    return `<g transform="translate(${cx},${cy})" data-act="zone" class="hot" style="${s === "off" ? "opacity:.55" : ""}"><rect width="${cw}" height="42" rx="13" class="${s === "on" ? "chipH" : "chip"}"/>
+      <text x="11" y="17" class="l">${esc(z.name)}</text><text x="11" y="34" class="n">${T1(z.cur)} <tspan class="l" style="font-weight:500">→ ${T1(z.set)}</tspan></text></g>`; }).join("");
+  return {h, svg: `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="22" class="bg ${d.heating ? "on" : ""}"/>
+    <text x="20" y="30" class="n">Комнаты</text><text x="${w - 20}" y="30" text-anchor="end" class="l">${d.heating ? `${d.heating} из ${d.zones.length} греют` : "не греют"}</text>${chips}</g>`};
+}
+function hsTiles(d) {
+  const rooms = tileRooms(d, 620, 150, 340, 3), Hh = Math.max(300, 150 + rooms.h + 20), cy = Math.round((Hh) / 2);
+  const ry = 150 + rooms.h / 2;
+  return `<svg class="bs" viewBox="0 0 1000 ${Hh}">${BS_CSS}
+    ${weatherChip(30, 18, d.out, d.sun)}
+    ${fl(`M210 ${cy} H300`, "H", d.any, {fast: true})}
+    ${fl(`M500 ${cy - 30} H540 C 580 ${cy - 30}, 580 70, 620 70`, "D", d.dhwFlow)}
+    ${fl(`M500 ${cy + 30} H540 C 580 ${cy + 30}, 580 ${ry}, 620 ${ry}`, "H", d.floorFlow)}
+    ${tileBoiler(d, 30, cy - 70, 180, 140)}${tileDist(d, 300, cy - 70, 200, 140)}${tileTank(d, 620, 20, 340, 100)}${rooms.svg}
+  </svg>`;
+}
+function hsTilesC(d) {
+  const W = 420, X = 44, CW = W - X - 16;
+  const RY = 418, rooms = tileRooms(d, X, RY, CW, 2), Hh = RY + rooms.h + 12;
+  const cx = X + CW / 2, dm = 160 + 62;
+  return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}
+    ${fl(`M${cx} 132 V160`, "H", d.any, {fast: true})}
+    ${fl(`M${cx} 284 V310`, "D", d.dhwFlow)}
+    ${fl(`M${X} ${dm} H${X - 18} Q${X - 26} ${dm} ${X - 26} ${dm + 8} V${RY + rooms.h / 2 - 8} Q${X - 26} ${RY + rooms.h / 2} ${X - 18} ${RY + rooms.h / 2} H${X}`, "H", d.floorFlow)}
+    ${tileBoiler(d, X, 12, CW, 120)}${tileDist(d, X, 160, CW, 124)}${tileTank(d, X, 310, CW, 96)}${rooms.svg}
+  </svg>`;
+}
+/* ================================================================== схема водоочистки: три вида */
+function waterData(ctx) {
+  const W = k => ctx.W(k), S = k => ctx.S(k);
   const hasS = Object.keys((ctx.cfg.maps || {}).S || {}).length > 0;
-  const flowO = ctx.num(W("sensor/Flow rate")) || 0, flowS = hasS ? (ctx.num(S("sensor/Flow rate")) || 0) : flowO;
-  const regO = ctx.on(W("binary_sensor/Regenerating")), regS = hasS && ctx.on(S("binary_sensor/Regenerating"));
-  const flowing = flowO > 0.05 || flowS > 0.05;
-  const resO = ctx.num(W("sensor/Oxidizer resource")), resS = ctx.num(W("sensor/Softener resource"));
-  const remO = ctx.num(W("sensor/Remaining volume")), remS = hasS ? ctx.num(S("sensor/Remaining volume")) : null;
-  const dispO = ctx.txt(W("text_sensor/Display")), dispS = hasS ? ctx.txt(S("text_sensor/Display")) : null;
-  const linkO = ctx.st(W("binary_sensor/Valve link")), linkS = hasS ? ctx.st(S("binary_sensor/Valve link")) : null;
-  const bbIn = ctx.num(W("sensor/BB20 in resource")), bbOut = ctx.num(W("sensor/BB20 out resource"));
-  const bypass = ctx.num(W("sensor/Bypass share"));
-  const salt = ctx.num(W("sensor/Salt level")) ?? (hasS ? ctx.num(S("sensor/Salt level percent")) : null);
-  const stO = ctx.txt(W("text_sensor/Regeneration stage")), stS = hasS ? ctx.txt(S("text_sensor/Regeneration stage")) : null;
-  const G = compact ? {Wd: 420, Hd: 470, y0: 46, well: 396, bin: 352, ox: 268, so: 138, bout: 66, house: 18, cw: 52, ct: 120, cb: 330, tank: [172, 262, 62, 96], drain: 210, fs: 1}
-    : {Wd: 1000, Hd: 520, y0: 60, well: 950, bin: 840, ox: 660, so: 340, bout: 170, house: 40, cw: 84, ct: 150, cb: 440, tank: [440, 300, 120, 150], drain: 490, fs: 1};
-  const {y0, cw, ct, cb} = G;
-  const col = (x, kind, res, reg, disp, link, rem, name) => {
-    const top = ct, bot = cb, h = bot - top, fill = res == null ? 0.6 : clamp(res / 100, 0, 1);
-    const c = kind === "ox" ? "color-mix(in srgb,var(--warn) 70%,#8a4a2a)" : "var(--cold)";
-    const fy = top + 18 + (h - 30) * (1 - fill);
-    const ok = !link || link.state === "on";
-    return `<g class="${reg ? "on" : ""}">
-      <ellipse cx="${x}" cy="${bot + 8}" rx="${cw * .62}" ry="6" class="shadow"/>
-      <circle cx="${x}" cy="${(top + bot) / 2}" r="${cw * 1.3}" fill="url(#${p}${kind === "ox" ? "h" : "hc"})" class="halo glow"/>
-      <rect x="${x - cw / 2}" y="${top}" width="${cw}" height="${h}" rx="${cw / 2}" fill="url(#${p}u)" class="unit"/>
-      <rect x="${x - cw / 2 + 6}" y="${fy}" width="${cw - 12}" height="${bot - 10 - fy}" rx="${(cw - 12) / 2}" fill="${c}" opacity=".78" class="media"/>
-      <rect x="${x - cw / 2 + 6}" y="${fy}" width="${cw - 12}" height="${bot - 10 - fy}" rx="${(cw - 12) / 2}" fill="url(#${p}beads)"/>
-      ${flowing && !reg ? `<g opacity=".8">${[0, 1, 2].map(i => `<circle class="rise" cx="${x - 10 + i * 10}" cy="${bot - 16}" r="2" fill="#fff" style="animation-delay:${i * .8}s"/>`).join("")}</g>` : ""}
-      <rect x="${x - cw / 2 + 8}" y="${top + 10}" width="${cw * .22}" height="${h - 20}" rx="${cw * .11}" fill="url(#${p}g)" opacity=".9"/>
-      <rect x="${x - cw * .8}" y="${top - 46}" width="${cw * 1.6}" height="40" rx="12" fill="url(#${p}u)" class="unit"/>
-      <rect x="${x - cw * .66}" y="${top - 38}" width="${cw * 1.32}" height="22" rx="5" class="lcd" opacity="${ok ? 1 : .4}"/>
-      <text x="${x}" y="${top - 22.5}" text-anchor="middle" class="lcdt">${esc((ok ? disp : "нет связи") || "—").slice(0, 10)}</text>
-      <text x="${x}" y="${bot + 32}" text-anchor="middle" class="uname">${name}</text>
-      <text x="${x}" y="${bot + 48}" text-anchor="middle" class="ustate">${reg ? esc((kind === "ox" ? stO : stS) || "регенерация") : `${res != null ? fmt(res, 0) + " %" : "—"}${rem != null ? ` · ${fmtAuto(rem)} м³` : ""}`}</text></g>`;
+  const d = {hasS};
+  d.flowO = ctx.num(W("sensor/Flow rate")) || 0; d.flowS = hasS ? (ctx.num(S("sensor/Flow rate")) || 0) : 0;
+  d.flowUnit = ctx.unit(W("sensor/Flow rate")) || "л/мин";
+  d.flow = Math.max(d.flowO, d.flowS); d.flowing = d.flow > 0.05;
+  const valve = (id, m, resKey, name) => {
+    const K = k => (m === "W" ? W(k) : S(k));
+    const link = ctx.st(K("binary_sensor/Valve link"));
+    return {id, name, res: ctx.num(W(resKey)), rem: ctx.num(K("sensor/Remaining volume")), reg: ctx.on(K("binary_sensor/Regenerating")),
+      disp: ctx.txt(K("text_sensor/Display")), stage: ctx.txt(K("text_sensor/Regeneration stage")), stN: ctx.num(K("sensor/Regeneration stage number")),
+      left: ctx.num(K("sensor/Stage remaining")), link: !link || link.state === "on"};
   };
-  const filt = (x, res, name) => {
-    const f = res == null ? 0.5 : clamp(res / 100, 0, 1), top = y0 + 14, h = compact ? 64 : 92;
-    return `<g><rect x="${x - 15}" y="${y0 - 10}" width="30" height="16" rx="5" fill="url(#${p}u)" class="unit"/>
-      <rect x="${x - 13}" y="${top}" width="26" height="${h}" rx="11" fill="url(#${p}u)" class="unit"/>
-      <rect x="${x - 8}" y="${top + 6 + (h - 12) * (1 - f)}" width="16" height="${(h - 12) * f}" rx="6" fill="${f < 0.15 ? "var(--bad)" : "var(--ok)"}" opacity=".55"/>
-      <rect x="${x - 10}" y="${top + 4}" width="5" height="${h - 8}" rx="2.5" fill="url(#${p}g)"/>
-      <text x="${x}" y="${top + h + 16}" text-anchor="middle" class="lbl">${name}</text>
-      <text x="${x}" y="${top + h + 30}" text-anchor="middle" class="tval">${res != null ? fmt(res, 0) + " %" : "—"}</text></g>`;
-  };
-  const [tx, ty, tw, th] = G.tank;
-  const sl = salt == null ? 0.5 : clamp(salt / 100, 0, 1);
-  const tankG = hasS || resS != null ? `<g>
-      <ellipse cx="${tx + tw / 2}" cy="${ty + th + 6}" rx="${tw * .5}" ry="5" class="shadow"/>
-      <rect x="${tx}" y="${ty}" width="${tw}" height="${th}" rx="14" fill="url(#${p}u)" class="unit"/>
-      <rect x="${tx + 7}" y="${ty + 10 + (th - 20) * (1 - sl)}" width="${tw - 14}" height="${(th - 20) * sl}" rx="8" fill="color-mix(in srgb,var(--muted) 18%,#fff)" stroke="color-mix(in srgb,var(--muted) 30%,transparent)"/>
-      <clipPath id="${p}st"><rect x="${tx + 4}" y="${ty + 4}" width="${tw - 8}" height="${th - 8}" rx="11"/></clipPath>
-      <g clip-path="url(#${p}st)"><path class="wave" d="M${tx} ${ty + th * .62} q10 -4 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V${ty + th} H${tx}Z" fill="var(--cold)" opacity=".22"/></g>
-      <text x="${tx + tw / 2}" y="${ty - 8}" text-anchor="middle" class="cap">соль</text>
-      <text x="${tx + tw / 2}" y="${ty + th / 2}" text-anchor="middle" class="mid">${salt != null ? fmt(salt, 0) + "%" : "—"}</text></g>` : "";
-  const xO = G.ox, xS = G.so, hl = cw * .8;
-  const drainY = cb + (compact ? 74 : 62);
-  const houseG = `<g transform="translate(${G.house},${y0 - 18})"><path d="M2 16 L16 4 L30 16 V34 H2Z" fill="url(#${p}u)" class="unit"/><rect x="12" y="22" width="8" height="12" rx="2" fill="var(--cold)" opacity=".6"/></g>
-    <text x="${G.house + 16}" y="${y0 + 34}" text-anchor="middle" class="cap">дом</text>`;
-  const wellG = `<g transform="translate(${G.well - 16},${y0 - 18})"><circle cx="16" cy="18" r="15" fill="url(#${p}u)" class="unit"/><path d="M8 16q4-4 8 0t8 0M8 22q4-4 8 0t8 0" stroke="var(--cold)" stroke-width="2" fill="none" stroke-linecap="round"/></g>
-    <text x="${G.well}" y="${y0 + 34}" text-anchor="middle" class="cap">скважина</text>`;
-  return `<svg class="sch" viewBox="0 0 ${G.Wd} ${G.Hd}" xmlns="http://www.w3.org/2000/svg">${SCH_CSS}${schDefs(p)}
-    ${pipe(`M${G.well - 16} ${y0}H${xO + hl - 8}V${ct - 30}`, "wat", flowing && !regO, {fast: flowO > 6})}
-    ${pipe(`M${xO - hl + 8} ${ct - 30}V${y0}H${xS + hl - 8}V${ct - 30}`, "wat", flowing && !regO && !regS)}
-    ${pipe(`M${xS - hl + 8} ${ct - 30}V${y0}H${G.house + 32}`, "wat", flowing && !regS, {fast: flowS > 6})}
-    ${bypass != null ? pipe(`M${xO - hl - 20} ${y0}V${y0 - 30}H${xS + hl + 20}V${y0}`, "wat", (bypass || 0) > 1, {w: 4}) +
-      `<g transform="translate(${(xO + xS) / 2},${y0 - 30})"><circle r="9" fill="url(#${p}pb)" class="unit"/><path d="M-5 -4L0 0L-5 4ZM5 -4L0 0L5 4Z" fill="var(--muted)"/></g><text x="${(xO + xS) / 2}" y="${y0 - 44}" text-anchor="middle" class="lbl">байпас ${bypass != null ? fmt(bypass, 0) + " %" : ""}</text>` : ""}
-    ${pipe(`M${xO} ${cb + 14}V${drainY}H${G.drain}`, "drn", regO, {w: 4})}
-    ${pipe(`M${xS} ${cb + 14}V${drainY}H${G.drain}`, "drn", regS, {w: 4})}
-    ${tankG ? pipe(`M${xS + cw / 2 + 2} ${ct + 30}H${tx + tw / 2}V${ty}`, "wat", regS, {w: 3}) : ""}
-    <g transform="translate(${G.drain},${drainY})"><rect x="-26" y="-6" width="52" height="12" rx="6" fill="url(#${p}m)" class="unit"/>${regO || regS ? `<circle class="drip" cx="-6" cy="8" r="2" fill="var(--cold)"/><circle class="drip" cx="8" cy="8" r="2" fill="var(--cold)" style="animation-delay:.6s"/>` : ""}</g>
-    <text x="${G.drain}" y="${drainY + 26}" text-anchor="middle" class="cap">дренаж</text>
-    ${tankG}
-    ${col(xO, "ox", resO, regO, dispO, linkO, remO, "Оксидайзер")}
-    ${hasS || resS != null ? col(xS, "so", resS, regS, dispS, linkS, remS, "Умягчитель") : ""}
-    ${bbIn != null ? filt(G.bin, bbIn, "BB20 вход") : ""}
-    ${bbOut != null ? filt(G.bout, bbOut, "BB20 выход") : ""}
-    ${houseG}${wellG}
-    ${flowing ? `<text x="${(G.bin + xO) / 2}" y="${y0 - 10}" text-anchor="middle" class="tval" fill="var(--cold)">${fmt(Math.max(flowO, flowS), 1)} л/мин</text>` : ""}
-  </svg>`;
+  d.ox = ctx.W("sensor/Remaining volume") ? valve("ox", "W", "sensor/Oxidizer resource", "Оксидайзер") : null;
+  d.so = hasS || ctx.W("sensor/Softener resource") ? valve("so", hasS ? "S" : "W", "sensor/Softener resource", "Умягчитель") : null;
+  d.bbIn = ctx.st(W("sensor/BB20 in resource")) ? {res: ctx.num(W("sensor/BB20 in resource")), days: ctx.num(W("sensor/BB20 in days left"))} : null;
+  d.bbOut = ctx.st(W("sensor/BB20 out resource")) ? {res: ctx.num(W("sensor/BB20 out resource")), days: ctx.num(W("sensor/BB20 out days left"))} : null;
+  d.salt = ctx.num(W("sensor/Salt level")) ?? (hasS ? ctx.num(S("sensor/Salt level percent")) : null);
+  d.saltKg = ctx.num(W("sensor/Salt in tank")); d.saltEnough = ctx.txt(W("sensor/Salt enough for"));
+  d.bypass = ctx.num(W("sensor/Bypass share"));
+  d.day = ctx.num(ctx.B("water_ox_day")); d.dayUnit = ctx.unit(ctx.B("water_ox_day"));
+  d.anyReg = !!((d.ox && d.ox.reg) || (d.so && d.so.reg));
+  return d;
+}
+const OX_C = "color-mix(in srgb,var(--warn) 75%,var(--heat))";
+const vcol = v => (v.id === "ox" ? OX_C : "var(--cold)");
+const bbCol = r => (r != null && r < 10 ? "var(--bad)" : "var(--ok)");
+function vsub(v) { return v.reg ? `${v.stage || "регенерация"}` : `${v.rem != null ? fmtAuto(v.rem) + " м³" : "—"}`; }
+function waterScheme(ctx, {compact = false, kind = "flow"} = {}) {
+  const d = waterData(ctx);
+  const f = kind === "columns" ? (compact ? wsColsC : wsCols) : kind === "tiles" ? (compact ? wsTilesC : wsTiles) : (compact ? wsFlowC : wsFlow);
+  return f(d);
+}
+/* узлы цепочки: [тип, данные] */
+function wChain(d) {
+  const c = [["well"]];
+  if (d.bbIn) c.push(["bb", d.bbIn, "BB20 вход"]);
+  if (d.ox) c.push(["v", d.ox]);
+  if (d.so) c.push(["v", d.so]);
+  if (d.bbOut) c.push(["bb", d.bbOut, "BB20 выход"]);
+  c.push(["house"]);
+  return c;
+}
+function wNode(n, x, y, k = 1) {
+  const r = wNode0(n, x, y);
+  if (k === 1) return r;
+  return {...r, r: r.r * k, svg: r.svg.replace(`transform="translate(${x},${y})"`, `transform="translate(${x},${y}) scale(${k})"`)};
+}
+function wNode0(n, x, y) {
+  const [t, v, name] = n;
+  if (t === "well" || t === "house") return {r: 30, svg: `<g transform="translate(${x},${y})"><circle r="30" class="bg"/><g style="stroke:var(--cold)">${t === "well" ? ICONS_S.wave : ICONS_S.home}</g></g>`,
+    name: t === "well" ? "Скважина" : "Дом", sub: ""};
+  if (t === "bb") return {r: 34, svg: `<g transform="translate(${x},${y})" data-nav="w_filters" class="hot"><circle r="34" class="bg ${v.res != null && v.res < 10 ? "bad" : ""}"/>${ringS(27, v.res, bbCol(v.res), 5)}
+      <text y="5" text-anchor="middle" class="n ${v.res != null && v.res < 10 ? "bc" : ""}">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text></g>`,
+    name, sub: v.res != null && v.res < 10 ? "пора менять" : v.days != null ? `${fmt(v.days, 0)} дн` : "", subCls: v.res != null && v.res < 10 ? "bc" : ""};
+  return {r: 54, svg: `<g transform="translate(${x},${y})" data-nav="w_regen" class="hot">${v.reg ? `<circle r="62" class="halo C"/>` : ""}<circle r="54" class="bg ${v.reg ? "onc" : !v.link ? "bad" : ""}"/>${ringS(46, v.res, vcol(v), 6)}
+      ${v.reg ? `<g class="orbit"><circle r="58" fill="none" style="stroke:var(--cold)" stroke-width="2" stroke-dasharray="30 334" stroke-linecap="round"/></g>
+        <text y="-2" text-anchor="middle" class="n cc">${v.stN ? `этап ${fmt(v.stN, 0)}` : "промывка"}</text><text y="16" text-anchor="middle" class="l">${v.left != null ? fmt(v.left, 0) + " мин" : ""}</text>` :
+        `<text y="2" text-anchor="middle" class="vb">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text><text y="20" text-anchor="middle" class="l">${v.link ? "ресурс" : "нет связи"}</text>`}</g>`,
+    name: v.name, sub: vsub(v), subCls: v.reg ? "cc" : ""};
+}
+/* --- А «Поток», компьютер: подписи над узлами, снизу соль и дренаж */
+function wsFlow(d) {
+  const c = wChain(d), Y = 190, X0 = 80, X1 = 920, Hh = 430;
+  const xs = c.map((_, i) => X0 + (X1 - X0) * i / (c.length - 1));
+  const nodes = c.map((n, i) => ({...wNode(n, xs[i], Y), x: xs[i], n}));
+  let lines = "";
+  for (let i = 0; i < nodes.length - 1; i++) {
+    const a = nodes[i], b = nodes[i + 1], on = d.flowing && !(a.n[0] === "v" && a.n[1].reg) && !(b.n[0] === "v" && b.n[1].reg);
+    lines += fl(`M${a.x + a.r} ${Y} H${b.x - b.r}`, "C", on, {fast: d.flow > 6});
+  }
+  let extra = "", labels = "";
+  for (const nd of nodes) {
+    const v = nd.n[0] === "v" ? nd.n[1] : null, up = v && v.reg;
+    const ny = up ? 40 : Y - nd.r - 30;
+    labels += `<text x="${nd.x}" y="${ny}" text-anchor="middle" class="n">${esc(nd.name)}</text>${nd.sub ? `<text x="${nd.x}" y="${ny + 16}" text-anchor="middle" class="l ${nd.subCls || ""}">${esc(nd.sub)}</text>` : ""}`;
+    if (up) extra += fl(`M${nd.x - 74} ${Y} C ${nd.x - 74} ${Y - 118}, ${nd.x + 74} ${Y - 118}, ${nd.x + 74} ${Y}`, "C", d.flowing, {small: true});
+  }
+  const vO = nodes.find(nd => nd.n[1] === d.ox), vS = nodes.find(nd => nd.n[1] === d.so);
+  if (vS && (d.salt != null)) {
+    extra += fl(`M${vS.x} ${Y + 54} V${334}`, "M", vS.n[1].reg, {small: true, dash: !vS.n[1].reg});
+    extra += `<g transform="translate(${vS.x},360)" data-nav="w_salt" class="hot"><circle r="26" class="bg ${d.salt < 15 ? "bad" : ""}"/>${ringS(20, d.salt, d.salt < 15 ? "var(--bad)" : "color-mix(in srgb,var(--muted) 80%,var(--cold))", 5)}
+      <text y="4" text-anchor="middle" class="l" style="font-weight:750;fill:var(--ink)">${fmt(d.salt, 0)}%</text></g>
+      <text x="${vS.x + 38}" y="356" class="n">Соль</text><text x="${vS.x + 38}" y="372" class="l">${d.saltKg != null ? fmt(d.saltKg, 0) + " кг" : ""}${d.saltEnough ? ` · на ${esc(d.saltEnough)} промывок` : ""}</text>`;
+  }
+  const regs = [vO, vS].filter(Boolean);
+  if (regs.length) {
+    const dx = regs.length === 2 ? (vO.x + vS.x) / 2 : regs[0].x - 130, dy = 372;
+    for (const v of regs) {
+      const sx = v.x + (v.x < dx ? 38 : -38), sy = Y + 38;
+      extra += fl(`M${sx} ${sy} C ${sx + (dx - sx) * .2} ${dy - 40}, ${dx + (v.x < dx ? -60 : 60)} ${dy}, ${dx + (v.x < dx ? -22 : 22)} ${dy}`, "M", v.n[1].reg, {small: true, dash: !v.n[1].reg});
+    }
+    extra += `<g transform="translate(${dx},${dy})"><circle r="22" class="bg"/><g style="stroke:var(--muted)">${ICONS_S.drain}</g>${d.anyReg ? `<circle class="drip" cx="-3" cy="6" r="2" style="fill:var(--cold)"/><circle class="drip" cx="4" cy="6" r="2" style="fill:var(--cold);animation-delay:.6s"/>` : ""}</g>
+      <text x="${dx}" y="${dy + 40}" text-anchor="middle" class="n">Дренаж</text>${d.anyReg ? `<text x="${dx}" y="${dy + 56}" text-anchor="middle" class="l">идёт сброс</text>` : ""}`;
+  }
+  const flowChip = d.flowing ? `<g transform="translate(${(nodes[0].x + nodes[1].x) / 2},${Y + 32})"><rect x="-52" y="-14" width="104" height="26" rx="13" class="chip"/><text y="4" text-anchor="middle" class="n cc">${fmt(d.flow, 1)} ${esc(d.flowUnit)}</text></g>` : "";
+  return `<svg class="bs" viewBox="0 0 1000 ${Hh + 30}">${BS_CSS}${lines}${extra}${nodes.map(n => n.svg).join("")}${labels}${flowChip}</svg>`;
+}
+/* --- А «Поток», телефон: цепочка сверху вниз, подписи справа */
+function wsFlowC(d) {
+  const c = wChain(d), W = 420, X = 76, Y0 = 50, ST = 100, Hh = Y0 + (c.length - 1) * ST + 60;
+  const nodes = c.map((n, i) => ({...wNode(n, X, Y0 + i * ST, n[0] === "v" ? .74 : .85), y: Y0 + i * ST, n}));
+  let s = "";
+  for (let i = 0; i < nodes.length - 1; i++) {
+    const a = nodes[i], b = nodes[i + 1], on = d.flowing && !(a.n[0] === "v" && a.n[1].reg) && !(b.n[0] === "v" && b.n[1].reg);
+    s += fl(`M${X} ${a.y + a.r} V${b.y - b.r}`, "C", on);
+  }
+  for (const nd of nodes) {
+    const v = nd.n[0] === "v" ? nd.n[1] : null;
+    if (v && v.reg) s += fl(`M${X} ${nd.y - 56} C ${X - 64} ${nd.y - 56}, ${X - 64} ${nd.y + 56}, ${X} ${nd.y + 56}`, "C", d.flowing, {small: true});
+  }
+  let lbl = nodes.map(nd => `<text x="${X + nd.r + 18}" y="${nd.y - 2}" class="n">${esc(nd.name)}</text>${nd.sub ? `<text x="${X + nd.r + 18}" y="${nd.y + 14}" class="l ${nd.subCls || ""}">${esc(nd.sub)}</text>` : ""}`).join("");
+  const vS = nodes.find(nd => nd.n[1] === d.so);
+  if (vS && d.salt != null) {
+    s += fl(`M${X + vS.r} ${vS.y + 20} H${W - 76}`, "M", vS.n[1].reg, {small: true, dash: !vS.n[1].reg});
+    lbl += `<g transform="translate(${W - 48},${vS.y + 20})" data-nav="w_salt" class="hot"><circle r="26" class="bg"/>${ringS(20, d.salt, "color-mix(in srgb,var(--muted) 80%,var(--cold))", 5)}<text y="4" text-anchor="middle" class="l" style="font-weight:750;fill:var(--ink)">${fmt(d.salt, 0)}%</text></g>
+      <text x="${W - 48}" y="${vS.y + 62}" text-anchor="middle" class="l">соль</text>`;
+  }
+  if (d.flowing) lbl += `<text x="${W - 14}" y="22" text-anchor="end" class="n cc">${fmt(d.flow, 1)} ${esc(d.flowUnit)}</text>`;
+  return `<svg class="bs" viewBox="0 0 ${W} ${Hh}">${BS_CSS}${s}${nodes.map(n => n.svg).join("")}${lbl}</svg>`;
+}
+/* --- Б «Колонны» */
+function colG(v, x, top, bot, cw) {
+  const h = bot - top, inner = h - 24, f = v.res == null ? .5 : clamp(v.res / 100, 0, 1), fh = Math.max(cw - 24, inner * f);
+  return `<g data-nav="w_regen" class="hot">
+    <rect x="${x - Math.max(cw, 64) / 2 - 10}" y="${top - 40}" width="${Math.max(cw, 64) + 20}" height="30" rx="10" class="bg ${v.reg ? "onc" : !v.link ? "bad" : ""}"/>
+    <rect x="${x - Math.max(cw, 64) / 2}" y="${top - 34}" width="${Math.max(cw, 64)}" height="18" rx="5" class="lcd" opacity="${v.link ? 1 : .4}"/><text x="${x}" y="${top - 21}" text-anchor="middle" class="lcdt">${esc((v.link ? v.disp : "нет связи") || "—").slice(0, 9)}</text>
+    <rect x="${x - cw / 2}" y="${top}" width="${cw}" height="${h}" rx="${cw / 2}" class="bg ${v.reg ? "onc" : ""}"/>
+    <rect x="${x - cw / 2 + 12}" y="${bot - 12 - fh}" width="${cw - 24}" height="${fh}" rx="${(cw - 24) / 2}" style="fill:${vcol(v)};opacity:.75;transition:all .8s"/>
+    ${!v.reg ? `<circle class="rise" cx="${x - 6}" cy="${bot - 26}" r="2" fill="#fff"/><circle class="rise" cx="${x + 7}" cy="${bot - 30}" r="2" fill="#fff" style="animation-delay:.9s"/>` : ""}</g>`;
+}
+function cartG(bb, x, y0, h) {
+  const f = bb.res == null ? .5 : clamp(bb.res / 100, 0, 1), ih = h - 20;
+  return `<g data-nav="w_filters" class="hot"><rect x="${x - 12}" y="${y0}" width="24" height="${h}" rx="12" class="bg ${bb.res != null && bb.res < 10 ? "bad" : ""}"/>
+    <rect x="${x - 6}" y="${y0 + 10 + ih * (1 - f)}" width="12" height="${Math.max(6, ih * f)}" rx="6" style="fill:${bbCol(bb.res)};opacity:.75"/></g>`;
+}
+function saltTankG(d, x, y, w, h, id) {
+  const sl = d.salt == null ? .5 : clamp(d.salt / 100, 0, 1), ih = h - 12;
+  return `<g data-nav="w_salt" class="hot"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="18" class="bg ${d.salt != null && d.salt < 15 ? "bad" : ""}"/>
+    <clipPath id="${id}"><rect x="${x + 6}" y="${y + 6}" width="${w - 12}" height="${ih}" rx="13"/></clipPath>
+    <g clip-path="url(#${id})"><rect x="${x + 6}" y="${y + 6 + ih * (1 - sl)}" width="${w - 12}" height="${ih * sl}" style="fill:color-mix(in srgb,var(--muted) 22%,transparent)"/>
+      <path class="wave" d="M${x} ${y + h * .62} q10 -4 20 0 t20 0 t20 0 t20 0 t20 0 t20 0 t20 0 V${y + h} H${x}Z" style="fill:var(--cold)" opacity=".25"/></g>
+    <text x="${x + w / 2}" y="${y + 30}" text-anchor="middle" class="v">${d.salt != null ? fmt(d.salt, 0) + "%" : "—"}</text></g>`;
+}
+function wsColsGeo(d, G) {
+  // G: W, y0 (магистраль), top, bot (колонны), cw, xs: {house, bbOut, so, tank:[x,w], ox, bbIn, well}, drainY, cartH, id
+  const v1 = d.so, v2 = d.ox, {y0, top, bot, cw} = G, hx = cw / 2 + 10;
+  const xO = G.xs.ox, xS = G.xs.so;
+  let s = "", lbl = "";
+  const regO = d.ox && d.ox.reg, regS = d.so && d.so.reg;
+  // магистраль: скважина -> оксидайзер -> умягчитель -> дом (входы в головки сверху, без разрывов)
+  const xin = d.ox ? xO + hx - 14 : null, xout = d.ox ? xO - hx + 14 : null;
+  if (d.ox) {
+    s += pp(`M${G.xs.well} ${y0} H${xin + 12} Q${xin} ${y0} ${xin} ${y0 + 12} V${top - 40}`, "C", d.flowing && !regO, {fast: d.flow > 6});
+    const target = d.so ? xS + hx - 14 : G.xs.house;
+    s += d.so ? pp(`M${xout} ${top - 40} V${y0 + 12} Q${xout} ${y0} ${xout - 12} ${y0} H${target + 12} Q${target} ${y0} ${target} ${y0 + 12} V${top - 40}`, "C", d.flowing && !regO && !regS)
+      : pp(`M${xout} ${top - 40} V${y0 + 12} Q${xout} ${y0} ${xout - 12} ${y0} H${G.xs.house}`, "C", d.flowing && !regO);
+  }
+  if (d.so) { const so = xS - hx + 14; s += pp(`M${so} ${top - 40} V${y0 + 12} Q${so} ${y0} ${so - 12} ${y0} H${G.xs.house}`, "C", d.flowing && !regS, {fast: d.flow > 6}); }
+  // дренаж
+  const dc = d.so && d.ox ? (xO + xS) / 2 : (xO || xS);
+  if (d.ox) s += pp(`M${xO} ${bot} V${G.drainY - 12} Q${xO} ${G.drainY} ${xO + (dc < xO ? -12 : 12)} ${G.drainY} H${dc}`, "M", regO);
+  if (d.so) s += pp(`M${xS} ${bot} V${G.drainY - 12} Q${xS} ${G.drainY} ${xS + (dc < xS ? -12 : 12)} ${G.drainY} H${dc}`, "M", regS);
+  // солевой бак: связь от колонны умягчителя
+  const [tx, tw] = G.xs.tank;
+  if (d.so && d.salt != null) s += pp(`M${xS + cw / 2} ${top + 40} H${tx + tw / 2 - 12} Q${tx + tw / 2} ${top + 40} ${tx + tw / 2} ${top + 52} V${G.tankY}`, "C", regS);
+  lbl += `<g transform="translate(${dc},${G.drainY})"><rect x="-28" y="-8" width="56" height="16" rx="8" class="chip"/>${d.anyReg ? `<circle class="drip" cx="-6" cy="10" r="2" style="fill:var(--cold)"/><circle class="drip" cx="7" cy="10" r="2" style="fill:var(--cold);animation-delay:.6s"/>` : ""}</g>
+    <text x="${dc}" y="${G.drainY + 30}" text-anchor="middle" class="cap">дренаж</text>`;
+  if (d.so && d.salt != null) lbl += saltTankG(d, tx, G.tankY, tw, G.tankH, G.id + "st") + (G.flowX ? `<text x="${tx + tw / 2}" y="${G.tankY + 48}" text-anchor="middle" class="l">${d.saltKg != null ? fmt(d.saltKg, 0) + " кг" : "соль"}</text>` :
+    `<text x="${tx + tw / 2}" y="${G.tankY + G.tankH + 18}" text-anchor="middle" class="l">соль${d.saltKg != null ? " · " + fmt(d.saltKg, 0) + " кг" : ""}</text>`);
+  if (d.ox) lbl += colG(d.ox, xO, top, bot, cw) + `<text x="${xO}" y="${bot + 24}" text-anchor="middle" class="n">Оксидайзер</text><text x="${xO}" y="${bot + 40}" text-anchor="middle" class="l ${regO ? "cc" : ""}">${d.ox.res != null && !regO ? fmt(d.ox.res, 0) + " % · " : ""}${esc(vsub(d.ox))}</text>`;
+  if (d.so) lbl += colG(d.so, xS, top, bot, cw) + `<text x="${xS}" y="${bot + 24}" text-anchor="middle" class="n">Умягчитель</text><text x="${xS}" y="${bot + 40}" text-anchor="middle" class="l ${regS ? "cc" : ""}">${d.so.res != null && !regS ? fmt(d.so.res, 0) + " % · " : ""}${esc(vsub(d.so))}</text>`;
+  if (d.bbIn) lbl += cartG(d.bbIn, G.xs.bbIn, y0 + 10, G.cartH) + `<text x="${G.xs.bbIn}" y="${y0 + G.cartH + 30}" text-anchor="middle" class="l">BB20 вход</text><text x="${G.xs.bbIn}" y="${y0 + G.cartH + 46}" text-anchor="middle" class="n ${d.bbIn.res < 10 ? "bc" : ""}">${d.bbIn.res != null ? fmt(d.bbIn.res, 0) + "%" : "—"}</text>`;
+  if (d.bbOut) lbl += cartG(d.bbOut, G.xs.bbOut, y0 + 10, G.cartH) + `<text x="${G.xs.bbOut}" y="${y0 + G.cartH + 30}" text-anchor="middle" class="l">BB20 выход</text><text x="${G.xs.bbOut}" y="${y0 + G.cartH + 46}" text-anchor="middle" class="n ${d.bbOut.res < 10 ? "bc" : ""}">${d.bbOut.res != null ? fmt(d.bbOut.res, 0) + "%" : "—"}</text>`;
+  lbl += `<text x="${G.xs.house}" y="${y0 - 14}" class="cap">дом</text><text x="${G.xs.well}" y="${y0 - 14}" text-anchor="end" class="cap">скважина</text>`;
+  if (d.flowing) lbl += `<text x="${G.flowX ?? (d.ox ? (G.xs.bbIn + xin) / 2 : (G.xs.well + G.xs.bbIn) / 2)}" y="${y0 - 14}" text-anchor="middle" class="n cc">${fmt(d.flow, 1)} ${esc(d.flowUnit)}</text>`;
+  return s + lbl;
+}
+function wsCols(d) {
+  return `<svg class="bs" viewBox="0 0 1000 450">${BS_CSS}${wsColsGeo(d, {y0: 60, top: 140, bot: 340, cw: 72, drainY: 400, cartH: 96, tankY: 240, tankH: 110, id: "wcd",
+    xs: {house: 60, bbOut: 170, so: 340, tank: [460, 100], ox: 680, bbIn: 830, well: 940}})}</svg>`;
+}
+function wsColsC(d) {
+  return `<svg class="bs" viewBox="0 0 420 430">${BS_CSS}${wsColsGeo(d, {y0: 48, top: 130, bot: 300, cw: 50, drainY: 368, cartH: 64, tankY: 220, tankH: 84, id: "wcc", flowX: 210,
+    xs: {house: 14, bbOut: 50, so: 132, tank: [176, 66], ox: 290, bbIn: 372, well: 406}})}</svg>`;
+}
+/* --- В «Плитки» */
+function wCard(kind, v, x, y, w, h, d) {
+  if (kind === "in" || kind === "out") {
+    const bb = kind === "in" ? d.bbIn : d.bbOut, title = kind === "in" ? "Скважина" : "В дом";
+    return `<g transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="22" class="bg ${bb && bb.res < 10 ? "bad" : ""}"/>
+      <g transform="translate(34,36)"><circle r="18" class="chipC"/><g style="stroke:var(--cold)" transform="scale(.7)">${kind === "in" ? ICONS_S.wave : ICONS_S.home}</g></g>
+      <text x="62" y="32" class="n">${title}</text><text x="62" y="48" class="l">${kind === "in" ? (d.flowing ? `${fmt(d.flow, 1)} ${esc(d.flowUnit)}` : "расхода нет") : d.day != null ? `сегодня ${fmtAuto(d.day * (d.dayUnit === "м³" || d.dayUnit === "m³" ? 1000 : 1))} л` : ""}</text>
+      ${bb ? `<text x="18" y="${h - 40}" class="l">${kind === "in" ? "BB20 вход" : "BB20 выход"}</text><text x="${w - 18}" y="${h - 40}" text-anchor="end" class="n ${bb.res < 10 ? "bc" : ""}">${bb.res != null ? fmt(bb.res, 0) + "%" : "—"}</text>
+        <rect x="18" y="${h - 30}" width="${w - 36}" height="8" rx="4" class="chip"/><rect x="18" y="${h - 30}" width="${((w - 36) * clamp(bb.res || 0, 0, 100) / 100).toFixed(1)}" height="8" rx="4" style="fill:${bbCol(bb.res)}"/>` : ""}</g>`;
+  }
+  return `<g transform="translate(${x},${y})" data-nav="w_regen" class="hot"><rect width="${w}" height="${h}" rx="22" class="bg ${v.reg ? "onc" : !v.link ? "bad" : ""}"/>
+    <text x="18" y="30" class="n">${v.name}</text><text x="${w - 18}" y="30" text-anchor="end" class="l ${v.reg ? "cc" : ""}">${v.reg ? "промывка" : v.link ? "в работе" : "нет связи"}</text>
+    <g transform="translate(46,${h / 2 + 12})">${ringS(28, v.res, vcol(v), 6)}<text y="5" text-anchor="middle" class="n">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text></g>
+    ${v.reg ? `<g transform="translate(46,${h / 2 + 12})"><g class="orbit"><circle r="36" fill="none" style="stroke:var(--cold)" stroke-width="2" stroke-dasharray="24 300" stroke-linecap="round"/></g></g>` : ""}
+    <text x="92" y="${h / 2 + 6}" class="v">${v.reg ? (v.left != null ? fmt(v.left, 0) + " мин" : "") : v.rem != null ? fmtAuto(v.rem) + " м³" : "—"}</text>
+    <text x="92" y="${h / 2 + 24}" class="l ${v.reg ? "cc" : ""}">${v.reg ? esc((v.stage || "регенерация").slice(0, 22)) : "до промывки"}</text></g>`;
+}
+function wsTiles(d) {
+  const cards = [["in"], ...(d.ox ? [["v", d.ox]] : []), ...(d.so ? [["v", d.so]] : []), ["out"]];
+  const gap = 34, w = (960 - gap * (cards.length - 1)) / cards.length, h = 150, y = 20;
+  let s = "", c = "";
+  cards.forEach(([k, v], i) => {
+    const x = 20 + i * (w + gap);
+    c += wCard(k, v, x, y, w, h, d);
+    if (i < cards.length - 1) { const reg = (v && v.reg) || (cards[i + 1][1] && cards[i + 1][1].reg); s += fl(`M${x + w} ${y + h / 2} H${x + w + gap}`, "C", d.flowing && !reg); }
+  });
+  let Hh = y + h + 20;
+  const si = cards.findIndex(([, v]) => v === d.so);
+  if (si >= 0 && d.salt != null) {
+    const x = 20 + si * (w + gap), sy = y + h + 30;
+    s += fl(`M${x + w / 2} ${y + h} V${sy}`, "M", d.so.reg, {small: true, dash: !d.so.reg});
+    c += `<g transform="translate(${x},${sy})" data-nav="w_salt" class="hot"><rect width="${w}" height="64" rx="18" class="bg ${d.salt < 15 ? "bad" : ""}"/>
+      <text x="18" y="27" class="n">Соль</text><text x="${w - 18}" y="27" text-anchor="end" class="n ${d.salt < 15 ? "bc" : ""}">${fmt(d.salt, 0)}%</text>
+      <rect x="18" y="40" width="${w - 36}" height="8" rx="4" class="chip"/><rect x="18" y="40" width="${((w - 36) * clamp(d.salt, 0, 100) / 100).toFixed(1)}" height="8" rx="4" style="fill:${d.salt < 15 ? "var(--bad)" : "color-mix(in srgb,var(--muted) 80%,var(--cold))"}"/></g>`;
+    Hh = sy + 64 + 16;
+  }
+  return `<svg class="bs" viewBox="0 0 1000 ${Hh}">${BS_CSS}${s}${c}</svg>`;
+}
+function wsTilesC(d) {
+  const cards = [["in"], ...(d.ox ? [["v", d.ox]] : []), ...(d.so ? [["v", d.so]] : []), ["out"]];
+  const W = 420, X = 16, w = W - 40, h = 110, gap = 26;
+  let s = "", c = "", y = 12, soMid = null;
+  cards.forEach(([k, v], i) => {
+    c += wCard(k, v, X, y, w, h, d);
+    if (v === d.so) soMid = y + h / 2;
+    if (i < cards.length - 1) { const reg = (v && v.reg) || (cards[i + 1][1] && cards[i + 1][1].reg); s += fl(`M${X + w / 2} ${y + h} V${y + h + gap}`, "C", d.flowing && !reg); }
+    y += h + gap;
+  });
+  if (soMid != null && d.salt != null) {
+    const sm = y + 28;
+    s += fl(`M${X + w} ${soMid} H${W - 12} Q${W - 6} ${soMid} ${W - 6} ${soMid + 6} V${sm - 6} Q${W - 6} ${sm} ${W - 12} ${sm} H${X + w}`, "M", d.so.reg, {small: true, dash: !d.so.reg});
+    c += `<g transform="translate(${X},${y})" data-nav="w_salt" class="hot"><rect width="${w}" height="56" rx="18" class="bg ${d.salt < 15 ? "bad" : ""}"/><text x="18" y="24" class="n">Соль</text><text x="${w - 18}" y="24" text-anchor="end" class="n">${fmt(d.salt, 0)}%</text>
+      <rect x="18" y="34" width="${w - 36}" height="8" rx="4" class="chip"/><rect x="18" y="34" width="${((w - 36) * clamp(d.salt, 0, 100) / 100).toFixed(1)}" height="8" rx="4" style="fill:color-mix(in srgb,var(--muted) 80%,var(--cold))"/></g>`;
+    y += 56 + gap;
+  }
+  return `<svg class="bs" viewBox="0 0 ${W} ${y - gap + 12}">${BS_CSS}${s}${c}</svg>`;
 }
 /* ================================================================== стили */
 const STYLE = `
@@ -785,6 +1085,7 @@ select,input[type=time],input[type=number]{font:inherit;color:var(--ink);backgro
 .cmb{position:relative}
 .cmb svg.big{width:100%;height:auto;display:block;touch-action:pan-y}
 .cmb .gl{stroke:var(--line);stroke-width:1}.cmb .ax{font-size:11px;fill:var(--muted)}
+.cmb{transition:opacity .2s}.cmb.busy{opacity:.45}
 .cmb .line{animation:drawln .7s ease-out both}.cmb .area{animation:ovin .6s both;animation-name:fadein}
 @keyframes drawln{from{stroke-dasharray:3000;stroke-dashoffset:3000}to{stroke-dasharray:3000;stroke-dashoffset:0}}
 @keyframes fadein{from{opacity:0}}
@@ -792,7 +1093,16 @@ select,input[type=time],input[type=number]{font:inherit;color:var(--ink);backgro
 .tip b{display:block;font-size:14px}.tip span{opacity:.8}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:10px}
 .stats div{background:var(--chip);border-radius:12px;padding:8px 12px}.stats small{display:block;color:var(--muted);font-size:11.5px;font-weight:650}.stats b{font-size:15px}
-.loading{height:280px;display:grid;place-items:center;color:var(--muted)}
+
+/* септик */
+.sept{padding:10px 4px 6px;margin:0 -4px}
+.sbar{position:relative;height:10px;border-radius:9px;background:var(--line);margin-top:8px;overflow:visible}
+.sbar i{position:absolute;left:0;top:0;bottom:0;border-radius:9px;transition:width .8s}
+.sbar em{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:2px;transform:translateX(-1px)}
+.sbar em.w{background:var(--warn)}.sbar em.m{background:var(--bad)}
+.slab{position:relative;height:16px;margin-top:4px;font-size:11.5px;color:var(--muted)}
+.slab span{position:absolute;transform:translateX(-50%);white-space:nowrap}.slab span:first-child{left:0;transform:none}
+.slab span:last-child:not(:first-child){transform:translateX(-100%)}
 /* погода */
 .wx{display:grid;grid-template-columns:170px 1fr;gap:12px;align-items:center}
 .wx svg.art{width:170px;height:127px}
@@ -938,7 +1248,7 @@ class BoilernayaPanel extends HTMLElement {
     this.shadowRoot.addEventListener("input", e => { if (e.composedPath()[0].dataset.act === "blur") this._liveBlur(e.composedPath()[0].value); });
     this.shadowRoot.addEventListener("pointermove", e => this._hover(e));
     this.shadowRoot.addEventListener("pointerleave", e => this._hover(e), true);
-    this._esc = e => { if (e.key === "Escape" && (this._chart || this._drawer)) { this._chart = null; this._drawer = false; this._render(); } };
+    this._esc = e => { if (e.key === "Escape") { if (this._chart) this._closeChart(); else if (this._drawer) { this._drawer = false; this._render(); } } };
   }
   set panel(p) { this._panel = p; }
   get kind() { return (this._panel && this._panel.config && this._panel.config.kind) || "heating"; }
@@ -1022,39 +1332,52 @@ class BoilernayaPanel extends HTMLElement {
     if (!d.chart) return;
     const st = this._hass.states[d.chart];
     const unit = st ? (UNITS[st.attributes.unit_of_measurement] ?? st.attributes.unit_of_measurement ?? "") : "";
+    this._chartEl = el;
     this._chart = {eid: d.chart, title: d.title || (st && st.attributes.friendly_name) || "", color: d.color || "acc",
-      ref: d.ref !== undefined && d.ref !== "" ? +d.ref : null, spansEid: d.spans || null, unit, hours: this._chart ? this._chart.hours : 24,
-      data: null, stamp: Date.now(), flip: this._ui.anim === "off" ? null : el.getBoundingClientRect()};
+      ref: d.ref !== undefined && d.ref !== "" ? +d.ref : null, spansEid: d.spans || null, unit, hours: this._lastHours || 24,
+      data: null, loading: true, stamp: Date.now(), flip: this._ui.anim === "off" ? null : el.getBoundingClientRect()};
     this._render();
     this._loadChart();
   }
+  _closeChart() {
+    const c = this._chart; if (!c) return;
+    const card = this._root.querySelector(".cmc"), ov = this._root.querySelector(".cm");
+    const el = this._chartEl && this._chartEl.isConnected ? this._chartEl : null;
+    const done = () => { this._chart = null; this._chartEl = null; this._render(); };
+    if (!card || !card.animate || this._ui.anim === "off") return done();
+    const f = card.getBoundingClientRect(), r = el ? el.getBoundingClientRect() : null;
+    const dur = this._ui.anim === "soft" ? 160 : 280;
+    const to = r && r.width ? `translate(${r.left - f.left}px,${r.top - f.top}px) scale(${r.width / f.width},${r.height / f.height})` : "scale(.96)";
+    card.animate([{transform: "none", opacity: 1}, {transform: to, opacity: 0}], {duration: dur, easing: "cubic-bezier(.4,0,.6,1)", fill: "forwards"});
+    if (ov) ov.animate([{background: "rgba(0,0,0,.32)"}, {background: "rgba(0,0,0,0)"}], {duration: dur, fill: "forwards"});
+    setTimeout(done, dur);
+  }
   async _loadChart() {
     const c = this._chart; if (!c) return;
-    c.data = null; c.stamp = Date.now(); this._render();
+    c.loading = true; c.stamp = Date.now(); this._render();
     try {
       const [data, sp] = await Promise.all([chartData(this._hass, c.eid, c.hours), c.spansEid ? chartData(this._hass, c.spansEid, c.hours) : null]);
       if (this._chart !== c) return;
-      c.data = data; c.spans = sp ? sp.spans : null;
+      c.data = data; c.spans = sp ? sp.spans : null; c.dataHours = c.hours;
     } catch (e) { c.data = {pts: [], kind: "hist", err: e.message}; }
-    c.stamp = Date.now(); this._render();
+    c.loading = false; c.stamp = Date.now(); this._render();
   }
   _chartHtml() {
     const c = this._chart, st = this._hass.states[c.eid];
     let cur = st ? st.state : "—"; const n = parseFloat(cur);
     if (st && c.eid.startsWith("binary_sensor.")) cur = st.state === "on" ? "вкл" : "выкл";
     else if (Number.isFinite(n)) cur = fmtAuto(n);
-    let body = `<div class="loading">Загрузка…</div>`, stats = [];
-    if (c.data) {
-      const W = Math.min(980, Math.max(320, (this.clientWidth || 900) - 70));
-      const r = bigChart(c.data, {color: c.color, ref: c.ref, hours: c.hours, unit: c.unit, spans: c.spans, W, H: W < 500 ? 240 : 300});
-      body = r.svg; stats = r.stats;
-    }
+    // размер графика не меняется между загрузкой и данными - ничего не прыгает
+    const W = Math.min(980, Math.max(320, (this.clientWidth || 900) - 70)), Hc = W < 500 ? 240 : 300;
+    let body, stats;
+    if (c.data) { const r = bigChart(c.data, {color: c.color, ref: c.ref, hours: c.dataHours || c.hours, unit: c.unit, spans: c.spans, W, H: Hc}); body = r.svg; stats = r.stats; }
+    else { body = `<svg viewBox="0 0 ${W} ${Hc}" class="big"><text x="${W / 2}" y="${Hc / 2}" text-anchor="middle" class="ax">Загрузка…</text></svg>`; stats = [["Мин", "—"], ["Макс", "—"], ["Среднее", "—"], ["Сейчас", "—"]]; }
     return `<div class="cm" data-act="chartclose"><div class="cmc" data-stop="1">
       <div class="cmh"><div><div class="t">${esc(c.title)}</div><div class="v">${esc(cur)} <span class="muted" style="font-size:16px">${esc(c.unit)}</span></div></div><span class="sp"></span>
         <button class="ib" data-act="chartclose2">${ico("close")}</button></div>
       <div class="pills" style="margin-bottom:10px">${PERIODS.map(([hh, t]) => `<button class="pill ${hh === c.hours ? "on" : ""}" data-act="period" data-v="${hh}">${t}</button>`).join("")}</div>
-      <div class="cmb" data-sig="${c.stamp}">${body}<div class="tip"></div></div>
-      ${stats.length ? `<div class="stats">${stats.map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join("")}</div>` : ""}
+      <div class="cmb ${c.loading && c.data ? "busy" : ""}" data-sig="${c.stamp}${c.loading ? "l" : ""}">${body}<div class="tip"></div></div>
+      <div class="stats">${(stats.length ? stats : [["", ""]]).map(([k, v]) => `<div><small>${k || "&nbsp;"}</small><b>${esc(v) || "&nbsp;"}</b></div>`).join("")}</div>
       ${c.data && c.data.kind === "stat" ? `<div class="muted" style="font-size:12px;margin-top:8px">Средние значения по долгосрочной статистике; полоса — разброс от минимума до максимума.</div>` : ""}
     </div></div>`;
   }
@@ -1094,6 +1417,9 @@ class BoilernayaPanel extends HTMLElement {
       <div class="sec">Фон</div>
       <div class="opt o3">${BGS.map(([id, n]) => `<div class="sw ${id === bg ? "on" : ""}" data-act="ui" data-k="bg" data-v="${id}"><div class="pv" style="${pv(th, id)}"></div><span>${n}</span></div>`).join("")}</div>
       <label class="btn">${ico("image")} Загрузить свою картинку<input type="file" accept="image/*" data-act="upload" hidden></label>
+      <div class="sec">Схемы</div>
+      <div class="muted" style="font-size:12.5px;margin-bottom:6px">Отопление</div>${pills("scheme_heat", HEAT_SCHEMES, ui.scheme_heat || "flow")}
+      <div class="muted" style="font-size:12.5px;margin:10px 0 6px">Водоочистка</div>${pills("scheme_water", WATER_SCHEMES, ui.scheme_water || "flow")}
       <div class="sec">Графики</div>
       ${pills("chart", CHARTS, ui.chart || "smooth")}
       <div class="opt o3" style="margin-top:10px">${PALETTES.map(palSw).join("")}</div>
@@ -1132,9 +1458,9 @@ class BoilernayaPanel extends HTMLElement {
       case "drawer": this._drawer = true; this._render(); break;
       case "close": if (path[0] !== el) return; this._drawer = false; this._render(); break;
       case "close2": this._drawer = false; this._render(); break;
-      case "chartclose": if (path[0] !== el) return; this._chart = null; this._render(); break;
-      case "chartclose2": this._chart = null; this._render(); break;
-      case "period": this._chart.hours = +d.v; this._loadChart(); break;
+      case "chartclose": if (path[0] !== el) return; this._closeChart(); break;
+      case "chartclose2": this._closeChart(); break;
+      case "period": this._chart.hours = this._lastHours = +d.v; this._loadChart(); break;
       case "ui": if (d.k === "bg" && d.v === "image" && !this._ui.bg_image) { this._root.querySelector('[data-act="upload"]').click(); break; } this._saveUi({[d.k]: d.v}); break;
       case "zone": this._go("zones"); break;
       case "step": {
@@ -1252,44 +1578,33 @@ const FAULTS = [["binary_sensor/Связь: RP2040 8", "Связь с RP2040"], 
   ["binary_sensor/Бойлер: датчик неисправен 9", "Датчик бойлера"], ["binary_sensor/Датчики подача-обратка 10", "Датчики подачи/обратки"],
   ["binary_sensor/Насос пола: неисправность 11", "Насос тёплого пола"], ["binary_sensor/Насос бойлера: неисправность 12", "Насос бойлера"]];
 
-/** Бойлер: объёмный бак с водой, уставка и режимы. */
-function boilerCardHtml(ctx, pend) {
+/** Бойлер - карточка того же вида, что термостат зоны. */
+function boilerCardHtml(ctx, hist, pend) {
   const H = k => ctx.H(k);
   const ce = H("climate/Boiler Бойлер"), c = ctx.st(ce);
   if (!c) return "";
   const cur = c.attributes.current_temperature != null ? +c.attributes.current_temperature : null;
-  const set = pend ?? (c.attributes.temperature != null ? +c.attributes.temperature : null);
+  const set0 = c.attributes.temperature != null ? +c.attributes.temperature : null, setv = pend ?? set0;
   const off = c.state === "off", charging = ctx.on(H("binary_sensor/Бойлер: идёт зарядка 5"));
   const rec = ctx.on(H("binary_sensor/Насос: рециркуляция ГВС 3")), alarm = ctx.on(H("binary_sensor/Тревога 1: нет горячей воды"));
-  const lvl = cur == null ? .5 : clamp((cur - 15) / 55, .1, 1), wy = 30 + 200 * (1 - lvl);
-  const sy = set == null ? null : 30 + 200 * (1 - clamp((set - 15) / 55, 0, 1));
-  return `<div class="card"><h3>${ico("drop")} Горячая вода <span class="sp"></span>${alarm ? `<span class="badge bad">нет горячей воды</span>` : charging ? `<span class="badge on">греется</span>` : `<span class="badge">${off ? "выключен" : "готов"}</span>`}</h3>
-    <div class="boil">
-      <svg viewBox="0 0 170 250">
-        <defs><linearGradient id="bwg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--heat)" stop-opacity=".85"/><stop offset=".7" style="stop-color:var(--heat)" stop-opacity=".45"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--heat) 50%,var(--cold))" stop-opacity=".45"/></linearGradient>
-          <linearGradient id="bwu" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:color-mix(in srgb,var(--solid) 88%,var(--ink))"/><stop offset=".35" style="stop-color:color-mix(in srgb,var(--solid) var(--hlp,70%),#fff)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--solid) 90%,var(--ink))"/></linearGradient>
-          <clipPath id="bwc"><rect x="25" y="20" width="120" height="215" rx="56"/></clipPath></defs>
-        <ellipse cx="85" cy="243" rx="62" ry="6" fill="#000" opacity=".12" style="filter:blur(4px)"/>
-        <rect x="25" y="20" width="120" height="215" rx="56" fill="url(#bwu)" stroke="color-mix(in srgb,var(--ink) 10%,transparent)"/>
-        <g clip-path="url(#bwc)">
-          <rect x="25" y="${wy}" width="120" height="${240 - wy}" fill="url(#bwg)" opacity=".7" style="transition:y .8s"/>
-          <path class="bwave" d="M25 ${wy} q14 -6 28 0 t28 0 t28 0 t28 0 t28 0 t28 0 V240 H25Z" fill="var(--heat)" opacity=".25"/>
-          ${charging ? `<g><circle class="bub" cx="60" cy="226" r="3.2" fill="#fff"/><circle class="bub" cx="92" cy="228" r="2.6" fill="#fff"/><circle class="bub" cx="112" cy="224" r="2.2" fill="#fff"/></g>` : ""}
-          ${sy != null ? `<line x1="25" x2="145" y1="${sy}" y2="${sy}" stroke="var(--ink)" stroke-dasharray="4 4" opacity=".35"/>` : ""}
-        </g>
-        <rect x="38" y="34" width="18" height="186" rx="9" fill="#fff" opacity=".12"/>
-        <text x="85" y="112" text-anchor="middle" style="font-size:30px;font-weight:800;fill:var(--ink)">${fmt(cur, 1)}°</text>
-        <text x="85" y="132" text-anchor="middle" style="font-size:11px;fill:var(--muted)">${rec ? "рециркуляция" : "в баке"}</text>
-      </svg>
-      <div>
-        <div class="muted" style="font-weight:650">Уставка</div>
-        <div class="bt">${fmt(set, 1)}<span class="muted" style="font-size:20px">°</span></div>
-        <div style="margin:12px 0">${off ? `<button class="btn pri" data-act="hvac" data-eid="${ce}" data-mode="heat">${ico("power")}Включить</button>` :
-          `<div class="stepper" style="display:inline-flex"><button data-act="step" data-eid="${ce}" data-d="-1">${ico("minus")}</button><div class="sv ${pend != null ? "pend" : ""}">${fmt(set, 1)}°</div><button data-act="step" data-eid="${ce}" data-d="1">${ico("plus")}</button></div>`}</div>
-        <div class="pills">${(c.attributes.preset_modes || []).map(p => `<button class="pill ${c.attributes.preset_mode === p ? "on" : ""}" data-act="preset" data-eid="${ce}" data-v="${esc(p)}">${esc(p)}</button>`).join("")}</div>
-        <div style="margin-top:12px;display:flex;align-items:center;gap:10px" class="muted"><label class="tg"><input type="checkbox" data-act="hvacT" data-eid="${ce}" ${off ? "" : "checked"}><i></i></label> нагрев бойлера</div>
-      </div>
-    </div></div>`;
+  const tE = H("sensor/Boiler Бойлер: температура"), chg = H("binary_sensor/Бойлер: идёт зарядка 5");
+  hist.need(tE); if (chg) hist.need(chg);
+  const diff = cur != null && set0 != null ? cur - set0 : null;
+  const pct = cur != null && set0 ? clamp(cur / set0 * 100, 0, 100) : 0;
+  return `<div class="card zc ${charging ? "on" : off ? "off" : "idle"}" data-k="boiler">
+    <div class="zt">${ico("drop")}<b>Горячая вода</b><span class="sp"></span>
+      ${alarm ? `<span class="badge bad">нет горячей воды</span>` : ""}<span class="badge ${charging ? "on" : ""}">${off ? "выключен" : charging ? "греется" : "готов"}</span></div>
+    <div class="zm"><div class="now">${fmt(cur, 1)}<small>°</small></div>
+      <div class="muted" style="padding-bottom:4px">${diff == null || off ? "" : Math.abs(diff) < 1 ? "в норме" : diff > 0 ? `+${fmt(diff, 1)}°` : `${fmt(diff, 1)}°`}</div><span class="sp"></span>
+      ${off ? `<button class="btn" data-act="hvac" data-eid="${ce}" data-mode="heat">${ico("power")}Включить</button>` :
+        `<div class="stepper"><button data-act="step" data-eid="${ce}" data-d="-1">${ico("minus")}</button><div class="sv ${pend != null ? "pend" : ""}">${fmt(setv, 1)}°</div><button data-act="step" data-eid="${ce}" data-d="1">${ico("plus")}</button></div>`}</div>
+    <div class="chartable" data-chart="${tE || ""}" data-color="heat" data-title="Горячая вода" data-ref="${set0 ?? ""}" data-spans="${chg || ""}">
+      ${spark(hist.series(tE, ctx.hass), {h: 100, color: "heat", ref: set0, spans: chg ? hist.onSpans(chg, ctx.hass) : null})}</div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="zfoot"><span>до уставки ${set0 != null && cur != null ? fmt(Math.max(0, set0 - cur), 1) + "°" : "—"}</span><span>рециркуляция ${rec ? "работает" : "стоит"}</span>${c.attributes.preset_mode ? `<span>режим: ${esc(String(c.attributes.preset_mode).toLowerCase())}</span>` : ""}</div>
+    <div class="zt" style="margin-top:4px"><div class="pills">${(c.attributes.preset_modes || []).map(p => `<button class="pill ${c.attributes.preset_mode === p ? "on" : ""}" data-act="preset" data-eid="${ce}" data-v="${esc(p)}">${esc(p)}</button>`).join("")}</div><span class="sp"></span>
+      <label class="tg" title="Нагрев бойлера"><input type="checkbox" data-act="hvacT" data-eid="${ce}" ${off ? "" : "checked"}><i></i></label></div>
+  </div>`;
 }
 
 Object.assign(BoilernayaPanel.prototype, {
@@ -1331,12 +1646,14 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="sec">Комнаты</div>
       <div class="grid g-z">${ctx.zones().map(z => zoneCardHtml(ctx, this._hist, ctx.zone(z), {pend: this._pend[ctx.H(ctx.zkey(z, "climate"))]})).join("")}</div>
       <div class="sec">Схема</div>
-      <div class="card schcard click" data-nav="scheme">${heatingScheme(ctx, {compact: this._compact})}</div>`;
+      <div class="card schcard click" data-nav="scheme">${heatingScheme(ctx, {compact: this._compact, kind: this._ui.scheme_heat || "flow"})}</div>`;
   },
   _p_scheme(ctx) {
     const H = k => ctx.H(k);
     const rec = ctx.txt(H("select/Рециркуляция: режим"));
-    return `<div class="card schcard">${heatingScheme(ctx, {compact: this._compact})}</div>
+    const k = this._ui.scheme_heat || "flow";
+    return `<div class="pills" style="margin-bottom:10px">${HEAT_SCHEMES.map(([id, t]) => `<button class="pill ${id === k ? "on" : ""}" data-act="ui" data-k="scheme_heat" data-v="${id}">${t}</button>`).join("")}</div>
+      <div class="card schcard">${heatingScheme(ctx, {compact: this._compact, kind: k})}</div>
       <div class="grid g-hero" style="margin-top:14px">
         ${this._tile(ctx, {eid: H("sensor/Подача (общая)"), label: "Подача", icon: "thermo", color: "heat", cls: "hot"})}
         ${this._tile(ctx, {eid: H("sensor/Обратка (общая)"), label: "Обратка", icon: "thermo", color: "cold", cls: "cold"})}
@@ -1416,9 +1733,8 @@ Object.assign(BoilernayaPanel.prototype, {
     const ce = H("climate/Boiler Бойлер"), c = ctx.st(ce), set = c ? +c.attributes.temperature : null;
     const chg = H("binary_sensor/Бойлер: идёт зарядка 5"); if (chg) this._hist.need(chg);
     return `<div class="grid g-2">
-      ${boilerCardHtml(ctx, this._pend[ce])}
+      ${boilerCardHtml(ctx, this._hist, this._pend[ce])}
       <div class="grid" style="align-content:start">
-        ${this._tile(ctx, {eid: H("sensor/Boiler Бойлер: температура"), label: "Температура воды", icon: "thermo", color: "heat", ref: set, spans: chg ? this._hist.onSpans(chg, this._hass) : null, spansEid: chg, sub: ctx.on(chg) ? "идёт зарядка" : ""})}
         <div class="card"><div class="rows">
           ${this._row(ctx, H("binary_sensor/Насос: бойлер 2"), "Насос бойлера")}
           ${this._row(ctx, H("binary_sensor/Насос: рециркуляция ГВС 3"), "Насос рециркуляции")}
@@ -1572,19 +1888,41 @@ Object.assign(BoilernayaPanel.prototype, {
     const bp = ctx.num(W("sensor/Bypass share"));
     return `<div class="card click" data-nav="w_filters"><h3>${ico("filter")} Картриджи и байпас</h3><div class="rows">${rows}${bp != null ? `<div class="r"><div class="k">Через байпас</div><div class="v">${fmt(bp, 0)} %</div></div>` : ""}</div></div>`;
   },
+  _septicCard(ctx, full = false) {
+    const W = k => ctx.W(k), B = k => ctx.B(k);
+    const pres = ctx.st(W("switch/Septic present"));
+    if (!ctx.st(W("sensor/Septic 24h")) || (pres && pres.state === "off")) return "";
+    const bar = (label, eid, warnK, maxK) => {
+      const v = ctx.num(eid), wv = ctx.num(W(warnK)), mx = ctx.num(W(maxK));
+      const top = Math.max(mx || 0, wv || 0, v || 0) || 1, p = clamp((v || 0) / top * 100, 0, 100);
+      const lvl = mx && v >= mx ? "bad" : wv && v >= wv ? "warn" : "ok";
+      const fill = lvl === "bad" ? "var(--bad)" : lvl === "warn" ? "linear-gradient(90deg,var(--ok),var(--warn))" : "var(--ok)";
+      if (eid) this._hist.need(eid);
+      return `<div class="sept chartable" data-chart="${eid || ""}" data-color="${lvl === "ok" ? "ok" : "warn"}" data-title="Септик: ${label.toLowerCase()}"${mx != null ? ` data-ref="${mx}"` : ""}>
+        <div class="zt"><b>${label}</b><span class="sp"></span><span><b>${fmt(v, 0)} л</b>${mx != null ? ` <span class="muted">из ${fmt(mx, 0)}</span>` : ""}</span></div>
+        <div class="sbar"><i style="width:${p.toFixed(1)}%;background:${fill}"></i>${wv != null ? `<em style="left:${clamp(wv / top * 100, 0, 100).toFixed(1)}%" class="w"></em>` : ""}${mx != null ? `<em style="left:${clamp(mx / top * 100, 0, 100).toFixed(1)}%" class="m"></em>` : ""}</div>
+        <div class="slab"><span>0</span>${wv != null ? `<span style="left:${clamp(wv / top * 100, 0, 100).toFixed(1)}%">предупр. ${fmt(wv, 0)}</span>` : ""}${mx != null ? `<span style="left:${clamp(mx / top * 100, 0, 100).toFixed(1)}%">макс ${fmt(mx, 0)}</span>` : ""}</div></div>`;
+    };
+    const day = ctx.num(B("septic_day")), mon = ctx.num(B("septic_month"));
+    return `<div class="card"><h3>${ico("septic")} Септик <span class="sp"></span>${day != null ? `<span class="muted" style="font-weight:600">сегодня ${fmt(day, 0)} л${mon != null ? ` · за месяц ${fmt(mon / 1000, 1)} м³` : ""}</span>` : ""}</h3>
+      ${bar("За час", W("sensor/Septic 1h"), "number/Septic 1h warning", "number/Septic 1h maximum")}
+      ${bar("За сутки", W("sensor/Septic 24h"), "number/Septic 24h warning", "number/Septic 24h maximum")}</div>`;
+  },
   _p_w_overview(ctx) {
     const al = this._alertsW(ctx), vs = this._valves(ctx);
     const regs = vs.filter(v => ctx.on(this._vk(ctx, v, "binary_sensor/Regenerating")));
     return `${al.length ? `<div class="banner">${ico("alert")}<div><b>Требует внимания</b><div class="muted">${al.map(esc).join(" · ")}</div></div></div>` : ""}
       ${regs.length ? `<div class="banner info">${ico("regen")}<div><b>Идёт регенерация: ${regs.map(v => v.name.toLowerCase()).join(", ")}</b><div class="muted">Вода в дом идёт через байпас клапана. Управление — на вкладке «Регенерации».</div></div></div>` : ""}
       <div class="grid g-2">${vs.map(v => this._valveCard(ctx, v)).join("")}</div>
-      <div class="grid g-2" style="margin-top:14px">${this._saltCard(ctx)}${this._filtersCard(ctx)}</div>
+      <div class="grid g-3" style="margin-top:14px">${this._saltCard(ctx)}${this._septicCard(ctx)}${this._filtersCard(ctx)}</div>
       <div class="sec">Схема</div>
-      <div class="card schcard click" data-nav="w_scheme">${waterScheme(ctx, {compact: this._compact})}</div>`;
+      <div class="card schcard click" data-nav="w_scheme">${waterScheme(ctx, {compact: this._compact, kind: this._ui.scheme_water || "flow"})}</div>`;
   },
   _p_w_scheme(ctx) {
     const W = k => ctx.W(k), S = k => ctx.S(k);
-    return `<div class="card schcard">${waterScheme(ctx, {compact: this._compact})}</div>
+    const k = this._ui.scheme_water || "flow";
+    return `<div class="pills" style="margin-bottom:10px">${WATER_SCHEMES.map(([id, t]) => `<button class="pill ${id === k ? "on" : ""}" data-act="ui" data-k="scheme_water" data-v="${id}">${t}</button>`).join("")}</div>
+      <div class="card schcard">${waterScheme(ctx, {compact: this._compact, kind: k})}</div>
       <div class="grid g-hero" style="margin-top:14px">
         ${this._tile(ctx, {eid: W("sensor/Flow rate"), label: "Расход: оксидайзер", icon: "drop", color: "cold"})}
         ${S("sensor/Flow rate") ? this._tile(ctx, {eid: S("sensor/Flow rate"), label: "Расход: умягчитель", icon: "drop", color: "cold"}) : ""}
@@ -1665,7 +2003,7 @@ Object.assign(BoilernayaPanel.prototype, {
     const W = k => ctx.W(k), B = k => ctx.B(k);
     const present = ctx.st(W("switch/Septic present"));
     if (present && present.state === "off") return `<div class="card empty">Септик выключен в настройках («Есть септик»).</div>`;
-    return `<div class="grid g-hero">
+    return `${this._septicCard(ctx, true)}<div class="grid g-hero" style="margin-top:14px">
       ${this._tile(ctx, {eid: B("septic_day"), label: "Сброс сегодня", icon: "septic", color: "acc", d: 0})}
       ${this._tile(ctx, {eid: B("septic_month"), label: "Сброс за месяц", icon: "calendar", color: "acc", d: 0})}
       ${this._tile(ctx, {eid: W("sensor/Septic 1h"), label: "За последний час", icon: "septic", color: "warn", d: 0})}
@@ -1727,11 +2065,11 @@ class BnCardBase extends HTMLElement {
 }
 class BoilernayaHeatingSchemeCard extends BnCardBase {
   static getStubConfig() { return {}; }
-  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${heatingScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, id: "hc"})}</div>`; }
+  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${heatingScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, kind: this._c.kind || (this._cfg.ui || {}).scheme_heat || "flow"})}</div>`; }
 }
 class BoilernayaWaterSchemeCard extends BnCardBase {
   static getStubConfig() { return {}; }
-  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${waterScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, id: "wc"})}</div>`; }
+  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${waterScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, kind: this._c.kind || (this._cfg.ui || {}).scheme_water || "flow"})}</div>`; }
 }
 /** Термостат зоны - такой же, как на панели «Отопление». */
 class BoilernayaZoneCard extends BnCardBase {

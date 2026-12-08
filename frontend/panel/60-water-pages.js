@@ -95,19 +95,41 @@ Object.assign(BoilernayaPanel.prototype, {
     const bp = ctx.num(W("sensor/Bypass share"));
     return `<div class="card click" data-nav="w_filters"><h3>${ico("filter")} Картриджи и байпас</h3><div class="rows">${rows}${bp != null ? `<div class="r"><div class="k">Через байпас</div><div class="v">${fmt(bp, 0)} %</div></div>` : ""}</div></div>`;
   },
+  _septicCard(ctx, full = false) {
+    const W = k => ctx.W(k), B = k => ctx.B(k);
+    const pres = ctx.st(W("switch/Septic present"));
+    if (!ctx.st(W("sensor/Septic 24h")) || (pres && pres.state === "off")) return "";
+    const bar = (label, eid, warnK, maxK) => {
+      const v = ctx.num(eid), wv = ctx.num(W(warnK)), mx = ctx.num(W(maxK));
+      const top = Math.max(mx || 0, wv || 0, v || 0) || 1, p = clamp((v || 0) / top * 100, 0, 100);
+      const lvl = mx && v >= mx ? "bad" : wv && v >= wv ? "warn" : "ok";
+      const fill = lvl === "bad" ? "var(--bad)" : lvl === "warn" ? "linear-gradient(90deg,var(--ok),var(--warn))" : "var(--ok)";
+      if (eid) this._hist.need(eid);
+      return `<div class="sept chartable" data-chart="${eid || ""}" data-color="${lvl === "ok" ? "ok" : "warn"}" data-title="Септик: ${label.toLowerCase()}"${mx != null ? ` data-ref="${mx}"` : ""}>
+        <div class="zt"><b>${label}</b><span class="sp"></span><span><b>${fmt(v, 0)} л</b>${mx != null ? ` <span class="muted">из ${fmt(mx, 0)}</span>` : ""}</span></div>
+        <div class="sbar"><i style="width:${p.toFixed(1)}%;background:${fill}"></i>${wv != null ? `<em style="left:${clamp(wv / top * 100, 0, 100).toFixed(1)}%" class="w"></em>` : ""}${mx != null ? `<em style="left:${clamp(mx / top * 100, 0, 100).toFixed(1)}%" class="m"></em>` : ""}</div>
+        <div class="slab"><span>0</span>${wv != null ? `<span style="left:${clamp(wv / top * 100, 0, 100).toFixed(1)}%">предупр. ${fmt(wv, 0)}</span>` : ""}${mx != null ? `<span style="left:${clamp(mx / top * 100, 0, 100).toFixed(1)}%">макс ${fmt(mx, 0)}</span>` : ""}</div></div>`;
+    };
+    const day = ctx.num(B("septic_day")), mon = ctx.num(B("septic_month"));
+    return `<div class="card"><h3>${ico("septic")} Септик <span class="sp"></span>${day != null ? `<span class="muted" style="font-weight:600">сегодня ${fmt(day, 0)} л${mon != null ? ` · за месяц ${fmt(mon / 1000, 1)} м³` : ""}</span>` : ""}</h3>
+      ${bar("За час", W("sensor/Septic 1h"), "number/Septic 1h warning", "number/Septic 1h maximum")}
+      ${bar("За сутки", W("sensor/Septic 24h"), "number/Septic 24h warning", "number/Septic 24h maximum")}</div>`;
+  },
   _p_w_overview(ctx) {
     const al = this._alertsW(ctx), vs = this._valves(ctx);
     const regs = vs.filter(v => ctx.on(this._vk(ctx, v, "binary_sensor/Regenerating")));
     return `${al.length ? `<div class="banner">${ico("alert")}<div><b>Требует внимания</b><div class="muted">${al.map(esc).join(" · ")}</div></div></div>` : ""}
       ${regs.length ? `<div class="banner info">${ico("regen")}<div><b>Идёт регенерация: ${regs.map(v => v.name.toLowerCase()).join(", ")}</b><div class="muted">Вода в дом идёт через байпас клапана. Управление — на вкладке «Регенерации».</div></div></div>` : ""}
       <div class="grid g-2">${vs.map(v => this._valveCard(ctx, v)).join("")}</div>
-      <div class="grid g-2" style="margin-top:14px">${this._saltCard(ctx)}${this._filtersCard(ctx)}</div>
+      <div class="grid g-3" style="margin-top:14px">${this._saltCard(ctx)}${this._septicCard(ctx)}${this._filtersCard(ctx)}</div>
       <div class="sec">Схема</div>
-      <div class="card schcard click" data-nav="w_scheme">${waterScheme(ctx, {compact: this._compact})}</div>`;
+      <div class="card schcard click" data-nav="w_scheme">${waterScheme(ctx, {compact: this._compact, kind: this._ui.scheme_water || "flow"})}</div>`;
   },
   _p_w_scheme(ctx) {
     const W = k => ctx.W(k), S = k => ctx.S(k);
-    return `<div class="card schcard">${waterScheme(ctx, {compact: this._compact})}</div>
+    const k = this._ui.scheme_water || "flow";
+    return `<div class="pills" style="margin-bottom:10px">${WATER_SCHEMES.map(([id, t]) => `<button class="pill ${id === k ? "on" : ""}" data-act="ui" data-k="scheme_water" data-v="${id}">${t}</button>`).join("")}</div>
+      <div class="card schcard">${waterScheme(ctx, {compact: this._compact, kind: k})}</div>
       <div class="grid g-hero" style="margin-top:14px">
         ${this._tile(ctx, {eid: W("sensor/Flow rate"), label: "Расход: оксидайзер", icon: "drop", color: "cold"})}
         ${S("sensor/Flow rate") ? this._tile(ctx, {eid: S("sensor/Flow rate"), label: "Расход: умягчитель", icon: "drop", color: "cold"}) : ""}
@@ -188,7 +210,7 @@ Object.assign(BoilernayaPanel.prototype, {
     const W = k => ctx.W(k), B = k => ctx.B(k);
     const present = ctx.st(W("switch/Septic present"));
     if (present && present.state === "off") return `<div class="card empty">Септик выключен в настройках («Есть септик»).</div>`;
-    return `<div class="grid g-hero">
+    return `${this._septicCard(ctx, true)}<div class="grid g-hero" style="margin-top:14px">
       ${this._tile(ctx, {eid: B("septic_day"), label: "Сброс сегодня", icon: "septic", color: "acc", d: 0})}
       ${this._tile(ctx, {eid: B("septic_month"), label: "Сброс за месяц", icon: "calendar", color: "acc", d: 0})}
       ${this._tile(ctx, {eid: W("sensor/Septic 1h"), label: "За последний час", icon: "septic", color: "warn", d: 0})}

@@ -19,44 +19,33 @@ const FAULTS = [["binary_sensor/Связь: RP2040 8", "Связь с RP2040"], 
   ["binary_sensor/Бойлер: датчик неисправен 9", "Датчик бойлера"], ["binary_sensor/Датчики подача-обратка 10", "Датчики подачи/обратки"],
   ["binary_sensor/Насос пола: неисправность 11", "Насос тёплого пола"], ["binary_sensor/Насос бойлера: неисправность 12", "Насос бойлера"]];
 
-/** Бойлер: объёмный бак с водой, уставка и режимы. */
-function boilerCardHtml(ctx, pend) {
+/** Бойлер - карточка того же вида, что термостат зоны. */
+function boilerCardHtml(ctx, hist, pend) {
   const H = k => ctx.H(k);
   const ce = H("climate/Boiler Бойлер"), c = ctx.st(ce);
   if (!c) return "";
   const cur = c.attributes.current_temperature != null ? +c.attributes.current_temperature : null;
-  const set = pend ?? (c.attributes.temperature != null ? +c.attributes.temperature : null);
+  const set0 = c.attributes.temperature != null ? +c.attributes.temperature : null, setv = pend ?? set0;
   const off = c.state === "off", charging = ctx.on(H("binary_sensor/Бойлер: идёт зарядка 5"));
   const rec = ctx.on(H("binary_sensor/Насос: рециркуляция ГВС 3")), alarm = ctx.on(H("binary_sensor/Тревога 1: нет горячей воды"));
-  const lvl = cur == null ? .5 : clamp((cur - 15) / 55, .1, 1), wy = 30 + 200 * (1 - lvl);
-  const sy = set == null ? null : 30 + 200 * (1 - clamp((set - 15) / 55, 0, 1));
-  return `<div class="card"><h3>${ico("drop")} Горячая вода <span class="sp"></span>${alarm ? `<span class="badge bad">нет горячей воды</span>` : charging ? `<span class="badge on">греется</span>` : `<span class="badge">${off ? "выключен" : "готов"}</span>`}</h3>
-    <div class="boil">
-      <svg viewBox="0 0 170 250">
-        <defs><linearGradient id="bwg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--heat)" stop-opacity=".85"/><stop offset=".7" style="stop-color:var(--heat)" stop-opacity=".45"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--heat) 50%,var(--cold))" stop-opacity=".45"/></linearGradient>
-          <linearGradient id="bwu" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:color-mix(in srgb,var(--solid) 88%,var(--ink))"/><stop offset=".35" style="stop-color:color-mix(in srgb,var(--solid) var(--hlp,70%),#fff)"/><stop offset="1" style="stop-color:color-mix(in srgb,var(--solid) 90%,var(--ink))"/></linearGradient>
-          <clipPath id="bwc"><rect x="25" y="20" width="120" height="215" rx="56"/></clipPath></defs>
-        <ellipse cx="85" cy="243" rx="62" ry="6" fill="#000" opacity=".12" style="filter:blur(4px)"/>
-        <rect x="25" y="20" width="120" height="215" rx="56" fill="url(#bwu)" stroke="color-mix(in srgb,var(--ink) 10%,transparent)"/>
-        <g clip-path="url(#bwc)">
-          <rect x="25" y="${wy}" width="120" height="${240 - wy}" fill="url(#bwg)" opacity=".7" style="transition:y .8s"/>
-          <path class="bwave" d="M25 ${wy} q14 -6 28 0 t28 0 t28 0 t28 0 t28 0 t28 0 V240 H25Z" fill="var(--heat)" opacity=".25"/>
-          ${charging ? `<g><circle class="bub" cx="60" cy="226" r="3.2" fill="#fff"/><circle class="bub" cx="92" cy="228" r="2.6" fill="#fff"/><circle class="bub" cx="112" cy="224" r="2.2" fill="#fff"/></g>` : ""}
-          ${sy != null ? `<line x1="25" x2="145" y1="${sy}" y2="${sy}" stroke="var(--ink)" stroke-dasharray="4 4" opacity=".35"/>` : ""}
-        </g>
-        <rect x="38" y="34" width="18" height="186" rx="9" fill="#fff" opacity=".12"/>
-        <text x="85" y="112" text-anchor="middle" style="font-size:30px;font-weight:800;fill:var(--ink)">${fmt(cur, 1)}°</text>
-        <text x="85" y="132" text-anchor="middle" style="font-size:11px;fill:var(--muted)">${rec ? "рециркуляция" : "в баке"}</text>
-      </svg>
-      <div>
-        <div class="muted" style="font-weight:650">Уставка</div>
-        <div class="bt">${fmt(set, 1)}<span class="muted" style="font-size:20px">°</span></div>
-        <div style="margin:12px 0">${off ? `<button class="btn pri" data-act="hvac" data-eid="${ce}" data-mode="heat">${ico("power")}Включить</button>` :
-          `<div class="stepper" style="display:inline-flex"><button data-act="step" data-eid="${ce}" data-d="-1">${ico("minus")}</button><div class="sv ${pend != null ? "pend" : ""}">${fmt(set, 1)}°</div><button data-act="step" data-eid="${ce}" data-d="1">${ico("plus")}</button></div>`}</div>
-        <div class="pills">${(c.attributes.preset_modes || []).map(p => `<button class="pill ${c.attributes.preset_mode === p ? "on" : ""}" data-act="preset" data-eid="${ce}" data-v="${esc(p)}">${esc(p)}</button>`).join("")}</div>
-        <div style="margin-top:12px;display:flex;align-items:center;gap:10px" class="muted"><label class="tg"><input type="checkbox" data-act="hvacT" data-eid="${ce}" ${off ? "" : "checked"}><i></i></label> нагрев бойлера</div>
-      </div>
-    </div></div>`;
+  const tE = H("sensor/Boiler Бойлер: температура"), chg = H("binary_sensor/Бойлер: идёт зарядка 5");
+  hist.need(tE); if (chg) hist.need(chg);
+  const diff = cur != null && set0 != null ? cur - set0 : null;
+  const pct = cur != null && set0 ? clamp(cur / set0 * 100, 0, 100) : 0;
+  return `<div class="card zc ${charging ? "on" : off ? "off" : "idle"}" data-k="boiler">
+    <div class="zt">${ico("drop")}<b>Горячая вода</b><span class="sp"></span>
+      ${alarm ? `<span class="badge bad">нет горячей воды</span>` : ""}<span class="badge ${charging ? "on" : ""}">${off ? "выключен" : charging ? "греется" : "готов"}</span></div>
+    <div class="zm"><div class="now">${fmt(cur, 1)}<small>°</small></div>
+      <div class="muted" style="padding-bottom:4px">${diff == null || off ? "" : Math.abs(diff) < 1 ? "в норме" : diff > 0 ? `+${fmt(diff, 1)}°` : `${fmt(diff, 1)}°`}</div><span class="sp"></span>
+      ${off ? `<button class="btn" data-act="hvac" data-eid="${ce}" data-mode="heat">${ico("power")}Включить</button>` :
+        `<div class="stepper"><button data-act="step" data-eid="${ce}" data-d="-1">${ico("minus")}</button><div class="sv ${pend != null ? "pend" : ""}">${fmt(setv, 1)}°</div><button data-act="step" data-eid="${ce}" data-d="1">${ico("plus")}</button></div>`}</div>
+    <div class="chartable" data-chart="${tE || ""}" data-color="heat" data-title="Горячая вода" data-ref="${set0 ?? ""}" data-spans="${chg || ""}">
+      ${spark(hist.series(tE, ctx.hass), {h: 100, color: "heat", ref: set0, spans: chg ? hist.onSpans(chg, ctx.hass) : null})}</div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="zfoot"><span>до уставки ${set0 != null && cur != null ? fmt(Math.max(0, set0 - cur), 1) + "°" : "—"}</span><span>рециркуляция ${rec ? "работает" : "стоит"}</span>${c.attributes.preset_mode ? `<span>режим: ${esc(String(c.attributes.preset_mode).toLowerCase())}</span>` : ""}</div>
+    <div class="zt" style="margin-top:4px"><div class="pills">${(c.attributes.preset_modes || []).map(p => `<button class="pill ${c.attributes.preset_mode === p ? "on" : ""}" data-act="preset" data-eid="${ce}" data-v="${esc(p)}">${esc(p)}</button>`).join("")}</div><span class="sp"></span>
+      <label class="tg" title="Нагрев бойлера"><input type="checkbox" data-act="hvacT" data-eid="${ce}" ${off ? "" : "checked"}><i></i></label></div>
+  </div>`;
 }
 
 Object.assign(BoilernayaPanel.prototype, {
@@ -98,12 +87,14 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="sec">Комнаты</div>
       <div class="grid g-z">${ctx.zones().map(z => zoneCardHtml(ctx, this._hist, ctx.zone(z), {pend: this._pend[ctx.H(ctx.zkey(z, "climate"))]})).join("")}</div>
       <div class="sec">Схема</div>
-      <div class="card schcard click" data-nav="scheme">${heatingScheme(ctx, {compact: this._compact})}</div>`;
+      <div class="card schcard click" data-nav="scheme">${heatingScheme(ctx, {compact: this._compact, kind: this._ui.scheme_heat || "flow"})}</div>`;
   },
   _p_scheme(ctx) {
     const H = k => ctx.H(k);
     const rec = ctx.txt(H("select/Рециркуляция: режим"));
-    return `<div class="card schcard">${heatingScheme(ctx, {compact: this._compact})}</div>
+    const k = this._ui.scheme_heat || "flow";
+    return `<div class="pills" style="margin-bottom:10px">${HEAT_SCHEMES.map(([id, t]) => `<button class="pill ${id === k ? "on" : ""}" data-act="ui" data-k="scheme_heat" data-v="${id}">${t}</button>`).join("")}</div>
+      <div class="card schcard">${heatingScheme(ctx, {compact: this._compact, kind: k})}</div>
       <div class="grid g-hero" style="margin-top:14px">
         ${this._tile(ctx, {eid: H("sensor/Подача (общая)"), label: "Подача", icon: "thermo", color: "heat", cls: "hot"})}
         ${this._tile(ctx, {eid: H("sensor/Обратка (общая)"), label: "Обратка", icon: "thermo", color: "cold", cls: "cold"})}
@@ -183,9 +174,8 @@ Object.assign(BoilernayaPanel.prototype, {
     const ce = H("climate/Boiler Бойлер"), c = ctx.st(ce), set = c ? +c.attributes.temperature : null;
     const chg = H("binary_sensor/Бойлер: идёт зарядка 5"); if (chg) this._hist.need(chg);
     return `<div class="grid g-2">
-      ${boilerCardHtml(ctx, this._pend[ce])}
+      ${boilerCardHtml(ctx, this._hist, this._pend[ce])}
       <div class="grid" style="align-content:start">
-        ${this._tile(ctx, {eid: H("sensor/Boiler Бойлер: температура"), label: "Температура воды", icon: "thermo", color: "heat", ref: set, spans: chg ? this._hist.onSpans(chg, this._hass) : null, spansEid: chg, sub: ctx.on(chg) ? "идёт зарядка" : ""})}
         <div class="card"><div class="rows">
           ${this._row(ctx, H("binary_sensor/Насос: бойлер 2"), "Насос бойлера")}
           ${this._row(ctx, H("binary_sensor/Насос: рециркуляция ГВС 3"), "Насос рециркуляции")}

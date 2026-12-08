@@ -560,9 +560,19 @@ DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "sof
 _versions_cache: dict = {"t": 0, "data": None}
 
 
+_SHA_CACHE: dict = {}
+
+
 async def esp_repo_base(ch: str | None = None) -> str:
-    """Адрес файлов на GitHub по последнему коммиту ветки канала (raw-кеш GitHub по ветке живёт ~5 минут)."""
+    """Адрес файлов на GitHub по последнему коммиту ветки канала (raw-кеш GitHub по ветке живёт ~5 минут).
+
+    SHA кешируется на 2 минуты: без ключа GitHub даёт 60 запросов в час, а одна проверка обновлений
+    делает их несколько - раньше лимит кончался, и подтягивались устаревшие версии («не с первого раза»)."""
+    import time as _t
     br = channel_branch(ch)
+    c = _SHA_CACHE.get(br)
+    if c and _t.time() - c[0] < 120:
+        return ESP_REPO.replace("/main/", f"/{c[1]}/")
     try:
         async with ha.session.get(f"https://api.github.com/repos/{GH_REPO}/commits/{br}",
                                   headers={"Accept": "application/vnd.github.sha"},
@@ -570,9 +580,14 @@ async def esp_repo_base(ch: str | None = None) -> str:
             if r.status == 200:
                 sha = (await r.text()).strip()
                 if len(sha) == 40:
+                    _SHA_CACHE[br] = (_t.time(), sha)
                     return ESP_REPO.replace("/main/", f"/{sha}/")
+            else:
+                LOG.info("GitHub не отдал последний коммит ветки %s: HTTP %s", br, r.status)
     except Exception:  # noqa: BLE001
         pass
+    if c and _t.time() - c[0] < 3600:      # лимит GitHub: берём последний известный коммит
+        return ESP_REPO.replace("/main/", f"/{c[1]}/")
     return ESP_REPO.replace("/main/", f"/{br}/")
 
 
@@ -1500,6 +1515,7 @@ async def api_check_updates(_req):
         pass
     try:
         await supervisor("POST", "/store/reload")
+        await asyncio.sleep(2)      # магазин перечитывается не мгновенно - иначе новую версию видно только со второго раза
     except Exception as err:  # noqa: BLE001
         LOG.debug("store reload: %s", err)
     return ok(await app_info())

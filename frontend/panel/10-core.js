@@ -38,29 +38,50 @@ const PALETTES = [["theme", "Как в теме", null],
   ["dusk", "Сумерки", [["#b47aa0", "#7b85c4", "#9b84b8", "#c99567", "#78a496"], ["#d7a0c4", "#a4aee6", "#bfa9dc", "#e2b58a", "#9ccab9"]]],
   ["mono", "Монохром", [["#4b5560", "#7d8894", "#606b77", "#9a7f5a", "#6e8a78"], ["#d4dbe2", "#9aa6b2", "#b8c2cc", "#d8bf94", "#a8c4b2"]]]];
 const BGS = [["plain", "Однотонный"], ["mist", "Туман"], ["dawn", "Рассвет"], ["aurora", "Сияние"], ["dunes", "Дюны"],
-  ["dusk", "Сумерки"], ["waves", "Волны"], ["topo", "Рельеф"], ["rings", "Круги"], ["petals", "Лепестки"], ["image", "Своя картинка"]];
+  ["dusk", "Сумерки"], ["mesh", "Акварель"], ["ribbons", "Ленты"], ["hills", "Холмы"], ["orbs", "Сферы"], ["contour", "Рельеф"], ["grain", "Зерно"], ["image", "Своя картинка"]];
 const ANIMS = [["full", "Плавные"], ["soft", "Сдержанные"], ["off", "Выключены"]];
 const CHARTS = [["smooth", "Плавные линии"], ["step", "Точные (ступеньки)"]];
 
-/** Рисунки фона: тонкие линии цветом текста, почти незаметные. */
-function bgPattern(id, ink, dark) {
-  const op = dark ? 0.09 : 0.08, s = `stroke="${ink}" stroke-opacity="${op}" fill="none"`;
-  let svg = "";
-  if (id === "waves") {
-    let p = ""; for (let i = 0; i < 9; i++) { const y = 40 + i * 70; p += `<path d="M-50 ${y} C 150 ${y - 40}, 350 ${y + 40}, 550 ${y} S 950 ${y - 40}, 1250 ${y}" ${s} stroke-width="1.4"/>`; }
-    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640">${p}</svg>`;
-  } else if (id === "topo") {
-    let p = ""; for (let i = 1; i < 9; i++) { const r = i * 34; p += `<ellipse cx="260" cy="210" rx="${r * 1.25}" ry="${r}" ${s} stroke-width="1.2" transform="rotate(${i * 4} 260 210)"/><ellipse cx="900" cy="560" rx="${r * 1.1}" ry="${r * 0.8}" ${s} stroke-width="1.2" transform="rotate(${-i * 5} 900 560)"/>`; }
-    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">${p}</svg>`;
-  } else if (id === "rings") {
-    let p = ""; [[160, 140, 120], [980, 220, 180], [620, 700, 220], [1100, 760, 90]].forEach(([x, y, r]) => { for (let k = 0; k < 3; k++) p += `<circle cx="${x}" cy="${y}" r="${r + k * 26}" ${s} stroke-width="1.3"/>`; });
-    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">${p}</svg>`;
-  } else if (id === "petals") {
-    let p = ""; for (let i = 0; i < 12; i++) { const a = i * 30; p += `<ellipse cx="0" cy="-90" rx="34" ry="90" ${s} stroke-width="1.2" transform="translate(1000 180) rotate(${a})"/>`; }
-    for (let i = 0; i < 8; i++) { const a = i * 45; p += `<ellipse cx="0" cy="-60" rx="22" ry="60" ${s} stroke-width="1.2" transform="translate(180 720) rotate(${a})"/>`; }
-    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">${p}</svg>`;
+/** Фоны-абстракции: мягкие формы цветами темы (собираются в SVG и кешируются). */
+const BG_CACHE = {};
+function bgPattern(id, v, dark) {
+  const key = id + "|" + v.bg + v.accent + v.g1 + v.g2 + v.g3 + v.heat + v.cold + dark;
+  if (key in BG_CACHE) return BG_CACHE[key];
+  const W = 1600, H = 1000, A = dark ? 1 : 0.85;
+  let body = "", defs = "";
+  const rnd = (seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647)(id.length * 9973 + 17);
+  if (id === "mesh") {
+    defs = `<filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="90"/></filter>`;
+    body = `<g filter="url(#b)" opacity="${A}">${[[220, 160, 420, v.g1, .95], [1350, 220, 380, v.g2, .95], [820, 520, 360, v.accent, dark ? .22 : .16], [260, 860, 420, v.g3, .9], [1380, 880, 360, v.heat, dark ? .16 : .12], [760, 40, 260, v.cold, dark ? .14 : .1]]
+      .map(([x, y, r, c, o]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" fill-opacity="${o}"/>`).join("")}</g>`;
+  } else if (id === "ribbons") {
+    defs = `<linearGradient id="r1" x1="0" x2="1"><stop offset="0" stop-color="${v.accent}" stop-opacity="${dark ? .28 : .2}"/><stop offset="1" stop-color="${v.g2}" stop-opacity="${dark ? .55 : .7}"/></linearGradient>
+      <linearGradient id="r2" x1="0" x2="1"><stop offset="0" stop-color="${v.g1}" stop-opacity="${dark ? .6 : .8}"/><stop offset="1" stop-color="${v.heat}" stop-opacity="${dark ? .18 : .12}"/></linearGradient>
+      <linearGradient id="r3" x1="0" x2="1"><stop offset="0" stop-color="${v.g3}" stop-opacity="${dark ? .6 : .8}"/><stop offset="1" stop-color="${v.cold}" stop-opacity="${dark ? .18 : .12}"/></linearGradient>
+      <filter id="s"><feGaussianBlur stdDeviation="1.2"/></filter>`;
+    const band = (y, a, th, g) => `<path d="M-100 ${y} C 300 ${y - a}, 700 ${y + a}, 1100 ${y - a * .3} S 1500 ${y - a}, 1800 ${y} V ${y + th} C 1500 ${y + th - a * .8}, 1200 ${y + th + a * .6}, 800 ${y + th + a * .2} S 200 ${y + th - a * .6}, -100 ${y + th} Z" fill="url(#${g})"/>
+      <path d="M-100 ${y} C 300 ${y - a}, 700 ${y + a}, 1100 ${y - a * .3} S 1500 ${y - a}, 1800 ${y}" fill="none" stroke="#fff" stroke-opacity="${dark ? .06 : .35}" stroke-width="1.5" filter="url(#s)"/>`;
+    body = band(180, 120, 160, "r2") + band(470, 160, 140, "r1") + band(760, 120, 180, "r3");
+  } else if (id === "hills") {
+    defs = `<filter id="b"><feGaussianBlur stdDeviation="40"/></filter>`;
+    const hill = (y, a, c, o, ph) => `<path d="M0 ${y} C 300 ${y - a}, 500 ${y + a * .4}, 800 ${y - a * .5} S 1300 ${y + a * .3}, 1600 ${y - a * ph} V1000 H0Z" fill="${c}" fill-opacity="${o}"/>`;
+    body = `<circle cx="1180" cy="260" r="150" fill="${v.warn || v.heat}" fill-opacity="${dark ? .12 : .18}" filter="url(#b)"/>` +
+      hill(560, 120, v.g2, dark ? .55 : .7, .2) + hill(680, 140, v.g3, dark ? .6 : .75, .6) + hill(800, 110, v.g1, dark ? .7 : .85, .1) + hill(900, 90, v.accent, dark ? .14 : .1, .4);
+  } else if (id === "orbs") {
+    defs = [[v.g1, "o1"], [v.g2, "o2"], [v.g3, "o3"], [v.accent, "o4"]].map(([c, i]) => `<radialGradient id="${i}" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff" stop-opacity="${dark ? .12 : .7}"/><stop offset=".45" stop-color="${c}" stop-opacity="${i === "o4" ? (dark ? .3 : .22) : .9}"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`).join("") + `<filter id="b"><feGaussianBlur stdDeviation="6"/></filter>`;
+    body = [[260, 220, 230, "o1"], [1340, 180, 180, "o2"], [1120, 780, 280, "o3"], [520, 820, 150, "o4"], [880, 330, 90, "o2"]].map(([x, y, r, g], i) => `<circle cx="${x}" cy="${y}" r="${r}" fill="url(#${g})" ${i % 2 ? `filter="url(#b)"` : ""}/>`).join("");
+  } else if (id === "contour") {
+    const loop = (cx, cy, R, k) => { let d = ""; for (let i = 0; i <= 72; i++) { const t = i / 72 * Math.PI * 2, r = R * (1 + .08 * Math.sin(3 * t + k) + .05 * Math.sin(5 * t + k * 2) + .03 * Math.cos(7 * t + k)); d += `${i ? "L" : "M"}${(cx + r * Math.cos(t) * 1.25).toFixed(1)} ${(cy + r * Math.sin(t)).toFixed(1)}`; } return d + "Z"; };
+    let p = ""; for (let i = 1; i <= 12; i++) { p += `<path d="${loop(380, 320, i * 34, i * .4)}"/>`; if (i <= 9) p += `<path d="${loop(1260, 760, i * 38, i * .5 + 1)}"/>`; }
+    body = `<rect width="${W}" height="${H}" fill="${v.g1}" fill-opacity="${dark ? .25 : .35}"/><g fill="none" stroke="${v.ink}" stroke-opacity="${dark ? .09 : .08}" stroke-width="1.3">${p}</g>`;
+  } else if (id === "grain") {
+    defs = `<filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 ${dark ? 1 : 0}  0 0 0 0 ${dark ? 1 : 0}  0 0 0 0 ${dark ? 1 : 0}  0 0 0 ${dark ? .05 : .07} 0"/></filter>
+      <radialGradient id="g1"><stop offset="0" stop-color="${v.g1}"/><stop offset="1" stop-color="${v.g1}" stop-opacity="0"/></radialGradient><radialGradient id="g2"><stop offset="0" stop-color="${v.g2}"/><stop offset="1" stop-color="${v.g2}" stop-opacity="0"/></radialGradient>`;
+    body = `<circle cx="200" cy="150" r="700" fill="url(#g1)"/><circle cx="1450" cy="900" r="750" fill="url(#g2)"/><rect width="${W}" height="${H}" filter="url(#n)"/>`;
   }
-  return svg ? `url('data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, "%27")}')` : "";
+  const svg = body ? `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice"><defs>${defs}</defs>${body}</svg>` : "";
+  BG_CACHE[key] = svg ? `url('data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, "%27")}')` : "";
+  return BG_CACHE[key];
 }
 function bgCss(id, img, theme) {
   const base = {
@@ -73,8 +94,8 @@ function bgCss(id, img, theme) {
   };
   if (base[id]) return base[id];
   if (id === "image") return img ? `linear-gradient(color-mix(in srgb,var(--bg) 35%,transparent),color-mix(in srgb,var(--bg) 35%,transparent)),url('${String(img).replace(/'/g, "%27")}') center/cover` : base.mist;
-  const pat = bgPattern(id, theme.v.ink, theme.dark);
-  return pat ? `${pat} center/cover no-repeat,${base.mist}` : base.mist;
+  const pat = bgPattern(id, theme.v, theme.dark);
+  return pat ? `${pat} center/cover no-repeat,var(--bg)` : base.mist;
 }
 /** Все CSS-переменные оформления для выбранных темы/акцента/палитры. */
 function themeVars(ui, darkMode) {
@@ -88,7 +109,7 @@ function themeVars(ui, darkMode) {
   const P = pal && pal[2] ? pal[2][th.dark ? 1 : 0] : [v.heat, v.cold, v.accent, v.warn, v.ok];
   const out = Object.entries(v).map(([k, x]) => `--${k}:${x}`);
   ["heat", "cold", "acc", "warn", "ok"].forEach((k, i) => out.push(`--ch-${k}:${P[i]}`));
-  out.push(`--blur:${ui.blur ?? 18}px`, `--bgimg:${bgCss(ui.bg || "mist", ui.bg_image, th)}`);
+  out.push(`--blur:${ui.blur ?? 18}px`, `--bgimg:${bgCss(ui.bg || "mist", ui.bg_image, {v, dark: th.dark})}`);
   return {css: out.join(";"), theme: th, name: t};
 }
 
