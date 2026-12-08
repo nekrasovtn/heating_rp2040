@@ -1383,7 +1383,7 @@ class BoilernayaPanel extends HTMLElement {
   set narrow(v) { if (this._narrow !== v) { this._narrow = v; this._queue(true); } }
   set hass(h) { this._hass = h; if (!this._cfg && !this._loading) this._load(); this._queue(); }
   connectedCallback() {
-    this._ro = new ResizeObserver(() => { const c = (this.clientWidth || 1000) < 820; if (c !== this._compact) { this._compact = c; this._queue(true); } });
+    this._ro = new ResizeObserver(() => { if (this._calcCompact()) this._queue(true); });
     this._ro.observe(this);
     this._iv = setInterval(() => this._refreshHist(), 60000);
     window.addEventListener("keydown", this._esc);
@@ -1406,7 +1406,10 @@ class BoilernayaPanel extends HTMLElement {
     if (this._raf) return;
     this._raf = setTimeout(() => { this._raf = null; this._maybeRender(); }, 200);
   }
+  /** ширина панели: компактные схемы до 820 px (ширину берём при каждой отрисовке - наблюдатель мог сработать до раскладки) */
+  _calcCompact() { const w = this.getBoundingClientRect().width; if (!w) return false; const c = w < 820; if (c === this._compact) return false; this._compact = c; return true; }
   _sigOf() {
+    this._calcCompact();
     const s = this._hass.states;
     let g = [this._page, this._drawer, this._unlocked, this._compact, this._narrow, this._chart && this._chart.stamp].join("|");
     for (const e of this._used) { const x = s[e]; g += x ? x.state + "|" + (x.attributes.temperature ?? "") + (x.attributes.current_temperature ?? "") + (x.attributes.hvac_action ?? "") + (x.attributes.preset_mode ?? "") : "-"; }
