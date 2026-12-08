@@ -341,6 +341,15 @@ bool HaLink::pullClimate2(SystemState& state) {
     state.haWindAheadMs = (c5[1] != 0x7FFF && wa >= 0 && wa <= 600) ? wa / 10.0f : NAN;
     if (c5[2] <= 200) state.windCoef = c5[2] / 100.0f;
   } else { state.haWindNowMs = NAN; state.haWindAheadMs = NAN; }
+  // v7.7: фазы сети для экрана схемы (старый ESP ответит ошибкой -> «—»)
+  uint16_t el[REG_ELEC_COUNT];
+  if (_modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_ELEC_BASE, el, REG_ELEC_COUNT) == 0) {
+    for (int i = 0; i < 3; i++) {
+      int16_t v = (int16_t)el[i], a = (int16_t)el[3 + i];
+      state.phaseV[i] = (el[i] != 0x7FFF && v >= 0 && v <= 400) ? (float)v : NAN;
+      state.phaseA[i] = (el[3 + i] != 0x7FFF && a >= 0 && a <= 1000) ? a / 10.0f : NAN;
+    }
+  } else for (int i = 0; i < 3; i++) { state.phaseV[i] = NAN; state.phaseA[i] = NAN; }
   return true;
 }
 

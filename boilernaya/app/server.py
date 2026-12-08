@@ -280,13 +280,13 @@ async def collect() -> dict:
              "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution",
              "current_temperature", "hvac_action", "target_temp_low")
     cand = {"energy": [], "power": [], "media_player": [], "weather": [],
-            "temperature": [], "illuminance": [], "wind": [], "percent": []}
+            "temperature": [], "illuminance": [], "wind": [], "percent": [], "voltage": [], "current": []}
     for s in states:
         a = s.get("attributes", {})
         dom = s["entity_id"].split(".")[0]
         row = {"entity_id": s["entity_id"], "name": a.get("friendly_name", s["entity_id"]),
                "state": s.get("state"), "unit": a.get("unit_of_measurement")}
-        if dom == "sensor" and a.get("device_class") in ("energy", "power", "temperature", "illuminance"):
+        if dom == "sensor" and a.get("device_class") in ("energy", "power", "temperature", "illuminance", "voltage", "current"):
             cand[a["device_class"]].append(row)
         elif dom == "sensor" and (a.get("device_class") == "wind_speed"
                                   or a.get("unit_of_measurement") in ("m/s", "km/h", "mph")):

@@ -66,17 +66,21 @@ struct LegacyTempRegs : BnRegs { uint16_t ir[20] = {0};
   bool readInput(uint16_t a, uint16_t& v) override { if (a >= 20) return false; v = ir[a]; return true; } };
 static LegacyTempRegs legacyTemps;
 // экран прежней прошивки: HR 0..17, coils 0..8, IR 0..7, DI 0
+// (ext = true - экран «Бойлерной» 1.1: ещё HR 100..233 и «почтовый ящик» IR 100..102)
 struct ScreenRegs : BnRegs { uint16_t hr[18] = {0}, ir[8] = {0, 50, 45, 30, 22, 0, 0, 40}; bool co[9] = {}, di = false;
-  bool readHolding(uint16_t a, uint16_t& v) override { if (a >= 18) return false; v = hr[a]; return true; }
-  bool writeHolding(uint16_t a, uint16_t v) override { if (a >= 18) return false; hr[a] = v; return true; }
+  bool ext = false; uint16_t x[134] = {0}; uint16_t mseq = 0, mid = 0, mval = 0;
+  bool readHolding(uint16_t a, uint16_t& v) override { if (ext && a >= 100 && a < 234) { v = x[a - 100]; return true; } if (a >= 18) return false; v = hr[a]; return true; }
+  bool writeHolding(uint16_t a, uint16_t v) override { if (ext && a >= 100 && a < 234) { x[a - 100] = v; return true; } if (a >= 18) return false; hr[a] = v; return true; }
   bool readCoil(uint16_t a, bool& v) override { if (a >= 9) return false; v = co[a]; return true; }
   bool writeCoil(uint16_t a, bool v) override { if (a >= 9) return false; co[a] = v; return true; }
-  bool readInput(uint16_t a, uint16_t& v) override { if (a >= 8) return false; v = ir[a]; return true; }
+  bool readInput(uint16_t a, uint16_t& v) override {
+    if (ext && a == 100) { v = mseq; return true; } if (ext && a == 101) { v = mid; return true; } if (ext && a == 102) { v = mval; return true; }
+    if (a >= 8) return false; v = ir[a]; return true; }
   bool readDiscrete(uint16_t a, bool& v) override { if (a) return false; v = di; return true; } };
 static ScreenRegs screenRegs; static HardwareSerial screenPort; static BnSlave screenSl;
-struct ThermoRegsT : BnRegs { uint16_t hr[24] = {0}; uint16_t seq = 0, sp = 0;
-  bool readHolding(uint16_t a, uint16_t& v) override { if (a >= 24) return false; v = hr[a]; return true; }
-  bool writeHolding(uint16_t a, uint16_t v) override { if (a >= 24) return false; hr[a] = v; return true; }
+struct ThermoRegsT : BnRegs { uint16_t hr[32] = {0}; uint16_t seq = 0, sp = 0; int n = 24;   // n = 32 - термостат 1.1
+  bool readHolding(uint16_t a, uint16_t& v) override { if (a >= n) return false; v = hr[a]; return true; }
+  bool writeHolding(uint16_t a, uint16_t v) override { if (a >= n) return false; hr[a] = v; return true; }
   bool readInput(uint16_t a, uint16_t& v) override { if (a == 0) { v = seq; return true; } if (a == 1) { v = sp; return true; } if (a == 2) { v = 1; return true; } return false; } };
 static ThermoRegsT thermoRegs; static HardwareSerial thermoPort; static BnSlave thermoSl;
 static HardwareSerial relayPort, espPort; static BnSlave relay, esp; static RelayRegs relayRegs; static EspRegs espRegs;
@@ -399,16 +403,16 @@ int main() {
     uint16_t x[2]; CHECK(mb.readInputRegisters(56, 0x10, x, 2) == 0 && x[0] == 587 && x[1] == 650, "новые регистры: вода и уставка с десятыми"); }
 
   printf("15. Термостат комнаты (зона 1, адрес 80)\n");
-  { Thermostats th(mb); SystemState st{}; st.zoneAirSensorOk[0] = true; st.zoneAirTemp[0] = 21.4f; st.zoneSetpoint[0] = 22.0f;
+  { Thermostats th(mb); OtLink ot(mb); SystemState st{}; st.zoneAirSensorOk[0] = true; st.zoneAirTemp[0] = 21.4f; st.zoneSetpoint[0] = 22.0f;
     st.zoneValveOn[0] = true; st.outdoorTemp = -7.2f; st.currentMinuteOfDay = 14 * 60 + 37;
-    for (int i = 0; i < 40; i++) { g_nowUs += 400000; th.update(st, millis()); }
+    for (int i = 0; i < 40; i++) { g_nowUs += 400000; th.update(st, ot, millis()); }
     CHECK(th.present(0) && !th.present(1), "термостат зоны 1 найден, зоны 2 - нет");
     CHECK(thermoRegs.hr[1] == 214 && thermoRegs.hr[3] == 220 && (thermoRegs.hr[4] & 1) && (int16_t)thermoRegs.hr[5] == -72 && thermoRegs.hr[6] == 877,
           "на термостате: воздух 21,4°, уставка 22°, греет, улица −7,2°, 14:37");
     char nm[33] = {0}; for (int k = 0; k < 16; k++) { nm[k * 2] = thermoRegs.hr[8 + k] >> 8; nm[k * 2 + 1] = thermoRegs.hr[8 + k] & 0xFF; }
     CHECK(strcmp(nm, "Кухня") == 0, "название зоны - «Кухня» (UTF-8, без пробела)");
     thermoRegs.seq = 5; thermoRegs.sp = 235; bool ch = false;
-    for (int i = 0; i < 40 && !ch; i++) { g_nowUs += 400000; ch = th.update(st, millis()); }
+    for (int i = 0; i < 40 && !ch; i++) { g_nowUs += 400000; ch = th.update(st, ot, millis()); }
     CHECK(ch && fabs(st.zoneSetpoint[0] - 23.5f) < 0.01 && th.pendingId == 3 && th.pendingVal == 235, "уставку 23,5° с термостата логика применила и передаёт в HA"); }
 
   printf("16. Таблица датчиков прежнего формата (16 мест) читается, новые места (воздух у всех зон) пустые\n");
@@ -423,6 +427,38 @@ int main() {
     CHECK(memcmp(h6.slotAddress(9), R, 8) == 0, "назначение бойлера из старого файла сохранилось");
     bool empty = true; for (int s = 13; s < SENSOR_COUNT; s++) for (int b = 0; b < 8; b++) if (h6.slotAddress(s)[b]) empty = false;
     CHECK(SENSOR_COUNT == 19 && empty && ZONES[0].airSensorIdx == 13 && ZONES[5].airSensorIdx == 18, "новые места «воздух» зон 1–6 (слоты 13–18) пустые - зоны работают как раньше"); }
+
+  printf("17. Термостат 1.1: котёл, погода и мощность зоны (прежний 1.0 - не мешают)\n");
+  { thermoRegs.n = 32; Thermostats th(mb); OtLink ot(mb); SystemState st{};
+    st.zoneAirSensorOk[0] = true; st.zoneAirTemp[0] = 21.0f; st.zoneSetpoint[0] = 22.0f; st.zoneDutyPct[0] = 37.4f;
+    st.supplyTemp = 38.2f; st.boilerTemp = 51.0f; st.haOutdoorDelta = -2.5f; st.pumpFloorOn = true; st.boilerDemandOn = true; st.totalDutyPct = 30;
+    otRegs.flame = true; otRegs.temp = 61; g_nowUs += 6000000; ot.update(st, millis());
+    for (int i = 0; i < 40; i++) { g_nowUs += 400000; th.update(st, ot, millis()); }
+    CHECK(th.present(0) && (thermoRegs.hr[24] & 1) && (thermoRegs.hr[24] & 2) && (thermoRegs.hr[24] & 4), "флаги: пламя, запрос тепла, насос пола");
+    CHECK(thermoRegs.hr[25] == 382 && thermoRegs.hr[26] == 510 && thermoRegs.hr[27] == (uint16_t)lroundf(ot.boilerTemp() * 10) && thermoRegs.hr[28] == 37 && (int16_t)thermoRegs.hr[29] == -25 && thermoRegs.hr[31] == 30,
+          "подача 38,2°, бойлер 51°, вода котла (с OpenTherm), мощность зоны 37 %, прогноз −2,5°, дом 30 %");
+    thermoRegs.n = 24; }
+
+  printf("18. Экран «Бойлерной» 1.1: расширенный блок и уставки всех зон с экрана\n");
+  { screenRegs.ext = true; SystemState st{}; OtLink ot(mb); LegacyScreen scr(mb);
+    st.boilerTemp = 52.4f; st.boilerSetpoint = 55; st.supplyTemp = 38.0f; st.outdoorTemp = -7.2f; st.recircPulsePeriodMin = 30;
+    st.zoneAirSensorOk[1] = true; st.zoneAirTemp[1] = 23.4f; st.zoneSetpoint[1] = 22.0f; st.zoneValveOn[1] = true;
+    st.zoneModeRequested[6] |= ZONE_INACTIVE_BIT; st.phaseV[0] = 228; st.phaseA[0] = 4.2f; st.pumpFloorOn = true;
+    g_nowUs += 3000000; scr.update(st, ot, millis());
+    CHECK(scr.extOk() && screenRegs.x[2] == 524 && screenRegs.x[3] == 550 && (int16_t)screenRegs.x[8] == -72 && screenRegs.x[14] == 30,
+          "бойлер 52,4°, уставка 55°, улица −7,2°, рециркуляция 30 мин - с десятыми");
+    CHECK(screenRegs.x[22] == 234 && screenRegs.x[36] == 220 && (screenRegs.x[13] & 2) && !(screenRegs.x[12] & 64) && (screenRegs.x[1] & 4),
+          "зона 2: воздух 23,4°, уставка 22°, греет; зона 7 выключена; насос пола");
+    CHECK(screenRegs.x[15] == 228 && screenRegs.x[18] == 42 && screenRegs.x[16] == 0x7FFF, "фаза 1: 228 В, 4,2 А; фазы 2 - нет данных");
+    char nm[25] = {0}; for (int k = 0; k < 12; k++) { nm[k * 2] = screenRegs.x[50 + 12 + k] >> 8; nm[k * 2 + 1] = screenRegs.x[50 + 12 + k] & 0xFF; }
+    CHECK(strcmp(nm, ZONES[1].name) == 0 || strncmp(nm, ZONES[1].name, strlen(nm)) == 0, "названия зон переданы");
+    screenRegs.mseq = 1; screenRegs.mid = SUG_ZONE_SETPOINT_1 + 1; screenRegs.mval = 235;     // первое чтение - только запомнить
+    g_nowUs += 3000000; scr.update(st, ot, millis());
+    screenRegs.mseq = 2; g_nowUs += 3000000; bool ch = scr.update(st, ot, millis());
+    CHECK(ch && fabs(st.zoneSetpoint[1] - 23.5f) < 0.01 && scr.pendingId == SUG_ZONE_SETPOINT_1 + 1 && scr.pendingVal == 235, "уставка зоны 2 с экрана: 23,5° применена и уходит в HA");
+    screenRegs.mseq = 3; screenRegs.mid = SUG_SYSTEM_MODE; screenRegs.mval = 3; g_nowUs += 3000000; ch = scr.update(st, ot, millis());
+    CHECK(ch && st.systemMode == SYS_MODE_SUMMER, "«лето» с нового вида экрана");
+    screenRegs.ext = false; }
 
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;

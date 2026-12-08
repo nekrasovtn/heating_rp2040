@@ -73,14 +73,28 @@ uint16_t inputRegisters[numInputRegisters];       // Modbus Input Registers (т�
 //const int8_t dePin = 40;                // Управляющий pin для RS-485
 // Те же регистры, что у ModbusRTUSlave в прошивке-примере (логика их и читает):
 // coils 0..8, DI 0, holding 0..17, input 0..7. Плюс паспорт и приём прошивки (BnModule).
+// v1.1: расширенный блок от модуля логики 7.7 (HR 100..233) и «почтовый ящик» новых видов (IR 100..102)
+#define EXT_HR_BASE 100
+#define EXT_HR_N    134
+volatile uint16_t extHr[EXT_HR_N];
+volatile unsigned long extLastMs = 0;
+volatile uint16_t extSeq = 0, extId = 0, extVal = 0;
 class ScreenRegs : public BnRegs {
 public:
   bool readCoil(uint16_t a, bool& v) override { if (a >= numCoils) return false; v = coils[a]; return true; }
   bool writeCoil(uint16_t a, bool v) override { if (a >= numCoils) return false; coils[a] = v; return true; }
   bool readDiscrete(uint16_t a, bool& v) override { if (a >= numDiscreteInputs) return false; v = discreteInputs[a]; return true; }
-  bool readHolding(uint16_t a, uint16_t& v) override { if (a >= numHoldingRegisters) return false; v = holdingRegisters[a]; return true; }
-  bool writeHolding(uint16_t a, uint16_t v) override { if (a >= numHoldingRegisters) return false; holdingRegisters[a] = v; return true; }
-  bool readInput(uint16_t a, uint16_t& v) override { if (a >= numInputRegisters) return false; v = inputRegisters[a]; return true; }
+  bool readHolding(uint16_t a, uint16_t& v) override {
+    if (a >= EXT_HR_BASE && a < EXT_HR_BASE + EXT_HR_N) { v = extHr[a - EXT_HR_BASE]; return true; }
+    if (a >= numHoldingRegisters) return false; v = holdingRegisters[a]; return true; }
+  bool writeHolding(uint16_t a, uint16_t v) override {
+    if (a >= EXT_HR_BASE && a < EXT_HR_BASE + EXT_HR_N) { extHr[a - EXT_HR_BASE] = v; if (a == EXT_HR_BASE) extLastMs = millis(); return true; }
+    if (a >= numHoldingRegisters) return false; holdingRegisters[a] = v; return true; }
+  bool readInput(uint16_t a, uint16_t& v) override {
+    if (a == 100) { v = extSeq; return true; }
+    if (a == 101) { v = extId; return true; }
+    if (a == 102) { v = extVal; return true; }
+    if (a >= numInputRegisters) return false; v = inputRegisters[a]; return true; }
 };
 ScreenRegs screenRegs;
 BnSlave modbus;                  // Modbus экземпляр (имя - как в примере)

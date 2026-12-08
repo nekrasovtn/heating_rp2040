@@ -288,7 +288,7 @@ void loop() {
     if (!sugActive && !sugSeq) sugSeq = (uint16_t)(micros() | 1);   // после перезагрузки номер не повторяет прежний
     static uint8_t sugId = 0; static int16_t sugVal = 0;
     if (!fwUpdate.busy() && screen.update(state, otLink, now)) { sugId = screen.pendingId; sugVal = screen.pendingVal; sugSeq++; sugAt = 0; sugActive = true; }
-    if (!fwUpdate.busy() && thermos.update(state, now)) { sugId = thermos.pendingId; sugVal = thermos.pendingVal; sugSeq++; sugAt = 0; sugActive = true; }
+    if (!fwUpdate.busy() && thermos.update(state, otLink, now)) { sugId = thermos.pendingId; sugVal = thermos.pendingVal; sugSeq++; sugAt = 0; sugActive = true; }
     if (sugActive && now - sugAt >= 2000UL) {      // повторяем, пока шлюз не подтвердит (0x05FB = наш номер)
       sugAt = now;
       uint16_t ack = 0;

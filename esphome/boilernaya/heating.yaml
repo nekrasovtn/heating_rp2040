@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.18.2"
+    version: "3.19.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -464,6 +464,13 @@ globals:
   - id: g_fw_mod_ver
     type: int
     initial_value: '0'
+  # v3.19: фазы сети из HA (для экрана схемы модульной системы): V1..V3, A1..A3 и время прихода
+  - id: g_el
+    type: 'float[6]'
+    initial_value: '{NAN,NAN,NAN,NAN,NAN,NAN}'
+  - id: g_el_ms
+    type: 'uint32_t[6]'
+    initial_value: '{0,0,0,0,0,0}'
   - id: g_mod_tab
     type: std::array<uint16_t, 64>
     initial_value: 'std::array<uint16_t, 64>{}'
@@ -1793,6 +1800,25 @@ modbus_server:
         value_type: U_WORD
         read_lambda: 'return id(g_mod_tab)[63];'
         write_lambda: 'id(g_mod_tab)[63] = x; return true;'
+      # v3.19: фазы сети (V целые, A ×10; 0x7FFF - нет или старше 15 мин) - читает модуль логики 7.7
+      - address: 0x0690
+        value_type: S_WORD
+        read_lambda: 'return (isnan(id(g_el)[0]) || millis() - id(g_el_ms)[0] > 900000UL) ? (int16_t)0x7FFF : (int16_t)lroundf(id(g_el)[0] * 1.0f);'
+      - address: 0x0691
+        value_type: S_WORD
+        read_lambda: 'return (isnan(id(g_el)[1]) || millis() - id(g_el_ms)[1] > 900000UL) ? (int16_t)0x7FFF : (int16_t)lroundf(id(g_el)[1] * 1.0f);'
+      - address: 0x0692
+        value_type: S_WORD
+        read_lambda: 'return (isnan(id(g_el)[2]) || millis() - id(g_el_ms)[2] > 900000UL) ? (int16_t)0x7FFF : (int16_t)lroundf(id(g_el)[2] * 1.0f);'
+      - address: 0x0693
+        value_type: S_WORD
+        read_lambda: 'return (isnan(id(g_el)[3]) || millis() - id(g_el_ms)[3] > 900000UL) ? (int16_t)0x7FFF : (int16_t)lroundf(id(g_el)[3] * 10.0f);'
+      - address: 0x0694
+        value_type: S_WORD
+        read_lambda: 'return (isnan(id(g_el)[4]) || millis() - id(g_el_ms)[4] > 900000UL) ? (int16_t)0x7FFF : (int16_t)lroundf(id(g_el)[4] * 10.0f);'
+      - address: 0x0695
+        value_type: S_WORD
+        read_lambda: 'return (isnan(id(g_el)[5]) || millis() - id(g_el_ms)[5] > 900000UL) ? (int16_t)0x7FFF : (int16_t)lroundf(id(g_el)[5] * 10.0f);'
       # v3.18: слоты 13..18 (у каждой зоны и воздух, и пол; RP 7.3 классическая / 7.6 модульная)
       - address: 0x0270
         value_type: U_WORD
@@ -4145,6 +4171,73 @@ number:
     entity_category: config
     set_action:
       - lambda: 'id(g_ha_solar_ahead) = x; id(g_ha_solar_ms) = millis();'
+  # v3.19: фазы сети - пишет компонент «Бойлерная» из выбранных в приложении датчиков (вкладка «Энергия»)
+  - platform: template
+    name: "EL1 Фаза 1: напряжение"
+    min_value: 0
+    max_value: 400
+    step: 1
+    optimistic: true
+    unit_of_measurement: "V"
+    entity_category: config
+    mode: box
+    set_action:
+      - lambda: 'id(g_el)[0] = x; id(g_el_ms)[0] = millis();'
+  - platform: template
+    name: "EL2 Фаза 2: напряжение"
+    min_value: 0
+    max_value: 400
+    step: 1
+    optimistic: true
+    unit_of_measurement: "V"
+    entity_category: config
+    mode: box
+    set_action:
+      - lambda: 'id(g_el)[1] = x; id(g_el_ms)[1] = millis();'
+  - platform: template
+    name: "EL3 Фаза 3: напряжение"
+    min_value: 0
+    max_value: 400
+    step: 1
+    optimistic: true
+    unit_of_measurement: "V"
+    entity_category: config
+    mode: box
+    set_action:
+      - lambda: 'id(g_el)[2] = x; id(g_el_ms)[2] = millis();'
+  - platform: template
+    name: "EL4 Фаза 1: ток"
+    min_value: 0
+    max_value: 100
+    step: 0.1
+    optimistic: true
+    unit_of_measurement: "A"
+    entity_category: config
+    mode: box
+    set_action:
+      - lambda: 'id(g_el)[3] = x; id(g_el_ms)[3] = millis();'
+  - platform: template
+    name: "EL5 Фаза 2: ток"
+    min_value: 0
+    max_value: 100
+    step: 0.1
+    optimistic: true
+    unit_of_measurement: "A"
+    entity_category: config
+    mode: box
+    set_action:
+      - lambda: 'id(g_el)[4] = x; id(g_el_ms)[4] = millis();'
+  - platform: template
+    name: "EL6 Фаза 3: ток"
+    min_value: 0
+    max_value: 100
+    step: 0.1
+    optimistic: true
+    unit_of_measurement: "A"
+    entity_category: config
+    mode: box
+    set_action:
+      - lambda: 'id(g_el)[5] = x; id(g_el_ms)[5] = millis();'
   # v6.5: ветер - HA пишет текущий и ожидаемый (через 2-5 ч), м/с; поправка - °C эффективной температуры на 1 м/с сверх обычного ветра
   - platform: template
     name: "Ветер 1: сейчас"

@@ -1,4 +1,4 @@
-// Интерфейс термостата комнаты: мягкий светлый фон, крупная температура воздуха, кольцо уставки,
+// Вид «Обычный» термостата: мягкий светлый фон, крупная температура воздуха, кольцо уставки,
 // кнопки «−» / «+», состояние зоны. Долгое нажатие на название - выбор зоны (1..7).
 #include "thermo_ui.h"
 #include "lvgl.h"
@@ -26,7 +26,6 @@ static lv_obj_t *zone_box;
 static float g_sp = NAN, g_local = NAN;
 static uint32_t g_edit_ms = 0;
 static lv_timer_t* commit_timer;
-static int g_zone = 1;
 
 static void fmt_t(char* b, size_t n, float t, const char* suffix) {
   if (isnan(t)) { snprintf(b, n, "—%s", suffix); return; }
@@ -69,13 +68,7 @@ static void arc_cb(lv_event_t* e) {
   show_sp(g_local, true);
 }
 
-static void zone_pick_cb(lv_event_t* e) {
-  int z = (int)(intptr_t)lv_event_get_user_data(e);
-  lv_obj_add_flag(zone_box, LV_OBJ_FLAG_HIDDEN);
-  if (z >= 1 && z <= 7 && z != g_zone) thermo_ui_on_zone(z);
-}
-
-static void name_long_cb(lv_event_t* e) { (void)e; lv_obj_clear_flag(zone_box, LV_OBJ_FLAG_HIDDEN); lv_obj_move_foreground(zone_box); }
+static void name_long_cb(lv_event_t* e) { (void)e; thermo_picker_show(zone_box); }
 
 static lv_obj_t* round_btn(lv_obj_t* parent, const char* txt, int dx, intptr_t dir) {
   lv_obj_t* b = lv_btn_create(parent);
@@ -98,7 +91,7 @@ static lv_obj_t* round_btn(lv_obj_t* parent, const char* txt, int dx, intptr_t d
   return b;
 }
 
-void thermo_ui_init(void) {
+lv_obj_t* t1_create(void) {
   scr = lv_obj_create(NULL);
   lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(scr, lv_color_hex(0xf6efe6), 0);          // мягкий тёплый градиент
@@ -170,46 +163,14 @@ void thermo_ui_init(void) {
   lv_obj_set_style_text_color(lb_info, C_MUTED, 0);
   lv_obj_align(lb_info, LV_ALIGN_BOTTOM_MID, 0, -36);
 
-  // выбор зоны (долгое нажатие на название)
-  zone_box = lv_obj_create(scr);
-  lv_obj_set_size(zone_box, 380, 380);
-  lv_obj_center(zone_box);
-  lv_obj_set_style_radius(zone_box, 24, 0);
-  lv_obj_set_style_bg_color(zone_box, C_CARD, 0);
-  lv_obj_set_style_border_color(zone_box, C_LINE, 0);
-  lv_obj_set_style_shadow_width(zone_box, 30, 0);
-  lv_obj_set_style_shadow_opa(zone_box, LV_OPA_20, 0);
-  lv_obj_set_flex_flow(zone_box, LV_FLEX_FLOW_ROW_WRAP);
-  lv_obj_set_flex_align(zone_box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_t* cap = lv_label_create(zone_box);
-  lv_label_set_text(cap, "Какая это комната?");
-  lv_obj_set_width(cap, 340);
-  lv_obj_set_style_text_align(cap, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(cap, &bn_font_20, 0);
-  lv_obj_set_style_text_color(cap, C_MUTED, 0);
-  for (int z = 1; z <= 7; z++) {
-    lv_obj_t* b = lv_btn_create(zone_box);
-    lv_obj_set_size(b, 96, 72);
-    lv_obj_set_style_radius(b, 16, 0);
-    lv_obj_set_style_bg_color(b, lv_color_hex(0xf1ebe3), 0);
-    lv_obj_set_style_shadow_width(b, 0, 0);
-    lv_obj_t* l = lv_label_create(b);
-    char t[16]; snprintf(t, sizeof t, "Зона %d", z);
-    lv_label_set_text(l, t);
-    lv_obj_set_style_text_font(l, &bn_font_20, 0);
-    lv_obj_set_style_text_color(l, C_INK, 0);
-    lv_obj_center(l);
-    lv_obj_add_event_cb(b, zone_pick_cb, LV_EVENT_CLICKED, (void*)(intptr_t)z);
-  }
-  lv_obj_add_flag(zone_box, LV_OBJ_FLAG_HIDDEN);
+  zone_box = thermo_picker_create(scr, false);   // выбор зоны и вида (долгое нажатие на название)
 
   commit_timer = lv_timer_create(commit_cb, 300, NULL);
-  lv_scr_load(scr);
+  return scr;
 }
 
-void thermo_ui_update(const thermo_view_t* v) {
+void t1_update(const thermo_view_t* v) {
   char b[64];
-  g_zone = v->zone;
   lv_label_set_text(lb_name, v->name[0] ? v->name : "Комната");
   if (v->minute >= 0) { snprintf(b, sizeof b, "%02d:%02d", v->minute / 60, v->minute % 60); lv_label_set_text(lb_time, b); }
   else lv_label_set_text(lb_time, "");

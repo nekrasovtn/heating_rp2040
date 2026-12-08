@@ -1177,7 +1177,17 @@ function secEnergy() {
   <h3>Вводной счётчик дома (необязательно)</h3><div class="hint">Счётчики электроэнергии всех фаз на вводе — покажем расход всего дома${gas ? "" : " и «дом без котла»"}.</div>
   ${picker("house_meters", o.house_meters, C().energy)}
   <h3>Мощность на вводе (необязательно)</h3>${picker("house_power", o.house_power, C().power)}
+  ${isModular() ? phasesPick() : ""}
   <label class="field"><span>Тариф на электроэнергию, ₽ за кВт·ч (0 — брать цену из настроек контроллера)</span><input type="number" min="0" step="0.01" data-opt="tariff" value="${o.tariff}"></label>`;
+}
+// модульная система: фазы сети на экране схемы (вкладка «Котельная» и продвинутый вид)
+function phasesPick() {
+  const o = draft.options, c = C();
+  const sel = (k, items, unit) => `<select data-opt="${k}" style="width:100%"><option value="">— нет —</option>${(items || []).map(i => `<option value="${esc(i.entity_id)}" ${o[k] === i.entity_id ? "selected" : ""}>${esc(i.name)} · ${esc(i.state ?? "")} ${esc(i.unit ?? unit)}</option>`).join("")}</select>`;
+  return `<h3>Фазы на экране схемы (необязательно)</h3><div class="hint">Напряжение и ток каждой фазы ввода — экран схемы покажет их на вкладке «Котельная» и в продвинутом виде. Нужны ESP отопления 3.19, модуль логики 7.7 и экран 1.1.</div>
+  <div style="display:grid;grid-template-columns:auto 1fr 1fr;gap:8px;align-items:center;margin-top:8px">
+    <span></span><small class="muted">Напряжение, В</small><small class="muted">Ток, А</small>
+    ${[1, 2, 3].map(i => `<b>L${i}</b>${sel("el_v" + i, c.voltage, "В")}${sel("el_a" + i, c.current, "А")}`).join("")}</div>`;
 }
 function energyBad() {
   const o = draft.options;

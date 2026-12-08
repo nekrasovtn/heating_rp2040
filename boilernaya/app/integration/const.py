@@ -142,6 +142,9 @@ H = {  # отопление (termo2)
     "wind_now": "number/Ветер 1: сейчас",
     "wind_ahead": "number/Ветер 2: через 2–5 ч",
     "ha_outdoor": "number/HA 1: улица по погоде",       # прошивка ESP 3.11+
+    # v0.13: фазы сети для экрана схемы (ESP 3.19+)
+    "el_v1": "number/EL1 Фаза 1: напряжение", "el_v2": "number/EL2 Фаза 2: напряжение", "el_v3": "number/EL3 Фаза 3: напряжение",
+    "el_a1": "number/EL4 Фаза 1: ток", "el_a2": "number/EL5 Фаза 2: ток", "el_a3": "number/EL6 Фаза 3: ток",
     "ha_solar": "number/HA 2: солнце сейчас",
     "ha_solar_ahead": "number/HA 3: солнце через час",
     "alert_water": "binary_sensor/Тревога 1: нет горячей воды",

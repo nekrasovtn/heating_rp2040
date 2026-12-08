@@ -1,10 +1,11 @@
 #include "thermostats.h"
 #include "config.h"
 #include "legacy_screen.h"   // SUG_ZONE_SETPOINT_1
+#include "ot_link.h"
 
 static uint16_t t10(float v) { return isnan(v) ? 0x8000 : (uint16_t)(int16_t)lroundf(v * 10.0f); }
 
-bool Thermostats::update(SystemState& st, unsigned long nowMs) {
+bool Thermostats::update(SystemState& st, const OtLink& ot, unsigned long nowMs) {
   if (nowMs - _lastStepMs < THERMO_PERIOD_MS / ZONE_COUNT) return false;   // по одному термостату за шаг
   _lastStepMs = nowMs;
   uint8_t i = _next; _next = (_next + 1) % ZONE_COUNT;
@@ -31,6 +32,19 @@ bool Thermostats::update(SystemState& st, unsigned long nowMs) {
     return false;
   }
   _fails[i] = 0; _present[i] = true;
+  {   // v7.7: данные для продвинутого вида (термостат 1.0 ответит ошибкой - не страшно)
+    uint16_t x[THERMO_HR_EXT];
+    x[0] = (ot.flame() ? 1 : 0) | (st.boilerDemandOn ? 2 : 0) | (st.pumpFloorOn ? 4 : 0) | (st.boilerHeating ? 8 : 0)
+         | (ot.linkOk() ? 16 : 0) | (st.floorHeatingBlocked ? 32 : 0);
+    x[1] = t10(st.supplyTemp);
+    x[2] = t10(st.boilerTemp);
+    x[3] = t10(ot.boilerTemp());
+    x[4] = (uint16_t)constrain(lroundf(st.zoneDutyPct[i]), 0, 100);
+    x[5] = t10(st.haOutdoorDelta);
+    x[6] = t10(st.zoneEffectiveSetpoint[i]);
+    x[7] = (uint16_t)constrain(lroundf(st.totalDutyPct), 0, 100);
+    _mb.writeMultipleHoldingRegisters(addr, THERMO_HR_COUNT, x, THERMO_HR_EXT);
+  }
   uint16_t r[2];
   if (_mb.readInputRegisters(addr, 0, r, 2) != 0) return false;
   if (!_haveSeq[i]) { _haveSeq[i] = true; _seq[i] = r[0]; return false; }     // первое чтение - только запомнить

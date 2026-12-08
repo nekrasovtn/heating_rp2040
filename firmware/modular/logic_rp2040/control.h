@@ -141,6 +141,8 @@ struct SystemState {
   bool     espSynced          = false;  // ESP подтвердил синхронизацию (копия REG_SET_ESP_SYNCED)
   // Вычисленное (уходит в HA, блок REG_CLIM_*):
   float    outdoorTemp        = NAN;
+  float    phaseV[3]          = {NAN, NAN, NAN};   // v7.7: фазы сети из HA (через ESP 3.19) - для экрана схемы
+  float    phaseA[3]          = {NAN, NAN, NAN};
   uint8_t  outdoorSource      = 0;      // 0=нет, 1=датчик на RP, 2=погода из HA
   float    solarIdx           = NAN;    // 0..100 % (NAN = источника нет)
   uint8_t  solarActual        = 0;      // 0=нет, 1=HA, 2=BH1750, 3=VEML7700, 4=аналоговый

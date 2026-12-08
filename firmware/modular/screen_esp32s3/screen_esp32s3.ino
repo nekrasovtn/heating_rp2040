@@ -6,6 +6,11 @@
 //    * паспорт модуля и ОБНОВЛЕНИЕ ИЗ ПРИЛОЖЕНИЯ: по WiFi из Home Assistant (секунды),
 //      без WiFi - по шине RS-485 через модуль логики (около получаса);
 //    * имя/пароль WiFi и MQTT не в исходниках, а в памяти модуля (см. net_config.h, secrets_example.h).
+//  v1.1:
+//    * три вида: «Пример» (как было), «Новый» (карточки и вкладки), «Продвинутый» (анимированная
+//      схема) - см. screen_views.h; на «Примере» вид меняется долгим нажатием на часы;
+//    * отрисовка в отдельной задаче, быстрые буферы (doDisplay.h) - анимации плавные;
+//    * с модулем логики 7.7: все зоны с названиями, котёл, фазы сети, уставки всех зон с экрана.
 //
 //  Arduino IDE: плата «ESP32S3 Dev Module», PSRAM: OPI PSRAM, Flash Size: 16MB,
 //  Partition Scheme: «16M Flash (3MB APP/9.9MB FATFS)» - ДВЕ области приложения, иначе
@@ -13,7 +18,7 @@
 //  Библиотеки: lvgl 8.3.11 (+ lv_conf.h), GFX Library for Arduino 1.3.1, TAMC_GT911,
 //  PubSubClient, GParser, GyverNTP, BnModule (firmware/modular/lib).
 // =======================================================================
-#define SCREEN_FW_VERSION 100      // 1.0.0
+#define SCREEN_FW_VERSION 110      // 1.1.0
 #include <Arduino_GFX_Library.h>
 #include <lvgl.h>
 #include "src/ui/ui.h"
@@ -30,6 +35,7 @@
 #include <GyverNTP.h>
 
 #include "doMbDataManage.h"
+#include "screen_views.h"
 
 // Константы для интервалов
 const unsigned long TIME_UPDATE_INTERVAL = 1000;     // 1 сек
@@ -54,6 +60,7 @@ void setup() {
 
   // Инициализация Modbus и дисплея
   MBsetup();
+  viewsSetup();       // вид экрана и яркость из памяти
 
   // Инициализация времени
   lastTimeUpdate = millis();
@@ -65,8 +72,9 @@ void loop() {
 
   // Обязательные частые вызовы
   //mqttLoop();         // Обслуживание MQTT
-  display_loop();     // Обслуживание дисплея
+  display_loop();     // Обслуживание дисплея (если задача отрисовки не запустилась)
   MBloop();           // Обслуживание Modbus
+  viewsLoop();        // новые виды экрана: данные раз в секунду
 
   // Обновление времени каждую секунду
   if (currentMillis - lastTimeUpdate >= TIME_UPDATE_INTERVAL) {
@@ -77,7 +85,9 @@ void loop() {
     int minutes = NTP.minute();
     char timeStr[6];
     snprintf(timeStr, sizeof(timeStr), "%02d:%02d", hours, minutes);
+    BN_LV_LOCK();
     lv_label_set_text(ui_LbTime, timeStr);
+    BN_LV_UNLOCK();
     
     // Обновление NTP
     NTP.tick();
@@ -88,10 +98,11 @@ void loop() {
     lastDataUpdate = currentMillis;
     mqttLoop();
     // Проверка и восстановление WiFi
+    BN_LV_LOCK();
     wifi_loop_status();
-    
     // Обновление данных на дисплее
     DMloop();
+    BN_LV_UNLOCK();
     
     // При необходимости обновить NTP
     if (NTP.statusChanged() && NTP.online()) {

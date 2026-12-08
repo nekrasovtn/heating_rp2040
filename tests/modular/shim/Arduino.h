@@ -27,6 +27,7 @@ inline void delay(unsigned long ms) { g_nowUs += ms * 1000; }
 inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
 inline long lroundf(float x) { return std::lround(x); }
+template <class T, class L, class H> inline T constrain(T x, L a, H b) { return x < (T)a ? (T)a : (x > (T)b ? (T)b : x); }
 struct Print {
   template <class T> size_t print(T) { return 0; }
   template <class T> size_t print(T, int) { return 0; }

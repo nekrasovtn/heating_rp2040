@@ -154,6 +154,8 @@
 // v6.5: ветер из HA (отдельная транзакция): 0: сейчас, м/с*10 (0x7FFF=нет)  1: через 2-5 ч, м/с*10  2: коэффициент, °C на м/с *100
 #define REG_CSET5_BASE             0x0052
 #define REG_CSET5_COUNT            3
+#define REG_ELEC_BASE              0x0690   // v7.7: фазы сети V1..V3 (В), A1..A3 (×10); 0x7FFF - нет (ESP 3.19)
+#define REG_ELEC_COUNT             6
 #define REG_CSET3_BASE             0x0060
 #define REG_CSET3_DAYNUM           0x0060   // дней с 1970-01-01 по местному времени (0xFFFF = нет времени)
 #define REG_CSET3_STER_ENABLE      0x0061   // 0/1; 0xFFFF = ESP ещё не подтянул эхо (RP игнорирует)
