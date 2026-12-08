@@ -15,11 +15,23 @@
 #ifndef SMALL_DISPLAY_ENABLED
 #define SMALL_DISPLAY_ENABLED 1
 #endif
+// v7.2.2: цветной экран ST7735 80×160 (8 проводов), подключён как в модуле OpenTherm примера:
+// DC GP0, RST GP1, SCLK GP2, MOSI(SDA) GP3, CS - на GND, подсветка (BLK) GP5 (ШИМ).
+// Такой экран не «ищется» - он просто рисуется (подключён или нет - контроллеру всё равно).
+// Пока выбран локальный I2C-датчик солнца (GP4/GP5), подсветкой GP5 не управляем.
+#ifndef SMALL_DISPLAY_ST7735
+#define SMALL_DISPLAY_ST7735 1
+#endif
+#define ST7735_DC     0
+#define ST7735_RST    1
+#define ST7735_SCLK   2
+#define ST7735_MOSI   3
+#define ST7735_BL     5
+#define ST7735_BRIGHT 55       // яркость подсветки 0..255 (как в примере)
 #define SMALL_DISPLAY_ADDR     0x3C
 #define SMALL_DISPLAY_SDA      26
 #define SMALL_DISPLAY_SCL      27
-#define SMALL_DISPLAY_SDA0     4           // запасная шина: I2C0 (как у датчика солнца)
-#define SMALL_DISPLAY_SCL0     5
+#define SMALL_DISPLAY_NO_WIRE0               // GP4/GP5 заняты (датчик солнца, подсветка ST7735)
 #define SMALL_DISPLAY_PERIOD   500UL
 #define SMALL_DISPLAY_RESCAN   60000UL     // нет экрана - искать раз в минуту
 
@@ -29,6 +41,8 @@ public:
   bool present() const { return _ok; }
 private:
   bool _ok = false, _wire = false, _bus0 = false;
+  bool _tftInit = false;
+  void drawTft(const SystemState& st);
   unsigned long _lastMs = 0, _lastProbeMs = 0;
   uint32_t _count = 0;
 };

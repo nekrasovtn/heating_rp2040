@@ -2,6 +2,11 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#if SMALL_DISPLAY_ST7735
+#include <Adafruit_ST7735.h>
+#include "small_display_icons.h"
+static Adafruit_ST7735 tft(-1, ST7735_DC, ST7735_MOSI, ST7735_SCLK, ST7735_RST);   // как в примере (CS на GND)
+#endif
 
 static Adafruit_SSD1306* oled = nullptr;
 
@@ -20,8 +25,59 @@ static bool probe(TwoWire& w, uint8_t& addr) {
   return false;
 }
 
+#if SMALL_DISPLAY_ST7735
+// Цветной экран 80×160: подписи и крупные значения, внизу насос и пламя (анимация - как в модуле OpenTherm)
+static int16_t prevT[4] = {-999, -999, -999, -999};
+static uint8_t prevFlags = 0xFF;
+void SmallDisplay::drawTft(const SystemState& st) {
+  static uint8_t frame = 0;
+  const char* cap[4] = {"BOIL", "POD", "UL", "DOM"};
+  const float val[4] = {st.boilerTemp, st.supplyTemp, st.outdoorTemp, st.houseIndoorAvg};
+  for (uint8_t i = 0; i < 4; i++) {
+    int16_t v = isnan(val[i]) ? -998 : (int16_t)lroundf(val[i]);
+    if (v == prevT[i]) continue;
+    prevT[i] = v;
+    int y = 4 + i * 32;
+    tft.fillRect(5, y, 75, 28, ST77XX_BLACK);
+    tft.setTextSize(1); tft.setTextColor(0xAD55); tft.setCursor(5, y); tft.print(cap[i]);
+    tft.setTextSize(2); tft.setTextColor(ST77XX_WHITE); tft.setCursor(5, y + 10);
+    if (v == -998) tft.print("--"); else tft.printf("%dC", v);
+  }
+  uint8_t faults = 0; for (uint8_t b = 0; b < 32; b++) if (st.faultBits & (1UL << b)) faults++;
+  uint8_t flags = (faults ? 1 : 0) | (st.valve3wPosition == 1 ? 2 : 0);
+  if (flags != prevFlags) {
+    prevFlags = flags;
+    tft.fillRect(5, 132, 75, 8, ST77XX_BLACK);
+    tft.setTextSize(1); tft.setCursor(5, 132);
+    if (faults) { tft.setTextColor(ST77XX_RED); tft.printf("! %u", faults); }
+    else if (st.valve3wPosition == 1) { tft.setTextColor(ST77XX_CYAN); tft.print("BOILER"); }
+  }
+  tft.fillRect(5, 142, 16, 16, ST77XX_BLACK);
+  tft.drawBitmap(5, 142, st.pumpFloorOn ? pump_frames[frame] : pump_off, 16, 16, ST77XX_WHITE);
+  tft.fillRect(80 - 16 - 5, 142, 16, 16, ST77XX_BLACK);
+  tft.drawBitmap(80 - 16 - 5, 142, st.boilerDemandOn ? flame_frames[frame] : flame_off, 16, 16, ST77XX_WHITE);
+  frame = (frame + 1) % 4;
+}
+#endif
+
 void SmallDisplay::update(const SystemState& st, unsigned long nowMs) {
 #if SMALL_DISPLAY_ENABLED
+#if SMALL_DISPLAY_ST7735
+  if (!_tftInit) {                               // инициализация - как в прошивке модуля OpenTherm
+    _tftInit = true;
+    tft.initR(INITR_MINI160x80_PLUGIN);
+    tft.initR(INITR_BLACKTAB);
+    tft.invertDisplay(true);
+    tft.setTextWrap(false);
+    tft.fillScreen(ST77XX_BLACK);
+  }
+  if (st.solarSource != 1) {                     // GP5 не занят шиной датчика солнца - подсветка
+    static bool bl = false;
+    if (!bl) { pinMode(ST7735_BL, OUTPUT); analogWriteFreq(500); analogWriteRange(255); analogWrite(ST7735_BL, ST7735_BRIGHT); bl = true; }
+  }
+  static unsigned long lastTft = 0;
+  if (nowMs - lastTft >= 300) { lastTft = nowMs; drawTft(st); }
+#endif
   if (!_ok) {
     if (_lastProbeMs && nowMs - _lastProbeMs < SMALL_DISPLAY_RESCAN) return;
     _lastProbeMs = nowMs;
