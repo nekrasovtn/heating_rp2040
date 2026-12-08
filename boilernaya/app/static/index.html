@@ -925,9 +925,9 @@ function sensorsCard() {
   const news = E.news.map((e, i) => [i, val(e)]).filter(([, v]) => v && v !== "нет");
   let h = `<div class="ccard" style="grid-column:1/-1"><h4><span class="ico">🌡️</span>Датчики температуры</h4>
     <div class="ghint">Подключили новый датчик DS18B20 — он появится ниже. Выберите, где он стоит, и нажмите «Назначить». ${esc(val(E.found))}</div><div class="rows">`;
-  h += news.length ? news.map(([i, v]) => `<div class="crow"><div class="top"><div><div class="t">Новый датчик ${i + 1}</div><div class="d">${esc(v)}</div></div>
-      <div class="row" style="gap:6px;flex-wrap:nowrap"><select data-snslot="${i}" style="width:210px">${slotOpts.map(([k, t]) => `<option value="${k}" ${String(sensSel[i] ?? "") === String(k) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
-      <button type="button" data-snassign="${i}">Назначить</button></div></div></div>`).join("")
+  h += news.length ? news.map(([i, v]) => `<div class="crow"><div class="t">Новый датчик ${i + 1}</div><div class="d">${esc(v)}</div>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><select data-snslot="${i}" style="flex:1;min-width:0;max-width:320px">${slotOpts.map(([k, t]) => `<option value="${k}" ${String(sensSel[i] ?? "") === String(k) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+      <button type="button" data-snassign="${i}" style="flex:none">Назначить</button></div></div>`).join("")
     : `<div class="crow"><div class="d">Неназначенных датчиков нет.</div></div>`;
   h += `<div class="crow"><div class="t" style="margin-top:8px">Где какой датчик</div><div class="d">Результат последней команды: ${esc(val(E.res) || "—")}</div></div>`;
   const row = (i, title) => { const e = E.sl[i], a = e ? val(e) : ""; const has = a && a !== "не назначен";
