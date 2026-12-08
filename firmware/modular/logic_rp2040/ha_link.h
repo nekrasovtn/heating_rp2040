@@ -121,7 +121,9 @@
 #define REG_STAT_SENS_FOUND_TOTAL  0x0203   // всего устройств на шине в последнем проходе
 #define REG_STAT_SENS_NEW_LIST     0x0204   // SENSOR_MAX_NEW * 5 регистров: 4 адрес + 1 температура*10
 #define REG_STAT_SENS_SLOT_LIST    0x0222   // SENSOR_COUNT * 4 регистра: адрес слота (нули = пуст)
-#define REG_STAT_SENS_COUNT        (4 + SENSOR_MAX_NEW * 5 + SENSOR_COUNT * 4)   // 82
+#define SENSOR_SLOTS_LEGACY        13       // слоты 0..12 - в старом блоке (ESP любых версий)
+#define REG_STAT_SENS_COUNT        (4 + SENSOR_MAX_NEW * 5 + SENSOR_SLOTS_LEGACY * 4)   // 82
+#define REG_STAT_SENS_SLOT_EXT     0x0270   // v7.3/7.6 (ESP 3.18+): слоты 13.. по 4 регистра
 
 // ---- v6: КЛИМАТ. Отдельные блоки (старый обмен не затронут; если ESP на
 // старой прошивке и этих регистров нет - RP просто молча пропускает эти

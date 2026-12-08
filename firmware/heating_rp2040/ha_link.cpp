@@ -219,7 +219,7 @@ bool HaLink::pushSensors(const SystemState& state) {
   }
 
   const uint16_t slotBase = REG_STAT_SENS_SLOT_LIST - REG_STAT_SENS_BASE;
-  for (uint8_t s = 0; s < SENSOR_COUNT; s++) {
+  for (uint8_t s = 0; s < SENSOR_SLOTS_LEGACY; s++) {
     uint16_t b = slotBase + 4 * s;
     for (uint8_t k = 0; k < 4; k++)
       buf[b + k] = ((uint16_t)state.sensSlotAddr[s][2 * k] << 8) | state.sensSlotAddr[s][2 * k + 1];
@@ -227,6 +227,12 @@ bool HaLink::pushSensors(const SystemState& state) {
 
   uint8_t err = _modbus.writeMultipleHoldingRegisters(
       ESP32_HA_ADDR, REG_STAT_SENS_BASE, buf, REG_STAT_SENS_COUNT);
+  // новые слоты (воздух/пол у всех зон) - отдельным блоком: старый ESP его не знает, и это не ошибка связи
+  uint16_t ext[(SENSOR_COUNT - SENSOR_SLOTS_LEGACY) * 4];
+  for (uint8_t s = SENSOR_SLOTS_LEGACY; s < SENSOR_COUNT; s++)
+    for (uint8_t k = 0; k < 4; k++)
+      ext[(s - SENSOR_SLOTS_LEGACY) * 4 + k] = ((uint16_t)state.sensSlotAddr[s][2 * k] << 8) | state.sensSlotAddr[s][2 * k + 1];
+  _modbus.writeMultipleHoldingRegisters(ESP32_HA_ADDR, REG_STAT_SENS_SLOT_EXT, ext, (SENSOR_COUNT - SENSOR_SLOTS_LEGACY) * 4);
   return err == 0;
 }
 

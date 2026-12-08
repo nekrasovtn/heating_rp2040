@@ -411,6 +411,19 @@ int main() {
     for (int i = 0; i < 40 && !ch; i++) { g_nowUs += 400000; ch = th.update(st, millis()); }
     CHECK(ch && fabs(st.zoneSetpoint[0] - 23.5f) < 0.01 && th.pendingId == 3 && th.pendingVal == 235, "уставку 23,5° с термостата логика применила и передаёт в HA"); }
 
+  printf("16. Таблица датчиков прежнего формата (16 мест) читается, новые места (воздух у всех зон) пустые\n");
+  { struct V1 { uint32_t magic; uint16_t version; uint8_t count, res; uint8_t addr[16][8]; uint16_t crc; } v{};
+    v.magic = 0x53454E31UL; v.version = 1; v.count = 13;
+    const uint8_t R[8] = {0x28, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77}; memcpy(v.addr[9], R, 8);
+    uint16_t c = 0xFFFF; const uint8_t* d = (const uint8_t*)&v;
+    for (size_t i = 0; i < offsetof(V1, crc); i++) { c ^= d[i]; for (int b = 0; b < 8; b++) c = (c & 1) ? (c >> 1) ^ 0xA001 : c >> 1; }
+    v.crc = c;
+    File f = LittleFS.open("/sensors.dat", "w"); f.write((const uint8_t*)&v, sizeof(v)); f.close();
+    SensorHub h6; h6.attach(&mb); h6.begin();
+    CHECK(memcmp(h6.slotAddress(9), R, 8) == 0, "назначение бойлера из старого файла сохранилось");
+    bool empty = true; for (int s = 13; s < SENSOR_COUNT; s++) for (int b = 0; b < 8; b++) if (h6.slotAddress(s)[b]) empty = false;
+    CHECK(SENSOR_COUNT == 19 && empty && ZONES[0].airSensorIdx == 13 && ZONES[5].airSensorIdx == 18, "новые места «воздух» зон 1–6 (слоты 13–18) пустые - зоны работают как раньше"); }
+
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;
 }

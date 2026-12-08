@@ -327,6 +327,9 @@ function bindInputs(root) {
       await new Promise(r => setTimeout(r, 1500)); await api("api/press", {entity_id: hk(/RP: применить адреса/)}); toast("Отправлено. RP2040 перезагрузится — статус обновится через минуту."); setTimeout(refresh, 60000); }
     catch (e) { toast(e.message, true); } });
   root.querySelectorAll("[data-rpm]").forEach(el => el.onclick = () => { rpSel[el.dataset.rpm] = el.dataset.k; render(); });
+  root.querySelectorAll("[data-snslot]").forEach(el => el.onchange = () => { sensSel[el.dataset.snslot] = el.value; });
+  root.querySelectorAll("[data-snassign]").forEach(el => el.onclick = () => sensCmd("assign", +el.dataset.snassign));
+  root.querySelectorAll("[data-snfree]").forEach(el => el.onclick = () => sensCmd("free", +el.dataset.snfree));
   root.querySelectorAll("[data-rpdisk]").forEach(el => el.onclick = () => rpDisk(el.dataset.rpdisk));
   root.querySelectorAll("[data-espmod]").forEach(el => el.onclick = () => espModFlash(el.dataset.espmod));
   root.querySelectorAll("[data-rpscan]").forEach(el => el.onclick = async () => { const m = el.dataset.rpscan;
@@ -855,13 +858,89 @@ function brineRows(w) {
     ${sel("salt", "Уровень соли", "Над основным баком, смотрит вниз")}${(BRINE_PN[P.brine_salt] || []).map((n, i) => pin(`brine_salt_p${i + 1}`, "— вывод " + n)).join("")}${sharp}
     ${sel("inlet", "Счётчик воды на входе умягчителя", "Только если нет оксидайзера перед умягчителем")}${P.brine_inlet === "pulse" ? pin("brine_inlet_pin", "— вывод сигнала (через делитель 10 кОм / 20 кОм)") : P.brine_inlet === "reed" ? pin("brine_inlet_pin", "— вывод (второй провод геркона — на GND)") + `<div class="crow"><div class="d">Сколько литров на импульс — написано на циферблате счётчика (обычно 10 л или 1 л). Импульсы на литр задаются в «Настройки водоочистки»: для 10 л/имп — 0,1, для 1 л/имп — 1.</div></div>` : P.brine_inlet === "ha" ? wmeterRow(f, P) : ""}`;
 }
+// ---------- датчики температуры: назначение найденных датчиков на места (зоны - с названиями из приложения) ----------
+// места (слоты) прошивки RP: [зона, "air"|"floor"] или системные; порядок = номер слота
+const SLOTS_CLASSIC = [[1, "air"], [1, "floor"], [2, "air"], [3, "air"], [4, "floor"], [5, "floor"], [6, "floor"], [7, "air"], [7, "floor"],
+  "boiler", "supply", "return", "outdoor", [2, "floor"], [3, "floor"], [4, "air"], [5, "air"], [6, "air"]];
+const SLOTS_MODULAR = [[1, "floor"], [2, "floor"], [3, "floor"], [4, "floor"], null, [5, "floor"], [6, "floor"], [7, "air"], [7, "floor"],
+  "boiler", "supply", "return", "outdoor", [1, "air"], [2, "air"], [3, "air"], [4, "air"], [5, "air"], [6, "air"]];
+const SYS_SLOT = {boiler: "Бойлер", supply: "Подача", return: "Обратка", outdoor: "Улица"};
+let sensSel = {};
+function sensEnts() {
+  const H = S.ha.maps?.H || {}, by = n => H[n];
+  const sl = {}; Object.entries(H).forEach(([k, e]) => { const m = /^text_sensor\/SL(\d+) /.exec(k); if (m) sl[+m[1]] = e; });
+  return {pick: by("select/SN Выбрать новый датчик"), slot: by("select/SN Назначить на слот"), assign: by("button/SN Назначить датчик"),
+    free: by("button/SN Освободить слот"), res: by("text_sensor/SN Результат команды"), found: by("text_sensor/SN Найдено на шине"),
+    news: [1, 2, 3, 4, 5, 6].map(i => by(`text_sensor/SN${i} Новый датчик`)), sl};
+}
+function appZones() {   // зоны с названиями из приложения
+  const o = S.ha.options || {}, zn = o.zone_names || {}, off = new Set((o.inactive_zones || []).map(String));
+  return ZONE_DEF.map(([c, n], i) => ({n: i + 1, title: zn[i + 1] || zn[String(i + 1)] || n, active: !off.has(String(i + 1))}));
+}
+function slotTitle(sl) {
+  if (!sl) return null;
+  if (typeof sl === "string") return SYS_SLOT[sl];
+  const z = appZones().find(x => x.n === sl[0]);
+  return `${z?.title || "Зона " + sl[0]}: ${sl[1] === "air" ? "воздух" : "пол"}`;
+}
+function sensorsCard() {
+  const E = sensEnts(), st = S.ha.states;
+  if (!E.slot || !E.assign) return "";
+  const opts = st[E.slot]?.attr?.options || [];
+  const map = (isModular() ? SLOTS_MODULAR : SLOTS_CLASSIC).slice(0, opts.length);
+  const zones = appZones(), inactive = new Set(zones.filter(z => !z.active).map(z => z.n));
+  const slotOpts = map.map((sl, i) => sl && !(Array.isArray(sl) && inactive.has(sl[0])) ? [i, slotTitle(sl)] : null).filter(Boolean);
+  const val = e => { const v = st[e]?.state; return v && v !== "unknown" && v !== "unavailable" ? v : ""; };
+  const news = E.news.map((e, i) => [i, val(e)]).filter(([, v]) => v && v !== "нет");
+  let h = `<div class="ccard" style="grid-column:1/-1"><h4><span class="ico">🌡️</span>Датчики температуры</h4>
+    <div class="ghint">Подключили новый датчик DS18B20 — он появится ниже. Выберите, где он стоит, и нажмите «Назначить». ${esc(val(E.found))}</div><div class="rows">`;
+  h += news.length ? news.map(([i, v]) => `<div class="crow"><div class="top"><div><div class="t">Новый датчик ${i + 1}</div><div class="d">${esc(v)}</div></div>
+      <div class="row" style="gap:6px;flex-wrap:nowrap"><select data-snslot="${i}" style="width:210px">${slotOpts.map(([k, t]) => `<option value="${k}" ${String(sensSel[i] ?? "") === String(k) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+      <button type="button" data-snassign="${i}">Назначить</button></div></div></div>`).join("")
+    : `<div class="crow"><div class="d">Неназначенных датчиков нет.</div></div>`;
+  h += `<div class="crow"><div class="t" style="margin-top:8px">Где какой датчик</div><div class="d">Результат последней команды: ${esc(val(E.res) || "—")}</div></div>`;
+  const row = (i, title) => { const e = E.sl[i], a = e ? val(e) : ""; const has = a && a !== "не назначен";
+    return `<div class="crow"><div class="top"><div><div class="t">${esc(title)}</div><div class="d">${has ? esc(a) : "не назначен"}</div></div>${has ? `<button type="button" class="ghost" data-snfree="${i}">Освободить</button>` : ""}</div></div>`; };
+  for (const z of zones) {
+    if (inactive.has(z.n)) continue;
+    map.forEach((sl, i) => { if (Array.isArray(sl) && sl[0] === z.n) h += row(i, slotTitle(sl)); });
+  }
+  map.forEach((sl, i) => { if (typeof sl === "string") h += row(i, SYS_SLOT[sl]); });
+  const full = (isModular() ? SLOTS_MODULAR : SLOTS_CLASSIC).length;
+  if (opts.length < full) h += `<div class="crow"><div class="d">Чтобы у всех зон были места и для воздуха, и для пола, обновите прошивку ESP отопления (3.18) и RP2040 (вкладка «Обновления»).</div></div>`;
+  return h + `</div></div>`;
+}
+async function sensCmd(kind, i) {
+  const E = sensEnts(), st = S.ha.states, opts = st[E.slot]?.attr?.options || [];
+  try {
+    if (kind === "assign") {
+      const slot = +(document.querySelector(`[data-snslot="${i}"]`)?.value ?? -1);
+      if (!(slot >= 0) || !opts[slot]) return toast("Выберите, где стоит датчик", true);
+      await api("api/set", {entity_id: E.pick, value: (st[E.pick]?.attr?.options || [])[i]});
+      await api("api/set", {entity_id: E.slot, value: opts[slot]});
+      await new Promise(r => setTimeout(r, 800));
+      await api("api/press", {entity_id: E.assign});
+      toast("Назначаю… результат появится через несколько секунд");
+    } else {
+      if (!confirm("Освободить это место? Датчик снова появится в «новых».")) return;
+      await api("api/set", {entity_id: E.slot, value: opts[i]});
+      await new Promise(r => setTimeout(r, 800));
+      await api("api/press", {entity_id: E.free});
+      toast("Освобождаю…");
+    }
+    setTimeout(refresh, 6000);
+  } catch (e) { toast(e.message, true); }
+}
 function secControllers(only) {
   const G = S.ha.groups || {};
-  const gs = (G[only] || []).filter(g => !(only === "heating" && /климат|прогноз/i.test(g.title)));
+  const SE = only === "heating" ? sensEnts() : null;
+  const sensIds = SE ? new Set([SE.pick, SE.slot, SE.assign, SE.free, SE.res, SE.found, ...SE.news, ...Object.values(SE.sl)].filter(Boolean)) : new Set();
+  const gs = (G[only] || []).filter(g => !(only === "heating" && /климат|прогноз/i.test(g.title)))
+    .map(g => sensIds.size ? {...g, items: g.items.filter(it => !sensIds.has(it.entity_id))} : g).filter(g => g.items.length);
   const title = only === "heating" ? "Настройки отопления" : "Настройки водоочистки";
   const head = `<div class="secthead"><span class="ico">${only === "heating" ? "🔥" : "💧"}</span><div><h2>${title}</h2><div class="hint">Настройки самих контроллеров. Применяются сразу и хранятся в контроллере — работают и без Home Assistant.${only === "heating" ? " Погода и прогноз — на вкладке «Погода»." : ""}</div></div></div>`;
   if (!gs.length) return head + `<div class="hint">Контроллеры не найдены.</div>`;
-  return head + `<div class="cgrid">${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() + outCard() : ""}${espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>${only === "water" ? keyscanCard() : ""}`;
+  return head + `<div class="cgrid">${only === "heating" ? sensorsCard() : ""}${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() + outCard() : ""}${espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>${only === "water" ? keyscanCard() : ""}`;
 }
 // ---------- мастер обучения кнопок клапана ----------
 const KEY_PINS = {esp32dev: ["GPIO25", "GPIO26", "GPIO33"], esp32s3_supermini: ["GPIO7", "GPIO8", "GPIO9"], esp32c3_supermini: ["GPIO5", "GPIO6", "GPIO7"], d1_mini: ["D6 (GPIO12)", "D7 (GPIO13)", "D2 (GPIO4)"]};

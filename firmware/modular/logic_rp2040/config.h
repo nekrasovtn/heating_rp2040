@@ -102,13 +102,14 @@ struct ZoneConfig {
 // Все зоны - тёплый пол. Зона 5 (комната Саши) регулируется по датчику пола; зоны
 // 1-4 и 6 - по комнатным термостатам (входы платы 1-4 и 6, см. OUT_DEFAULT_INPUTS).
 // Зона 7 в примере отсутствует - выключена (ZONE7_INACTIVE). Названия меняются в приложении.
+// v7.6: у каждой зоны есть место и для датчика воздуха (новые слоты 13..18), пока не назначен - как раньше
 static const ZoneConfig ZONES[ZONE_COUNT] = {
-  { "Кухня ",          CH_ZONE_1, ZONE_MODE_FLOOR, -1,  0, 32.0f, 1800 },
-  { "Зал ",            CH_ZONE_2, ZONE_MODE_FLOOR, -1,  1, 32.0f, 1800 },
-  { "Гостевая ",       CH_ZONE_3, ZONE_MODE_FLOOR, -1,  2, 32.0f, 1800 },
-  { "Комната Тихона ", CH_ZONE_4, ZONE_MODE_FLOOR, -1,  3, 32.0f, 1800 },
-  { "Комната Саши ",   CH_ZONE_5, ZONE_MODE_FLOOR, -1,  5, 32.0f, 1800 },
-  { "Коридор ",        CH_ZONE_6, ZONE_MODE_FLOOR, -1,  6, 32.0f, 1800 },
+  { "Кухня ",          CH_ZONE_1, ZONE_MODE_FLOOR, 13,  0, 32.0f, 1800 },
+  { "Зал ",            CH_ZONE_2, ZONE_MODE_FLOOR, 14,  1, 32.0f, 1800 },
+  { "Гостевая ",       CH_ZONE_3, ZONE_MODE_FLOOR, 15,  2, 32.0f, 1800 },
+  { "Комната Тихона ", CH_ZONE_4, ZONE_MODE_FLOOR, 16,  3, 32.0f, 1800 },
+  { "Комната Саши ",   CH_ZONE_5, ZONE_MODE_FLOOR, 17,  5, 32.0f, 1800 },
+  { "Коридор ",        CH_ZONE_6, ZONE_MODE_FLOOR, 18,  6, 32.0f, 1800 },
   { "Зона 7 ",         CH_ZONE_7, ZONE_MODE_FLOOR,  7,  8, 32.0f, 1800 },
 };
 #define ZONE7_INACTIVE   1
@@ -452,7 +453,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE 751     // модульная логика 7.5.1: маленький экран на плате
+#define FW_VERSION_CODE 760     // модульная логика 7.6.0: у каждой зоны места и для воздуха, и для пола
 // v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
 #ifndef ZONE_NOSENSOR_FOLLOW
 #define ZONE_NOSENSOR_FOLLOW        1

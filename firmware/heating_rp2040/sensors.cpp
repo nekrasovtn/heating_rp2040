@@ -28,7 +28,7 @@ const DeviceAddress SENSOR_ADDRESSES[SENSOR_COUNT] = {
     {0x28,0xA5,0x81,0x48,0,0,0,0x53}, // 12: Улица (v6)
 };
 
-static_assert(SENSOR_COUNT <= 16, "SENSOR_COUNT больше ёмкости файла /sensors.dat (PERSIST_CAPACITY)");
+static_assert(SENSOR_COUNT <= 24, "SENSOR_COUNT больше ёмкости файла /sensors.dat (PERSIST_CAPACITY)");
 
 // ---------------------------------------------------------------------
 //  Вспомогательное
@@ -89,19 +89,25 @@ void SensorHub::resetSlotCache(uint8_t slot) {
 bool SensorHub::loadTable() {
     File f = LittleFS.open(FILE_PATH, "r");
     if (!f) return false;
-    Persisted p{};
-    size_t n = f.read(reinterpret_cast<uint8_t*>(&p), sizeof(p));
+    uint8_t raw[sizeof(Persisted) + 1];
+    size_t n = f.read(raw, sizeof(raw));                           // +1: файл длиннее ожидаемого - не наш формат
     f.close();
-    if (n != sizeof(p)) return false;
-    if (p.magic != MAGIC || p.version != VERSION) return false;
-    if (p.count == 0 || p.count > PERSIST_CAPACITY) return false;
-    uint16_t calc = crc16(reinterpret_cast<const uint8_t*>(&p), offsetof(Persisted, crc));
-    if (calc != p.crc) return false;
-
+    const uint8_t (*addrs)[8] = nullptr; uint8_t count = 0;
+    if (n == sizeof(Persisted)) {
+        const Persisted& p = *reinterpret_cast<const Persisted*>(raw);
+        if (p.magic != MAGIC || p.version != VERSION || p.count == 0 || p.count > PERSIST_CAPACITY) return false;
+        if (p.crc != crc16(raw, offsetof(Persisted, crc))) return false;
+        addrs = p.addr; count = p.count;
+    } else if (n == sizeof(PersistedV1)) {                          // файл прежних версий (ёмкость 16)
+        const PersistedV1& p = *reinterpret_cast<const PersistedV1*>(raw);
+        if (p.magic != MAGIC || p.version != 1 || p.count == 0 || p.count > 16) return false;
+        if (p.crc != crc16(raw, offsetof(PersistedV1, crc))) return false;
+        addrs = p.addr; count = p.count;
+    } else return false;
     // Слоты, которых в файле нет (SENSOR_COUNT вырос после записи файла),
     // остаются из заводской таблицы - _addr уже заполнен ею в begin().
-    uint8_t use = p.count < SENSOR_COUNT ? p.count : SENSOR_COUNT;
-    for (uint8_t s = 0; s < use; s++) memcpy(_addr[s], p.addr[s], 8);
+    uint8_t use = count < SENSOR_COUNT ? count : SENSOR_COUNT;
+    for (uint8_t s = 0; s < use; s++) memcpy(_addr[s], addrs[s], 8);
     return true;
 }
 

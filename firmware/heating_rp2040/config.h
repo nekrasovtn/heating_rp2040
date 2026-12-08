@@ -66,13 +66,15 @@ struct ZoneConfig {
   uint16_t    pidWindowSec;
 };
 
+// v7.3: у каждой зоны есть место и для датчика воздуха, и для пола (новые слоты 13..17).
+// Пока датчик в слот не назначен, зона работает как раньше (режим - по тем датчикам, что есть).
 static const ZoneConfig ZONES[ZONE_COUNT] = {
   { "Гостиная ",   CH_ZONE_1, ZONE_MODE_COMBO,  0,  1, 32.0f, 1800 },
-  { "Спальня 1 ",  CH_ZONE_2, ZONE_MODE_AIR,    2, -1, 32.0f, 1800 },
-  { "Спальня 2 ",  CH_ZONE_3, ZONE_MODE_AIR,    3, -1, 32.0f, 1800 },
-  { "Кухня ",      CH_ZONE_4, ZONE_MODE_FLOOR, -1,  4, 32.0f, 1800 },
-  { "Санузел 1 ",  CH_ZONE_5, ZONE_MODE_FLOOR, -1,  5, 32.0f, 1800 },
-  { "Санузел 2 ",  CH_ZONE_6, ZONE_MODE_FLOOR, -1,  6, 32.0f, 1800 },
+  { "Спальня 1 ",  CH_ZONE_2, ZONE_MODE_AIR,    2, 13, 32.0f, 1800 },
+  { "Спальня 2 ",  CH_ZONE_3, ZONE_MODE_AIR,    3, 14, 32.0f, 1800 },
+  { "Кухня ",      CH_ZONE_4, ZONE_MODE_FLOOR, 15,  4, 32.0f, 1800 },
+  { "Санузел 1 ",  CH_ZONE_5, ZONE_MODE_FLOOR, 16,  5, 32.0f, 1800 },
+  { "Санузел 2 ",  CH_ZONE_6, ZONE_MODE_FLOOR, 17,  6, 32.0f, 1800 },
   { "Прихожая ",   CH_ZONE_7, ZONE_MODE_COMBO,  7,  8, 32.0f, 1800 },
 };
 
@@ -415,7 +417,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE 723     // 723 = v7.2.3 (экран ST7735 80×160: инициализация и яркость как в тестовой прошивке экрана)
+#define FW_VERSION_CODE 730     // 730 = v7.3.0 (у каждой зоны места и для воздуха, и для пола; маленький экран ST7735)
 // v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
 #ifndef ZONE_NOSENSOR_FOLLOW
 #define ZONE_NOSENSOR_FOLLOW        1

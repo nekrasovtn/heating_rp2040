@@ -9,7 +9,7 @@
 // + улица (1, v6).
 // Индексы расставлены в ZONES[] (config.h), BOILER_SENSOR_IDX,
 // SUPPLY_SENSOR_IDX, RETURN_SENSOR_IDX, OUTDOOR_SENSOR_IDX.
-#define SENSOR_COUNT   13
+#define SENSOR_COUNT   18
 
 // НОВОЕ: обнаружение новых датчиков и назначение их на "слоты" из HA.
 #define SENSOR_MAX_NEW        6          // сколько НЕназначенных датчиков показываем в HA
@@ -110,7 +110,9 @@ private:
     // хранится в файле (count): если позже SENSOR_COUNT вырастет (например,
     // датчик улицы), старый файл останется валидным - недостающие слоты
     // возьмутся из заводской таблицы.
-    static const uint8_t PERSIST_CAPACITY = 16;
+    // v7.3/7.6: ёмкость 24 (у каждой зоны теперь и «воздух», и «пол»). Файл прежнего формата
+    // (ёмкость 16, версия 1) читается как раньше - назначения не теряются.
+    static const uint8_t PERSIST_CAPACITY = 24;
     struct Persisted {
         uint32_t magic;
         uint16_t version;
@@ -119,8 +121,16 @@ private:
         uint8_t  addr[PERSIST_CAPACITY][8];
         uint16_t crc;
     };
+    struct PersistedV1 {
+        uint32_t magic;
+        uint16_t version;
+        uint8_t  count;
+        uint8_t  reserved;
+        uint8_t  addr[16][8];
+        uint16_t crc;
+    };
     static const uint32_t MAGIC = 0x53454E31UL;   // "SEN1"
-    static const uint16_t VERSION = 1;
+    static const uint16_t VERSION = 2;
     static constexpr const char* FILE_PATH     = "/sensors.dat";
     static constexpr const char* FILE_PATH_TMP = "/sensors.tmp";
 
