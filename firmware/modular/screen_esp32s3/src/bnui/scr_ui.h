@@ -44,6 +44,8 @@ typedef struct {
   float vent_in, vent_out;
   int   vent_speed;
   int   brightness;           // 10..255
+  char  ssid[33];             // сеть WiFi (пусто - не задана)
+  char  host[41];             // адрес Home Assistant
 } scr_model_t;
 
 void scr_ui_set_view(int view, lv_obj_t* sample_screen);   // 0 пример, 1 новый, 2 продвинутый

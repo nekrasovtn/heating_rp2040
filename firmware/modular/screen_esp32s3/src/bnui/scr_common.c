@@ -1,5 +1,6 @@
 // Экран схемы: общие детали новых видов - темы, мелкие элементы, настройки, выбор вида.
 #include "scr_ui.h"
+#include "bn_netedit.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -136,7 +137,7 @@ static void seg_set(lv_obj_t* s, int idx) {
 }
 
 // ---------- настройки ----------
-typedef struct { lv_obj_t *mode, *boil, *rec, *bright, *view, *note; } set_inst_t;
+typedef struct { lv_obj_t *mode, *boil, *rec, *bright, *view, *note, *wifi; } set_inst_t;
 static set_inst_t g_set[2];
 static int g_nset;
 static scr_model_t g_m;              // последние данные (для кнопок +/-)
@@ -169,6 +170,7 @@ static void step_cb(lv_event_t* e) {
   }
   if (g_have_m) su_settings_update(&g_m);
 }
+static void wifi_cb(lv_event_t* e) { (void)e; bn_netedit_open(g_have_m ? g_m.ssid : "", g_have_m ? g_m.host : "", true); }
 static void bright_cb(lv_event_t* e) {
   int v = lv_slider_get_value(lv_event_get_target(e));
   scr_ui_on_brightness(v);
@@ -237,6 +239,21 @@ void su_settings_build(lv_obj_t* parent, const scr_theme_t* th) {
   lv_obj_set_style_bg_color(S->bright, th->ink, LV_PART_KNOB);
   lv_obj_align(S->bright, LV_ALIGN_RIGHT_MID, -10, 0);
   lv_obj_add_event_cb(S->bright, bright_cb, LV_EVENT_VALUE_CHANGED, NULL);
+  r = row(parent, th, "WiFi", NULL);
+  S->wifi = su_label(r, &bn_font_14, th->muted, "");
+  lv_obj_align(S->wifi, LV_ALIGN_LEFT_MID, 70, 0);
+  lv_obj_set_width(S->wifi, 200); lv_label_set_long_mode(S->wifi, LV_LABEL_LONG_DOT);
+  lv_obj_set_height(S->wifi, lv_font_get_line_height(&bn_font_14));
+  lv_obj_t* wb = lv_btn_create(r);
+  lv_obj_remove_style_all(wb);
+  lv_obj_set_size(wb, 130, 40);
+  lv_obj_align(wb, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_set_style_radius(wb, 20, 0);
+  lv_obj_set_style_bg_color(wb, th->glass ? lv_color_white() : th->bg1, 0);
+  lv_obj_set_style_bg_opa(wb, th->glass ? 26 : LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(wb, th->accent, LV_STATE_PRESSED);
+  lv_obj_t* wl = su_label(wb, &bn_font_14, th->ink, "Изменить"); lv_obj_center(wl);
+  lv_obj_add_event_cb(wb, wifi_cb, LV_EVENT_CLICKED, NULL);
   r = row(parent, th, "Оформление экрана", NULL);
   lv_obj_set_height(r, 100);
   lv_obj_align(lv_obj_get_child(r, 0), LV_ALIGN_TOP_LEFT, 0, 10);
@@ -251,7 +268,7 @@ void su_settings_build(lv_obj_t* parent, const scr_theme_t* th) {
 
 void su_settings_update(const scr_model_t* m) {
   g_m = *m; g_have_m = true;
-  char b[32];
+  char b[64];
   for (int k = 0; k < g_nset; k++) {
     set_inst_t* S = &g_set[k];
     seg_set(S->mode, m->summer ? 1 : 0);
@@ -261,6 +278,9 @@ void su_settings_update(const scr_model_t* m) {
     if (rc <= 0) lv_label_set_text(S->rec, "—"); else { snprintf(b, sizeof b, "%d", rc); lv_label_set_text(S->rec, b); }
     if (!lv_obj_has_state(S->bright, LV_STATE_PRESSED) && m->brightness >= 10) lv_slider_set_value(S->bright, m->brightness, LV_ANIM_OFF);
     seg_set(S->view, scr_ui_view());
+    if (!m->ssid[0]) lv_label_set_text(S->wifi, "не задана");
+    else { snprintf(b, sizeof b, "%s · %s", m->ssid, m->wifi ? "есть связь" : "нет связи"); lv_label_set_text(S->wifi, b); }
+    lv_obj_set_style_text_color(S->wifi, m->wifi ? lv_color_hex(0x63c08a) : lv_color_hex(0x8e99a8), 0);
     lv_label_set_text(S->note, m->ext ? "" : "Модуль логики старше 7.7: часть данных и уставки зон недоступны (кроме комнаты из примера). Обновите модуль логики в приложении.");
   }
 }

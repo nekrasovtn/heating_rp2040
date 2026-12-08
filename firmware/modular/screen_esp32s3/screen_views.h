@@ -12,6 +12,7 @@
 #pragma once
 #include <Preferences.h>
 #include "src/bnui/scr_ui.h"
+#include "src/bnui/bn_netedit.h"
 
 static int g_bright = 150;
 
@@ -26,6 +27,8 @@ static void fillModel(scr_model_t& m) {
   m.link = modbus.lastRequestMs() && millis() - modbus.lastRequestMs() < 10000;
   m.wifi = WiFi.status() == WL_CONNECTED;
   m.brightness = g_bright;
+  strncpy(m.ssid, g_net.ssid.c_str(), sizeof m.ssid - 1);
+  strncpy(m.host, g_net.mqtt.c_str(), sizeof m.host - 1);
   for (int i = 0; i < 3; i++) { m.ph_v[i] = NAN; m.ph_a[i] = NAN; }
   m.vent_have = false; m.vent_in = m.vent_out = NAN;
   m.ext = extFresh();
@@ -36,7 +39,7 @@ static void fillModel(scr_model_t& m) {
     m.dhw = e10(extHr[2]); m.dhw_sp = e10(extHr[3]); m.supply = e10(extHr[4]); m.ret = e10(extHr[5]);
     m.kotel = e10(extHr[6]); m.kotel_sp = e10(extHr[7]); m.outdoor = e10(extHr[8]); m.fc_delta = e10(extHr[9]);
     m.total_duty = extHr[10] <= 100 ? extHr[10] : -1;
-    m.minute = extHr[11] == 0xFFFF ? -1 : extHr[11];
+    m.minute = extHr[11] == 0xFFFF ? (NTP.online() ? NTP.hour() * 60 + NTP.minute() : -1) : extHr[11];
     m.recirc_min = extHr[14];
     for (int i = 0; i < 3; i++) {
       m.ph_v[i] = extHr[15 + i] == 0x7FFF ? NAN : (float)extHr[15 + i];
@@ -58,7 +61,7 @@ static void fillModel(scr_model_t& m) {
     m.dhw_sp = ReadSetting(1) ? ReadSetting(1) : NAN; m.kotel_sp = NAN; m.ret = NAN; m.fc_delta = NAN;
     m.pump_floor = ReadStatus(1); m.pump_rec = ReadStatus(2); m.flame = ReadStatus(3); m.dhw_heat = ReadStatus(7);
     m.total_duty = -1; m.recirc_min = ReadSetting(3);
-    m.minute = NTP.online() ? NTP.hour() * 60 + NTP.minute() : -1;
+    m.minute = NTP.online() ? NTP.hour() * 60 + NTP.minute() : -1;   // прежний обмен - времени от логики нет
     static const struct { const char* n; int air, flr, st; } R[6] = {
       {"Саша", 4, 10, 4}, {"Зал", 5, 11, 5}, {"Тихон", 6, 14, 6}, {"Кухня", 9, 15, 0}, {"Гостевая", 13, 16, 0}, {"Коридор", 12, 17, 0}};
     m.nz = 6;
@@ -99,6 +102,11 @@ extern "C" void scr_ui_on_change(int id, int value) {
   else if (id == SCR_SET_BOILER) setLegacyOption(ui_SwSetTempBKN, false, (value + 5) / 10);
   else if (id == SCR_SET_RECIRC) setLegacyOption(ui_SwSetTimeRec, false, value);
   else if (id == SCR_SET_ZONE1) setLegacyOption(ui_RlKomSSetTemp, true, (value + 5) / 10);   // комната Саши
+}
+
+// Сеть, введённая на самом экране (настройки -> WiFi). Пароль пустой - оставить прежний.
+extern "C" void bn_netedit_on_save(const char* ssid, const char* pass, const char* host) {
+  netConfigSave(String(ssid), strlen(pass) ? String(pass) : g_net.pass, String(host), g_net.mqttUser, g_net.mqttPass);
 }
 
 extern "C" void scr_ui_on_view(int v) {

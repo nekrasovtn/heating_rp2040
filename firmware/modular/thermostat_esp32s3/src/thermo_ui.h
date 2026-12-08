@@ -38,6 +38,7 @@ void thermo_ui_init(void);
 void thermo_ui_update(const thermo_view_t* v);
 void thermo_ui_set_style(int style);   // 0 обычный, 1 продвинутый
 int  thermo_ui_style(void);
+void thermo_ui_set_net(const char* ssid, const char* host, bool connected);   // для окна «WiFi»
 // Реализует прошивка:
 void thermo_ui_on_setpoint(float sp);  // пользователь поменял уставку (после паузы в нажатиях)
 void thermo_ui_on_zone(int zone);      // выбрал другую зону

@@ -19,18 +19,21 @@
 //  Регистры (input, читает логика): 0 счётчик изменений, 1 новая уставка ×10, 2 номер зоны.
 //  Вид термостата («Обычный» / «Продвинутый») - в том же окне, что и выбор зоны; хранится в памяти.
 //  v1.1: отрисовка в отдельной задаче (плавные анимации), см. doDisplay.h.
+//  v1.2: WiFi - по USB сразу после прошивки из приложения или в окне зоны на самом термостате.
 //
-//  Arduino IDE: «ESP32S3 Dev Module», PSRAM: OPI PSRAM, Flash Size: 16MB,
+//  v2.0: ЯДРО Arduino ESP32 3.x (ESP-IDF 5) - дисплей через esp_lcd: два кадра без разрывов,
+//  промежуточные буферы во внутренней памяти (doDisplay.h); GFX Library больше не нужна.
+//  Arduino IDE (ядро esp32 3.3.x): «ESP32S3 Dev Module», PSRAM: OPI PSRAM, Flash Size: 16MB,
 //  Partition Scheme: «16M Flash (3MB APP/9.9MB FATFS)».
-//  Библиотеки: lvgl 8.3.11 (+ lv_conf.h из папки экрана), GFX Library for Arduino 1.3.1,
+//  Библиотеки: lvgl 8.3.11 (+ lv_conf.h из папки экрана),
 //  TAMC_GT911, BnModule (firmware/modular/lib).
 // =======================================================================
-#define THERMO_FW_VERSION 110      // 1.1.0
-#include <Arduino_GFX_Library.h>
+#define THERMO_FW_VERSION 200      // 2.0.0
 #include <lvgl.h>
 #include <Preferences.h>
 #include <BnModule.h>
 #include "src/thermo_ui.h"
+#include "src/bn_netedit.h"
 #define BN_UI_INIT thermo_ui_init
 #include "doDisplay.h"
 #include "net_config.h"
@@ -78,6 +81,10 @@ static void applyZone(int z) {
   hr[1] = hr[2] = hr[3] = hr[5] = 0x8000; hr[6] = 0xFFFF;
   lastExtMs = 0;
 }
+// Сеть, введённая на термостате (окно зоны -> «WiFi…»). Пароль пустой - оставить прежний.
+extern "C" void bn_netedit_on_save(const char* ssid, const char* pass, const char* host) {
+  netConfigSave(String(ssid), strlen(pass) ? String(pass) : g_net.pass, String(host), g_net.mqttUser, g_net.mqttPass);
+}
 extern "C" void thermo_ui_on_style(int s) {
   Preferences p; p.begin("bn_thermo", false); p.putUChar("style", (uint8_t)s); p.end();
 }
@@ -100,6 +107,8 @@ void setup() {
 
 void loop() {
   if (pendingZone) { applyZone(pendingZone); pendingZone = 0; }
+  netSerialPoll();                 // v1.2: WiFi по USB из приложения
+  netApplyIfChanged();
   mb.poll();
   bnOtaLoop(mb);
   display_loop();
@@ -120,6 +129,7 @@ void loop() {
     v.supply = t10(hr[25]); v.dhw_t = t10(hr[26]); v.kotel = t10(hr[27]);
     v.duty = v.ext ? (int)hr[28] : -1; v.fc_delta = t10(hr[29]);
     BN_LV_LOCK();
+    thermo_ui_set_net(g_net.ssid.c_str(), g_net.mqtt.c_str(), WiFi.status() == WL_CONNECTED);
     thermo_ui_update(&v);
     BN_LV_UNLOCK();
   }

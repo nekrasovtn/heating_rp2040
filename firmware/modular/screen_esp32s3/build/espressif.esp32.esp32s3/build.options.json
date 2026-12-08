@@ -1,0 +1,9 @@
+{
+  "additionalFiles": "../..,../..,../..,../..,../..,../..,../..,../..,../..,../..,../..,../..,../..,../..,../../../..,../../../..,../../../../..,../../../../..,../../../../..,../../../../..,../../../../..,../../../../..,../../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../../../..,../..",
+  "compiler.optimization_flags": "-O2",
+  "customBuildProperties": "runtime.tools.ctags.path=/home/claude/w/fakectags,compiler.optimization_flags=-O2",
+  "fqbn": "espressif:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB",
+  "hardwareFolders": "/home/claude/w/acli/data/packages,/home/claude/w/core3/hardware",
+  "otherLibrariesFolders": "/tmp/hr/firmware/modular/lib,/tmp/libesp3,/home/claude/w/core3/libraries",
+  "sketchLocation": "/tmp/hr/firmware/modular/screen_esp32s3"
+}

@@ -1,6 +1,8 @@
 // Термостат: переключение видов и общее окно «Какая это комната?» + «Вид».
 #include "thermo_ui.h"
 #include <stdio.h>
+#include <string.h>
+#include "bn_netedit.h"
 
 LV_FONT_DECLARE(bn_font_20)
 LV_FONT_DECLARE(bn_font_16)
@@ -9,6 +11,11 @@ static int g_style = -1, g_zone_cur = 1;
 static lv_obj_t *scr1, *scr2;
 static thermo_view_t g_last;
 static bool g_have_last;
+static char g_ssid[33], g_host[41];
+static bool g_conn;
+void thermo_ui_set_net(const char* ssid, const char* host, bool connected) {
+  strncpy(g_ssid, ssid ? ssid : "", sizeof g_ssid - 1); strncpy(g_host, host ? host : "", sizeof g_host - 1); g_conn = connected;
+}
 
 void thermo_ui_init(void) {
   scr1 = t1_create();
@@ -53,6 +60,11 @@ static void style_cb(lv_event_t* e) {
   if (s != g_style) { thermo_ui_on_style(s); thermo_ui_set_style(s); }
 }
 
+static void wifi_cb(lv_event_t* e) {
+  lv_obj_t* ov = lv_obj_get_parent(lv_obj_get_parent(lv_event_get_target(e)));
+  lv_obj_add_flag(ov, LV_OBJ_FLAG_HIDDEN);
+  bn_netedit_open(g_ssid, g_host, g_style == 1);
+}
 static lv_obj_t* pick_btn(lv_obj_t* box, const char* t, int w, bool dark, bool on) {
   lv_obj_t* b = lv_btn_create(box);
   lv_obj_set_size(b, w, 60);
@@ -89,7 +101,7 @@ lv_obj_t* thermo_picker_create(lv_obj_t* parent, bool dark) {
   lv_obj_add_event_cb(ov, close_cb, LV_EVENT_CLICKED, ov);
 
   lv_obj_t* box = lv_obj_create(ov);
-  lv_obj_set_size(box, 420, 420);
+  lv_obj_set_size(box, 420, 450);
   lv_obj_center(box);
   lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_radius(box, 28, 0);
@@ -113,6 +125,9 @@ lv_obj_t* thermo_picker_create(lv_obj_t* parent, bool dark) {
   lv_obj_add_event_cb(b0, style_cb, LV_EVENT_CLICKED, (void*)(intptr_t)0);
   lv_obj_t* b1 = pick_btn(box, "Продвинутый", 180, dark, dark);
   lv_obj_add_event_cb(b1, style_cb, LV_EVENT_CLICKED, (void*)(intptr_t)1);
+  lv_obj_t* bw = pick_btn(box, "WiFi…", 370, dark, false);
+  lv_obj_set_height(bw, 48);
+  lv_obj_add_event_cb(bw, wifi_cb, LV_EVENT_CLICKED, NULL);
   lv_obj_add_flag(ov, LV_OBJ_FLAG_HIDDEN);
   return ov;
 }

@@ -337,6 +337,8 @@ function bindInputs(root) {
   root.querySelectorAll("[data-snfree]").forEach(el => el.onclick = () => sensCmd("free", +el.dataset.snfree));
   root.querySelectorAll("[data-rpdisk]").forEach(el => el.onclick = () => rpDisk(el.dataset.rpdisk));
   root.querySelectorAll("[data-espmod]").forEach(el => el.onclick = () => espModFlash(el.dataset.espmod));
+  root.querySelectorAll("[data-espnet]").forEach(el => el.onclick = () => espModNet(el.dataset.espnet));
+  root.querySelectorAll("[data-snet]").forEach(el => el.addEventListener("input", () => { if (SNET) SNET[el.dataset.snet] = el.value; }));
   root.querySelectorAll("[data-rpscan]").forEach(el => el.onclick = async () => { const m = el.dataset.rpscan;
     try { const r = await api("api/rp/scan", {}); rpState[m] = r.boards.length ? `найдено плат в режиме BOOT: ${r.boards.length}` : "плата не найдена: зажмите BOOT и подключите USB к компьютеру с HA"; }
     catch (e) { rpState[m] = "ошибка: " + e.message; } render(); });
@@ -1789,7 +1791,7 @@ function serialApi() { if (navigator.serial) return navigator.serial; try { retu
 async function serialFlash(buf, m) {
   m.status("Выберите в окне браузера порт платы (USB-Serial, CP210x, CH340, «USB JTAG»)…");
   const port = await serialApi().requestPort();
-  const {ESPLoader, Transport} = await import("https://unpkg.com/esptool-js@0.5.4/bundle.js");
+  const {ESPLoader, Transport} = await loadEsptool();
   const term = {clean() {}, writeLine: t => m.add(t + "\n"), write: t => m.add(t)};
   const loader = new ESPLoader({transport: new Transport(port, true), baudrate: 115200, terminal: term});
   m.status("Подключаюсь к плате… (если не получается — зажмите кнопку BOOT и нажмите RESET)");
@@ -1863,11 +1865,16 @@ const RP_INFO = {
   logic: ["Модуль логики", "RS-485 на GP4/GP5, как на плате из примера. Настройки, назначенные датчики и выходы — во флеше, прошивка их не стирает."],
   temps: ["Модуль температур", "Тот же адрес 144 и те же выводы датчиков (GP4, GP2, GP14), экран как раньше. Датчики сами останутся на своих местах. После этого модуль обновляется по шине."],
   ot: ["Модуль OpenTherm", "Те же регистры (адрес 56), экран как раньше; читает больше данных котла. После этого модуль обновляется по шине."],
-  screen: ["Экран схемы (ESP32-S3)", "Тот же интерфейс и адрес 66. Обновляется из приложения: по WiFi за секунды, без WiFi — по шине (около 40 минут). Имя и пароль WiFi/MQTT из прежней прошивки здесь не прошиваются — чтобы экран остался в WiFi и MQTT, первый раз прошейте его из Arduino IDE со своим secrets.h (см. инструкцию). Настройки экрана сохраняются."],
+  screen: ["Экран схемы (ESP32-S3)", "Адрес 66, три вида интерфейса (долгое нажатие на часы). WiFi и MQTT передаются сюда же по USB после прошивки. Обновляется из приложения: по WiFi за секунды, без WiFi — по шине (около 40 минут). Настройки экрана сохраняются."],
   thermo: ["Термостат комнаты (ESP32-S3)", "Та же плата 4\" 480×480. После прошивки: долгое нажатие на название → выберите зону (1–7). Обновляется из приложения."],
 };
 const ESP_MODS = ["screen", "thermo"];
 const ESP_PARTS = [["bootloader.bin", 0x0], ["partitions.bin", 0x8000], ["boot_app0.bin", 0xE000], ["firmware.bin.gz", 0x10000]];
+// программа прошивки: из приложения (без интернета на ноутбуке), иначе - из интернета
+async function loadEsptool() {
+  try { return await import(new URL("api/esptool.js", location.href).href); }
+  catch (e) { return await import("https://unpkg.com/esptool-js@0.5.4/bundle.js"); }
+}
 async function espModFlash(m) {
   const say = t => { rpState[m] = t; render(); };
   try {
@@ -1877,7 +1884,7 @@ async function espModFlash(m) {
     for (const [n, a] of ESP_PARTS) { const r = await fetch(`api/esp32/${m}/${n}`); if (!r.ok) throw new Error("файл прошивки недоступен"); parts.push([new Uint8Array(await r.arrayBuffer()), a]); }
     say("выберите порт платы (USB JTAG / CH340)…");
     const port = await serialApi().requestPort();
-    const {ESPLoader, Transport} = await import("https://unpkg.com/esptool-js@0.5.4/bundle.js");
+    const {ESPLoader, Transport} = await loadEsptool();
     const loader = new ESPLoader({transport: new Transport(port, true), baudrate: 460800, terminal: {clean() {}, writeLine() {}, write() {}}});
     say("подключаюсь к плате… (если не выходит — зажмите BOOT и нажмите RESET)");
     await (loader.main || loader.main_fn).call(loader);
@@ -1886,8 +1893,49 @@ async function espModFlash(m) {
       reportProgress: (i, w, t) => say(`записываю (${i + 1}/${fileArray.length}): ${Math.round(w / t * 100)} %`)});
     if (loader.after) await loader.after("hard_reset"); else await loader.hard_reset();
     try { await loader.transport.disconnect(); } catch (e) {}
-    say("готово — плата перезагрузилась в новую прошивку");
+    if (SNET && SNET.ssid) { say("передаю WiFi на плату…"); say(await espProvision(port) ? "готово — прошито, WiFi передан" : "прошито; WiFi не передан — нажмите RESET на плате и «Передать WiFi»"); }
+    else say("готово — плата перезагрузилась в новую прошивку (WiFi не задан)");
   } catch (e) { say(e.name === "NotFoundError" ? "" : "ошибка: " + e.message); }
+}
+// ---------- WiFi/MQTT экрану и термостату по USB (прошивка 1.2+) ----------
+let SNET = null;
+function loadSnet() { if (SNET) return; SNET = {loading: true}; api("api/screen/netcfg").then(d => { SNET = d; render(); }).catch(() => { SNET = {ssid: "", password: "", host: location.hostname, mqtt_user: "", mqtt_pass: ""}; }); }
+async function espProvision(port) {
+  const line = ["BNCFG", SNET.ssid, SNET.password, SNET.host, SNET.mqtt_user, SNET.mqtt_pass].map(x => String(x || "").replace(/[\t\n\r]/g, " ")).join("\t") + "\n";
+  api("api/screen/netcfg", {host: SNET.host, mqtt_user: SNET.mqtt_user, mqtt_pass: SNET.mqtt_pass}).catch(() => {});
+  let ok = false;
+  try {
+    await port.open({baudRate: 115200});
+    const enc = new TextEncoder(), dec = new TextDecoder(), w = port.writable.getWriter(), r = port.readable.getReader();
+    let buf = "", done = false;
+    const rd = (async () => { try { while (!done) { const {value, done: d} = await r.read(); if (d) break; buf += dec.decode(value); if (buf.includes("BNCFG OK")) { ok = true; done = true; } if (buf.length > 4000) buf = buf.slice(-200); } } catch (e) {} })();
+    const t0 = Date.now();
+    while (!ok && Date.now() - t0 < 25000) { await w.write(enc.encode(line)); await new Promise(z => setTimeout(z, 800)); }
+    done = true;
+    try { await r.cancel(); } catch (e) {}
+    await rd; r.releaseLock(); w.releaseLock();
+  } catch (e) { /* порт занят или плата не ответила */ }
+  try { await port.close(); } catch (e) {}
+  return ok;
+}
+async function espModNet(m) {
+  const say = t => { rpState[m] = t; render(); };
+  try {
+    if (!serialApi()) throw new Error("браузер не дал доступ к USB — откройте приложение в отдельной вкладке Chrome/Edge");
+    if (!SNET || !SNET.ssid) throw new Error("укажите сеть WiFi");
+    say("выберите порт платы…");
+    const port = await serialApi().requestPort();
+    say("передаю WiFi…");
+    say(await espProvision(port) ? "WiFi передан — плата подключится к сети" : "плата не ответила (нужна прошивка 1.2; попробуйте нажать RESET и повторить)");
+  } catch (e) { say(e.name === "NotFoundError" ? "" : "ошибка: " + e.message); }
+}
+function snetBlock(m) {
+  loadSnet();
+  if (!SNET || SNET.loading) return `<div class="hint">Сеть: загрузка…</div>`;
+  const f = (k, t, type = "text") => `<label class="field" style="flex:1;min-width:140px;margin:0"><span>${t}</span><input type="${type}" data-snet="${k}" value="${esc(SNET[k] || "")}" autocomplete="off"></label>`;
+  return `<div class="hint" style="margin-top:8px">WiFi и MQTT для платы — передаются по тому же USB сразу после прошивки (можно и потом: «Передать WiFi»). Без WiFi плата работает, но обновляется по шине (~40 мин).</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">${f("ssid", "Сеть WiFi")}${f("password", "Пароль WiFi", "password")}${f("host", "Адрес Home Assistant")}</div>
+    ${m === "screen" ? `<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">${f("mqtt_user", "MQTT: логин (необязательно)")}${f("mqtt_pass", "MQTT: пароль", "password")}</div>` : ""}`;
 }
 const rpSel = {}, rpState = {};
 function rpModules(wizard, rest) {
@@ -1909,7 +1957,8 @@ function rpFlashCard(title, wizard) {
 function rpModCard(m) { const esp = ESP_MODS.includes(m); rpSel[m] = rpSel[m] || (esp ? "browser" : "ha"); const st = rpState[m] || "", sel = rpSel[m];
       if (esp) return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
       <div class="opts" style="margin-top:6px">${[["browser", "USB к этому компьютеру", "плата подключена USB-кабелем сюда, браузер (Chrome/Edge) прошьёт сам"], ["download", "Скачать файлы", "4 файла с адресами — для esptool / ESP Flash Download Tool"]].map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
-      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${sel === "browser" ? `<button type="button" data-espmod="${m}">Прошить</button>` : ESP_PARTS.map(([n, a]) => `<a class="btn" style="background:var(--chip);color:var(--ink)" href="api/esp32/${m}/${n}">0x${a.toString(16).toUpperCase()}</a>`).join("")}
+      ${sel === "browser" ? snetBlock(m) : ""}
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${sel === "browser" ? `<button type="button" data-espmod="${m}">Прошить</button><button type="button" class="secondary" data-espnet="${m}">Передать WiFi</button>` : ESP_PARTS.map(([n, a]) => `<a class="btn" style="background:var(--chip);color:var(--ink)" href="api/esp32/${m}/${n}">0x${a.toString(16).toUpperCase()}</a>`).join("")}
         ${st ? `<span class="muted">${esc(st)}</span>` : ""}</div>
       ${sel === "download" ? `<div class="hint">Записать по адресам 0x0, 0x8000, 0xE000, 0x10000 (не стирая всю память — так сохранятся настройки). Прошивка через USB к компьютеру с HA для плат ESP32 пока недоступна.</div>` : ""}</div>`;
       return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>

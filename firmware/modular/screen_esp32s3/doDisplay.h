@@ -1,140 +1,220 @@
 // =======================================================================
 //  Дисплей 4" 480×480 (ST7701, параллельная шина RGB) + тач GT911 + LVGL 8.
-//  Общий файл экрана схемы и термостата (отличается только функция создания интерфейса
-//  BN_UI_INIT, её задаёт скетч до #include "doDisplay.h").
+//  Общий файл экрана схемы и термостата (функцию создания интерфейса BN_UI_INIT
+//  задаёт скетч до #include "doDisplay.h").
 //
-//  v1.1 - ускорение:
-//   * LVGL работает в своей задаче (ядро 1, каждые 2-10 мс), а не раз в 100 мс из loop():
-//     анимации плавные, Modbus/WiFi/MQTT не задерживают отрисовку и наоборот;
-//   * два небольших буфера отрисовки (по 40 строк) во ВНУТРЕННЕЙ памяти вместо одного
-//     на весь экран в PSRAM: LVGL рисует в быструю память, пока предыдущая полоса
-//     копируется в кадр экрана;
-//   * код, который из loop() меняет интерфейс, берёт блокировку: BN_LV_LOCK() / BN_LV_UNLOCK().
+//  v2.0 - ядро Arduino ESP32 3.x (ESP-IDF 5), драйвер esp_lcd напрямую (без GFX Library):
+//   * ДВА полных кадра в PSRAM. LVGL рисует в «задний» кадр только изменённые области,
+//     кадры меняются местами по сигналу кадровой развёртки экрана - картинка без разрывов;
+//     изменённые области сразу переносятся и во второй кадр (режим direct_mode);
+//   * промежуточные (bounce) буферы во внутренней памяти: экран читает кадр через них,
+//     развёртка не «спорит» с отрисовкой за PSRAM и не сбивается;
+//   * LVGL работает в своей задаче (ядро 1); код из loop(), который меняет интерфейс,
+//     берёт BN_LV_LOCK() / BN_LV_UNLOCK().
+//   Не хватило памяти на два кадра - один кадр и две полосы во внутренней памяти (как v1.1).
 // =======================================================================
 #pragma once
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <esp_heap_caps.h>
+#include <esp_lcd_panel_rgb.h>
+#include <esp_lcd_panel_ops.h>
+#include "bn_st7701.h"
 
 #ifndef BN_UI_INIT
 #define BN_UI_INIT ui_init
 #endif
-#define GFX_BL 38
-#define BN_LV_LINES 40               // высота полосы отрисовки (2 × 480×40×2 = 75 КБ внутренней памяти)
-
-Arduino_ESP32RGBPanel* bus = new Arduino_ESP32RGBPanel(
-    39 /* CS */, 48 /* SCK */, 47 /* SDA */,
-    18 /* DE */, 17 /* VSYNC */, 16 /* HSYNC */, 21 /* PCLK */,
-    11 /* R0 */, 12 /* R1 */, 13 /* R2 */, 14 /* R3 */, 0 /* R4 */,
-    8 /* G0 */, 20 /* G1 */, 3 /* G2 */, 46 /* G3 */, 9 /* G4 */, 10 /* G5 */,
-    4 /* B0 */, 5 /* B1 */, 6 /* B2 */, 7 /* B3 */, 15 /* B4 */
-);
-Arduino_ST7701_RGBPanel* gfx = new Arduino_ST7701_RGBPanel(
-    bus, GFX_NOT_DEFINED /* RST */, 0 /* rotation */,
-    true /* IPS */, 480 /* width */, 480 /* height */,
-    st7701_type1_init_operations, sizeof(st7701_type1_init_operations), true /* BGR */,
-    10 /* hsync_front_porch */, 8 /* hsync_pulse_width */, 50 /* hsync_back_porch */,
-    10 /* vsync_front_porch */, 8 /* vsync_pulse_width */, 20 /* vsync_back_porch */);
+#define BN_W 480
+#define BN_H 480
+#define BN_BL_PIN 38
+#define BN_PCLK_HZ 11000000
+#define BN_BOUNCE_LINES 10           // 2 × 480×10×2 = 19 КБ внутренней памяти
+#define BN_LV_LINES 40               // запасной вариант: полосы по 40 строк
 
 #include "touch.h"
 
-static uint32_t screenWidth;
-static uint32_t screenHeight;
+static esp_lcd_panel_handle_t bn_panel = nullptr;
 static lv_disp_draw_buf_t draw_buf;
 static lv_disp_drv_t disp_drv;
-static SemaphoreHandle_t bn_lv_mutex = nullptr;
-static bool bn_lv_task_on = false;
+static SemaphoreHandle_t bn_lv_mutex = nullptr, bn_vsync = nullptr;
+static bool bn_lv_task_on = false, bn_double_fb = false;
+static void *bn_fb[2] = {nullptr, nullptr};
 unsigned long currentTimes;
 
 #define BN_LV_LOCK()   do { if (bn_lv_mutex) xSemaphoreTakeRecursive(bn_lv_mutex, portMAX_DELAY); } while (0)
 #define BN_LV_UNLOCK() do { if (bn_lv_mutex) xSemaphoreGiveRecursive(bn_lv_mutex); } while (0)
 
 // Яркость подсветки 0..255
-void bn_backlight(uint8_t v) { ledcWrite(0, v); }
+void bn_backlight(uint8_t v) { ledcWrite(BN_BL_PIN, v); }
 
-void my_disp_flush(lv_disp_drv_t* disp, const lv_area_t* area, lv_color_t* color_p) {
-    uint32_t w = (area->x2 - area->x1 + 1);
-    uint32_t h = (area->y2 - area->y1 + 1);
-    gfx->draw16bitRGBBitmap(area->x1, area->y1, (uint16_t*)&color_p->full, w, h);
-    lv_disp_flush_ready(disp);
+// ---------- ST7701: команды по 3-проводному SPI (9 бит: D/C + байт), CS 39, SCK 48, SDA 47 ----------
+#define ST_CS 39
+#define ST_SCK 48
+#define ST_SDA 47
+static void st_bit(bool b) { digitalWrite(ST_SDA, b); delayMicroseconds(1); digitalWrite(ST_SCK, HIGH); delayMicroseconds(1); digitalWrite(ST_SCK, LOW); }
+static void st_word(bool data, uint8_t v) { st_bit(data); for (int i = 7; i >= 0; i--) st_bit((v >> i) & 1); }
+static void st_cmd(uint8_t c) { digitalWrite(ST_CS, LOW); st_word(false, c); digitalWrite(ST_CS, HIGH); }
+static void st_run(const uint8_t* op, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    uint8_t l = 0;
+    switch (op[i]) {
+      case BEGIN_WRITE: digitalWrite(ST_CS, LOW); break;
+      case WRITE_C8_D16: l++;   /* fall through */
+      case WRITE_C8_D8: l++;    /* fall through */
+      case WRITE_COMMAND_8: st_word(false, op[++i]); break;
+      case WRITE_C16_D16: l = 2; /* fall through */
+      case WRITE_COMMAND_16: st_word(false, op[i + 1]); st_word(false, op[i + 2]); i += 2; break;
+      case WRITE_DATA_8: l = 1; break;
+      case WRITE_DATA_16: l = 2; break;
+      case WRITE_BYTES: l = op[++i]; break;
+      case END_WRITE: digitalWrite(ST_CS, HIGH); break;
+      case DELAY: delay(op[++i]); break;
+    }
+    while (l--) st_word(true, op[++i]);
+  }
+}
+static void st7701_init() {
+  pinMode(ST_CS, OUTPUT); pinMode(ST_SCK, OUTPUT); pinMode(ST_SDA, OUTPUT);
+  digitalWrite(ST_CS, HIGH); digitalWrite(ST_SCK, LOW); digitalWrite(ST_SDA, LOW);
+  st_cmd(0x01); delay(120);                                  // программный сброс
+  st_run(bn_st7701_init, sizeof(bn_st7701_init));
+  st_cmd(0x21);                                              // инверсия для IPS (как в прежней прошивке)
+  static const uint8_t rot0[] = {BEGIN_WRITE, WRITE_COMMAND_8, 0xFF, WRITE_BYTES, 5, 0x77, 0x01, 0x00, 0x00, 0x10,
+    WRITE_C8_D8, 0xC7, 0x00, WRITE_COMMAND_8, 0xFF, WRITE_BYTES, 5, 0x77, 0x01, 0x00, 0x00, 0x00,
+    WRITE_C8_D8, 0x36, 0x00, END_WRITE};
+  st_run(rot0, sizeof(rot0));
+}
+
+// ---------- развёртка ----------
+static bool IRAM_ATTR bn_on_vsync(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t*, void*) {
+  BaseType_t w = pdFALSE;
+  if (bn_vsync) xSemaphoreGiveFromISR(bn_vsync, &w);
+  return w == pdTRUE;
+}
+
+static bool bn_panel_create(int nfb) {
+  esp_lcd_rgb_panel_config_t c = {};
+  c.clk_src = LCD_CLK_SRC_DEFAULT;
+  c.timings.pclk_hz = BN_PCLK_HZ;
+  c.timings.h_res = BN_W; c.timings.v_res = BN_H;
+  c.timings.hsync_pulse_width = 8; c.timings.hsync_back_porch = 50; c.timings.hsync_front_porch = 10;
+  c.timings.vsync_pulse_width = 8; c.timings.vsync_back_porch = 20; c.timings.vsync_front_porch = 10;
+  c.timings.flags.hsync_idle_low = 0; c.timings.flags.vsync_idle_low = 0;
+  c.timings.flags.de_idle_high = 0; c.timings.flags.pclk_active_neg = 0; c.timings.flags.pclk_idle_high = 0;
+  c.data_width = 16; c.bits_per_pixel = 16;
+  c.num_fbs = nfb;
+  c.bounce_buffer_size_px = BN_W * BN_BOUNCE_LINES;
+  c.dma_burst_size = 64;
+  c.hsync_gpio_num = 16; c.vsync_gpio_num = 17; c.de_gpio_num = 18; c.pclk_gpio_num = 21; c.disp_gpio_num = -1;
+  const int pins[16] = {4, 5, 6, 7, 15, 8, 20, 3, 46, 9, 10, 11, 12, 13, 14, 0};   // B0..B4, G0..G5, R0..R4
+  for (int i = 0; i < 16; i++) c.data_gpio_nums[i] = pins[i];
+  c.flags.fb_in_psram = 1;
+  if (esp_lcd_new_rgb_panel(&c, &bn_panel) != ESP_OK) { bn_panel = nullptr; return false; }
+  esp_lcd_rgb_panel_event_callbacks_t cb = {};
+  cb.on_vsync = bn_on_vsync;
+  esp_lcd_rgb_panel_register_event_callbacks(bn_panel, &cb, nullptr);
+  esp_lcd_panel_reset(bn_panel);
+  esp_lcd_panel_init(bn_panel);
+  return true;
+}
+
+// Два кадра: перенести изменённые области только что показанного кадра в другой
+static void bn_sync_other(lv_color_t* shown) {
+  lv_disp_t* d = _lv_refr_get_disp_refreshing();
+  lv_color_t* other = (shown == (lv_color_t*)bn_fb[0]) ? (lv_color_t*)bn_fb[1] : (lv_color_t*)bn_fb[0];
+  for (int i = 0; i < d->inv_p; i++) {
+    if (d->inv_area_joined[i]) continue;
+    const lv_area_t& a = d->inv_areas[i];
+    int w = lv_area_get_width(&a) * sizeof(lv_color_t);
+    for (int y = a.y1; y <= a.y2; y++) memcpy(other + y * BN_W + a.x1, shown + y * BN_W + a.x1, w);
+  }
+}
+
+void my_disp_flush(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* color_p) {
+  if (bn_double_fb) {
+    if (lv_disp_flush_is_last(drv)) {
+      xSemaphoreTake(bn_vsync, 0);                               // сбросить старый сигнал
+      esp_lcd_panel_draw_bitmap(bn_panel, 0, 0, BN_W, BN_H, color_p);   // это наш кадр - драйвер лишь переключит
+      xSemaphoreTake(bn_vsync, pdMS_TO_TICKS(60));               // дождаться, пока экран начнёт показывать его
+      bn_sync_other(color_p);
+    }
+  } else {
+    esp_lcd_panel_draw_bitmap(bn_panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, color_p);
+  }
+  lv_disp_flush_ready(drv);
 }
 
 void my_touchpad_read(lv_indev_drv_t* indev_driver, lv_indev_data_t* data) {
-    if (touch_has_signal()) {
-        if (touch_touched()) {
-            data->state = LV_INDEV_STATE_PR;
-            data->point.x = touch_last_x;
-            data->point.y = touch_last_y;
-        } else if (touch_released()) {
-            data->state = LV_INDEV_STATE_REL;
-        }
-    } else {
-        data->state = LV_INDEV_STATE_REL;
+  if (touch_has_signal()) {
+    if (touch_touched()) {
+      data->state = LV_INDEV_STATE_PR;
+      data->point.x = touch_last_x;
+      data->point.y = touch_last_y;
+    } else if (touch_released()) {
+      data->state = LV_INDEV_STATE_REL;
     }
+  } else {
+    data->state = LV_INDEV_STATE_REL;
+  }
 }
 
 static void bn_lv_task(void*) {
-    for (;;) {
-        BN_LV_LOCK();
-        uint32_t wait = lv_timer_handler();
-        BN_LV_UNLOCK();
-        if (wait < 2) wait = 2;
-        if (wait > 10) wait = 10;          // тач опрашивается не реже, чем раз в 10 мс
-        vTaskDelay(pdMS_TO_TICKS(wait));
-    }
+  for (;;) {
+    BN_LV_LOCK();
+    uint32_t wait = lv_timer_handler();
+    BN_LV_UNLOCK();
+    if (wait < 2) wait = 2;
+    if (wait > 10) wait = 10;
+    vTaskDelay(pdMS_TO_TICKS(wait));
+  }
 }
 
 void setup_display() {
-    gfx->begin(11000000);
-    gfx->fillScreen(BLACK);
-#ifdef GFX_BL
-    ledcSetup(0, 600, 8);
-    ledcAttachPin(GFX_BL, 0);
-    ledcWrite(0, 150);
-#endif
-    lv_init();
-    screenWidth = gfx->width();
-    screenHeight = gfx->height();
+  st7701_init();
+  ledcAttach(BN_BL_PIN, 600, 8);
+  ledcWrite(BN_BL_PIN, 150);
+  bn_vsync = xSemaphoreCreateBinary();
 
-    // Два буфера-полосы во внутренней памяти; если её не хватило - один большой в PSRAM (как раньше)
-    size_t px = screenWidth * BN_LV_LINES;
+  lv_init();
+  if (bn_panel_create(2) && esp_lcd_rgb_panel_get_frame_buffer(bn_panel, 2, &bn_fb[0], &bn_fb[1]) == ESP_OK) {
+    bn_double_fb = true;
+    memset(bn_fb[0], 0, BN_W * BN_H * 2); memset(bn_fb[1], 0, BN_W * BN_H * 2);
+    lv_disp_draw_buf_init(&draw_buf, bn_fb[0], bn_fb[1], BN_W * BN_H);
+  } else {
+    if (bn_panel) { esp_lcd_panel_del(bn_panel); bn_panel = nullptr; }
+    if (!bn_panel_create(1)) return;
+    size_t px = BN_W * BN_LV_LINES;
     lv_color_t* b1 = (lv_color_t*)heap_caps_malloc(px * sizeof(lv_color_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     lv_color_t* b2 = (lv_color_t*)heap_caps_malloc(px * sizeof(lv_color_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (b1 && b2) {
-        lv_disp_draw_buf_init(&draw_buf, b1, b2, px);
-    } else {
-        if (b1) heap_caps_free(b1);
-        if (b2) heap_caps_free(b2);
-        px = screenWidth * screenHeight;
-        b1 = (lv_color_t*)heap_caps_malloc(px * sizeof(lv_color_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!b1) return;
-        lv_disp_draw_buf_init(&draw_buf, b1, NULL, px);
-    }
-    lv_disp_drv_init(&disp_drv);
-    disp_drv.hor_res = screenWidth;
-    disp_drv.ver_res = screenHeight;
-    disp_drv.flush_cb = my_disp_flush;
-    disp_drv.draw_buf = &draw_buf;
-    lv_disp_drv_register(&disp_drv);
+    if (!b1 || !b2) return;
+    lv_disp_draw_buf_init(&draw_buf, b1, b2, px);
+  }
+  lv_disp_drv_init(&disp_drv);
+  disp_drv.hor_res = BN_W;
+  disp_drv.ver_res = BN_H;
+  disp_drv.flush_cb = my_disp_flush;
+  disp_drv.draw_buf = &draw_buf;
+  disp_drv.direct_mode = bn_double_fb ? 1 : 0;
+  lv_disp_drv_register(&disp_drv);
 
-    static lv_indev_drv_t indev_drv;
-    lv_indev_drv_init(&indev_drv);
-    indev_drv.type = LV_INDEV_TYPE_POINTER;
-    indev_drv.read_cb = my_touchpad_read;
-    lv_indev_drv_register(&indev_drv);
-    BN_UI_INIT();
-    lv_timer_handler();
+  static lv_indev_drv_t indev_drv;
+  lv_indev_drv_init(&indev_drv);
+  indev_drv.type = LV_INDEV_TYPE_POINTER;
+  indev_drv.read_cb = my_touchpad_read;
+  lv_indev_drv_register(&indev_drv);
+  BN_UI_INIT();
+  lv_timer_handler();
 
-    bn_lv_mutex = xSemaphoreCreateRecursiveMutex();
-    if (bn_lv_mutex && xTaskCreatePinnedToCore(bn_lv_task, "lvgl", 8192, nullptr, 2, nullptr, 1) == pdPASS)
-        bn_lv_task_on = true;
+  bn_lv_mutex = xSemaphoreCreateRecursiveMutex();
+  if (bn_lv_mutex && xTaskCreatePinnedToCore(bn_lv_task, "lvgl", 8192, nullptr, 2, nullptr, 1) == pdPASS)
+    bn_lv_task_on = true;
 }
 
-// Если задача LVGL не запустилась - отрисовка из loop(), как раньше (но чаще: раз в 5 мс)
+// Если задача LVGL не запустилась - отрисовка из loop()
 void display_loop() {
-    if (bn_lv_task_on) return;
-    if (millis() - currentTimes >= 5) {
-        currentTimes = millis();
-        lv_timer_handler();
-    }
+  if (bn_lv_task_on) return;
+  if (millis() - currentTimes >= 5) {
+    currentTimes = millis();
+    lv_timer_handler();
+  }
 }

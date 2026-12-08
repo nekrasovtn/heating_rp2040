@@ -24,7 +24,7 @@ case "$M" in
     cp "$BIN" "$D/firmware.bin.gz"
     cp "$(ls "$B"/*.ino.bootloader.bin | head -1)" "$D/bootloader.bin"
     cp "$(ls "$B"/*.ino.partitions.bin | head -1)" "$D/partitions.bin"
-    cp "$(find "${ESP32_CORE:-/home/claude/w/acli/user/hardware/espressif/esp32}" -name boot_app0.bin | head -1)" "$D/boot_app0.bin" ;;
+    cp "$(find "${ESP32_CORE:-/home/claude/w/core3/hardware/espressif/esp32}" -name boot_app0.bin | head -1)" "$D/boot_app0.bin" ;;
   *) echo "неизвестный модуль $M"; exit 1 ;;
 esac
 SZ=$(wc -c < "$D/firmware.bin.gz" | tr -d ' ')

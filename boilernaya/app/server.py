@@ -2127,8 +2127,80 @@ async def api_cards_set(req):
     return ok({"style": b["style"]})
 
 
+# v0.27: программа прошивки ESP32 для браузера (esptool-js) - скачивается один раз, пока у HA есть
+# интернет, и дальше отдаётся ноутбуку из приложения: прошивать можно без интернета на ноутбуке.
+ESPTOOL_VER = "0.5.4"
+ESPTOOL_FILE = f"/data/esptool-js-{ESPTOOL_VER}.js"
+ESPTOOL_URLS = [f"https://unpkg.com/esptool-js@{ESPTOOL_VER}/bundle.js",
+                f"https://cdn.jsdelivr.net/npm/esptool-js@{ESPTOOL_VER}/bundle.js"]
+
+
+async def esptool_js() -> bytes | None:
+    if os.path.exists(ESPTOOL_FILE):
+        with open(ESPTOOL_FILE, "rb") as fh:
+            return fh.read()
+    for url in ESPTOOL_URLS:
+        try:
+            async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=60)) as r:
+                if r.status != 200:
+                    continue
+                data = await r.read()
+            if len(data) > 50000 and b"ESPLoader" in data:
+                tmp = ESPTOOL_FILE + ".tmp"
+                with open(tmp, "wb") as fh:
+                    fh.write(data)
+                os.replace(tmp, ESPTOOL_FILE)
+                LOG.info("esptool-js %s сохранён (%d байт)", ESPTOOL_VER, len(data))
+                return data
+        except Exception as err:  # noqa: BLE001
+            LOG.debug("esptool-js %s: %s", url, err)
+    return None
+
+
+async def ha_lan_host() -> str:
+    """IP Home Assistant в домашней сети - экран берёт с него обновления и подключается к MQTT."""
+    try:
+        info = await supervisor("GET", "/network/info")
+        for itf in info.get("interfaces", []):
+            if itf.get("primary") and itf.get("ipv4", {}).get("address"):
+                return itf["ipv4"]["address"][0].split("/")[0]
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("network/info: %s", err)
+    return ""
+
+
+@routes.get("/api/screen/netcfg")
+async def api_screen_netcfg(_req):
+    """Сеть для экрана схемы и термостатов (передаётся им по USB после прошивки)."""
+    sec, s = read_secrets(), load_settings()
+    return ok({"ssid": sec.get("wifi_ssid", ""), "password": sec.get("wifi_password", ""),
+               "host": s.get("screen_host") or await ha_lan_host(),
+               "mqtt_user": s.get("screen_mqtt_user", ""), "mqtt_pass": s.get("screen_mqtt_pass", "")})
+
+
+@routes.post("/api/screen/netcfg")
+async def api_screen_netcfg_save(req):
+    b = await req.json()
+    s = load_settings()
+    for k, v in (("screen_host", "host"), ("screen_mqtt_user", "mqtt_user"), ("screen_mqtt_pass", "mqtt_pass")):
+        if v in b:
+            s[k] = str(b[v] or "")
+    save_settings(s)
+    return ok({})
+
+
+@routes.get("/api/esptool.js")
+async def api_esptool(_req):
+    data = await esptool_js()
+    if not data:
+        return web.Response(status=404, text="esptool-js недоступен")
+    return web.Response(body=data, content_type="application/javascript",
+                        headers={"Cache-Control": "max-age=86400"})
+
+
 async def on_startup(_app) -> None:
     await ha.start()
+    asyncio.get_running_loop().create_task(esptool_js())      # заранее, пока есть интернет
     asyncio.get_running_loop().call_later(60, lambda: asyncio.ensure_future(sync_channel_to_integration()))
     asyncio.get_running_loop().create_task(notify_updates_loop())
     if RUNNING_BETA:
