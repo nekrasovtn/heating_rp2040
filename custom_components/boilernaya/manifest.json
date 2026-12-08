@@ -22,5 +22,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/nekrasovtn/heating_rp2040/issues",
   "requirements": [],
-  "version": "0.9.1"
+  "version": "0.9.2"
 }

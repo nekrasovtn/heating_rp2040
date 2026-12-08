@@ -123,13 +123,13 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="grid g-2">${vs.map(v => this._valveCard(ctx, v)).join("")}</div>
       <div class="grid g-3" style="margin-top:14px">${this._saltCard(ctx)}${this._septicCard(ctx)}${this._filtersCard(ctx)}</div>
       <div class="sec">Схема</div>
-      <div class="card schcard click" data-nav="w_scheme">${waterScheme(ctx, {compact: this._compact, kind: this._ui.scheme_water || "flow"})}</div>`;
+      <div class="card schcard${this._compact ? " cmp" : ""} click" data-nav="w_scheme">${waterScheme(ctx, {compact: this._compact, kind: this._ui.scheme_water || "flow"})}</div>`;
   },
   _p_w_scheme(ctx) {
     const W = k => ctx.W(k), S = k => ctx.S(k);
     const k = this._ui.scheme_water || "flow";
     return `<div class="pills" style="margin-bottom:10px">${WATER_SCHEMES.map(([id, t]) => `<button class="pill ${id === k ? "on" : ""}" data-act="ui" data-k="scheme_water" data-v="${id}">${t}</button>`).join("")}</div>
-      <div class="card schcard">${waterScheme(ctx, {compact: this._compact, kind: k})}</div>
+      <div class="card schcard${this._compact ? " cmp" : ""}">${waterScheme(ctx, {compact: this._compact, kind: k})}</div>
       <div class="grid g-hero" style="margin-top:14px">
         ${this._tile(ctx, {eid: W("sensor/Flow rate"), label: "Расход: оксидайзер", icon: "drop", color: "cold"})}
         ${S("sensor/Flow rate") ? this._tile(ctx, {eid: S("sensor/Flow rate"), label: "Расход: умягчитель", icon: "drop", color: "cold"}) : ""}

@@ -87,14 +87,14 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="sec">Комнаты</div>
       <div class="grid g-z">${ctx.zones().map(z => zoneCardHtml(ctx, this._hist, ctx.zone(z), {pend: this._pend[ctx.H(ctx.zkey(z, "climate"))]})).join("")}</div>
       <div class="sec">Схема</div>
-      <div class="card schcard click" data-nav="scheme">${heatingScheme(ctx, {compact: this._compact, kind: this._ui.scheme_heat || "flow"})}</div>`;
+      <div class="card schcard${this._compact ? " cmp" : ""} click" data-nav="scheme">${heatingScheme(ctx, {compact: this._compact, kind: this._ui.scheme_heat || "flow"})}</div>`;
   },
   _p_scheme(ctx) {
     const H = k => ctx.H(k);
     const rec = ctx.txt(H("select/Рециркуляция: режим"));
     const k = this._ui.scheme_heat || "flow";
     return `<div class="pills" style="margin-bottom:10px">${HEAT_SCHEMES.map(([id, t]) => `<button class="pill ${id === k ? "on" : ""}" data-act="ui" data-k="scheme_heat" data-v="${id}">${t}</button>`).join("")}</div>
-      <div class="card schcard">${heatingScheme(ctx, {compact: this._compact, kind: k})}</div>
+      <div class="card schcard${this._compact ? " cmp" : ""}">${heatingScheme(ctx, {compact: this._compact, kind: k})}</div>
       <div class="grid g-hero" style="margin-top:14px">
         ${this._tile(ctx, {eid: H("sensor/Подача (общая)"), label: "Подача", icon: "thermo", color: "heat", cls: "hot"})}
         ${this._tile(ctx, {eid: H("sensor/Обратка (общая)"), label: "Обратка", icon: "thermo", color: "cold", cls: "cold"})}

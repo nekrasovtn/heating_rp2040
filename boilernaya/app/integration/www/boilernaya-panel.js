@@ -1038,7 +1038,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .bar.big{height:8px}
 .banner{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-radius:16px;background:color-mix(in srgb,var(--bad) 12%,var(--card));border:1px solid color-mix(in srgb,var(--bad) 35%,transparent);margin-bottom:14px}
 .banner .i{color:var(--bad)}.banner.info{background:color-mix(in srgb,var(--warn) 12%,var(--card));border-color:color-mix(in srgb,var(--warn) 35%,transparent)}.banner.info .i{color:var(--warn)}
-.schcard{padding:10px}
+.schcard{padding:10px}.schcard.cmp>svg{display:block;max-width:500px;margin:0 auto}
 .rows .r{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--line)}
 .rows .r:last-child{border-bottom:0}.rows .r .k{flex:1;min-width:0}.rows .r .k small{display:block;color:var(--muted);font-size:12px}
 .rows .r .v{font-weight:650;text-align:right}
@@ -1646,14 +1646,14 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="sec">Комнаты</div>
       <div class="grid g-z">${ctx.zones().map(z => zoneCardHtml(ctx, this._hist, ctx.zone(z), {pend: this._pend[ctx.H(ctx.zkey(z, "climate"))]})).join("")}</div>
       <div class="sec">Схема</div>
-      <div class="card schcard click" data-nav="scheme">${heatingScheme(ctx, {compact: this._compact, kind: this._ui.scheme_heat || "flow"})}</div>`;
+      <div class="card schcard${this._compact ? " cmp" : ""} click" data-nav="scheme">${heatingScheme(ctx, {compact: this._compact, kind: this._ui.scheme_heat || "flow"})}</div>`;
   },
   _p_scheme(ctx) {
     const H = k => ctx.H(k);
     const rec = ctx.txt(H("select/Рециркуляция: режим"));
     const k = this._ui.scheme_heat || "flow";
     return `<div class="pills" style="margin-bottom:10px">${HEAT_SCHEMES.map(([id, t]) => `<button class="pill ${id === k ? "on" : ""}" data-act="ui" data-k="scheme_heat" data-v="${id}">${t}</button>`).join("")}</div>
-      <div class="card schcard">${heatingScheme(ctx, {compact: this._compact, kind: k})}</div>
+      <div class="card schcard${this._compact ? " cmp" : ""}">${heatingScheme(ctx, {compact: this._compact, kind: k})}</div>
       <div class="grid g-hero" style="margin-top:14px">
         ${this._tile(ctx, {eid: H("sensor/Подача (общая)"), label: "Подача", icon: "thermo", color: "heat", cls: "hot"})}
         ${this._tile(ctx, {eid: H("sensor/Обратка (общая)"), label: "Обратка", icon: "thermo", color: "cold", cls: "cold"})}
@@ -1916,13 +1916,13 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="grid g-2">${vs.map(v => this._valveCard(ctx, v)).join("")}</div>
       <div class="grid g-3" style="margin-top:14px">${this._saltCard(ctx)}${this._septicCard(ctx)}${this._filtersCard(ctx)}</div>
       <div class="sec">Схема</div>
-      <div class="card schcard click" data-nav="w_scheme">${waterScheme(ctx, {compact: this._compact, kind: this._ui.scheme_water || "flow"})}</div>`;
+      <div class="card schcard${this._compact ? " cmp" : ""} click" data-nav="w_scheme">${waterScheme(ctx, {compact: this._compact, kind: this._ui.scheme_water || "flow"})}</div>`;
   },
   _p_w_scheme(ctx) {
     const W = k => ctx.W(k), S = k => ctx.S(k);
     const k = this._ui.scheme_water || "flow";
     return `<div class="pills" style="margin-bottom:10px">${WATER_SCHEMES.map(([id, t]) => `<button class="pill ${id === k ? "on" : ""}" data-act="ui" data-k="scheme_water" data-v="${id}">${t}</button>`).join("")}</div>
-      <div class="card schcard">${waterScheme(ctx, {compact: this._compact, kind: k})}</div>
+      <div class="card schcard${this._compact ? " cmp" : ""}">${waterScheme(ctx, {compact: this._compact, kind: k})}</div>
       <div class="grid g-hero" style="margin-top:14px">
         ${this._tile(ctx, {eid: W("sensor/Flow rate"), label: "Расход: оксидайзер", icon: "drop", color: "cold"})}
         ${S("sensor/Flow rate") ? this._tile(ctx, {eid: S("sensor/Flow rate"), label: "Расход: умягчитель", icon: "drop", color: "cold"}) : ""}
