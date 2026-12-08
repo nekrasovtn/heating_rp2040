@@ -198,7 +198,7 @@ const APP_THEMES = {
   warm: {bg:"#f5f1eb",card:"#fffdfa",ink:"#2b2622",muted:"#857b71",line:"#ebe4da",chip:"#f1ebe3",accent:"#b9825a",g1:"#f3dcc7",g2:"#e8e2f0",g3:"#dbe8e2",dark:false},
   nord: {bg:"#eef2f6",card:"#fbfcfe",ink:"#24303c",muted:"#6c7a88",line:"#dde4ec",chip:"#e8eef5",accent:"#5e81ac",g1:"#d7e3f0",g2:"#e4e0ef",g3:"#d9ebe8",dark:false},
   graphite: {bg:"#14171b",card:"#1f2328",ink:"#e6e9ed",muted:"#99a3ad",line:"#2c3238",chip:"#262b31",accent:"#8fb0d6",g1:"#22303d",g2:"#2c2636",g3:"#1f3330",dark:true}};
-const APP_BGS = [["plain","Однотонный"],["mist","Туман"],["dawn","Рассвет"],["aurora","Сияние"],["dunes","Дюны"],["dusk","Сумерки"],["image","Своя картинка"]];
+const APP_BGS = [["plain","Однотонный"],["mist","Туман"],["dawn","Рассвет"],["aurora","Сияние"],["dunes","Дюны"],["dusk","Сумерки"],["image","Своя картинка"]];   // рисунки (волны, рельеф...) - в панелях
 let UI = null;
 function appBg(id, img) {
   return {plain:"var(--bg)", mist:"linear-gradient(165deg,var(--g1) 0%,var(--bg) 45%,var(--bg) 60%,var(--g2) 100%)",
@@ -215,8 +215,10 @@ function applyUi() {
   if (t === "auto") t = dark ? "graphite" : "warm";
   const T = APP_THEMES[t] || APP_THEMES.warm, r = document.documentElement.style;
   for (const k of ["bg","card","ink","muted","line","chip","accent","g1","g2","g3"]) r.setProperty("--" + k, T[k]);
+  const ACC = {terracotta:["#b9825a","#dba57c"], sage:["#6f9a7e","#92c1a1"], ocean:["#4f86b5","#88b4dd"], lavender:["#8577b5","#b2a6df"], slate:["#5d6b79","#a9b6c3"], amber:["#b98a3e","#dcb46a"]};
+  if (ACC[UI.accent]) r.setProperty("--accent", ACC[UI.accent][T.dark ? 1 : 0]);
   r.setProperty("--shadow", T.dark ? "none" : "0 1px 2px rgba(40,30,20,.05),0 6px 20px -14px rgba(40,30,20,.18)");
-  document.body.style.background = appBg(UI.bg || "mist", UI.bg_image);
+  document.body.style.background = appBg(["waves","topo","rings","petals"].includes(UI.bg) ? "mist" : (UI.bg || "mist"), UI.bg_image);
   document.body.style.backgroundAttachment = "fixed";
 }
 api("api/ui").then(u => { UI = u; applyUi(); }).catch(() => {});
@@ -225,7 +227,7 @@ function secLook() {
   if (!UI) return "";
   const th = UI.theme || "auto", bg = UI.bg || "mist";
   const pill = (attr, v, t, on) => `<button class="pill ${on ? "on" : ""}" ${attr}="${v}">${t}</button>`;
-  return `<h3 style="margin-top:22px">Оформление</h3><div class="hint">Тема и фон — общие для приложения и новых панелей «Бойлерной» на всех устройствах. Свою картинку фона можно загрузить в панели (кнопка ⚙).${hasH() ? ` <a target="_top" href="/boilernaya-heat">Открыть новую панель «Отопление» ↗</a>` : ""}</div>
+  return `<h3 style="margin-top:22px">Оформление</h3><div class="hint">Тема и фон — общие для приложения и новых панелей «Бойлерной» на всех устройствах. Цвет кнопок, фоны с рисунками, стиль и палитра графиков, анимации и своя картинка фона — в панели (кнопка ⚙).${hasH() ? ` <a target="_top" href="/boilernaya-heat">Открыть новую панель «Отопление» ↗</a>` : ""}${hasW() ? ` <a target="_top" href="/boilernaya-voda">Открыть новую панель «Водоочистка» ↗</a>` : ""}</div>
     <div class="pills">${[["auto","Авто по системе"],["warm","Светлая тёплая"],["nord","Северная"],["graphite","Тёмная графитовая"]].map(([v, t]) => pill("data-uith", v, t, v === th)).join("")}</div>
     <div class="pills" style="margin-top:8px">${APP_BGS.filter(([v]) => v !== "image" || UI.bg_image).map(([v, t]) => pill("data-uibg", v, t, v === bg)).join("")}</div>`;
 }

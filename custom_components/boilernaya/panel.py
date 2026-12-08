@@ -29,7 +29,9 @@ PANELS = {"heating": ("boilernaya-heat", "Отопление", "mdi:radiator"),
           "water": ("boilernaya-voda", "Водоочистка", "mdi:water-check")}
 _KEY = f"{DOMAIN}_panels"
 _STORE: Store | None = None
-UI_DEFAULTS = {"theme": "auto", "bg": "mist", "bg_image": None, "blur": 18, "titles": {}}
+UI_DEFAULTS = {"theme": "auto", "bg": "mist", "bg_image": None, "blur": 18, "titles": {},
+               "accent": "theme", "palette": "theme", "chart": "smooth", "anim": "full"}
+_UI_KEY_RE = __import__("re").compile(r"^[a-z_]{2,20}$")
 THEMES = ("auto", "warm", "nord", "graphite")
 
 
@@ -64,7 +66,7 @@ async def async_setup_panels(hass: HomeAssistant, hub) -> None:
             hass.http.register_static_path(URL_BASE, WWW, cache_headers=False)
         st["static"] = True
     ui = await load_ui(hass)
-    want = {"heating": hub.has_heating, "water": False}   # «Вода» - следующим шагом
+    want = {"heating": hub.has_heating, "water": hub.has_water}
     ver = _js_version()
     for kind, (path, title, icon) in PANELS.items():
         if path in st["panels"]:
@@ -113,6 +115,7 @@ async def ws_ui(hass: HomeAssistant, connection, msg) -> None:
         "maps": {"H": hub.heat, "W": hub.water, "S": hub.soft, "B": _own_map(hass, entry)},
         "zones": zones, "ui": await load_ui(hass), "admin": connection.user.is_admin,
         "forecast_hours": opts.get("forecast_hours") or 3,
+        "weather": opts.get("weather_entity"),
     })
 
 
@@ -128,6 +131,12 @@ async def ws_ui_set(hass: HomeAssistant, connection, msg) -> None:
         cur["bg"] = new["bg"]
     if isinstance(new.get("blur"), (int, float)):
         cur["blur"] = max(0, min(40, int(new["blur"])))
+    # прочие простые настройки вида (акцент, палитра графиков, анимации...) - короткие строки
+    for k, v in new.items():
+        if k in ("theme", "bg", "blur", "bg_image_data", "bg_image", "titles") or not _UI_KEY_RE.match(str(k)):
+            continue
+        if isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 40):
+            cur[k] = v
     img = new.get("bg_image_data")
     if isinstance(img, str) and img.startswith("data:image/"):
         head, _, b64 = img.partition(",")

@@ -1,0 +1,315 @@
+/* ================================================================== панель */
+const PAGES = {
+  heating: [["overview", "Обзор"], ["scheme", "Схема"], ["zones", "Зоны"], ["climate", "Климат"], ["boiler", "Бойлер"],
+    ["energy", "Энергия"], ["diag", "Диагностика"], ["settings", "Настройки"]],
+  water: [["w_overview", "Обзор"], ["w_scheme", "Схема"], ["w_regen", "Регенерации"], ["w_salt", "Соль"], ["w_use", "Потребление"],
+    ["w_filters", "Фильтры"], ["w_septic", "Септик"], ["w_diag", "Диагностика"], ["w_settings", "Настройки"]],
+};
+
+class BoilernayaPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({mode: "open"});
+    this._page = (location.hash || "").replace("#", "");
+    this._used = new Set(); this._sig = ""; this._hist = new History(); this._pend = {}; this._timers = {};
+    this._unlocked = 0; this._drawer = false; this._chart = null; this._compact = false;
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="root"></div>`;
+    this._root = this.shadowRoot.querySelector(".root");
+    this.shadowRoot.addEventListener("click", e => this._click(e));
+    this.shadowRoot.addEventListener("change", e => this._change(e));
+    this.shadowRoot.addEventListener("input", e => { if (e.composedPath()[0].dataset.act === "blur") this._liveBlur(e.composedPath()[0].value); });
+    this.shadowRoot.addEventListener("pointermove", e => this._hover(e));
+    this.shadowRoot.addEventListener("pointerleave", e => this._hover(e), true);
+    this._esc = e => { if (e.key === "Escape" && (this._chart || this._drawer)) { this._chart = null; this._drawer = false; this._render(); } };
+  }
+  set panel(p) { this._panel = p; }
+  get kind() { return (this._panel && this._panel.config && this._panel.config.kind) || "heating"; }
+  set narrow(v) { if (this._narrow !== v) { this._narrow = v; this._queue(true); } }
+  set hass(h) { this._hass = h; if (!this._cfg && !this._loading) this._load(); this._queue(); }
+  connectedCallback() {
+    this._ro = new ResizeObserver(() => { const c = (this.clientWidth || 1000) < 700; if (c !== this._compact) { this._compact = c; this._queue(true); } });
+    this._ro.observe(this);
+    this._iv = setInterval(() => this._refreshHist(), 60000);
+    window.addEventListener("keydown", this._esc);
+  }
+  disconnectedCallback() { this._ro && this._ro.disconnect(); clearInterval(this._iv); window.removeEventListener("keydown", this._esc); }
+  async _load() {
+    this._loading = true;
+    try {
+      this._cfg = await loadUi(this._hass, true); this._err = null;
+      if (!this._evt) {
+        this._evt = true;
+        this._hass.connection.subscribeEvents(() => loadUi(this._hass, true).then(c => { this._cfg = c; this._queue(true); }), "boilernaya_ui_updated").catch(() => {});
+      }
+    } catch (e) { this._err = e.message || String(e); }
+    this._loading = false; this._queue(true);
+  }
+  async _refreshHist(force) { if (this._hass && await this._hist.refresh(this._hass, force)) this._queue(true); }
+  _queue(force) {
+    if (force) this._sig = "";
+    if (this._raf) return;
+    this._raf = setTimeout(() => { this._raf = null; this._maybeRender(); }, 200);
+  }
+  _sigOf() {
+    const s = this._hass.states;
+    let g = [this._page, this._drawer, this._unlocked, this._compact, this._narrow, this._chart && this._chart.stamp].join("|");
+    for (const e of this._used) { const x = s[e]; g += x ? x.state + "|" + (x.attributes.temperature ?? "") + (x.attributes.current_temperature ?? "") + (x.attributes.hvac_action ?? "") + (x.attributes.preset_mode ?? "") : "-"; }
+    return g;
+  }
+  _maybeRender() {
+    if (!this._hass) return;
+    if (this._sig && this._sigOf() === this._sig) return;
+    if (this._editing && Date.now() - this._editing < 4000) { this._queue(); return; }
+    this._render();
+  }
+  get _ui() { return (this._cfg && this._cfg.ui) || {}; }
+  _render() {
+    this._used = new Set();
+    const h = this._hass;
+    if (this._err || !this._cfg) {
+      const tv = themeVars({}, h && h.themes && h.themes.darkMode);
+      this._root.innerHTML = `<div class="wrap" style="${tv.css}"><div class="empty">${this._err ? `Бойлерная: ${esc(this._err)}.<br>Проверьте, что компонент «Бойлерная» настроен.` : "Загрузка…"}</div></div>`;
+      return;
+    }
+    CHART_STYLE = this._ui.chart || "smooth";
+    const ctx = new Ctx(h, this._cfg, this._used); this._ctx = ctx;
+    const pages = PAGES[this.kind] || PAGES.heating;
+    if (!pages.some(p => p[0] === this._page)) this._page = pages[0][0];
+    const fn = this[`_p_${this._page}`];
+    let body = "";
+    try { body = fn ? fn.call(this, ctx) : ""; } catch (e) { console.error(e); body = `<div class="empty">Ошибка страницы: ${esc(e.message)}</div>`; }
+    const tv = themeVars(this._ui, h.themes && h.themes.darkMode);
+    const anim = this._ui.anim || "full";
+    const html = `<div class="wrap anim-${anim}" style="${tv.css}">
+        <div class="top">
+          ${this._narrow ? `<button class="ib" data-act="menu" title="Меню">${ico("menu")}</button>` : ""}
+          <h1>${this.kind === "water" ? "Водоочистка" : "Отопление"}</h1>
+          <div class="chipsT">${this.kind === "water" ? this._chipsW(ctx) : this._chips(ctx)}</div><div class="sp"></div>
+          <button class="ib" data-act="drawer" title="Оформление">${ico("gear")}</button>
+        </div>
+        <div class="tabs">${pages.map(([id, t]) => `<button class="tab ${id === this._page ? "on" : ""}" data-page="${id}">${t}</button>`).join("")}</div>
+        <main class="pg" data-k="pg-${this._page}">${body}</main>
+        ${this._drawer ? this._drawerHtml(tv) : ""}
+        ${this._chart ? this._chartHtml() : ""}
+      </div>`;
+    morph(this._root, html);
+    this._sig = this._sigOf();
+    if (this._chart && this._chart.flip) { const r = this._chart.flip; this._chart.flip = null; this._flip(r); }
+    this._refreshHist();
+  }
+
+  /* --- увеличенный график */
+  async _openChart(el) {
+    const d = el.dataset;
+    if (!d.chart) return;
+    const st = this._hass.states[d.chart];
+    const unit = st ? (UNITS[st.attributes.unit_of_measurement] ?? st.attributes.unit_of_measurement ?? "") : "";
+    this._chart = {eid: d.chart, title: d.title || (st && st.attributes.friendly_name) || "", color: d.color || "acc",
+      ref: d.ref !== undefined && d.ref !== "" ? +d.ref : null, spansEid: d.spans || null, unit, hours: this._chart ? this._chart.hours : 24,
+      data: null, stamp: Date.now(), flip: this._ui.anim === "off" ? null : el.getBoundingClientRect()};
+    this._render();
+    this._loadChart();
+  }
+  async _loadChart() {
+    const c = this._chart; if (!c) return;
+    c.data = null; c.stamp = Date.now(); this._render();
+    try {
+      const [data, sp] = await Promise.all([chartData(this._hass, c.eid, c.hours), c.spansEid ? chartData(this._hass, c.spansEid, c.hours) : null]);
+      if (this._chart !== c) return;
+      c.data = data; c.spans = sp ? sp.spans : null;
+    } catch (e) { c.data = {pts: [], kind: "hist", err: e.message}; }
+    c.stamp = Date.now(); this._render();
+  }
+  _chartHtml() {
+    const c = this._chart, st = this._hass.states[c.eid];
+    let cur = st ? st.state : "—"; const n = parseFloat(cur);
+    if (st && c.eid.startsWith("binary_sensor.")) cur = st.state === "on" ? "вкл" : "выкл";
+    else if (Number.isFinite(n)) cur = fmtAuto(n);
+    let body = `<div class="loading">Загрузка…</div>`, stats = [];
+    if (c.data) {
+      const W = Math.min(980, Math.max(320, (this.clientWidth || 900) - 70));
+      const r = bigChart(c.data, {color: c.color, ref: c.ref, hours: c.hours, unit: c.unit, spans: c.spans, W, H: W < 500 ? 240 : 300});
+      body = r.svg; stats = r.stats;
+    }
+    return `<div class="cm" data-act="chartclose"><div class="cmc" data-stop="1">
+      <div class="cmh"><div><div class="t">${esc(c.title)}</div><div class="v">${esc(cur)} <span class="muted" style="font-size:16px">${esc(c.unit)}</span></div></div><span class="sp"></span>
+        <button class="ib" data-act="chartclose2">${ico("close")}</button></div>
+      <div class="pills" style="margin-bottom:10px">${PERIODS.map(([hh, t]) => `<button class="pill ${hh === c.hours ? "on" : ""}" data-act="period" data-v="${hh}">${t}</button>`).join("")}</div>
+      <div class="cmb" data-sig="${c.stamp}">${body}<div class="tip"></div></div>
+      ${stats.length ? `<div class="stats">${stats.map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join("")}</div>` : ""}
+      ${c.data && c.data.kind === "stat" ? `<div class="muted" style="font-size:12px;margin-top:8px">Средние значения по долгосрочной статистике; полоса — разброс от минимума до максимума.</div>` : ""}
+    </div></div>`;
+  }
+  _flip(r) {
+    const card = this._root.querySelector(".cmc"); if (!card || !card.animate) return;
+    const f = card.getBoundingClientRect();
+    if (!f.width) return;
+    const sx = r.width / f.width, sy = r.height / f.height;
+    card.animate([{transform: `translate(${r.left - f.left}px,${r.top - f.top}px) scale(${sx},${sy})`, opacity: .4, borderRadius: "20px"},
+      {transform: "none", opacity: 1}], {duration: this._ui.anim === "soft" ? 180 : 340, easing: "cubic-bezier(.2,.7,.2,1)"});
+  }
+  _hover(e) {
+    if (!this._chart) return;
+    const svg = e.composedPath().find(n => n.tagName === "svg" && n.dataset && n.dataset.hover);
+    const tip = this._root.querySelector(".cmb .tip");
+    if (!tip) return;
+    if (!svg || e.type === "pointerleave") { const hv = this._root.querySelector(".cmb .hov"); if (hv) hv.style.display = "none"; tip.style.opacity = 0; return; }
+    chartHover(svg, e, tip);
+  }
+
+  /* --- оформление */
+  _drawerHtml(tv) {
+    const ui = this._ui, dark = tv.theme.dark;
+    const th = ui.theme || "auto", bg = ui.bg || "mist";
+    const pv = (t, b) => { const x = themeVars({...ui, theme: t, bg: b}, this._hass.themes && this._hass.themes.darkMode); return `${x.css};background:var(--bgimg)`; };
+    const accDot = ([id, n, c]) => `<div class="dot ${c ? "" : "theme"} ${(ui.accent || "theme") === id ? "on" : ""}" title="${n}" data-act="ui" data-k="accent" data-v="${id}" style="${c ? `background:${c[dark ? 1 : 0]}` : ""}"></div>`;
+    const palSw = ([id, n, c]) => { const cols = c ? c[dark ? 1 : 0] : ["var(--heat)", "var(--cold)", "var(--accent)", "var(--warn)", "var(--ok)"];
+      return `<div class="sw ${(ui.palette || "theme") === id ? "on" : ""}" data-act="ui" data-k="palette" data-v="${id}"><div class="pal">${cols.map(x => `<i style="background:${x}"></i>`).join("")}</div><span>${n}</span></div>`; };
+    const pills = (k, list, cur) => `<div class="pills">${list.map(([id, n]) => `<button class="pill ${cur === id ? "on" : ""}" data-act="ui" data-k="${k}" data-v="${id}">${n}</button>`).join("")}</div>`;
+    return `<div class="ov" data-act="close"><div class="drawer" data-stop="1">
+      <h2>Оформление <span class="sp"></span><button class="ib" data-act="close2">${ico("close")}</button></h2>
+      <div class="muted">Общее для приложения и панелей на всех устройствах.</div>
+      <div class="sec">Тема</div>
+      <div class="opt">${THEME_LIST.map(([id, n]) => `<div class="sw ${id === th ? "on" : ""}" data-act="ui" data-k="theme" data-v="${id}"><div class="pv" style="${pv(id, "aurora")}"><i></i></div><span>${n}</span></div>`).join("")}</div>
+      <div class="sec">Кнопки и переключатели</div>
+      <div class="dots">${ACCENTS.map(accDot).join("")}</div>
+      <div class="sec">Фон</div>
+      <div class="opt o3">${BGS.map(([id, n]) => `<div class="sw ${id === bg ? "on" : ""}" data-act="ui" data-k="bg" data-v="${id}"><div class="pv" style="${pv(th, id)}"></div><span>${n}</span></div>`).join("")}</div>
+      <label class="btn">${ico("image")} Загрузить свою картинку<input type="file" accept="image/*" data-act="upload" hidden></label>
+      <div class="sec">Графики</div>
+      ${pills("chart", CHARTS, ui.chart || "smooth")}
+      <div class="opt o3" style="margin-top:10px">${PALETTES.map(palSw).join("")}</div>
+      <div class="sec">Анимации</div>
+      ${pills("anim", ANIMS, ui.anim || "full")}
+      <div class="sec">Матовое стекло карточек</div>
+      <input type="range" min="0" max="40" value="${ui.blur ?? 18}" data-act="blur" style="width:100%">
+      <div class="muted" style="margin-top:18px;font-size:12px">Панель «Бойлерной» ${BNP_VERSION}. Обычные панели «Отопление» и «Вода» остаются на месте.</div>
+    </div></div>`;
+  }
+  _liveBlur(v) { const w = this._root.querySelector(".wrap"); if (w) w.style.setProperty("--blur", v + "px"); }
+  async _saveUi(patch) {
+    this._cfg = {...this._cfg, ui: {...this._ui, ...patch}}; this._queue(true);   // сразу показываем
+    try {
+      const r = await this._hass.callWS({type: "boilernaya/ui_set", ui: patch});
+      this._cfg = {...this._cfg, ui: r}; if (UI_CACHE) UI_CACHE.ui = r; this._queue(true);
+    } catch (e) { alert("Не удалось сохранить: " + (e.message || e)); }
+  }
+
+  /* --- события */
+  _go(page) {
+    this._page = page; history.replaceState(null, "", "#" + page);
+    const top = this._root.querySelector(".tabs"); if (top && window.scrollY > top.offsetTop) window.scrollTo({top: 0, behavior: this._ui.anim === "off" ? "auto" : "smooth"});
+    this._render();
+  }
+  _click(e) {
+    const path = e.composedPath();
+    const el = path.find(n => n.dataset && (n.dataset.act || n.dataset.page || n.dataset.nav || n.dataset.chart));
+    if (!el) return;
+    const d = el.dataset, h = this._hass;
+    if (d.page) return this._go(d.page);
+    if (d.nav && !d.act) return this._go(d.nav);
+    if (d.chart && !d.act) return this._openChart(el);
+    switch (d.act) {
+      case "menu": this.dispatchEvent(new Event("hass-toggle-menu", {bubbles: true, composed: true})); break;
+      case "drawer": this._drawer = true; this._render(); break;
+      case "close": if (path[0] !== el) return; this._drawer = false; this._render(); break;
+      case "close2": this._drawer = false; this._render(); break;
+      case "chartclose": if (path[0] !== el) return; this._chart = null; this._render(); break;
+      case "chartclose2": this._chart = null; this._render(); break;
+      case "period": this._chart.hours = +d.v; this._loadChart(); break;
+      case "ui": if (d.k === "bg" && d.v === "image" && !this._ui.bg_image) { this._root.querySelector('[data-act="upload"]').click(); break; } this._saveUi({[d.k]: d.v}); break;
+      case "zone": this._go("zones"); break;
+      case "step": {
+        const s = h.states[d.eid]; if (!s) break;
+        const step = s.attributes.target_temp_step || 0.1;
+        const base = this._pend[d.eid] ?? +s.attributes.temperature;
+        const v = Math.round(clamp(base + step * +d.d, s.attributes.min_temp, s.attributes.max_temp) * 10) / 10;
+        this._pend[d.eid] = v; this._editing = Date.now(); this._render();
+        clearTimeout(this._timers[d.eid]);
+        this._timers[d.eid] = setTimeout(async () => {
+          try { await h.callService("climate", "set_temperature", {entity_id: d.eid, temperature: v}); } catch (err) { alert(err.message || err); }
+          setTimeout(() => { delete this._pend[d.eid]; this._editing = 0; this._queue(true); }, 2500);
+        }, 900);
+        break;
+      }
+      case "hvac": h.callService("climate", "set_hvac_mode", {entity_id: d.eid, hvac_mode: d.mode}); break;
+      case "preset": h.callService("climate", "set_preset_mode", {entity_id: d.eid, preset_mode: d.v}); break;
+      case "select": if (el.tagName === "BUTTON") h.callService("select", "select_option", {entity_id: d.eid, option: d.v}); break;
+      case "press": if (!d.confirm || confirm(d.confirm)) h.callService("button", "press", {entity_id: d.eid}); break;
+      case "lock":
+        if (d.eid) h.callService("switch", d.v === "on" ? "turn_on" : "turn_off", {entity_id: d.eid});
+        else { this._unlocked = d.v === "off" ? Date.now() + 10 * 60000 : 0; this._render(); }
+        break;
+    }
+  }
+  _change(e) {
+    const el = e.composedPath()[0]; const d = el.dataset || {}; const h = this._hass;
+    switch (d.act) {
+      case "toggle": h.callService(d.eid.split(".")[0], el.checked ? "turn_on" : "turn_off", {entity_id: d.eid}); break;
+      case "hvacT": h.callService("climate", "set_hvac_mode", {entity_id: d.eid, hvac_mode: el.checked ? "heat" : "off"}); break;
+      case "select": h.callService("select", "select_option", {entity_id: d.eid, option: el.value}); break;
+      case "number": h.callService("number", "set_value", {entity_id: d.eid, value: +el.value}); break;
+      case "time": h.callService("time", "set_value", {entity_id: d.eid, time: el.value + ":00"}); break;
+      case "blur": this._saveUi({blur: +el.value}); break;
+      case "upload": {
+        const f = el.files && el.files[0]; if (!f) break;
+        const img = new Image(), url = URL.createObjectURL(f);
+        img.onload = () => {
+          const k = Math.min(1, 2200 / Math.max(img.width, img.height));
+          const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          this._saveUi({bg_image_data: c.toDataURL("image/jpeg", 0.85)});
+          URL.revokeObjectURL(url);
+        };
+        img.src = url;
+        break;
+      }
+    }
+  }
+
+  /* --- общие элементы страниц */
+  _tile(ctx, o) { return tileHtml(ctx, this._hist, o); }
+  _row(ctx, eid, label, kind = "") {
+    const s = ctx.st(eid);
+    if (!s) return "";
+    let v = s.state;
+    if (BAD.has(v)) v = "—";
+    else if (eid.startsWith("binary_sensor.")) {
+      const on = v === "on";
+      const txt = kind === "alarm" ? (on ? "да" : "нет") : kind === "link" ? (on ? "на связи" : "нет связи") : kind === "lock" ? (on ? "заблокирован" : "разблокирован") : on ? "работает" : "стоит";
+      const cls = kind === "alarm" ? (on ? "bad" : "ok") : kind === "link" ? (on ? "ok" : "bad") : on ? "on" : "";
+      return `<div class="r"><div class="k">${esc(label)}</div><span class="badge ${cls}">${txt}</span></div>`;
+    } else if (/^-?\d+(\.\d+)?$/.test(v)) { const n = parseFloat(v), u = s.attributes.unit_of_measurement || ""; v = fmtAuto(n) + " " + (UNITS[u] ?? u); }
+    else if (/^\d{4}-\d\d-\d\dT/.test(v)) v = when(v);
+    const clickable = eid.startsWith("sensor.") && /^-?\d/.test(s.state);
+    return `<div class="r ${clickable ? "chartable" : ""}" ${clickable ? `data-chart="${eid}" data-title="${esc(label)}"` : ""}><div class="k">${esc(label)}</div><div class="v">${esc(v)}</div></div>`;
+  }
+  _ctl(ctx, key, locked, label) {
+    const e = ctx.any(key);
+    const s = ctx.st(e);
+    if (!s) return "";
+    const name = label || (key.startsWith("B:") ? (s.attributes.friendly_name || key).replace(/^(Бойлерная|Отопление|Водоочистка)\s*/, "") : (k => LABELS_W[k] || k)(key.replace(/^[A-Z]:/, "").split("/")[1].replace(/^K\d+ /, "")));
+    const dom = e.split(".")[0], dis = locked ? "disabled" : "";
+    let c = "";
+    if (dom === "switch" || dom === "input_boolean") c = `<label class="tg"><input type="checkbox" data-act="toggle" data-eid="${e}" ${s.state === "on" ? "checked" : ""} ${dis}><i></i></label>`;
+    else if (dom === "select") c = `<select data-act="select" data-eid="${e}" ${dis}>${(s.attributes.options || []).map(o => `<option ${o === s.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+    else if (dom === "number") { const u = s.attributes.unit_of_measurement || ""; c = `<input type="number" data-act="number" data-eid="${e}" value="${esc(s.state)}" min="${s.attributes.min}" max="${s.attributes.max}" step="${s.attributes.step}" style="width:96px;text-align:right" ${dis}> <span class="muted">${esc(UNITS[u] ?? u)}</span>`; }
+    else if (dom === "time") c = `<input type="time" data-act="time" data-eid="${e}" value="${esc(String(s.state).slice(0, 5))}" ${dis}>`;
+    else if (dom === "button") c = `<button class="btn" data-act="press" data-eid="${e}" data-confirm="${esc(name)}?" ${dis}>Выполнить</button>`;
+    else { let v = s.state; if (/^-?\d+(\.\d+)?$/.test(v)) v = fmtAuto(+v) + " " + (UNITS[s.attributes.unit_of_measurement] ?? s.attributes.unit_of_measurement ?? ""); c = `<div class="v">${esc(BAD.has(s.state) ? "—" : v)}</div>`; }
+    return `<div class="r"><div class="k">${esc(name)}</div>${c}</div>`;
+  }
+  _lockbar(ctx) {
+    const lockE = ctx.B("settings_lock");
+    const locked = lockE ? ctx.on(lockE) : Date.now() > this._unlocked;
+    const admin = this._cfg.admin;
+    return {locked: locked || !admin, html: `<div class="card lockbar">${ico(locked ? "lock" : "unlock")}<div><b>${locked ? "Настройки заблокированы" : "Настройки открыты"}</b><div class="muted">${admin ? "Защита от случайных изменений. Блокировка общая с обычными панелями." : "Менять настройки может только администратор."}</div></div><span class="sp"></span>
+      ${admin ? `<button class="btn ${locked ? "pri" : ""}" data-act="lock" data-eid="${lockE || ""}" data-v="${locked ? "off" : "on"}">${ico(locked ? "unlock" : "lock")}${locked ? "Разблокировать" : "Заблокировать"}</button>` : ""}</div>`};
+  }
+  _settingsGrid(ctx, sections, locked) {
+    return `<div class="grid g-2">${sections.map(([title, keys]) => {
+      const rows = keys.map(k => Array.isArray(k) ? this._ctl(ctx, k[0], locked, k[1]) : this._ctl(ctx, k, locked)).filter(Boolean).join("");
+      return rows ? `<div class="card"><h3>${esc(title)}</h3><div class="rows">${rows}</div></div>` : "";
+    }).join("")}</div>`;
+  }
+}
