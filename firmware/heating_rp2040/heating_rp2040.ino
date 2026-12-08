@@ -10,7 +10,8 @@
 #include "energy_meter.h"     // НОВОЕ: косвенный счётчик электроэнергии
 #include "climate.h"
 #include "sterilize.h"
-#include "hw_config.h"          // v6.9: адреса и выводы, меняемые из HA
+#include "hw_config.h"
+#include "small_display.h"      // v7.2/7.4: маленький экран на плате (OLED 128×32), как в модулях примера          // v6.9: адреса и выводы, меняемые из HA
 #include "out_map.h"            // v7.1: карта выходов платы реле
 
 ModbusRTUMaster modbus(Serial2);
@@ -18,6 +19,7 @@ FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
 IoBoard   ioBoard(modbus);
 HaLink    haLink(modbus);
 SensorHub sensors;
+SmallDisplay smallDisplay;     // маленький экран на плате
 
 SystemState state;
 ZoneController zoneCtrl[ZONE_COUNT];
@@ -244,6 +246,7 @@ void loop() {
 
   // 2b2. v6.7: часы RP и устаревание данных из HA (до логики управления)
   haLink.tick(state, now);
+  smallDisplay.update(state, now);   // маленький экран (если есть)
 
   // 2c. v6.6: шаг передачи прошивки (только во время обновления)
   fwUpdate.step(now);

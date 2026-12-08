@@ -11,6 +11,7 @@
 #include "climate.h"
 #include "sterilize.h"
 #include "hw_config.h"
+#include "small_display.h"      // v7.2/7.4: маленький экран на плате (OLED 128×32), как в модулях примера
 #include "out_map.h"            // v7.1: карта выходов платы реле
 #include "ot_link.h"            // модульная: котёл через модуль OpenTherm
 #include "legacy_screen.h"      // модульная: экран схемы прежней прошивки (адрес 66)
@@ -27,6 +28,7 @@ Thermostats thermos(modbus);   // v7.4: термостаты комнат
 uint16_t  sugSeq = 0;          // счётчик изменений с экрана для шлюза
 HaLink    haLink(modbus);
 SensorHub sensors;
+SmallDisplay smallDisplay;     // маленький экран на плате
 
 SystemState state;
 ZoneController zoneCtrl[ZONE_COUNT];
@@ -299,6 +301,7 @@ void loop() {
   }
 
   haLink.tick(state, now);
+  smallDisplay.update(state, now);   // маленький экран (если есть)
 
   // 2c. v6.6: шаг передачи прошивки (только во время обновления)
   fwUpdate.step(now);

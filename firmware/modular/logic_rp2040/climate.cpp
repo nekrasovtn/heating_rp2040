@@ -279,6 +279,11 @@ void SolarInput::update(SystemState& st, unsigned long nowMs) {
   float idx = NAN, lux = NAN;
   uint8_t act = 0;
   uint8_t src = st.solarSource;
+#if MODULAR_SYSTEM
+  // v7.4: на плате модуля логики GP4/GP5 - это RS-485: локальный I2C-датчик солнца там включать нельзя
+  // (иначе пропадёт связь со всеми модулями) - берём солнце из HA.
+  if (src == 1) src = 0;
+#endif
 
   if (src == 1) {
     i2cEnsure();
