@@ -327,6 +327,11 @@ function bindInputs(root) {
       await new Promise(r => setTimeout(r, 1500)); await api("api/press", {entity_id: hk(/RP: применить адреса/)}); toast("Отправлено. RP2040 перезагрузится — статус обновится через минуту."); setTimeout(refresh, 60000); }
     catch (e) { toast(e.message, true); } });
   root.querySelectorAll("[data-rpm]").forEach(el => el.onclick = () => { rpSel[el.dataset.rpm] = el.dataset.k; render(); });
+  root.querySelectorAll("[data-modon]").forEach(el => el.onchange = () => { const M = modsCfg(), k = el.dataset.modon; M[k].on = el.checked;
+    if (k === "ot") draft.options.boiler_ctrl = el.checked ? "opentherm" : "relay";
+    if (k === "ot" && !el.checked && draft.options.gas_method === "opentherm") draft.options.gas_method = "indirect";
+    render(); });
+  root.querySelectorAll("[data-modfl]").forEach(el => el.onclick = () => { modsCfg()[el.dataset.modfl].flash = el.dataset.v === "1"; render(); });
   root.querySelectorAll("[data-snslot]").forEach(el => el.onchange = () => { sensSel[el.dataset.snslot] = el.value; });
   root.querySelectorAll("[data-snassign]").forEach(el => el.onclick = () => sensCmd("assign", +el.dataset.snassign));
   root.querySelectorAll("[data-snfree]").forEach(el => el.onclick = () => sensCmd("free", +el.dataset.snfree));
@@ -489,10 +494,35 @@ function discBlock() {
       : `<div class="hint">${DISC === "…" ? "Ищу…" : "Ничего не найдено. Если плата уже прошита и включена, но её здесь нет — проверьте, что она в той же сети, и нажмите «Искать ещё раз»."}</div>`}`;
 }
 const isModular = () => (draft?.options?.system || S.ha?.options?.system) === "modular";
+// модульная система: какие модули есть в доме и какие прошить сейчас (по USB, на шаге «Прошивка»)
+const MOD_LIST = [
+  ["logic", "Модуль логики (RP2040)", "ведущий на шине RS-485 — обязателен", true],
+  ["temps", "Модуль температур (RP2040)", "датчики DS18B20, адрес 144", false],
+  ["ot", "Модуль OpenTherm (RP2040)", "управление газовым котлом, адрес 56", false],
+  ["relay", "Плата реле Modbus", "выходы зон, насосов, клапана — адрес 1, прошивать не нужно", true],
+  ["screen", "Экран схемы (ESP32-S3 4\")", "адрес 66", false],
+  ["thermo", "Термостаты комнат (ESP32-S3 4\")", "по одному на зону, адреса 80–86", false]];
+function modsCfg() {
+  const o = draft.options; o.modules = o.modules || {};
+  const d = {logic: {on: true, flash: true}, temps: {on: true, flash: false}, ot: {on: true, flash: false}, relay: {on: true},
+    screen: {on: true, flash: false}, thermo: {on: false, flash: true, n: 1}};
+  for (const k in d) o.modules[k] = {...d[k], ...(o.modules[k] || {})};
+  return o.modules;
+}
+function modFlashNeeded() { if (!isModular()) return false; const M = modsCfg(); return ["logic", "temps", "ot", "screen", "thermo"].some(k => M[k].on && M[k].flash); }
+function modulesPick() {
+  const M = modsCfg();
+  return `<div class="lbl2" style="margin-top:12px">Модули системы</div><div class="hint">Отметьте, что есть в доме, и что прошить сейчас по USB (на шаге «Прошивка»). Модули на прошивке рабочего примера работают и так, но обновляться из приложения будут только после прошивки «Бойлерной».</div>
+  ${MOD_LIST.map(([k, t, d, must]) => { const c = M[k]; const fl = k !== "relay";
+    return `<div class="crow" style="margin-top:6px"><div class="top"><label class="switch" style="flex:1"><span>${esc(t)}<small>${esc(d)}</small></span>${must ? `<span class="okpill">есть</span>` : `<span class="toggle"><input type="checkbox" data-modon="${k}" ${c.on ? "checked" : ""}><i></i></span>`}</label></div>
+      ${c.on && fl ? `<div class="seg" style="margin-top:6px"><button type="button" class="${!c.flash ? "on" : ""}" data-modfl="${k}" data-v="0">${k === "thermo" ? "Уже прошиты" : "Уже работает"}</button><button type="button" class="${c.flash ? "on" : ""}" data-modfl="${k}" data-v="1">Прошить сейчас</button></div>` : ""}
+      ${k === "ot" && !c.on ? `<div class="hint">Без модуля OpenTherm котёл включается реле «запрос тепла» — назначьте этот выход в «Выходах и входах платы реле».</div>` : ""}
+      ${k === "thermo" && c.on ? `<div class="hint">Зона термостата выбирается на нём самом (долгое нажатие на название); модуль логики найдёт термостаты сам.</div>` : ""}</div>`; }).join("")}`;
+}
 function sysPick() {
   const m = (draft.options.system || "classic") === "modular";
   return `<div class="lbl2" style="margin-top:10px">Какая система отопления</div><div class="seg"><button type="button" class="${!m ? "on" : ""}" data-sys="classic">Классическая</button><button type="button" class="${m ? "on" : ""}" data-sys="modular">Модульная</button></div>
-    <div class="hint" style="margin-top:6px">${m ? "Отдельные платы на шине RS-485: модуль логики (RP2040), модуль температур (RP2040, датчики DS18B20), плата реле и ESP-шлюз в Home Assistant. Функции те же, что у классической." : "RP2040 с датчиками DS18B20 + ESP32 + плата гальваноразвязки (реле)."}</div>`;
+    <div class="hint" style="margin-top:6px">${m ? "Отдельные платы на шине RS-485: модуль логики (RP2040), модуль температур (RP2040, датчики DS18B20), плата реле и ESP-шлюз в Home Assistant. Функции те же, что у классической." : "RP2040 с датчиками DS18B20 + ESP32 + плата гальваноразвязки (реле)."}</div>` + (m ? modulesPick() : "");
 }
 function secDevices() {
   const devs = S.ha?.esphome_devices || [], wiz = !S.ha?.entry || rewiz;
@@ -1845,9 +1875,14 @@ async function espModFlash(m) {
   } catch (e) { say(e.name === "NotFoundError" ? "" : "ошибка: " + e.message); }
 }
 const rpSel = {}, rpState = {};
-function rpModules() { return isModular() ? ["logic", "temps", "ot", "screen", "thermo"] : ["classic"]; }
-function rpFlashCard(title) {
-  const mods = rpModules();
+function rpModules(wizard) {
+  if (!isModular()) return ["classic"];
+  const all = ["logic", "temps", "ot", "screen", "thermo"];
+  if (!wizard) return all;
+  const M = modsCfg(); return all.filter(k => M[k].on && M[k].flash);
+}
+function rpFlashCard(title, wizard) {
+  const mods = rpModules(wizard);
   return `<div class="dash"><b>${esc(title || "Первая прошивка плат RP2040 (один раз, по USB)")}</b>
     <div class="hint">Один раз по USB — дальше всё обновляется из приложения («Обновления»): модуль логики по воздуху, остальные модули по шине RS-485 (экран и термостаты — по WiFi, если он есть).
     Файлы собраны с областью памяти для обновлений (Flash «2MB: Sketch 1.5MB, FS 512KB»), настройки в этой области прошивка не стирает.
@@ -1885,9 +1920,10 @@ function secFlash() {
   if (!ESP) { loadEsp().then(render); return `<div class="spinner"></div>`; }
   const addon = ESP.addon || {};
   let h = `<div class="secthead"><span class="ico">⚡</span><div><h2>Первая прошивка контроллеров</h2><div class="hint">Выберите плату и способ прошивки. Приложение скачает прошивку с GitHub и соберёт её в ESPHome Device Builder. После прошивки плата подключится к Wi-Fi и сама появится в Home Assistant.</div></div></div>`;
-  if (!addon.installed) h += `<div class="card banner bad"><div><b>Нужно приложение ESPHome Device Builder</b><div class="hint">Настройки → Приложения → Магазин приложений → ESPHome Device Builder → Установить и Запустить. Потом вернитесь сюда.</div></div></div>`;
+  if (!want.length) {} else if (!addon.installed) h += `<div class="card banner bad"><div><b>Нужно приложение ESPHome Device Builder</b><div class="hint">Настройки → Приложения → Магазин приложений → ESPHome Device Builder → Установить и Запустить. Потом вернитесь сюда.</div></div></div>`;
   else if (addon.state !== "started") h += `<div class="card banner"><div><b>Запустите ESPHome Device Builder</b><div class="hint">Настройки → Приложения → ESPHome Device Builder → Запустить.</div></div></div>`;
-  h += wifiBlock();
+  if (isModular() && modFlashNeeded() && !want.includes("heating")) h += rpFlashCard("Модули системы (один раз, по USB)", true);
+  if (want.length) h += wifiBlock();
   for (const role of want) { const B = boardsOf(role); boardSel[role] = boardSel[role] || B.def; flashSel[role] = flashSel[role] || "ha";
     h += `<div class="dash"><b>${roleTitle(role)}</b>
     <div class="lbl2">Какая у вас плата</div>
@@ -1896,19 +1932,19 @@ function secFlash() {
     ${role !== "heating" ? `<div class="lbl2">Модель клапана</div><div class="opts">${VALVES().map(v => `<div class="radio ${(valveSel[role] || "f63p3") === v.id ? "on" : ""}" data-vm="${role}" data-id="${esc(v.id)}"><input type="radio" ${(valveSel[role] || "f63p3") === v.id ? "checked" : ""}><span><b>${esc(v.title)}</b><small>${v.tested ? "проверена" : "профиль из обучения"}</small></span></div>`).join("")}
       <div class="radio ${valveSel[role] === "other" ? "on" : ""}" data-vm="${role}" data-id="other"><input type="radio" ${valveSel[role] === "other" ? "checked" : ""}><span><b>Другая модель</b><small>прошить и пройти обучение</small></span></div></div>
       ${valveSel[role] === "other" ? `<div class="hint">Плата прошьётся с профилем ${esc(VALVES()[0].title)}. После прошивки откройте «Настройки водоочистки» → «Обучение: экран и кнопки» и отправьте результат — по нему будет сделан профиль вашей модели.</div>` : ""}` : ""}
-    ${role === "heating" ? rpFlashCard(isModular() ? "Модули RP2040 (один раз, по USB)" : "RP2040 (один раз, по USB)") + `<div class="hint" style="margin-top:12px"><b>${isModular() ? "ESP-шлюз" : "ESP"}</b> — плата ESP32, прошейте её здесь:</div>` : ""}
+    ${role === "heating" ? (isModular() && !modFlashNeeded() ? "" : rpFlashCard(isModular() ? "Модули системы (один раз, по USB)" : "RP2040 (один раз, по USB)", true)) + `<div class="hint" style="margin-top:12px"><b>${isModular() ? "ESP-шлюз" : "ESP"}</b> — плата ESP32, прошейте её здесь:</div>` : ""}
     <div class="lbl2">Как прошить</div>
     <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
     ${flashSel[role] === "ha" ? `<div class="row" style="margin-top:10px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div>`
       : `<div class="row" style="margin-top:10px">${flashSel[role] === "browser" && !serialApi() ? `<span class="badpill">браузер не дал доступ к USB в окне приложения</span><a class="btn" style="background:var(--chip);color:var(--ink)" href="${esc(location.href)}" target="_blank">Открыть отдельно ↗</a>` : ""}<button data-flash="${role}">${flashSel[role] === "browser" ? "Собрать и прошить" : "Собрать и скачать"}</button></div>`}</div>`; }
-  if (!want.length) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
+  if (!want.length && !modFlashNeeded()) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
   return h;
 }
 
 // ---------- мастер ----------
 function skipStep(i) {
   const heat = draft.devices.heating_device && draft.devices.heating_device !== "__new__";
-  if (i === 1) return !Object.values(draft.devices).includes("__new__");
+  if (i === 1) return !Object.values(draft.devices).includes("__new__") && !modFlashNeeded();
   if (i === 2 || i === 4 || i === 5) return !heat;
   return false;
 }
