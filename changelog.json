@@ -89,10 +89,10 @@
   ],
   "heating": [
     {
-      "version": "3.18.1",
+      "version": "3.18.2",
       "date": "2026-12-09",
       "items": [
-        "Исправлена сборка на ESPHome 2026.11 (ошибка «GlobalsComponent … is ambiguous»)"
+        "Исправлена сборка на ESPHome 2026.11: начальные значения таблицы модулей и мест датчиков (ошибки «is ambiguous» и «invalid conversion from int*»)"
       ]
     },
     {
