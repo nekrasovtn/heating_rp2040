@@ -64,7 +64,7 @@ class RpFirmwareUpdate(UpdateEntity):
         ids = [e for e in (self.hub.h("fw_version"), self.hub.h("fw_status"), self.hub.h("fw_progress")) if e]
         if ids:
             self.async_on_remove(async_track_state_change_event(self.hass, ids, self._ch))
-        self.async_on_remove(async_track_time_interval(self.hass, self._check, timedelta(hours=6)))
+        self.async_on_remove(async_track_time_interval(self.hass, self._check, timedelta(hours=1)))
         self.hass.async_create_task(self._check())
 
     @callback

@@ -1770,12 +1770,31 @@ async def notify_updates_loop() -> None:
     except Exception:  # noqa: BLE001
         pass
     await asyncio.sleep(280)
+    n = 0
     while True:
+        # раз в час: перечитать магазин приложений (Supervisor сам делает это редко - новую версию
+        # приложения не видно часами) и проверить прошивки (manifest.txt) у сущностей обновлений
         try:
-            await check_and_notify_updates()
+            await supervisor("POST", "/store/reload")
+        except Exception as err:  # noqa: BLE001
+            LOG.debug("store reload: %s", err)
+        try:
+            info = await collect()
+            for eid in info.get("updates", []):
+                try:
+                    await ha.call({"type": "call_service", "domain": "homeassistant", "service": "update_entity",
+                                   "target": {"entity_id": eid}}, timeout=60)
+                except HAError:
+                    pass
         except Exception:  # noqa: BLE001
-            LOG.exception("Проверка новых версий")
-        await asyncio.sleep(6 * 3600)
+            LOG.debug("update_entity", exc_info=True)
+        if n % 6 == 0:
+            try:
+                await check_and_notify_updates()
+            except Exception:  # noqa: BLE001
+                LOG.exception("Проверка новых версий")
+        n += 1
+        await asyncio.sleep(3600)
 
 
 def _vt(v: str | None) -> tuple:
