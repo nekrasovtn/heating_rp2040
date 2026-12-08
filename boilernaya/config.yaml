@@ -1,5 +1,5 @@
 name: Бойлерная
-version: "0.22.0"
+version: "0.23.0"
 slug: boilernaya
 description: Отопление (RP2040 + ESP32) и водоочистка в одном приложении — мастер настройки, уведомления, Алиса, учёт энергии и готовые панели.
 url: https://github.com/nekrasovtn/heating_rp2040
@@ -17,5 +17,6 @@ panel_title: Бойлерная
 homeassistant_api: true
 hassio_api: true
 hassio_role: manager
+usb: true                  # первая прошивка RP2040 по USB (плата в режиме BOOT)
 map:
   - homeassistant_config:rw

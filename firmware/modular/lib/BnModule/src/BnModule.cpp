@@ -6,11 +6,20 @@
 // 1 не удалось начать, 2 ошибка записи, 3 нет прогресса, 4 MD5 не сошёлся, 5 отменено, 6 неверные параметры
 #define BN_FW_STALL_MS  90000UL
 
+extern uint8_t _FS_start;
+extern uint8_t _FS_end;
+uint32_t bnFsBytes() { return (uint32_t)(&_FS_end - &_FS_start); }
+
 void BnSlave::begin(HardwareSerial& port, uint32_t baud, uint8_t address, BnRegs* regs, const BnModuleInfo& info, int de) {
   _port = &port; _addr = address; _regs = regs; _info = info; _de = de;
   _charUs = (11UL * 1000000UL) / baud;            // 1 старт + 8 + чётность/стоп ~ 11 бит
   if (_de >= 0) { pinMode(_de, OUTPUT); digitalWrite(_de, LOW); }
   if (LittleFS.exists("firmware.bin")) LittleFS.remove("firmware.bin");   // остаток после обновления
+  if (bnFsBytes() < BN_FS_MIN_BYTES) {
+    errorFlags |= BN_ERR_SMALL_FS;
+    Serial.printf("[BN] ВНИМАНИЕ: область FS %lu КБ - обновление по шине невозможно. "
+                  "Прошейте с Flash Size «2MB (Sketch: 1.5MB, FS: 512KB)»\n", (unsigned long)(bnFsBytes() / 1024));
+  }
 }
 
 uint16_t BnSlave::crc16(const uint8_t* d, uint16_t n) {

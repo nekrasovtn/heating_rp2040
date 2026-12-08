@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.15.0"
+    version: "3.16.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -457,6 +457,16 @@ globals:
   - id: g_fw_start_ms
     type: uint32_t
     initial_value: '0'
+  # v3.16: прошивка модулю на шине (0 - сам модуль логики), его версия, таблица модулей от RP
+  - id: g_fw_target
+    type: int
+    initial_value: '0'
+  - id: g_fw_mod_ver
+    type: int
+    initial_value: '0'
+  - id: g_mod_tab
+    type: std::array<uint16_t, 32>
+    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
   # v6.5: ветер, обучение доверия, общая мощность
   - id: g_wind_now
     type: float
@@ -1141,6 +1151,10 @@ modbus_server:
       - address: 0x058B
         value_type: U_WORD
         read_lambda: 'const std::string &m = id(g_fw_md5); if (m.size() != 32) return (uint16_t)0; return (uint16_t)strtoul(m.substr(28, 4).c_str(), nullptr, 16);'
+      # v3.16: кому прошивка (0 - модуль логики, иначе адрес модуля на шине; RP 7.3+)
+      - address: 0x058C
+        value_type: U_WORD
+        read_lambda: 'return (uint16_t)id(g_fw_target);'
       # Статус от RP (RP пишет): 0x0590-91 нужное смещение, 0x0592 состояние, 0x0593 ошибка, 0x0594 прогресс ‰, 0x0595 session, 0x0596 версия
       - address: 0x0590
         value_type: U_WORD
@@ -1179,7 +1193,7 @@ modbus_server:
       - address: 0x0596
         value_type: U_WORD
         read_lambda: 'return (uint16_t)id(g_fw_rp_ver);'
-        write_lambda: 'id(g_fw_rp_ver) = x; return true;'
+        write_lambda: 'if (id(g_fw_target)) id(g_fw_mod_ver) = x; else id(g_fw_rp_ver) = x; return true;'
       # v3.12: команда «новые адреса/выводы» (RP читает): 0x05A0 счётчик нажатий, 0x05A1 адрес реле, 0x05A2 TX, 0x05A3 RX, 0x05A4 1-Wire
       - address: 0x05A0
         value_type: U_WORD
@@ -1522,6 +1536,135 @@ modbus_server:
         value_type: U_WORD
         read_lambda: 'return id(g_boil_stat)[20];'
         write_lambda: 'id(g_boil_stat)[20] = x; return true;'
+      # v3.16: таблица модулей (RP пишет): 8 строк × (адрес, тип, версия, флаги)
+      - address: 0x0640
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[0];'
+        write_lambda: 'id(g_mod_tab)[0] = x; return true;'
+      - address: 0x0641
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[1];'
+        write_lambda: 'id(g_mod_tab)[1] = x; return true;'
+      - address: 0x0642
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[2];'
+        write_lambda: 'id(g_mod_tab)[2] = x; return true;'
+      - address: 0x0643
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[3];'
+        write_lambda: 'id(g_mod_tab)[3] = x; return true;'
+      - address: 0x0644
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[4];'
+        write_lambda: 'id(g_mod_tab)[4] = x; return true;'
+      - address: 0x0645
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[5];'
+        write_lambda: 'id(g_mod_tab)[5] = x; return true;'
+      - address: 0x0646
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[6];'
+        write_lambda: 'id(g_mod_tab)[6] = x; return true;'
+      - address: 0x0647
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[7];'
+        write_lambda: 'id(g_mod_tab)[7] = x; return true;'
+      - address: 0x0648
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[8];'
+        write_lambda: 'id(g_mod_tab)[8] = x; return true;'
+      - address: 0x0649
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[9];'
+        write_lambda: 'id(g_mod_tab)[9] = x; return true;'
+      - address: 0x064A
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[10];'
+        write_lambda: 'id(g_mod_tab)[10] = x; return true;'
+      - address: 0x064B
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[11];'
+        write_lambda: 'id(g_mod_tab)[11] = x; return true;'
+      - address: 0x064C
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[12];'
+        write_lambda: 'id(g_mod_tab)[12] = x; return true;'
+      - address: 0x064D
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[13];'
+        write_lambda: 'id(g_mod_tab)[13] = x; return true;'
+      - address: 0x064E
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[14];'
+        write_lambda: 'id(g_mod_tab)[14] = x; return true;'
+      - address: 0x064F
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[15];'
+        write_lambda: 'id(g_mod_tab)[15] = x; return true;'
+      - address: 0x0650
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[16];'
+        write_lambda: 'id(g_mod_tab)[16] = x; return true;'
+      - address: 0x0651
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[17];'
+        write_lambda: 'id(g_mod_tab)[17] = x; return true;'
+      - address: 0x0652
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[18];'
+        write_lambda: 'id(g_mod_tab)[18] = x; return true;'
+      - address: 0x0653
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[19];'
+        write_lambda: 'id(g_mod_tab)[19] = x; return true;'
+      - address: 0x0654
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[20];'
+        write_lambda: 'id(g_mod_tab)[20] = x; return true;'
+      - address: 0x0655
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[21];'
+        write_lambda: 'id(g_mod_tab)[21] = x; return true;'
+      - address: 0x0656
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[22];'
+        write_lambda: 'id(g_mod_tab)[22] = x; return true;'
+      - address: 0x0657
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[23];'
+        write_lambda: 'id(g_mod_tab)[23] = x; return true;'
+      - address: 0x0658
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[24];'
+        write_lambda: 'id(g_mod_tab)[24] = x; return true;'
+      - address: 0x0659
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[25];'
+        write_lambda: 'id(g_mod_tab)[25] = x; return true;'
+      - address: 0x065A
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[26];'
+        write_lambda: 'id(g_mod_tab)[26] = x; return true;'
+      - address: 0x065B
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[27];'
+        write_lambda: 'id(g_mod_tab)[27] = x; return true;'
+      - address: 0x065C
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[28];'
+        write_lambda: 'id(g_mod_tab)[28] = x; return true;'
+      - address: 0x065D
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[29];'
+        write_lambda: 'id(g_mod_tab)[29] = x; return true;'
+      - address: 0x065E
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[30];'
+        write_lambda: 'id(g_mod_tab)[30] = x; return true;'
+      - address: 0x065F
+        value_type: U_WORD
+        read_lambda: 'return id(g_mod_tab)[31];'
+        write_lambda: 'id(g_mod_tab)[31] = x; return true;'
       # v6.5: настройки прогноза/тревог из HA (хранятся на ESP), RP читает одним блоком
       - address: 0x004C
         value_type: U_WORD
@@ -3705,6 +3848,18 @@ select:
     initial_option: "Воскресенье"
 
 number:
+  # v3.16: адрес модуля, которому «FW4 RP: обновить модуль» отправит прошивку (выставляет приложение)
+  - platform: template
+    name: "FW3 RP: модуль для прошивки"
+    id: fw_mod_addr
+    optimistic: true
+    restore_value: false
+    initial_value: 0
+    min_value: 0
+    max_value: 247
+    step: 1
+    mode: box
+    entity_category: config
   # v3.12: новые адреса/выводы RP2040 - применяются кнопкой «RP: применить адреса и выводы»
   - platform: template
     name: "HW1 RP: новый адрес платы гальваноразвязки"
@@ -4036,6 +4191,45 @@ switch:
 # локальный счётчик g_energy_reset_counter - RP2040 сам различает
 # "реальное нажатие" (счётчик вырос) и "ESP перезагрузился" (счётчик
 # обнулился) - см. EnergyMeter::handleResetRequest в energy_meter.cpp.
+script:
+  # v3.16: начать передачу прошивки (модулю логики или модулю на шине - g_fw_target):
+  # прочитать manifest.txt из HA и выставить команду для RP
+  - id: fw_start_script
+    then:
+      - lambda: |-
+          std::string base = id(fw_url_text).state;
+          if (base.empty()) return;
+          if (base.back() != '/') base += "/";
+          if (id(g_fw_target)) base += "m" + to_string(id(g_fw_target)) + "/";   // v3.16: файл модуля на шине
+          id(g_fw_esp_err) = 0;
+          std::vector<http_request::Header> hd0;
+          auto c = id(fw_http).get(base + "manifest.txt", hd0);
+          if (!c) { id(g_fw_esp_err) = 2; return; }
+          if (c->status_code != 200) { c->end(); id(g_fw_esp_err) = 2; return; }
+          char buf[160]; int got = 0; uint32_t t0 = millis();
+          int want = c->content_length > 0 && c->content_length < 159 ? (int) c->content_length : 159;
+          while (got < want && millis() - t0 < 3000) {
+            int r = c->read((uint8_t *) buf + got, want - got);
+            if (r < 0) break;
+            if (r == 0) { delay(2); continue; }
+            got += r;
+          }
+          c->end();
+          buf[got] = 0;
+          unsigned long sz = 0; char md5[40] = {0}; int ver = 0;
+          int n = sscanf(buf, "%lu %39s %d", &sz, md5, &ver);
+          if (n < 2 || strlen(md5) != 32 || sz < 1024) { id(g_fw_esp_err) = 2; return; }
+          std::string m(md5);
+          for (auto &ch : m) ch = tolower(ch);
+          id(g_fw_size) = sz; id(g_fw_md5) = m; id(g_fw_avail_ver) = ver;
+          id(g_fw_buf).clear(); id(g_fw_buf_off) = 0;
+          id(g_fw_ch_len) = 0; id(g_fw_ch_off) = 0; id(g_fw_ch_ses) = 0; id(g_fw_req) = 0;
+          id(g_fw_rp_state) = 0; id(g_fw_rp_err) = 0; id(g_fw_rp_prog) = 0;
+          id(g_fw_session) = (id(g_fw_session) % 65000) + 1;
+          id(g_fw_start_ms) = millis();
+          id(g_fw_cmd) = 1;
+          ESP_LOGI("rp_ota", "start: size=%lu md5=%s ver=%d session=%d", sz, m.c_str(), ver, id(g_fw_session));
+
 button:
   # v3.14: применить карту выходов из «OUT RP: новая карта выходов» (13 номеров через запятую; тип платы; тип клапана)
   - platform: template
@@ -4085,37 +4279,20 @@ button:
     on_press:
       - lambda: |-
           if (id(g_fw_cmd) == 1) return;
-          std::string base = id(fw_url_text).state;
-          if (base.empty()) return;
-          if (base.back() != '/') base += "/";
-          id(g_fw_esp_err) = 0;
-          std::vector<http_request::Header> hd0;
-          auto c = id(fw_http).get(base + "manifest.txt", hd0);
-          if (!c) { id(g_fw_esp_err) = 2; return; }
-          if (c->status_code != 200) { c->end(); id(g_fw_esp_err) = 2; return; }
-          char buf[160]; int got = 0; uint32_t t0 = millis();
-          int want = c->content_length > 0 && c->content_length < 159 ? (int) c->content_length : 159;
-          while (got < want && millis() - t0 < 3000) {
-            int r = c->read((uint8_t *) buf + got, want - got);
-            if (r < 0) break;
-            if (r == 0) { delay(2); continue; }
-            got += r;
-          }
-          c->end();
-          buf[got] = 0;
-          unsigned long sz = 0; char md5[40] = {0}; int ver = 0;
-          int n = sscanf(buf, "%lu %39s %d", &sz, md5, &ver);
-          if (n < 2 || strlen(md5) != 32 || sz < 1024) { id(g_fw_esp_err) = 2; return; }
-          std::string m(md5);
-          for (auto &ch : m) ch = tolower(ch);
-          id(g_fw_size) = sz; id(g_fw_md5) = m; id(g_fw_avail_ver) = ver;
-          id(g_fw_buf).clear(); id(g_fw_buf_off) = 0;
-          id(g_fw_ch_len) = 0; id(g_fw_ch_off) = 0; id(g_fw_ch_ses) = 0; id(g_fw_req) = 0;
-          id(g_fw_rp_state) = 0; id(g_fw_rp_err) = 0; id(g_fw_rp_prog) = 0;
-          id(g_fw_session) = (id(g_fw_session) % 65000) + 1;
-          id(g_fw_start_ms) = millis();
-          id(g_fw_cmd) = 1;
-          ESP_LOGI("rp_ota", "start: size=%lu md5=%s ver=%d session=%d", sz, m.c_str(), ver, id(g_fw_session));
+          id(g_fw_target) = 0;
+          id(fw_start_script).execute();
+  # v3.16: обновить модуль на шине (адрес - «FW3 RP: модуль для прошивки»): файл из <адрес прошивки>/m<адрес>/
+  - platform: template
+    name: "FW4 RP: обновить модуль"
+    icon: "mdi:chip"
+    on_press:
+      - lambda: |-
+          if (id(g_fw_cmd) == 1) return;
+          if (id(g_mod_tab)[1] != 1) { ESP_LOGW("rp_ota", "модуль логики старше 7.3 - прошивку модулям не передаёт"); return; }   // иначе старая логика прошила бы себя чужим файлом
+          float a = id(fw_mod_addr).state;
+          if (isnan(a) || a < 1 || a > 247 || (int)a == 16) return;
+          id(g_fw_target) = (int)a; id(g_fw_mod_ver) = 0;
+          id(fw_start_script).execute();
   - platform: template
     name: "RP прошивка: отменить обновление"
     icon: "mdi:cancel"
@@ -4396,6 +4573,7 @@ interval:
             uint32_t n = std::min<uint32_t>(4096, size - req);
             std::string base = id(fw_url_text).state;
             if (!base.empty() && base.back() != '/') base += "/";
+            if (id(g_fw_target)) base += "m" + to_string(id(g_fw_target)) + "/";   // v3.16: файл модуля
             std::string rng = "bytes=" + to_string(req) + "-" + to_string(req + n - 1);
             std::vector<http_request::Header> hd;
             http_request::Header rh; rh.name = "Range"; rh.value = rng; hd.push_back(rh);
@@ -4561,6 +4739,24 @@ interval:
 
 # НОВОЕ: наглядный индикатор фактически применённого режима по зоне
 text_sensor:
+  # v3.16: модули на шине (от RP 7.3): «адрес:тип:версия:флаги;…», адрес 0 - сам модуль логики.
+  # тип: 1 логика, 2 температуры, 3 OpenTherm, 4 реле, 5 экран, 255 прошивка не «Бойлерной», 0 нет ответа;
+  # флаги: 1 на связи, 2 мала область FS (обновление по шине невозможно)
+  - platform: template
+    name: "MOD RP: модули"
+    icon: "mdi:expansion-card-variant"
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: |-
+      auto &t = id(g_mod_tab);
+      if (t[1] != 1) return std::string("");
+      std::string r;
+      for (int i = 0; i < 8; i++) {
+        if (i && !t[i * 4]) continue;
+        if (!r.empty()) r += ";";
+        r += to_string(t[i * 4]) + ":" + to_string(t[i * 4 + 1]) + ":" + to_string(t[i * 4 + 2]) + ":" + to_string(t[i * 4 + 3]);
+      }
+      return r;
   # v3.14: карта выходов платы реле, как её применил RP (те же 15 чисел)
   - platform: template
     name: "OUT3 RP: выходы сейчас"
@@ -4664,6 +4860,30 @@ text_sensor:
       int e = id(g_fw_esp_err);
       bool cur = id(g_fw_session) != 0 && id(g_fw_rp_session) == id(g_fw_session);
       int s = cur ? id(g_fw_rp_state) : 0;
+      // v3.16: прошивка модулю на шине - своя строка (сущность обновления модуля читает её)
+      if (id(g_fw_target)) {
+        std::string p = "модуль " + to_string(id(g_fw_target)) + ": ";
+        if (s == 1) return p + "передача " + to_string(id(g_fw_rp_prog) / 10) + " %";
+        if (s == 2) return p + "проверка файла";
+        if (s == 3) return p + "файл принят, модуль перезагружается";
+        if (s == 4) {
+          switch (id(g_fw_rp_err)) {
+            case 3: return p + "ошибка: передача остановилась";
+            case 4: return p + "ошибка: файл повреждён (MD5), осталась старая прошивка";
+            case 5: return p + "отменено";
+            case 7: return p + "ошибка: модуль не отвечает или прошит не «Бойлерной» - нужна первая прошивка по USB";
+            case 8: return p + "ошибка: у модуля мала область FS - прошейте по USB с «FS: 512KB»";
+            case 9: return p + "ошибка: модуль не вернулся после перезагрузки";
+            default: return p + "ошибка " + to_string(id(g_fw_rp_err));
+          }
+        }
+        if (e == 2) return p + "нет файла прошивки в HA";
+        if (e == 3) return p + "RP не начал (нужен модуль логики 7.3)";
+        if (e == 5) return p + "отменено";
+        if (id(g_fw_cmd) == 1) return p + "ожидание RP";
+        if (cur && id(g_fw_avail_ver) != 0 && id(g_fw_mod_ver) == id(g_fw_avail_ver)) return p + "обновлено до " + vs(id(g_fw_mod_ver));
+        return p + "готово";
+      }
       if (s == 1) return "передача " + to_string(id(g_fw_rp_prog) / 10) + " %" + std::string(e == 1 ? " (повтор скачивания)" : "");
       if (s == 2) return std::string("проверка файла");
       if (s == 3) return std::string("файл принят, RP перезагружается");

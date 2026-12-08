@@ -1221,7 +1221,73 @@ async def api_esp(_req):
                "wifi_ok": bool(read_secrets().get("wifi_ssid")), "wifi_ssid": read_secrets().get("wifi_ssid", ""),
                "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2",
                "uf2_modular": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/firmware.uf2",
-               "uf2_temps": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/temps/firmware.uf2"})
+               "uf2_temps": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/temps/firmware.uf2",
+               "uf2_ot": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/ot/firmware.uf2",
+               "rp_modules": RP_MODULES})
+
+
+# ---------------------------------------------------------------- первая прошивка RP2040 (USB)
+RP_MODULES = {   # модуль -> (файл в репозитории, название)
+    "classic": ("ota/firmware.uf2", "Контроллер RP2040 (классическая система)"),
+    "logic": ("ota/modular/firmware.uf2", "Модуль логики"),
+    "temps": ("ota/modular/temps/firmware.uf2", "Модуль температур"),
+    "ot": ("ota/modular/ot/firmware.uf2", "Модуль OpenTherm"),
+}
+_uf2_cache: dict[str, tuple[float, bytes]] = {}
+
+
+async def rp_uf2(module: str) -> bytes:
+    import time as _t
+    if module not in RP_MODULES:
+        raise HAError("bad_module", "Неизвестный модуль")
+    hit = _uf2_cache.get(module)
+    if hit and _t.time() - hit[0] < 600:
+        return hit[1]
+    url = f"https://raw.githubusercontent.com/{GH_REPO}/main/{RP_MODULES[module][0]}?t={int(_t.time() // 60)}"
+    async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=60)) as r:
+        if r.status != 200:
+            raise HAError(str(r.status), f"Файл прошивки недоступен (HTTP {r.status})")
+        data = await r.read()
+    _uf2_cache[module] = (_t.time(), data)
+    return data
+
+
+@routes.get("/api/rp/uf2/{module}")
+async def api_rp_uf2(req):
+    try:
+        data = await rp_uf2(req.match_info["module"])
+    except HAError as err:
+        return fail(err.message)
+    return web.Response(body=data, content_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="{req.match_info["module"]}_firmware.uf2"'})
+
+
+@routes.post("/api/rp/scan")
+async def api_rp_scan(_req):
+    import rpflash
+    try:
+        return ok({"boards": await asyncio.get_running_loop().run_in_executor(None, rpflash.find_boards)})
+    except rpflash.FlashError as err:
+        return fail(str(err))
+
+
+@routes.post("/api/rp/flash")
+async def api_rp_flash(req):
+    """Прошить плату RP2040 в режиме BOOT, подключённую к компьютеру с HA."""
+    import rpflash
+    b = await req.json()
+    try:
+        data = await rp_uf2(b.get("module", ""))
+        res = await asyncio.get_running_loop().run_in_executor(None, rpflash.flash_uf2, data, b.get("board") or None)
+    except HAError as err:
+        return fail(err.message)
+    except rpflash.FlashError as err:
+        return fail(str(err))
+    except Exception as err:  # noqa: BLE001 - ошибки USB
+        LOG.exception("Прошивка RP2040 по USB")
+        return fail(f"Ошибка USB: {err}")
+    LOG.info("RP2040 %s прошит по USB: %s", b.get("module"), res)
+    return ok(res)
 
 
 # ---------------------------------------------------------------- сканер кнопок клапана

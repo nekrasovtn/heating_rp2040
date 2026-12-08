@@ -100,6 +100,7 @@ private:
         bool     needRom = true;
         bool     legacy = false;      // модуль прежней прошивки (без списка адресов)
         uint8_t  rom[TEMPS_MODULE_DEV_MAX][8];
+        uint8_t  line[TEMPS_MODULE_DEV_MAX];   // линия 1-Wire датчика (новая прошивка модуля)
         int16_t  temp[TEMPS_MODULE_DEV_MAX];   // x100, 0x7FFF = нет
     };
     ModbusRTUMaster* _mb = nullptr;
@@ -108,6 +109,7 @@ private:
     unsigned long _lastRomCheckMs = 0;
     bool lookup(const uint8_t* a, float& t) const;   // температура датчика по адресу (со всех модулей)
     bool readModule(Mod& m);
+    bool migrateLegacy(const Mod& m);                // v7.3: модуль перешёл с прошивки примера - псевдоадреса -> настоящие
     bool readRoms(Mod& m);
     void rebuildFound();
     float _cache[SENSOR_COUNT];

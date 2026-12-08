@@ -28,6 +28,12 @@
 #define BN_TYPE_THERMOSTAT   6
 #define BN_TYPE_GATEWAY      7
 
+// флаги ошибок модуля (паспорт, регистр 4)
+#define BN_ERR_SMALL_FS      0x8000   // область FS меньше 256 КБ: обновление по шине невозможно
+                                      // (прошито из Arduino IDE без «Flash Size: 2MB (Sketch: 1.5MB, FS: 512KB)»)
+#define BN_FS_MIN_BYTES      (256UL * 1024UL)
+uint32_t bnFsBytes();                 // размер области FS этой прошивки, байт
+
 // ---------- приём прошивки ----------
 #define BN_REG_FWCTL         0xFE00   // holding: 0 cmd (1=начать, 2=отмена), 1 session, 2-3 размер, 4-11 MD5
 #define BN_FWCTL_COUNT       12

@@ -1,3 +1,4 @@
+#include <new>
 // Тест модульной системы на компьютере: настоящий код модуля логики (SensorHub)
 // и настоящий код модулей (BnSlave + регистры модуля температур) обмениваются
 // пакетами Modbus RTU по имитации шины RS-485.
@@ -12,11 +13,18 @@
 #include "out_map.h"
 #include "ot_link.h"
 #include "boiler_cfg.h"
+#include "fw_update.h"
+#include "modules.h"
 #include "legacy_screen.h"
 #include "control.h"
 #include "../../firmware/modular/temps_rp2040/temps_regs.h"
+namespace newot {
+#include "../../firmware/modular/ot_rp2040/ot_regs.h"
+}
 
 unsigned long g_nowUs = 1000000;
+uint8_t g_fsArea[600 * 1024];      // «область FS» прошивки - 600 КБ (для проверки размера FS)
+asm(".globl _FS_start\n _FS_start = g_fsArea\n .globl _FS_end\n _FS_end = g_fsArea + 614400");
 HardwareSerial Serial, Serial2;
 Rp2040 rp2040;
 FsData g_fs; LittleFSClass LittleFS; UpdaterClass Update;
@@ -301,6 +309,86 @@ int main() {
     espRegs.h[0x0610] = 3; for (int i = 1; i < 8; i++) espRegs.h[0x0610 + i] = (uint16_t[]){0, 0, 1, 0, 68, 200, 50, 1000}[i];
     el.poll(mb, 16, ot); espRegs.h[0x0610] = 4; el.poll(mb, 16, ot);
     CHECK(el.s().fuel == 0 && fabs(el.update(st, ot, 6.0f, millis()) - 6.0f) < 0.01, "электрокотёл: ступень 6 кВт, как раньше"); }
+
+  printf("11. Обновление модуля по шине из HA: ESP -> логика -> модуль температур\n");
+  { static BnSlave t2; tempsPort.rx.clear(); t2.begin(tempsPort, 9600, 144, &tempRegs, BnModuleInfo{BN_TYPE_TEMPS, 100, 32});
+    tempsActive = &t2; tempsOnline = true; rp2040.rebooted = false;
+    FwUpdate fu(mb); SystemState st{};
+    std::vector<uint8_t> f2(9000); for (size_t i = 0; i < f2.size(); i++) f2[i] = (uint8_t)(i * 13 + 1);
+    std::string m2 = md5hex(f2);
+    auto setCtl = [&](uint16_t cmd, uint16_t ses, uint16_t tgt) {
+      espRegs.h[0x0580] = cmd; espRegs.h[0x0581] = ses; espRegs.h[0x0582] = f2.size() >> 16; espRegs.h[0x0583] = f2.size() & 0xFFFF;
+      for (int i = 0; i < 8; i++) espRegs.h[0x0584 + i] = 0;
+      for (int i = 0; i < 16; i++) { unsigned v; sscanf(m2.substr(i * 2, 2).c_str(), "%x", &v); espRegs.h[0x0584 + i / 2] |= (i & 1) ? v : (v << 8); }
+      espRegs.h[0x058C] = tgt; };
+    setCtl(0, 5, 144); fu.poll(st, millis());                 // первое чтение - только запомнить
+    setCtl(1, 6, 144); fu.poll(st, millis());
+    CHECK(fu.busy() && fu.target() == 144, "логика начала передачу модулю 144");
+    int guard = 0;
+    while (guard++ < 20000 && (fu.busy() || espRegs.h[0x0592] == FW_REBOOT)) {
+      // ESP: отдаёт кусок по нужному смещению из статуса логики
+      uint32_t off = ((uint32_t)espRegs.h[0x0590] << 16) | espRegs.h[0x0591];
+      if (off < f2.size()) {
+        uint16_t len = std::min<size_t>(128, f2.size() - off);
+        espRegs.h[0x0500] = 6; espRegs.h[0x0501] = off >> 16; espRegs.h[0x0502] = off & 0xFFFF; espRegs.h[0x0503] = len;
+        for (int i = 0; i < 64; i++) espRegs.h[0x0504 + i] = 0;
+        for (size_t i = 0; i < len; i++) espRegs.h[0x0504 + i / 2] |= (i & 1) ? f2[off + i] : (f2[off + i] << 8);
+      }
+      g_nowUs += 30000; fu.step(millis()); t2.poll();
+      if (rp2040.rebooted) {                                   // модуль «перезагрузился» в новую прошивку
+        rp2040.rebooted = false; tempsPort.rx.clear(); g_nowUs += 2000000;
+        t2.~BnSlave(); new (&t2) BnSlave();
+        t2.begin(tempsPort, 9600, 144, &tempRegs, BnModuleInfo{BN_TYPE_TEMPS, 110, 32});
+        g_nowUs -= 2000000;
+      }
+      if (!fu.busy() && espRegs.h[0x0592] == FW_IDLE && espRegs.h[0x0596] == 110) break;
+    }
+    CHECK(Update.data == f2, "модуль получил файл целиком через логику, MD5 сошёлся");
+    CHECK(!fu.busy() && espRegs.h[0x0596] == 110, "модуль вернулся после перезагрузки, в HA - его новая версия 1.1");
+    // модуль прежней прошивки (без паспорта) - ошибка 7, логика не зависает
+    setCtl(1, 7, 99); fu.poll(st, millis());
+    CHECK(!fu.busy() && espRegs.h[0x0592] == FW_ERROR && espRegs.h[0x0593] == 7, "модуль не отвечает / без паспорта: ошибка 7 «нужна первая прошивка по USB», логика не зависла"); }
+
+  printf("12. Модуль температур перепрошили новой прошивкой - назначения сами переходят на настоящие адреса\n");
+  { BnSlave lt; tempsPort.rx.clear(); lt.begin(tempsPort, 9600, 144, &legacyTemps, BnModuleInfo{BN_TYPE_TEMPS, 0, 0}); tempsActive = &lt;
+    g_fs.files.erase("/sensors.dat");
+    legacyTemps.ir[0] = 523; legacyTemps.ir[2] = 384; legacyTemps.ir[4] = 1070; legacyTemps.ir[5] = 271;
+    SensorHub h4; h4.attach(&mb); h4.begin();
+    for (int i = 0; i < 3; i++) { g_nowUs += 2000000; h4.readAll(); h4.discoveryStep(millis()); }
+    CHECK(h4.isSensorOk(9) && h4.isSensorOk(12), "прежняя прошивка: бойлер и улица по каналам");
+    // теперь модуль - новая прошивка, датчики с настоящими адресами (как в примере)
+    const uint8_t R2[8] = {0x28, 0xC3, 0xA5, 0x57, 0x04, 0xE1, 0x3C, 0x55}, R4[8] = {0x28, 0xFF, 0x64, 0x1E, 0xDF, 0xCD, 0x72, 0x54},
+                  R5[8] = {0x28, 0x61, 0x64, 0x34, 0xD4, 0x7F, 0xF5, 0xC0};
+    std::vector<uint8_t> boilerRom = rom(0x77, 0x01);
+    setDevices({std::vector<uint8_t>(R2, R2 + 8), std::vector<uint8_t>(R4, R4 + 8), boilerRom, std::vector<uint8_t>(R5, R5 + 8)}, {38.5f, -7.25f, 52.5f, 27.0f});
+    g_line[2] = 1;                                             // бойлер - на линии GP2
+    tempsActive = &temps; tempsPort.rx.clear();
+    for (int i = 0; i < 6; i++) { g_nowUs += 2000000; h4.readAll(); h4.discoveryStep(millis()); }
+    h4.readAll();
+    CHECK(h4.isSensorOk(9) && fabs(h4.getTemp(9) - 52.5f) < 0.01, "бойлер: найден по линии GP2 - 52,5°");
+    CHECK(fabs(h4.getTemp(10) - 38.5f) < 0.01 && fabs(h4.getTemp(12) - (-7.25f)) < 0.01 && fabs(h4.getTemp(5) - 27.0f) < 0.01,
+          "подача, улица (теперь с дробной частью -7,25°) и пол комнаты Саши - на своих местах");
+    SensorHub h5; h5.attach(&mb); h5.begin();
+    CHECK(memcmp(h5.slotAddress(9), boilerRom.data(), 8) == 0, "новые адреса сохранены во flash"); }
+
+  printf("13. Таблица модулей для HA\n");
+  { uint8_t a[4] = {144, 56, 66, 99}; MODULES.setAddrs(a, 4);
+    for (int i = 0; i < 4; i++) { g_nowUs += 100000; MODULES.poll(mb, 16, false); }
+    auto row = [&](int r, int k) { return espRegs.h[0x0640 + r * 4 + k]; };
+    CHECK(row(0, 1) == 1 && row(0, 2) == FW_VERSION_CODE, "строка 0 - сам модуль логики и его версия");
+    CHECK(row(1, 0) == 144 && row(1, 1) == BN_TYPE_TEMPS && row(1, 2) == 100 && row(1, 3) == 1, "модуль температур: тип, версия, на связи, FS в порядке");
+    CHECK(row(2, 0) == 56 && row(2, 1) == BN_TYPE_OPENTHERM, "модуль OpenTherm в таблице");
+    CHECK(row(4, 0) == 99 && row(4, 3) == 0, "несуществующий адрес - «нет связи»"); }
+
+  printf("14. Новая прошивка модуля OpenTherm - те же регистры, что у примера\n");
+  { static newot::OtRegs nr; other.~BnSlave(); new (&other) BnSlave(); otherPort.rx.clear();
+    other.begin(otherPort, 9600, 56, &nr, BnModuleInfo{BN_TYPE_OPENTHERM, 100, 1});
+    newot::g_water10 = 587; newot::g_set10 = 650; newot::g_flame = true; newot::g_link = true;
+    OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true; g_nowUs += 6000000; ot.update(st, millis());
+    CHECK(newot::g_permit && ot.linkOk(), "запрос тепла -> разрешение (катушка 0), как с прежней прошивкой");
+    CHECK(ot.flame() && fabs(ot.boilerTemp() - 58) < 0.1 && fabs(ot.boilerSetpoint() - 65) < 0.1, "пламя, вода 58° (целое, как в примере), уставка 65°");
+    uint16_t p[8]; CHECK(mb.readInputRegisters(56, 0xFF00, p, 8) == 0 && p[1] == BN_TYPE_OPENTHERM, "есть паспорт - модуль обновляется по шине");
+    uint16_t x[2]; CHECK(mb.readInputRegisters(56, 0x10, x, 2) == 0 && x[0] == 587 && x[1] == 650, "новые регистры: вода и уставка с десятыми"); }
 
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;

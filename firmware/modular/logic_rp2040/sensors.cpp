@@ -23,6 +23,18 @@ static uint8_t owCrc8(const uint8_t* a, uint8_t len) {
 #define TM_REG_TEMP    0x0000
 #define TM_REG_COUNT   0x0040
 #define TM_REG_ROM     0x0100
+#define TM_REG_LINE    0x0080
+// v7.3: датчики прежней прошивки модуля температур (пример 241129Temp_to_RS485_Shluz_rp2040):
+// каналы 1..5 - эти адреса; канал 0 (бойлер) - единственный датчик на линии GP2 (линия 1 новой прошивки).
+// Когда модуль прошит новой прошивкой, назначенные «каналы» сами переходят на настоящие адреса.
+static const uint8_t LEGACY_CH_ROM[5][8] = {
+    {0x28, 0x61, 0x64, 0x34, 0xD5, 0xD6, 0x00, 0x7C},
+    {0x28, 0xC3, 0xA5, 0x57, 0x04, 0xE1, 0x3C, 0x55},
+    {0x28, 0x61, 0x64, 0x34, 0xD4, 0x66, 0x2B, 0xD6},
+    {0x28, 0xFF, 0x64, 0x1E, 0xDF, 0xCD, 0x72, 0x54},
+    {0x28, 0x61, 0x64, 0x34, 0xD4, 0x7F, 0xF5, 0xC0},
+};
+#define LEGACY_BOILER_LINE 1
 
 // ЗАВОДСКАЯ таблица адресов. ВАЖНО (изменено): это только "зерно" для
 // самого первого запуска, когда на RP ещё нет файла /sensors.dat. При
@@ -231,7 +243,11 @@ bool SensorHub::readModule(Mod& m) {
     if (!_mb || !m.addr) return false;
     uint16_t hdr[2];
     uint8_t e = _mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr, 2);
-    if (e == 9 || m.legacy) {                                       // нет регистра 0x40 - прежняя прошивка
+    if (e == 0 && m.legacy) {                                       // v7.3: модуль перепрошили новой прошивкой
+        m.legacy = false; m.needRom = true; m.gen = 0xFFFF; m.count = 0;
+        Serial.printf("[SENS] модуль %u: новая прошивка - читаю адреса датчиков\n", m.addr);
+    }
+    if (e == 9 || (m.legacy && e != 0)) {                           // нет регистра 0x40 - прежняя прошивка
         uint16_t t[LEGACY_TEMPS_CHANNELS];
         if (_mb->readInputRegisters(m.addr, 0, t, LEGACY_TEMPS_CHANNELS) != 0) return false;
         if (!m.legacy || m.count != LEGACY_TEMPS_CHANNELS) {
@@ -263,11 +279,39 @@ bool SensorHub::readRoms(Mod& m) {
         for (uint8_t i = 0; i < cnt; i++)
             for (uint8_t b = 0; b < 4; b++) { m.rom[first + i][b * 2] = w[i * 4 + b] >> 8; m.rom[first + i][b * 2 + 1] = w[i * 4 + b] & 0xFF; }
     }
+    for (uint8_t first = 0; first < n; first += 32) {                  // линии (для перехода с примера)
+        uint8_t cnt = (n - first) > 32 ? 32 : (n - first);
+        if (_mb->readInputRegisters(m.addr, TM_REG_LINE + first, w, cnt) != 0) return false;
+        for (uint8_t i = 0; i < cnt; i++) m.line[first + i] = (uint8_t)w[i];
+    }
     uint16_t hdr2[2];                                                   // список не поменялся, пока читали?
     if (_mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr2, 2) != 0 || hdr2[1] != hdr[1]) return false;
     m.count = n; m.gen = hdr[1]; m.needRom = false;
     for (uint8_t i = n; i < TEMPS_MODULE_DEV_MAX; i++) m.temp[i] = 0x7FFF;
     return true;
+}
+
+bool SensorHub::migrateLegacy(const Mod& m) {
+    bool changed = false;
+    for (uint8_t s = 0; s < SENSOR_COUNT; s++) {
+        const uint8_t* a = _addr[s];
+        if (!(a[0] == 0x28 && a[1] == 0x4C && a[2] == m.addr && !a[4] && !a[5] && !a[6] && a[3] < LEGACY_TEMPS_CHANNELS)) continue;
+        const uint8_t ch = a[3];
+        int found = -1;
+        for (uint8_t i = 0; i < m.count && found < 0; i++) {
+            if (ch > 0) { if (memcmp(m.rom[i], LEGACY_CH_ROM[ch - 1], 8) == 0) found = i; continue; }
+            if (m.line[i] != LEGACY_BOILER_LINE) continue;
+            bool known = false;
+            for (uint8_t k = 0; k < 5; k++) if (memcmp(m.rom[i], LEGACY_CH_ROM[k], 8) == 0) known = true;
+            if (!known) found = i;
+        }
+        if (found < 0) continue;
+        memcpy(_addr[s], m.rom[found], 8);
+        Serial.printf("[SENS] слот %u: канал %u прежней прошивки -> ", s, ch); printAddr(_addr[s]); Serial.println();
+        changed = true;
+    }
+    if (changed) saveTable();
+    return changed;
 }
 
 bool SensorHub::lookup(const uint8_t* a, float& t) const {
@@ -377,7 +421,10 @@ void SensorHub::discoveryStep(unsigned long nowMs) {
         if (!m.needRom || !m.ok) continue;
         uint16_t oldGen = m.gen; uint8_t oldCount = m.count; uint8_t old[TEMPS_MODULE_DEV_MAX][8];
         memcpy(old, m.rom, sizeof(old));
-        if (readRoms(m) && (oldGen == 0xFFFF || m.count != oldCount || memcmp(old, m.rom, sizeof(old)) != 0)) rebuildFound();
+        if (readRoms(m)) {
+            if (migrateLegacy(m)) { for (uint8_t s = 0; s < SENSOR_COUNT; s++) resetSlotCache(s); rebuildFound(); }
+            else if (oldGen == 0xFFFF || m.count != oldCount || memcmp(old, m.rom, sizeof(old)) != 0) rebuildFound();
+        }
         return;
     }
 #else

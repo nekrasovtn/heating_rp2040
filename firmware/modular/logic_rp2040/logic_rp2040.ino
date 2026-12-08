@@ -15,6 +15,7 @@
 #include "ot_link.h"            // модульная: котёл через модуль OpenTherm
 #include "legacy_screen.h"      // модульная: экран схемы прежней прошивки (адрес 66)
 #include "boiler_cfg.h"         // v7.2: котёл (OpenTherm/реле) и учёт энергии (газ)
+#include "modules.h"            // v7.3: таблица модулей на шине (версии прошивок)
 
 ModbusRTUMaster modbus(Serial2);
 FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
@@ -262,6 +263,15 @@ void loop() {
     }
     OUT.poll(modbus, HW.espAddr(), ioBoard);   // v7.1: карта выходов из HA
     BOILER.poll(modbus, HW.espAddr(), otLink);  // v7.2: котёл и учёт энергии из HA, состояние котла в HA
+    {   // v7.3: таблица модулей (модули температур, OpenTherm, экран, плата реле)
+      uint8_t a[TEMPS_MODULES_MAX + 3]; uint8_t n = 0;
+      for (uint8_t i = 0; i < TEMPS_MODULES_MAX; i++) if (sensors.moduleAddr(i)) a[n++] = sensors.moduleAddr(i);
+      if (BOILER.otEnabled()) a[n++] = OPENTHERM_ADDR;
+      a[n++] = SCREEN_ADDR;
+      a[n++] = HW.v().ioAddr;
+      MODULES.setAddrs(a, n);
+      MODULES.poll(modbus, HW.espAddr(), fwUpdate.busy());
+    }
     lastClimSync = now;
   }
 

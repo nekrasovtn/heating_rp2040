@@ -326,6 +326,16 @@ function bindInputs(root) {
       await api("api/set", {entity_id: hk(/RP: новый вывод RS-485 RX/), value: rx}); await api("api/set", {entity_id: hk(/RP: новый вывод датчиков/), value: ow});
       await new Promise(r => setTimeout(r, 1500)); await api("api/press", {entity_id: hk(/RP: применить адреса/)}); toast("Отправлено. RP2040 перезагрузится — статус обновится через минуту."); setTimeout(refresh, 60000); }
     catch (e) { toast(e.message, true); } });
+  root.querySelectorAll("[data-rpm]").forEach(el => el.onclick = () => { rpSel[el.dataset.rpm] = el.dataset.k; render(); });
+  root.querySelectorAll("[data-rpdisk]").forEach(el => el.onclick = () => rpDisk(el.dataset.rpdisk));
+  root.querySelectorAll("[data-rpscan]").forEach(el => el.onclick = async () => { const m = el.dataset.rpscan;
+    try { const r = await api("api/rp/scan", {}); rpState[m] = r.boards.length ? `найдено плат в режиме BOOT: ${r.boards.length}` : "плата не найдена: зажмите BOOT и подключите USB к компьютеру с HA"; }
+    catch (e) { rpState[m] = "ошибка: " + e.message; } render(); });
+  root.querySelectorAll("[data-rpflash]").forEach(el => el.onclick = async () => { const m = el.dataset.rpflash;
+    if (!confirm(`Прошить ${RP_INFO[m][0].toLowerCase()}? Плата должна быть подключена к компьютеру с HA с зажатой BOOT.`)) return;
+    rpState[m] = "прошиваю… (до минуты)"; render();
+    try { const r = await api("api/rp/flash", {module: m}); rpState[m] = `готово за ${r.seconds} с — плата перезагрузилась в новую прошивку`; }
+    catch (e) { rpState[m] = "ошибка: " + e.message; } render(); });
   on2("gasread", async () => { const v = $("#gasm3").value; if (v === "") return toast("Введите показание счётчика", true);
     try { GAS = await api("api/gas", {action: "reading", m3: v}); toast("Показание записано"); render(); } catch (e) { toast(e.message, true); } });
   on2("gasclear", async () => { if (!confirm("Удалить введённые показания и сбросить поправку на 1,00?")) return;
@@ -497,6 +507,7 @@ function secDevices() {
     ${discBlock()}
     ${ROLES3.map(roleCard).join("")}
     <div class="hint">Водоочистка: два клапана — отметьте оба; комбинированный фильтр или один умягчитель — только «Умягчитель»; один клапан без соли — только «Обезжелезивание».</div>
+    ${!wiz && draft.devices.heating_device ? rpFlashCard("Первая прошивка плат RP2040 по USB (новая или заменённая плата)") : ""}
     ${!wiz ? `<h3 style="margin-top:18px">Wi-Fi для контроллеров</h3>${wifiBlock()}` : ""}
     ${!wiz ? `<div class="dash" style="margin-top:16px"><b>Добавить новое устройство</b><div class="hint">Например, сначала подключили водоочистку, а теперь появился контроллер отопления. Мастер настройки проведёт по шагам: прошивка, зоны, панели. Текущие настройки сохранятся.</div><button style="margin-top:8px" data-rewiz>➕ Запустить мастер настройки</button></div>` : ""}`;
 }
@@ -1718,6 +1729,47 @@ async function flashEsp(role, opts = {}) {
       catch (e) { m.status("Ошибка прошивки: " + e.message + ". Попробуйте ещё раз или выберите «Скачать прошивку».", "bad"); b.disabled = false; b.textContent = "Попробовать ещё раз"; m.done(); } }; });
   } catch (e) { m.status("Ошибка: " + e.message, "bad"); m.log(true); m.done(); return false; }
 }
+// ---------- первая прошивка RP2040 (модуль логики, модули температур и OpenTherm) ----------
+const RP_FLASH = [["ha", "USB к компьютеру с Home Assistant", "зажмите BOOT и подключите плату к мини-ПК / Raspberry Pi с HA — прошьём отсюда"],
+  ["browser", "USB к этому компьютеру", "зажмите BOOT и подключите плату сюда — появится диск RPI-RP2, браузер запишет на него файл"],
+  ["download", "Скачать файл .uf2", "скопировать на диск RPI-RP2 самостоятельно"]];
+const RP_INFO = {
+  classic: ["Контроллер RP2040", "RS-485 на GP8/GP9."],
+  logic: ["Модуль логики", "RS-485 на GP4/GP5, как на плате из примера. Настройки, назначенные датчики и выходы — во флеше, прошивка их не стирает."],
+  temps: ["Модуль температур", "Тот же адрес 144 и те же выводы датчиков (GP4, GP2, GP14), экран как раньше. Датчики сами останутся на своих местах. После этого модуль обновляется по шине."],
+  ot: ["Модуль OpenTherm", "Те же регистры (адрес 56), экран как раньше; читает больше данных котла. После этого модуль обновляется по шине."],
+};
+const rpSel = {}, rpState = {};
+function rpModules() { return isModular() ? ["logic", "temps", "ot"] : ["classic"]; }
+function rpFlashCard(title) {
+  const mods = rpModules();
+  return `<div class="dash"><b>${esc(title || "Первая прошивка плат RP2040 (один раз, по USB)")}</b>
+    <div class="hint">Один раз по USB — дальше всё обновляется из приложения («Обновления»): модуль логики по воздуху, остальные модули по шине RS-485.
+    Файлы собраны с областью памяти для обновлений (Flash «2MB: Sketch 1.5MB, FS 512KB»), настройки в этой области прошивка не стирает.
+    ${isModular() ? "<br>При переходе с рабочего примера обязательно прошить только модуль логики; модули температур и OpenTherm работают и на прошивках примера, но тогда их можно обновить только по USB." : ""}</div>
+    ${mods.map(m => { rpSel[m] = rpSel[m] || "ha"; const st = rpState[m] || "", sel = rpSel[m];
+      return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
+      <div class="opts" style="margin-top:6px">${RP_FLASH.map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${
+        sel === "ha" ? `<button type="button" class="secondary" data-rpscan="${m}">Найти плату</button><button type="button" data-rpflash="${m}">Прошить</button>`
+        : sel === "browser" ? (window.showDirectoryPicker ? `<button type="button" data-rpdisk="${m}">Выбрать диск RPI-RP2 и записать</button>` : `<span class="badpill">этот браузер не умеет записывать на диск — используйте Chrome/Edge или «Скачать файл»</span>`)
+        : `<a class="btn" href="api/rp/uf2/${m}" download="${m}_firmware.uf2">Скачать ${m}_firmware.uf2</a>`}
+        ${st ? `<span class="muted">${esc(st)}</span>` : ""}</div>
+      ${sel === "download" ? `<div class="hint">Зажмите BOOT на плате, подключите её USB к компьютеру — появится диск RPI-RP2. Скопируйте на него файл; плата перезагрузится сама.</div>` : ""}</div>`; }).join("")}</div>`;
+}
+async function rpDisk(m) {
+  try {
+    rpState[m] = "скачиваю прошивку…"; render();
+    const r = await fetch(`api/rp/uf2/${m}`); if (!r.ok) throw new Error("файл прошивки недоступен");
+    const blob = await r.blob();
+    rpState[m] = "выберите диск RPI-RP2"; render();
+    const dir = await window.showDirectoryPicker({mode: "readwrite"});
+    const fh = await dir.getFileHandle("firmware.uf2", {create: true}), w = await fh.createWritable();
+    rpState[m] = "записываю…"; render();
+    try { await w.write(blob); await w.close(); } catch (e) { /* плата перезагружается сразу после записи - диск пропадает */ }
+    rpState[m] = "готово: плата перезагрузилась в новую прошивку (диск RPI-RP2 пропал)"; render();
+  } catch (e) { rpState[m] = e.name === "AbortError" ? "" : "ошибка: " + e.message; render(); }
+}
 function secFlash() {
   const want = Object.entries(draft.devices).filter(([, v]) => v === "__new__").map(([k]) => ROLE_OF[k]);
   if (!ESP) { loadEsp().then(render); return `<div class="spinner"></div>`; }
@@ -1734,10 +1786,7 @@ function secFlash() {
     ${role !== "heating" ? `<div class="lbl2">Модель клапана</div><div class="opts">${VALVES().map(v => `<div class="radio ${(valveSel[role] || "f63p3") === v.id ? "on" : ""}" data-vm="${role}" data-id="${esc(v.id)}"><input type="radio" ${(valveSel[role] || "f63p3") === v.id ? "checked" : ""}><span><b>${esc(v.title)}</b><small>${v.tested ? "проверена" : "профиль из обучения"}</small></span></div>`).join("")}
       <div class="radio ${valveSel[role] === "other" ? "on" : ""}" data-vm="${role}" data-id="other"><input type="radio" ${valveSel[role] === "other" ? "checked" : ""}><span><b>Другая модель</b><small>прошить и пройти обучение</small></span></div></div>
       ${valveSel[role] === "other" ? `<div class="hint">Плата прошьётся с профилем ${esc(VALVES()[0].title)}. После прошивки откройте «Настройки водоочистки» → «Обучение: экран и кнопки» и отправьте результат — по нему будет сделан профиль вашей модели.</div>` : ""}` : ""}
-    ${role === "heating" && !isModular() ? `<div class="hint">Для котельной нужны две платы. <b>RP2040</b> прошивается один раз с обычного компьютера: зажмите кнопку BOOT, подключите плату к компьютеру — появится диск RPI-RP2; скопируйте на него файл <a href="${esc(ESP.uf2)}" target="_blank">firmware.uf2</a>. Дальше RP2040 обновляется по воздуху. <b>ESP</b> прошейте здесь:</div>` : ""}
-    ${role === "heating" && isModular() ? `<div class="hint"><b>Модульная система.</b> Модуль логики (RP2040) прошивается один раз с обычного компьютера: зажмите BOOT, подключите к компьютеру — появится диск RPI-RP2, скопируйте на него <a href="${esc(ESP.uf2_modular)}" target="_blank">firmware.uf2 модуля логики</a> (RS-485 на GP4/GP5, дальше обновляется по воздуху).
-      <br>Модуль температур, модуль OpenTherm, плата реле и экран схемы из рабочей системы остаются как есть — их перепрошивать не нужно. (Новая прошивка модуля температур — по желанию: <a href="${esc(ESP.uf2_temps)}" target="_blank">firmware.uf2</a>.)
-      <br><b>ESP-шлюз</b> — та же плата ESP32, что в классической системе; прошейте её здесь:</div>` : ""}
+    ${role === "heating" ? rpFlashCard(isModular() ? "Модули RP2040 (один раз, по USB)" : "RP2040 (один раз, по USB)") + `<div class="hint" style="margin-top:12px"><b>${isModular() ? "ESP-шлюз" : "ESP"}</b> — плата ESP32, прошейте её здесь:</div>` : ""}
     <div class="lbl2">Как прошить</div>
     <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
     ${flashSel[role] === "ha" ? `<div class="row" style="margin-top:10px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div>`

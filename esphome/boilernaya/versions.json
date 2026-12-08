@@ -1,6 +1,6 @@
 {
   "heating": {
-    "version": "3.15.0",
+    "version": "3.16.0",
     "file": "heating.yaml",
     "title": "Контроллер отопления",
     "board_default": "esp32s3_supermini",

@@ -160,7 +160,141 @@ class RpFirmwareUpdate(UpdateEntity):
         await self.hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
 
 
+MODULE_TYPES = {   # тип модуля (паспорт) -> (папка прошивки в ota/modular/, название, адрес по умолчанию)
+    2: ("temps", "Модуль температур", 144),
+    3: ("ot", "Модуль OpenTherm", 56),
+}
+
+
+def parse_modules(text: str | None) -> list[dict]:
+    """«адрес:тип:версия:флаги;…» от ESP (MOD RP: модули) -> список модулей."""
+    out = []
+    for part in (text or "").split(";"):
+        try:
+            a, t, v, f = (int(x) for x in part.split(":"))
+        except ValueError:
+            continue
+        out.append({"addr": a, "type": t, "ver": v, "online": bool(f & 1), "small_fs": bool(f & 2)})
+    return out
+
+
+class ModuleFirmwareUpdate(RpFirmwareUpdate):
+    """Прошивка модуля на шине RS-485 (модульная система): ESP -> модуль логики -> модуль."""
+
+    def __init__(self, hub: Hub, mtype: int) -> None:
+        super().__init__(hub)
+        self.mtype = mtype
+        folder, title, addr = MODULE_TYPES[mtype]
+        self.folder, self.default_addr = folder, addr
+        self._attr_name = f"Прошивка: {title.lower()}"
+        self._attr_title = title
+        self._attr_unique_id = f"{hub.entry.entry_id}_fw_{folder}"
+
+    @property
+    def _base(self) -> str:
+        return super()._base + self.folder + "/"
+
+    def _module(self) -> dict | None:
+        st = self.hub.state(self.hub.h("mod_table"))
+        mods = parse_modules(st.state if st else "")
+        for m in mods:
+            if m["type"] == self.mtype:
+                return m
+        # прошивка примера (тип 255) - узнаём по штатному адресу
+        return next((m for m in mods if m["type"] == 0xFF and m["addr"] == self.default_addr), None)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if e := self.hub.h("mod_table"):
+            self.async_on_remove(async_track_state_change_event(self.hass, [e], self._ch))
+
+    @property
+    def available(self) -> bool:
+        return self._module() is not None
+
+    @property
+    def installed_version(self) -> str | None:
+        m = self._module()
+        if not m:
+            return None
+        if m["type"] == 0xFF:
+            return "0.0"                      # прошивка примера - любая наша новее
+        return code_to_version(m["ver"]) if m["ver"] else None
+
+    @property
+    def release_summary(self) -> str | None:
+        m = self._module()
+        if m and m["type"] == 0xFF:
+            return ("Модуль прошит прошивкой примера - по шине он не обновляется. Первый раз прошейте его по USB "
+                    "(приложение «Бойлерная» → Устройства → «Первая прошивка модулей»), дальше - отсюда.")
+        if m and m["small_fs"]:
+            return "У модуля мала область FS - прошейте по USB файлом из приложения (там FS 512 КБ)."
+        return None
+
+    def _status(self) -> str:
+        st = self.hub.state(self.hub.h("fw_status"))
+        m = self._module()
+        s = st.state if st else ""
+        pre = f"модуль {m['addr']}: " if m else "\x00"
+        return s[len(pre):] if s.startswith(pre) else ""
+
+    @callback
+    def _ch(self, _ev) -> None:
+        s = self._status()
+        if self._installing and (s.startswith("обновлено") or s.startswith("ошибка") or s == "отменено"
+                                 or s.startswith("RP не начал")):
+            self._installing = False
+        self.async_write_ha_state()
+
+    @property
+    def in_progress(self) -> bool:
+        s = self._status()
+        return self._installing or s.startswith("передача") or s.startswith("проверка") or "перезагруж" in s
+
+    async def async_install(self, version, backup, **kwargs) -> None:
+        m = self._module()
+        if not m or not m["online"]:
+            raise HomeAssistantError("Модуль не на связи")
+        if m["type"] == 0xFF:
+            raise HomeAssistantError("Модуль прошит прошивкой примера - первый раз прошейте его по USB")
+        if m["small_fs"]:
+            raise HomeAssistantError("У модуля мала область FS - прошейте его по USB файлом из приложения")
+        num, btn = self.hub.h("fw_mod_addr"), self.hub.h("fw_mod_button")
+        if not num or not btn:
+            raise HomeAssistantError("Нужна прошивка ESP отопления 3.16")
+        if not self._manifest:
+            await self._check()
+        if not self._manifest:
+            raise HomeAssistantError("Не удалось прочитать manifest.txt прошивки модуля")
+        size, md5, code = self._manifest
+        sess = async_get_clientsession(self.hass)
+        async with sess.get(self._base + "firmware.bin.gz" + self._nc(), timeout=60) as r:
+            if r.status != 200:
+                raise HomeAssistantError(f"Файл прошивки недоступен (HTTP {r.status})")
+            data = await r.read()
+        if len(data) != size or hashlib.md5(data).hexdigest() != md5:
+            raise HomeAssistantError("Скачанный файл не совпадает с manifest.txt (размер/MD5)")
+        folder = self.hass.config.path("www", "rp2040", f"m{m['addr']}")
+
+        def write() -> None:
+            os.makedirs(folder, exist_ok=True)
+            for name, payload in (("firmware.bin.gz", data), ("manifest.txt", f"{size} {md5} {code}\n".encode())):
+                tmp = os.path.join(folder, name + ".tmp")
+                with open(tmp, "wb") as fh:
+                    fh.write(payload)
+                os.replace(tmp, os.path.join(folder, name))
+        await self.hass.async_add_executor_job(write)
+        self._installing = True
+        self.async_write_ha_state()
+        await self.hass.services.async_call("number", "set_value", {"entity_id": num, "value": m["addr"]}, blocking=True)
+        await asyncio.sleep(2)
+        await self.hass.services.async_call("button", "press", {"entity_id": btn}, blocking=True)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     hub: Hub = entry.runtime_data
     if hub.has_heating:
-        add([RpFirmwareUpdate(hub)])
+        ents: list[UpdateEntity] = [RpFirmwareUpdate(hub)]
+        if hub.opts.get("system") == "modular":
+            ents += [ModuleFirmwareUpdate(hub, t) for t in MODULE_TYPES]
+        add(ents)
