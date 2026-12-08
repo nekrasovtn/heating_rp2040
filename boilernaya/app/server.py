@@ -1631,6 +1631,25 @@ async def api_channel(req):
     return ok({"restart": restart, "app": await app_info()})
 
 
+async def _beta_outdated_check() -> None:
+    """Из магазина поставили версию не старее беты - бета больше не нужна: работаем на версии из магазина.
+
+    Раньше в бета-канале обновление из магазина «не применялось» - продолжала работать старая бета."""
+    await asyncio.sleep(5)
+    try:
+        info = await app_info() or {}
+        beta, store = info.get("beta_version"), info.get("version")
+        if beta and store and _vt(store) >= _vt(beta):
+            LOG.info("Версия из магазина %s не старее беты %s - переключаюсь на неё", store, beta)
+            try:
+                os.remove(os.path.join(BETA_DIR, "enabled"))
+            except OSError:
+                pass
+            await restart_self(0)
+    except Exception:  # noqa: BLE001
+        LOG.exception("Проверка беты")
+
+
 async def notify_updates_loop() -> None:
     """Раз в 6 часов: есть ли новые версии в стабильном и бета-канале - уведомление (один раз на версию)."""
     await asyncio.sleep(20)
@@ -1919,6 +1938,7 @@ async def on_startup(_app) -> None:
     asyncio.get_running_loop().create_task(notify_updates_loop())
     if RUNNING_BETA:
         LOG.info("Работает бета-версия приложения")
+        asyncio.get_running_loop().create_task(_beta_outdated_check())
     try:
         await install_cards()
     except Exception:  # noqa: BLE001

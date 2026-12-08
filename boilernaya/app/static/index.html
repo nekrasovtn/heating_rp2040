@@ -943,7 +943,7 @@ function secChannel(app) {
     <div class="muted" style="margin:4px 0 8px">${app.running_beta ? `Сейчас работает бета-версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
     ${radio("stable", "Стабильный", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
     ${radio("beta", "Бета", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
-    ${ch === "beta" && bt.app && (!app.running_beta || vcmp(bt.app, app.beta_version) > 0) ? `<div class="row" style="margin-top:8px"><button id="betaupd">Обновить бета-версию до ${esc(bt.app)}</button></div>` : ""}
+    ${ch === "beta" && bt.app && vcmp(bt.app, app.running_beta ? app.beta_version : app.version) > 0 ? `<div class="row" style="margin-top:8px"><button id="betaupd">Обновить бета-версию до ${esc(bt.app)}</button></div>` : ""}
     <div class="hint" style="margin-top:6px">В бета-канале прошивки ESP и приложение берутся из ветки beta. Вернуться на стабильный можно в любой момент — приложение перезапустится на версии из магазина; прошивки обновятся до стабильных при следующем обновлении.</div>
     ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "приложение и прошивки, раз в 6 часов")}
     ${toggleRaw("notifbeta", s.notify_beta ?? ch === "beta", "Сообщать и о бета-версиях", "даже если стоит стабильный канал")}</div>`;
