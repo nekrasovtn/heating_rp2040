@@ -89,6 +89,13 @@
   ],
   "heating": [
     {
+      "version": "3.18.1",
+      "date": "2026-12-09",
+      "items": [
+        "Исправлена сборка на ESPHome 2026.11 (ошибка «GlobalsComponent … is ambiguous»)"
+      ]
+    },
+    {
       "version": "3.18.0",
       "date": "2026-12-08",
       "items": [

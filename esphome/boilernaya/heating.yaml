@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.18.0"
+    version: "3.18.1"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -466,7 +466,7 @@ globals:
     initial_value: '0'
   - id: g_mod_tab
     type: std::array<uint16_t, 64>
-    initial_value: '{}'
+    initial_value: 'std::array<uint16_t, 64>{}'
   # v6.5: ветер, обучение доверия, общая мощность
   - id: g_wind_now
     type: float
