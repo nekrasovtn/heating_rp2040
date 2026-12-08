@@ -1760,8 +1760,9 @@ async def api_app(req):
             # Supervisor не даёт приложению обновить само себя - просим HA (сущность обновления приложения)
             eid = await app_update_entity(info["slug"])
             if eid:
-                asyncio.get_running_loop().create_task(
+                t = asyncio.get_running_loop().create_task(
                     ha.call({"type": "call_service", "domain": "update", "service": "install", "target": {"entity_id": eid}}, timeout=600))
+                t.add_done_callback(lambda x: x.cancelled() or x.exception())
             else:
                 return fail("Не нашёл обновление приложения в Home Assistant — обновите его в Настройки → Приложения")
     except HAError as err:
@@ -1789,9 +1790,19 @@ async def api_press(req):
     if dom not in ("button", "update"):
         return fail("нельзя")
     svc = "press" if dom == "button" else "install"
+    msg = {"type": "call_service", "domain": dom, "service": svc, "target": {"entity_id": eid}}
+    if dom == "update":
+        # update.install ждёт конца установки (прошивка RP2040 - ~12 минут): не держим запрос,
+        # ошибка старта видна сразу, а ход - в состоянии сущности (in_progress / update_percentage)
+        task = asyncio.get_running_loop().create_task(ha.call(msg, timeout=1800))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())   # без «Task exception was never retrieved»
+        await asyncio.sleep(3)
+        if task.done() and task.exception():
+            err = task.exception()
+            return fail(getattr(err, "message", str(err)))
+        return ok()
     try:
-        await ha.call({"type": "call_service", "domain": dom, "service": svc,
-                       "target": {"entity_id": eid}}, timeout=30)
+        await ha.call(msg, timeout=30)
     except HAError as err:
         return fail(err.message)
     return ok()

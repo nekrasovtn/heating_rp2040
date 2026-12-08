@@ -984,7 +984,8 @@ function secUpdates() {
   const ha = S.ha, app = S.app, f = S.files;
   const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {}, rp = /RP2040/.test(a.title || "");
     return updRow(esc(a.title || a.friendly_name || st.name || e), `${esc(a.installed_version || "—")}${a.latest_version && a.latest_version !== a.installed_version ? " → доступна " + esc(a.latest_version) : ""}`,
-      st.state === "on" ? `<button data-press="${e}">Обновить</button>` : `<span class="okpill">актуальна</span>`, rp ? whatsNew("rp2040", a.installed_version, a.latest_version) : ""); }).join("");
+      a.in_progress ? `<span class="ro val">идёт обновление${a.update_percentage != null ? " · " + Math.round(a.update_percentage) + " %" : ""}</span>`
+        : st.state === "on" ? `<button data-press="${e}">Обновить</button>` : `<span class="okpill">актуальна</span>`, rp ? whatsNew("rp2040", a.installed_version, a.latest_version) : ""); }).join("");
   return `<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>
   <div class="row" style="margin:8px 0 14px"><button id="chk">Проверить обновления</button></div>
   ${ups || ""}
@@ -1732,7 +1733,7 @@ function render() {
   app.innerHTML = h;
   bindInputs(app);
   app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
-  app.querySelectorAll("[data-press]").forEach(b => b.onclick = async () => { try { await api("api/press", {entity_id: b.dataset.press}); toast("Отправлено"); } catch (e) { toast(e.message, true); } });
+  app.querySelectorAll("[data-press]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api("api/press", {entity_id: b.dataset.press}); toast(/^update\./.test(b.dataset.press) ? "Обновление запущено — ход виден в этой строке" : "Отправлено"); setTimeout(refresh, 4000); } catch (e) { toast(e.message, true); b.disabled = false; } });
   const on = (id, fn) => { const el = $("#" + id); if (el) el.onclick = fn; };
   on("retry", refresh);
   on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
