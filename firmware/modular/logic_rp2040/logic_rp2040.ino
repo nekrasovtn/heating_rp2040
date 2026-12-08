@@ -13,11 +13,14 @@
 #include "hw_config.h"
 #include "out_map.h"            // v7.1: карта выходов платы реле
 #include "ot_link.h"            // модульная: котёл через модуль OpenTherm
+#include "legacy_screen.h"      // модульная: экран схемы прежней прошивки (адрес 66)
 
 ModbusRTUMaster modbus(Serial2);
 FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
 IoBoard   ioBoard(modbus);
 OtLink    otLink(modbus);      // модульная: котёл через модуль OpenTherm
+LegacyScreen screen(modbus);   // модульная: экран схемы
+uint16_t  sugSeq = 0;          // счётчик изменений с экрана для шлюза
 HaLink    haLink(modbus);
 SensorHub sensors;
 
@@ -134,11 +137,23 @@ void setup() {
   // быть перезаписаны settingsStore.begin() или настройками из HA.
   for (uint8_t i = 0; i < ZONE_COUNT; i++)
     state.zoneModeRequested[i] = ZONES[i].mode;
+  // МОДУЛЬНАЯ: заводские настройки как в рабочем примере (если во flash сохранённых нет -
+  // settingsStore.begin() их оставит; сохранённые - перекроют)
+  state.boilerSetpoint      = DEFAULT_BOILER_SETPOINT;
+  state.boilerHysteresis    = DEFAULT_BOILER_HYSTERESIS;
+  state.recircMode          = DEFAULT_RECIRC_MODE;
+  state.recircPulseOnSec    = DEFAULT_RECIRC_ON_SEC;
+  state.recircPulsePeriodMin = DEFAULT_RECIRC_PERIOD;
+  state.zoneSetpoint[4]     = DEFAULT_ZONE5_SETPOINT;
+#if ZONE7_INACTIVE
+  state.zoneModeRequested[6] |= ZONE_INACTIVE_BIT;
+#endif
 
   // НОВОЕ: settingsStore сам вызывает EEPROM.begin() внутри себя - грузит
   // сохранённые настройки в state, либо (первая прошивка/битая EEPROM)
   // оставляет дефолты из control.h/выше.
   settingsStore.begin(state);
+  screen.adoptFirst = !settingsStore.bootWasValid();   // модульная: первый запуск - настройки с экрана
 
   // НОВОЕ: грузит накопленные кВт·ч из своего отдельного файла - см.
   // energy_meter.h. Порядок относительно settingsStore.begin() не важен
@@ -247,6 +262,23 @@ void loop() {
   }
 
   // 2b2. v6.7: часы RP и устаревание данных из HA (до логики управления)
+  // модульная: экран схемы - данные на экран, изменения настроек с экрана -> в HA
+  {
+    static unsigned long sugAt = 0;
+    static bool sugActive = false;
+    if (!sugActive && !sugSeq) sugSeq = (uint16_t)(micros() | 1);   // после перезагрузки номер не повторяет прежний
+    if (!fwUpdate.busy() && screen.update(state, otLink, now)) { sugSeq++; sugAt = 0; sugActive = true; }
+    if (sugActive && now - sugAt >= 2000UL) {      // повторяем, пока шлюз не подтвердит (0x05FB = наш номер)
+      sugAt = now;
+      uint16_t ack = 0;
+      if (modbus.readHoldingRegisters(HW.espAddr(), REG_SUG_BASE + 3, &ack, 1) == 0 && ack == sugSeq) sugActive = false;
+      else {
+        uint16_t m[3] = {sugSeq, screen.pendingId, (uint16_t)screen.pendingVal};
+        modbus.writeMultipleHoldingRegisters(HW.espAddr(), REG_SUG_BASE, m, 3);   // шлюза нет - не страшно, уже применено
+      }
+    }
+  }
+
   haLink.tick(state, now);
 
   // 2c. v6.6: шаг передачи прошивки (только во время обновления)
@@ -267,6 +299,13 @@ void loop() {
     }
     for (uint8_t i = 0; i < ZONE_COUNT; i++)
       zoneCtrl[i].update(state, sensors, i, dtSec, climate.zone(i));
+    {   // v7.1: зоны от комнатных термостатов (вход платы)
+      bool any = false;
+      for (uint8_t i = 0; i < ZONE_INPUTS; i++) if (OUT.zoneInput(i)) any = true;
+      static unsigned long lastIn = 0;
+      if (any && now - lastIn >= 1000UL) { ioBoard.pollInputs(); lastIn = now; }
+      if (any) applyZoneInputs(state, ioBoard);
+    }
     boilerCtrl.update(state, sensors, dtSec);
     diagnostics.update(state, now);
     bool anyTrustedZoneOpen = computeAnyTrustedZoneOpen();

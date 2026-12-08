@@ -112,6 +112,9 @@ private:
   // Для неблокирующего повтора строки о результате загрузки (см.
   // printBootStatusIfNeeded) - НЕ delay(), см. пояснение выше.
   bool          _bootWasValid = false;
+public:
+  bool bootWasValid() const { return _bootWasValid; }   // модульная: были ли сохранённые настройки при загрузке
+private:
   Persisted     _bootSnapshot{};
   uint8_t       _bootPrintCount = 0;
   unsigned long _bootLastPrintMs = 0;

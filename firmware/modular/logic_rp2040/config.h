@@ -6,8 +6,8 @@
 // =======================================================================
 
 // ---------- RS485 / MODBUS ----------
-#define RS485_TX            8
-#define RS485_RX            9
+#define RS485_TX            4     // модульная: как на плате логики рабочего примера (Serial2: TX GP4, RX GP5)
+#define RS485_RX            5
 #define MODBUS_BAUD         9600
 #define IO_BOARD_ADDR       0x01
 #define ESP32_HA_ADDR       0x10
@@ -38,9 +38,20 @@
 //                       Z1 Z2 Z3 Z4 Z5 Z6 Z7 пол бойл рец запр кл+ кл-
 #define OUT_DEFAULT_MAP  {1, 2, 3, 4, 5, 6, 0, 7,  0,   9,  0,   8,  0}
 #define OUT_DEFAULT_PROTO 1     // катушки
+// Комнатные термостаты (входы платы реле, как «Запрос нагрева» в примере: DI 0..5 = входы 1..6).
+// Зона 5 (Саша) - по датчику, без термостата.
+//                         Z1 Z2 Z3 Z4 Z5 Z6 Z7
+#define OUT_DEFAULT_INPUTS {1, 2, 3, 4, 0, 6, 0}
 #define OUT_DEFAULT_VALVE 1     // однопроводной клапан
 #define OPENTHERM_ADDR    56    // модуль OpenTherm (как в рабочем примере)
-#define SCREEN_ADDR       66    // экран схемы (как в рабочем примере)
+#define SCREEN_ADDR       66    // экран схемы (как в рабочем примере): логика пишет ему данные и берёт уставки
+// Настройки по умолчанию - как в рабочем примере (применяются при первом запуске, дальше - из HA/экрана)
+#define DEFAULT_BOILER_SETPOINT    50.0f   // уставка бойлера ГВС
+#define DEFAULT_BOILER_HYSTERESIS  10.0f   // в примере 15 °C; у нас максимум 10
+#define DEFAULT_RECIRC_MODE        2       // импульсный: включать на DEFAULT_RECIRC_ON_SEC каждые DEFAULT_RECIRC_PERIOD
+#define DEFAULT_RECIRC_ON_SEC      300     // 5 минут, как в примере
+#define DEFAULT_RECIRC_PERIOD      30
+#define DEFAULT_ZONE5_SETPOINT     22.0f   // уставка пола комнаты Саши
 
 // ---------- КАРТА ВЫХОДОВ ПЛАТЫ ГАЛЬВАНОРАЗВЯЗКИ ----------
 #define CH_ZONE_1            1
@@ -79,15 +90,20 @@ struct ZoneConfig {
   uint16_t    pidWindowSec;
 };
 
+// МОДУЛЬНАЯ СИСТЕМА - зоны как в рабочем примере (порядок = выходы платы реле 1..6).
+// Все зоны - тёплый пол. Зона 5 (комната Саши) регулируется по датчику пола; зоны
+// 1-4 и 6 - по комнатным термостатам (входы платы 1-4 и 6, см. OUT_DEFAULT_INPUTS).
+// Зона 7 в примере отсутствует - выключена (ZONE7_INACTIVE). Названия меняются в приложении.
 static const ZoneConfig ZONES[ZONE_COUNT] = {
-  { "Гостиная ",   CH_ZONE_1, ZONE_MODE_COMBO,  0,  1, 32.0f, 1800 },
-  { "Спальня 1 ",  CH_ZONE_2, ZONE_MODE_AIR,    2, -1, 32.0f, 1800 },
-  { "Спальня 2 ",  CH_ZONE_3, ZONE_MODE_AIR,    3, -1, 32.0f, 1800 },
-  { "Кухня ",      CH_ZONE_4, ZONE_MODE_FLOOR, -1,  4, 32.0f, 1800 },
-  { "Санузел 1 ",  CH_ZONE_5, ZONE_MODE_FLOOR, -1,  5, 32.0f, 1800 },
-  { "Санузел 2 ",  CH_ZONE_6, ZONE_MODE_FLOOR, -1,  6, 32.0f, 1800 },
-  { "Прихожая ",   CH_ZONE_7, ZONE_MODE_COMBO,  7,  8, 32.0f, 1800 },
+  { "Кухня ",          CH_ZONE_1, ZONE_MODE_FLOOR, -1,  0, 32.0f, 1800 },
+  { "Зал ",            CH_ZONE_2, ZONE_MODE_FLOOR, -1,  1, 32.0f, 1800 },
+  { "Гостевая ",       CH_ZONE_3, ZONE_MODE_FLOOR, -1,  2, 32.0f, 1800 },
+  { "Комната Тихона ", CH_ZONE_4, ZONE_MODE_FLOOR, -1,  3, 32.0f, 1800 },
+  { "Комната Саши ",   CH_ZONE_5, ZONE_MODE_FLOOR, -1,  5, 32.0f, 1800 },
+  { "Коридор ",        CH_ZONE_6, ZONE_MODE_FLOOR, -1,  6, 32.0f, 1800 },
+  { "Зона 7 ",         CH_ZONE_7, ZONE_MODE_FLOOR,  7,  8, 32.0f, 1800 },
 };
+#define ZONE7_INACTIVE   1
 
 #define BOILER_SENSOR_IDX    9
 #define SUPPLY_SENSOR_IDX    10

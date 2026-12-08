@@ -57,3 +57,4 @@ struct String : std::string {
   String operator+(const char* o) const { return String(std::string(*this) + o); }
   operator const char*() const { return c_str(); }
 };
+using std::isnan; using std::isfinite;

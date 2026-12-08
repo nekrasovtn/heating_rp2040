@@ -99,11 +99,18 @@ globals:
     type: uint16_t
     initial_value: '0'
   - id: g_out_cmd
-    type: std::array<uint16_t, 15>
-    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
+    type: std::array<uint16_t, 22>
+    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
   - id: g_out_stat
-    type: std::array<uint16_t, 17>
-    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
+    type: std::array<uint16_t, 24>
+    initial_value: '{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}'
+  # модульная система: изменение настройки с экрана схемы (RP пишет 0x05F8: счётчик, номер, значение)
+  - id: g_sug
+    type: std::array<uint16_t, 3>
+    initial_value: '{0,0,0}'
+  - id: g_sug_done
+    type: uint16_t
+    initial_value: '0'
   - id: g_zone1_air
     type: float
     initial_value: 'NAN'
@@ -1330,6 +1337,71 @@ modbus_server:
         value_type: U_WORD
         read_lambda: 'return id(g_out_stat)[16];'
         write_lambda: 'id(g_out_stat)[16] = x; return true;'
+      # v3.14: входы термостатов зон (RP читает 0x05F0..), их эхо (RP пишет 0x05E1..), изменения с экрана (RP пишет 0x05F8..)
+      - address: 0x05F0
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[15];'
+      - address: 0x05F1
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[16];'
+      - address: 0x05F2
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[17];'
+      - address: 0x05F3
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[18];'
+      - address: 0x05F4
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[19];'
+      - address: 0x05F5
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[20];'
+      - address: 0x05F6
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_cmd)[21];'
+      - address: 0x05E1
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[17];'
+        write_lambda: 'id(g_out_stat)[17] = x; return true;'
+      - address: 0x05E2
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[18];'
+        write_lambda: 'id(g_out_stat)[18] = x; return true;'
+      - address: 0x05E3
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[19];'
+        write_lambda: 'id(g_out_stat)[19] = x; return true;'
+      - address: 0x05E4
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[20];'
+        write_lambda: 'id(g_out_stat)[20] = x; return true;'
+      - address: 0x05E5
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[21];'
+        write_lambda: 'id(g_out_stat)[21] = x; return true;'
+      - address: 0x05E6
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[22];'
+        write_lambda: 'id(g_out_stat)[22] = x; return true;'
+      - address: 0x05E7
+        value_type: U_WORD
+        read_lambda: 'return id(g_out_stat)[23];'
+        write_lambda: 'id(g_out_stat)[23] = x; return true;'
+      - address: 0x05F8
+        value_type: U_WORD
+        read_lambda: 'return id(g_sug)[0];'
+        write_lambda: 'id(g_sug)[0] = x; return true;'
+      - address: 0x05F9
+        value_type: U_WORD
+        read_lambda: 'return id(g_sug)[1];'
+        write_lambda: 'id(g_sug)[1] = x; return true;'
+      - address: 0x05FA
+        value_type: U_WORD
+        read_lambda: 'return id(g_sug)[2];'
+        write_lambda: 'id(g_sug)[2] = x; return true;'
+      - address: 0x05FB
+        value_type: U_WORD
+        read_lambda: 'return id(g_sug_done);'
       # v6.5: настройки прогноза/тревог из HA (хранятся на ESP), RP читает одним блоком
       - address: 0x004C
         value_type: U_WORD
@@ -3773,13 +3845,13 @@ button:
     on_press:
       - lambda: |-
           std::string t = id(out_new_map).state;
-          std::array<uint16_t, 15> v{}; int n = 0; uint32_t cur = 0; bool num = false;
-          for (size_t i = 0; i <= t.size() && n < 15; i++) {
+          std::array<uint16_t, 22> v{}; int n = 0; uint32_t cur = 0; bool num = false;
+          for (size_t i = 0; i <= t.size() && n < 22; i++) {
             char c = i < t.size() ? t[i] : ',';
             if (c >= '0' && c <= '9') { cur = cur * 10 + (c - '0'); num = true; }
             else if (c == ',' || c == ';' || c == ' ') { if (num) { v[n++] = (uint16_t)std::min<uint32_t>(cur, 999); } cur = 0; num = false; }
           }
-          if (n != 15) { ESP_LOGW("out", "нужно 15 чисел, получено %d", n); return; }
+          if (n != 15 && n != 22) { ESP_LOGW("out", "нужно 22 числа, получено %d", n); return; }
           id(g_out_cmd) = v;
           id(g_out_seq) = id(g_out_seq) + 1; if (id(g_out_seq) == 0) id(g_out_seq) = 1;
   # v3.12: применить адреса/выводы на RP2040 (RP перезагрузится и проверит связь; нет связи 2 мин - вернёт старые)
@@ -4061,6 +4133,21 @@ binary_sensor:
 # НОВОЕ: "блокировка" выбора режима зоны, если физически доступен только
 # один из двух датчиков (воздух ИЛИ пол).
 interval:
+  # модульная система: изменение с экрана схемы -> сущность HA (RP видит подтверждение в 0x05FB)
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto &g = id(g_sug);
+          if (g[0] == 0 || g[0] == id(g_sug_done)) return;
+          uint16_t n = g[1]; int16_t v = (int16_t)g[2];
+          if (n == 1) { auto c = id(boiler_climate).make_call(); c.set_target_temperature(v / 10.0f); c.perform(); }
+          else if (n == 2) { auto c = id(recirc_period_min_number).make_call(); c.set_value(v); c.perform(); }
+          else if (n >= 3 && n <= 9) {
+            climate::Climate *z[7] = {id(zone1_climate), id(zone2_climate), id(zone3_climate), id(zone4_climate), id(zone5_climate), id(zone6_climate), id(zone7_climate)};
+            auto c = z[n - 3]->make_call(); c.set_target_temperature(v / 10.0f); c.perform();
+          }
+          else if (n == 10 && v >= 0 && v <= 3) { auto c = id(system_mode_select).make_call(); c.set_index(v); c.perform(); }
+          id(g_sug_done) = g[0];
   # v3.9: подкачка кусков прошивки RP2040 из HA (работает только во время обновления)
   - interval: 100ms
     then:
@@ -4259,7 +4346,7 @@ text_sensor:
       auto &h = id(g_out_stat);
       if (h[0] != 0x0C7A) return std::string("");
       std::string r;
-      for (int i = 2; i < 17; i++) { if (i > 2) r += ","; r += std::to_string(h[i]); }
+      for (int i = 2; i < 24; i++) { if (i > 2) r += ","; r += std::to_string(h[i]); }
       return r;
   - platform: template
     name: "OUT4 RP: смена выходов"
@@ -4735,7 +4822,7 @@ text:
     mode: text
     max_length: 120
     entity_category: config
-  # v3.14: новая карта выходов (заполняет приложение «Бойлерная»), потом кнопка «OUT2 RP: применить выходы»
+  # v3.14: новая карта выходов (заполняет приложение «Бойлерная»): 13 выходов, тип платы, тип клапана, 7 входов термостатов зон, потом кнопка «OUT2 RP: применить выходы»
   - platform: template
     name: "OUT1 RP: новая карта выходов"
     id: out_new_map
@@ -4743,7 +4830,7 @@ text:
     restore_value: false
     initial_value: ""
     mode: text
-    max_length: 80
+    max_length: 100
     entity_category: config
 
 captive_portal:

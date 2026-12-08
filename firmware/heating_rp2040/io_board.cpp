@@ -88,3 +88,11 @@ bool IoBoard::probe() {
 bool IoBoard::getKnownState(uint8_t channel) const {
   return _knownMask & (1ul << (channel - 1));
 }
+void IoBoard::pollInputs() {
+  bool b[16] = {false};
+  // обе платы (гальваноразвязки и реле Modbus) отдают входы как discrete inputs, вход N = DI N-1
+  if (_modbus.readDiscreteInputs(HW.v().ioAddr, 0, b, 16) == 0) {
+    uint16_t m = 0; for (uint8_t i = 0; i < 16; i++) if (b[i]) m |= 1u << i;
+    _inMask = m; _inOk = true; _inFails = 0;
+  } else if (++_inFails >= 3) { _inOk = false; _inFails = 3; }   // нет ответа - запросов нет (клапаны закрыты)
+}

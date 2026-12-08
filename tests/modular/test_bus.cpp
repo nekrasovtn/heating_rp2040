@@ -11,6 +11,8 @@
 #include "io_board.h"
 #include "out_map.h"
 #include "ot_link.h"
+#include "legacy_screen.h"
+#include "control.h"
 #include "../../firmware/modular/temps_rp2040/temps_regs.h"
 
 unsigned long g_nowUs = 1000000;
@@ -35,7 +37,8 @@ static BnSlave* tempsActive = &temps;
 static TempRegs tempRegs;
 static bool tempsOnline = true;
 // плата реле с катушками (адрес 1) и ESP-шлюз (адрес 16) с регистрами-«почтовым ящиком»
-struct RelayRegs : BnRegs { bool c[16] = {}; int writes = 0;
+struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
+  bool readDiscrete(uint16_t a, bool& v) override { if (a >= 16) return false; v = di[a]; return true; }
   bool readCoil(uint16_t a, bool& v) override { if (a >= 16) return false; v = c[a]; return true; }
   bool writeCoil(uint16_t a, bool v) override { if (a >= 16) return false; c[a] = v; writes++; return true; } };
 struct EspRegs : BnRegs { std::map<uint16_t, uint16_t> h;
@@ -48,8 +51,21 @@ struct OtRegs : BnRegs { bool permit = false, flame = true; uint16_t temp = 61, 
   bool readInput(uint16_t a, uint16_t& v) override { if (a) return false; v = temp; return true; }
   bool readHolding(uint16_t a, uint16_t& v) override { if (a) return false; v = set; return true; } };
 static OtRegs otRegs;
+// модуль температур ПРЕЖНЕЙ прошивки: только IR 0..19 (как в примере)
+struct LegacyTempRegs : BnRegs { uint16_t ir[20] = {0};
+  bool readInput(uint16_t a, uint16_t& v) override { if (a >= 20) return false; v = ir[a]; return true; } };
+static LegacyTempRegs legacyTemps;
+// экран прежней прошивки: HR 0..17, coils 0..8, IR 0..7, DI 0
+struct ScreenRegs : BnRegs { uint16_t hr[18] = {0}, ir[8] = {0, 50, 45, 30, 22, 0, 0, 40}; bool co[9] = {}, di = false;
+  bool readHolding(uint16_t a, uint16_t& v) override { if (a >= 18) return false; v = hr[a]; return true; }
+  bool writeHolding(uint16_t a, uint16_t v) override { if (a >= 18) return false; hr[a] = v; return true; }
+  bool readCoil(uint16_t a, bool& v) override { if (a >= 9) return false; v = co[a]; return true; }
+  bool writeCoil(uint16_t a, bool v) override { if (a >= 9) return false; co[a] = v; return true; }
+  bool readInput(uint16_t a, uint16_t& v) override { if (a >= 8) return false; v = ir[a]; return true; }
+  bool readDiscrete(uint16_t a, bool& v) override { if (a) return false; v = di; return true; } };
+static ScreenRegs screenRegs; static HardwareSerial screenPort; static BnSlave screenSl;
 static HardwareSerial relayPort, espPort; static BnSlave relay, esp; static RelayRegs relayRegs; static EspRegs espRegs;
-void g_pumpSlaves() { if (tempsOnline) tempsActive->poll(); else tempsPort.rx.clear(); other.poll(); relay.poll(); esp.poll(); }
+void g_pumpSlaves() { if (tempsOnline) tempsActive->poll(); else tempsPort.rx.clear(); other.poll(); relay.poll(); esp.poll(); screenSl.poll(); }
 
 static void setDevices(std::vector<std::vector<uint8_t>> roms, std::vector<float> t) {
   for (size_t i = 0; i < roms.size(); i++) { for (int b = 0; b < 8; b++) g_rom[i][b] = roms[i][b]; g_temp[i] = (int16_t)lroundf(t[i] * 100); g_line[i] = 0; }
@@ -62,7 +78,9 @@ static std::vector<uint8_t> rom(uint8_t a, uint8_t b) {   // DS18B20 с прав
 }
 
 int main() {
-  masterPort.peers = {&tempsPort, &otherPort, &relayPort, &espPort};
+  masterPort.peers = {&tempsPort, &otherPort, &relayPort, &espPort, &screenPort};
+  screenPort.peers = {&masterPort};
+  screenSl.begin(screenPort, 9600, 66, &screenRegs, BnModuleInfo{BN_TYPE_SCREEN, 100, 0});
   tempsPort.peers = {&masterPort}; otherPort.peers = {&masterPort}; relayPort.peers = {&masterPort}; espPort.peers = {&masterPort};
   relay.begin(relayPort, 9600, 1, &relayRegs, BnModuleInfo{BN_TYPE_RELAY, 100, 16});
   esp.begin(espPort, 9600, 16, &espRegs, BnModuleInfo{BN_TYPE_GATEWAY, 100, 0});
@@ -194,6 +212,56 @@ int main() {
     CHECK(!otRegs.permit, "запрос снят - котлу запрещено");
     otRegs.permit = true; g_nowUs += 11000000; ot.update(st, millis());
     CHECK(!otRegs.permit, "если модуль OpenTherm перезагрузился - команда повторяется (раз в 10 с)"); }
+
+  printf("6. Переход с примера: модуль температур прежней прошивки\n");
+  { BnSlave lt; tempsPort.rx.clear(); lt.begin(tempsPort, 9600, 144, &legacyTemps, BnModuleInfo{BN_TYPE_TEMPS, 0, 0}); tempsActive = &lt;
+    g_fs.files.erase("/sensors.dat");
+    legacyTemps.ir[0] = 523; legacyTemps.ir[2] = 384; legacyTemps.ir[4] = 1070; legacyTemps.ir[5] = 271;   // как GetTemp() примера
+    SensorHub h3; h3.attach(&mb); h3.begin();
+    for (int i = 0; i < 4; i++) { g_nowUs += 2000000; h3.readAll(); h3.discoveryStep(millis()); }
+    h3.readAll();
+    CHECK(h3.moduleOk(0), "модуль прежней прошивки распознан (без списка адресов)");
+    CHECK(h3.isSensorOk(9) && fabs(h3.getTemp(9) - 52.3f) < 0.01, "бойлер (канал 0) - сразу в своём слоте: 52,3°");
+    CHECK(fabs(h3.getTemp(10) - 38.4f) < 0.01, "подача / смесительный узел (канал 2): 38,4°");
+    CHECK(fabs(h3.getTemp(12) - (-7.0f)) < 0.01, "улица (канал 4), отрицательная: -7°");
+    CHECK(fabs(h3.getTemp(5) - 27.1f) < 0.01, "пол комнаты Саши (канал 5) - зона 5: 27,1°");
+    CHECK(h3.newCount() == 2, "каналы 1 и 3 (котельная и ещё один) - в «новых», можно назначить");
+    legacyTemps.ir[0] = 0; for (int i = 0; i < 2; i++) { g_nowUs += 2000000; h3.readAll(); }
+    CHECK(!h3.isSensorOk(9), "датчик бойлера не ответил (0 в примере) - «нет данных», а не 0°");
+    tempsActive = &temps; }
+
+  printf("7. Зоны от комнатных термостатов (входы платы реле)\n");
+  { OutMap om; g_fs.files.erase("/outputs.dat"); OUT.begin();
+    IoBoard io2(mb); SystemState st{}; st.heatingEnabled = true;
+    CHECK(OUT.zoneInput(0) == 1 && OUT.zoneInput(4) == 0 && OUT.zoneInput(5) == 6, "заводские входы: зоны 1-4 и 6 - термостаты, зона 5 - датчик");
+    relayRegs.di[0] = true; relayRegs.di[5] = true; relayRegs.di[3] = false;
+    io2.pollInputs(); applyZoneInputs(st, io2);
+    CHECK(st.zoneValveOn[0] && st.zoneValveOn[5] && !st.zoneValveOn[3], "кухня и коридор просят тепла - клапаны открыты, Тихон - закрыт");
+    st.floorHeatingBlocked = true; applyZoneInputs(st, io2);
+    CHECK(!st.zoneValveOn[0], "летом (отопление пола заблокировано) запросы термостатов не открывают клапаны");
+    st.floorHeatingBlocked = false; st.zoneModeRequested[0] |= ZONE_INACTIVE_BIT; applyZoneInputs(st, io2);
+    CHECK(!st.zoneValveOn[0] && st.zoneValveOn[5], "выключенная в приложении зона не греет"); }
+
+  printf("8. Экран схемы прежней прошивки (адрес 66)\n");
+  { SystemState st{}; OtLink ot(mb); st.boilerTemp = 52.4f; st.outdoorTemp = -7.2f; st.supplyTemp = 38.0f; st.zoneFloorTemp[4] = 27.1f;
+    st.pumpFloorOn = true; st.zoneValveOn[4] = true; st.boilerSetpoint = 55;
+    LegacyScreen scr(mb);
+    g_nowUs += 3000000; scr.update(st, ot, millis());
+    CHECK(screenRegs.hr[1] == 52 && screenRegs.hr[3] == 107 && screenRegs.hr[8] == 38 && screenRegs.hr[10] == 27, "температуры на экране в его формате (улица -7 -> 107)");
+    CHECK(screenRegs.co[1] && screenRegs.co[4] && !screenRegs.co[2], "состояния: насос смесителя и зона Саши горят, рециркуляция нет");
+    CHECK(st.boilerSetpoint == 55, "первое чтение настроек экрана - только запоминается");
+    screenRegs.ir[1] = 48; screenRegs.ir[4] = 23; g_nowUs += 3000000;
+    bool ch = scr.update(st, ot, millis());
+    CHECK(ch && st.boilerSetpoint == 48 && st.zoneSetpoint[4] == 23, "уставки, изменённые на экране, применяются");
+    screenRegs.di = true; g_nowUs += 3000000; scr.update(st, ot, millis());
+    CHECK(st.systemMode == SYS_MODE_SUMMER && scr.pendingId == SUG_SYSTEM_MODE, "«лето» на экране -> режим «Лето» и передаётся в HA"); }
+
+  printf("9. Первый запуск после перехода - настройки берутся с экрана\n");
+  { SystemState st{}; OtLink ot(mb); LegacyScreen scr(mb); scr.adoptFirst = true;
+    screenRegs.ir[1] = 52; screenRegs.ir[3] = 25; screenRegs.ir[4] = 21; screenRegs.di = true;
+    g_nowUs += 3000000; scr.update(st, ot, millis());
+    CHECK(st.boilerSetpoint == 52 && st.recircPulsePeriodMin == 25 && st.zoneSetpoint[4] == 21 && st.systemMode == SYS_MODE_SUMMER,
+          "бойлер 52°, рециркуляция 25 мин, Саша 21°, «лето» - как стояло на экране"); }
 
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;

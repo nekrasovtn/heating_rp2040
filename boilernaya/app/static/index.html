@@ -330,7 +330,8 @@ function bindInputs(root) {
     const ch = [...document.querySelectorAll("[data-outfn]")].sort((a, b) => a.dataset.outfn - b.dataset.outfn).map(e => +e.value);
     const used = ch.filter(Boolean); if (new Set(used).size !== used.length) return toast("Один выход выбран для двух функций", true);
     if (!confirm("Все выходы платы на мгновение выключатся, дальше система включит нужные по новой карте. Применить?")) return;
-    try { await api("api/set", {entity_id: hk(/OUT1 RP: новая карта выходов/), value: ch.concat([+$("#out_proto").value, +$("#out_valve").value]).join(",")});
+    const ins = [...document.querySelectorAll("[data-outin]")].sort((a, b) => a.dataset.outin - b.dataset.outin).map(e => +e.value);
+    try { await api("api/set", {entity_id: hk(/OUT1 RP: новая карта выходов/), value: ch.concat([+$("#out_proto").value, +$("#out_valve").value], ins).join(",")});
       await new Promise(r => setTimeout(r, 1200)); await api("api/press", {entity_id: hk(/OUT2 RP: применить выходы/)}); toast("Отправлено — RP применит за несколько секунд"); setTimeout(refresh, 8000); }
     catch (e) { toast(e.message, true); } });
   root.querySelectorAll("[data-espboard]").forEach(b => b.onclick = () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espboard);
@@ -361,7 +362,11 @@ function bindInputs(root) {
     const ssid = (WIFI.ssid || ESP.wifi_ssid || "").trim(); if (!ssid) return toast("Укажите имя сети", true);
     if (!ESP.wifi_ok && !WIFI.pass && !confirm("Пароль пустой — сеть без пароля?")) return;
     try { await api("api/esp/wifi", {ssid, password: WIFI.pass || (ESP.wifi_ok ? null : "")}); ESP.wifi_ok = true; ESP.wifi_ssid = ssid; WIFI = {edit: false, ssid: "", pass: ""}; toast("Wi-Fi сохранён"); render(); } catch (e) { toast(e.message, true); } });
-  root.querySelectorAll("[data-sys]").forEach(b => b.onclick = () => { draft.options.system = b.dataset.sys; render(); });
+  root.querySelectorAll("[data-sys]").forEach(b => b.onclick = () => { draft.options.system = b.dataset.sys;
+    if (b.dataset.sys === "modular" && !Object.values(draft.options.zone_names || {}).some(Boolean)) {   // как в рабочем примере модульной системы
+      draft.options.zone_names = {1: "Кухня", 2: "Зал", 3: "Гостевая", 4: "Комната Тихона", 5: "Комната Саши", 6: "Коридор"};
+      draft.options.inactive_zones = ["7"]; }
+    render(); });
   root.querySelectorAll("[data-use]").forEach(el => el.onclick = e => { e.preventDefault(); const k = el.dataset.use, wasSolo = soloSoft();
     draft.use[k] = !draft.use[k];
     if (k !== "heating_device" && wasSolo !== soloSoft()) { draft.devices.water_device = ""; draft.devices.softener_device = ""; }   // поменялась схема - плату выбрать заново
@@ -754,21 +759,25 @@ function hwCard() {
     <div class="crow"><div class="top"><div class="d">Состояние: <b>${esc(st[status]?.state || "—")}</b></div><button type="button" id="hwapply">Применить (RP перезагрузится)</button></div></div></div></div>`;
   return h;
 }
-// ---- v0.21: выходы платы реле (какой выход за что отвечает)
+// ---- v0.21: выходы платы реле (какой выход за что отвечает) и входы комнатных термостатов
 const OUT_FN = ["Зона 1", "Зона 2", "Зона 3", "Зона 4", "Зона 5", "Зона 6", "Зона 7", "Насос тёплого пола", "Насос бойлера",
   "Насос рециркуляции ГВС", "Запрос тепла котлу", "3-ходовой клапан: на бойлер", "3-ходовой клапан: на отопление"];
 function outCard() {
   const H = S.ha.maps?.H || {}, st = S.ha.states, hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
   const cur = hk(/OUT3 RP: выходы сейчас/), res = hk(/OUT4 RP: смена выходов/), txt = hk(/OUT1 RP: новая карта выходов/), btn = hk(/OUT2 RP: применить выходы/);
-  let h = `<div class="ccard" style="grid-column:1/-1"><h4><span class="ico">🔀</span>Выходы платы реле</h4><div class="ghint">Какой выход платы за что отвечает. Если провод зоны или насоса подключён к другому выходу — выберите его здесь, перепаивать не нужно. Неиспользуемые функции — «не подключено».</div><div class="rows">`;
+  let h = `<div class="ccard" style="grid-column:1/-1"><h4><span class="ico">🔀</span>Выходы и входы платы реле</h4><div class="ghint">Какой выход платы за что отвечает. Если провод зоны или насоса подключён к другому выходу — выберите его здесь, перепаивать не нужно. Неиспользуемые функции — «не подключено».</div><div class="rows">`;
   if (!btn || !txt) return h + `<div class="crow"><div class="t">Нужна прошивка ESP отопления 3.14 и RP2040 7.1</div><div class="d">Обновите контроллер на вкладке «Обновления».</div></div></div></div>`;
   const v = String(st[cur]?.state || "").split(",").map(x => parseInt(x, 10));
-  if (v.length !== 15 || v.some(isNaN)) return h + `<div class="crow"><div class="t">RP2040 ещё не прислал карту выходов</div><div class="d">${esc(st[res]?.state || "")}</div></div></div></div>`;
+  if ((v.length !== 15 && v.length !== 22) || v.some(isNaN)) return h + `<div class="crow"><div class="t">RP2040 ещё не прислал карту выходов</div><div class="d">${esc(st[res]?.state || "")}</div></div></div></div>`;
+  while (v.length < 22) v.push(0);
   const zn = S.ha.options?.zone_names || {};
-  const opts = sel => [`<option value="0" ${sel === 0 ? "selected" : ""}>не подключено</option>`].concat([...Array(16)].map((_, i) => `<option value="${i + 1}" ${sel === i + 1 ? "selected" : ""}>выход ${i + 1}</option>`)).join("");
-  h += OUT_FN.map((f, i) => `<div class="crow"><div class="top"><div><div class="t">${esc(i < 7 && zn[i + 1] ? `${f} — ${zn[i + 1]}` : f)}</div></div><select data-outfn="${i}" style="width:160px">${opts(v[i])}</select></div></div>`).join("");
+  const opts = (sel, word, none) => [`<option value="0" ${sel === 0 ? "selected" : ""}>${none}</option>`].concat([...Array(16)].map((_, i) => `<option value="${i + 1}" ${sel === i + 1 ? "selected" : ""}>${word} ${i + 1}</option>`)).join("");
+  const zt = i => zn[i + 1] ? ` — ${zn[i + 1]}` : "";
+  h += OUT_FN.map((f, i) => `<div class="crow"><div class="top"><div><div class="t">${esc(f + (i < 7 ? zt(i) : ""))}</div></div><select data-outfn="${i}" style="width:160px">${opts(v[i], "выход", "не подключено")}</select></div></div>`).join("");
   h += `<div class="crow"><div class="top"><div><div class="t">Тип платы</div><div class="d">Как плата принимает команды по Modbus.</div></div><select id="out_proto" style="width:230px"><option value="0" ${v[13] === 0 ? "selected" : ""}>гальваноразвязки (регистры)</option><option value="1" ${v[13] === 1 ? "selected" : ""}>реле Modbus (катушки)</option></select></div></div>
     <div class="crow"><div class="top"><div><div class="t">3-ходовой клапан</div><div class="d">С приводом — два выхода «на бойлер» и «на отопление». Однопроводной — выход «на бойлер» включён, пока клапан на бойлере.</div></div><select id="out_valve" style="width:230px"><option value="0" ${v[14] === 0 ? "selected" : ""}>с приводом (два выхода)</option><option value="1" ${v[14] === 1 ? "selected" : ""}>однопроводной</option></select></div></div>
+    <div class="crow"><div class="t" style="margin-top:6px">Комнатные термостаты</div><div class="d">Если зона управляется настенным термостатом, подключённым ко входу платы, выберите этот вход: клапан зоны будет открыт, пока термостат просит тепла. «По датчику» — зону регулирует сама система по своим датчикам.</div></div>
+    ${[...Array(7)].map((_, i) => `<div class="crow"><div class="top"><div><div class="t">Зона ${i + 1}${esc(zt(i))}</div></div><select data-outin="${i}" style="width:160px">${opts(v[15 + i], "вход", "по датчику")}</select></div></div>`).join("")}
     <div class="crow"><div class="top"><div class="d">Состояние: <b>${esc(st[res]?.state || "—")}</b></div><button type="button" id="outapply">Применить</button></div></div></div></div>`;
   return h;
 }
@@ -1660,10 +1669,9 @@ function secFlash() {
       <div class="radio ${valveSel[role] === "other" ? "on" : ""}" data-vm="${role}" data-id="other"><input type="radio" ${valveSel[role] === "other" ? "checked" : ""}><span><b>Другая модель</b><small>прошить и пройти обучение</small></span></div></div>
       ${valveSel[role] === "other" ? `<div class="hint">Плата прошьётся с профилем ${esc(VALVES()[0].title)}. После прошивки откройте «Настройки водоочистки» → «Обучение: экран и кнопки» и отправьте результат — по нему будет сделан профиль вашей модели.</div>` : ""}` : ""}
     ${role === "heating" && !isModular() ? `<div class="hint">Для котельной нужны две платы. <b>RP2040</b> прошивается один раз с обычного компьютера: зажмите кнопку BOOT, подключите плату к компьютеру — появится диск RPI-RP2; скопируйте на него файл <a href="${esc(ESP.uf2)}" target="_blank">firmware.uf2</a>. Дальше RP2040 обновляется по воздуху. <b>ESP</b> прошейте здесь:</div>` : ""}
-    ${role === "heating" && isModular() ? `<div class="hint"><b>Модульная система.</b> Каждый RP2040 прошивается один раз с обычного компьютера: зажмите BOOT, подключите к компьютеру — появится диск RPI-RP2, скопируйте на него файл:
-      <br>• модуль логики — <a href="${esc(ESP.uf2_modular)}" target="_blank">логика firmware.uf2</a> (дальше обновляется по воздуху);
-      <br>• модуль температур — <a href="${esc(ESP.uf2_temps)}" target="_blank">температуры firmware.uf2</a> (адрес на шине 144).
-      <br>Плата реле — адрес 1 (перемычки/DIP на плате). Все модули — на одной шине RS-485 (A к A, B к B). <b>ESP-шлюз</b> — та же плата ESP32, что в классической системе; прошейте её здесь:</div>` : ""}
+    ${role === "heating" && isModular() ? `<div class="hint"><b>Модульная система.</b> Модуль логики (RP2040) прошивается один раз с обычного компьютера: зажмите BOOT, подключите к компьютеру — появится диск RPI-RP2, скопируйте на него <a href="${esc(ESP.uf2_modular)}" target="_blank">firmware.uf2 модуля логики</a> (RS-485 на GP4/GP5, дальше обновляется по воздуху).
+      <br>Модуль температур, модуль OpenTherm, плата реле и экран схемы из рабочей системы остаются как есть — их перепрошивать не нужно. (Новая прошивка модуля температур — по желанию: <a href="${esc(ESP.uf2_temps)}" target="_blank">firmware.uf2</a>.)
+      <br><b>ESP-шлюз</b> — та же плата ESP32, что в классической системе; прошейте её здесь:</div>` : ""}
     <div class="lbl2">Как прошить</div>
     <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
     ${flashSel[role] === "ha" ? `<div class="row" style="margin-top:10px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div>`

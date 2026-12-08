@@ -21,6 +21,10 @@ public:
     // платы берётся из карты выходов (out_map.h); функция без выхода - ничего не шлём.
     bool setOutput(uint8_t func, bool on);
     void allOff();                                        // v7.1: выключить всё (смена карты выходов)
+    // v7.1: входы платы (запросы комнатных термостатов). pollInputs - раз в ~1 с, если есть зоны со входами.
+    void pollInputs();
+    bool input(uint8_t ch) const { return ch >= 1 && ch <= 16 && (_inMask & (1u << (ch - 1))); }
+    bool inputKnown(uint8_t ch) const { (void)ch; return _inOk; }
 
     // Текущее известное (последнее применённое и подтверждённое) состояние выхода платы.
     bool getKnownState(uint8_t channel) const;
@@ -35,7 +39,10 @@ private:
     ModbusRTUMaster& _modbus;
     unsigned long _lastOkMs = 0;
     uint32_t _knownMask = 0;      // бит = 1, если выход включен (по нашим данным)
-    uint32_t _knownValid = 0;     // бит = 1, если состояние выхода известно (после allOff - нет)
+    uint32_t _knownValid = 0;
+    uint16_t _inMask = 0;
+    bool     _inOk = false;
+    uint8_t  _inFails = 0;     // бит = 1, если состояние выхода известно (после allOff - нет)
     uint16_t _failCount = 0;
 
     bool writeChannelRaw(uint8_t channel, bool on);

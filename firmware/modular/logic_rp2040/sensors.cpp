@@ -32,9 +32,20 @@ static uint8_t owCrc8(const uint8_t* a, uint8_t len) {
 // этого на работу больше НЕ влияет.
 //
 // Индексы соответствуют config.h: 0-8 - датчики зон (см. ZONES[]), 9 - бойлер.
-// Модульная система: заводская таблица пустая - датчики назначаются из HA
-// («Датчики» -> выбрать найденный датчик -> слот), как в классической.
-const DeviceAddress SENSOR_ADDRESSES[SENSOR_COUNT] = {};
+// Модульная система: заводская таблица - для модуля температур из рабочего примера
+// (адрес 144, прежняя прошивка без списка адресов). Его каналы видны как датчики
+// с адресами 28:4C:90:<канал>:...: канал 0 - бойлер, 2 - смесительный узел (подача
+// в тёплый пол), 4 - улица, 5 - пол комнаты Саши (зона 5). Каналы 1 (котельная) и 3
+// остаются «новыми». С модулем температур новой прошивки датчики назначаются из HA.
+const DeviceAddress SENSOR_ADDRESSES[SENSOR_COUNT] = {
+    {0}, {0}, {0}, {0}, {0},
+    {0x28,0x4C,0x90,0x05,0x00,0x00,0x00,0x20},   // 5: пол зоны 5 (комната Саши) - канал 5
+    {0}, {0}, {0},
+    {0x28,0x4C,0x90,0x00,0x00,0x00,0x00,0xA1},   // 9: бойлер - канал 0
+    {0x28,0x4C,0x90,0x02,0x00,0x00,0x00,0xA6},   // 10: подача (смесительный узел) - канал 2
+    {0},                                          // 11: обратка - нет в примере
+    {0x28,0x4C,0x90,0x04,0x00,0x00,0x00,0xAF},   // 12: улица - канал 4
+};
 
 static_assert(SENSOR_COUNT <= 16, "SENSOR_COUNT больше ёмкости файла /sensors.dat (PERSIST_CAPACITY)");
 
@@ -203,10 +214,35 @@ bool SensorHub::conversionReady() {
     return millis() - _requestedAt >= TEMPS_READ_PERIOD_MS - SENSOR_READ_PERIOD_MS;
 }
 
+// Модуль температур ПРЕЖНЕЙ прошивки (пример 241129Temp_to_RS485): нет списка адресов,
+// только input-регистры 0..5 = температуры каналов x10; отрицательные - как 100+|t| (x10),
+// 0 = датчик не ответил. Каждый канал показываем как датчик с адресом 28:4C:<адрес>:<канал>.
+#define LEGACY_TEMPS_CHANNELS 6
+static void legacyRom(uint8_t addr, uint8_t ch, uint8_t* r) {
+    r[0] = 0x28; r[1] = 0x4C; r[2] = addr; r[3] = ch; r[4] = r[5] = r[6] = 0; r[7] = owCrc8(r, 7);
+}
+static int16_t legacyDecode(uint16_t v) {
+    if (v == 0 || v >= 2300) return (int16_t)0x7FFF;              // 0 - нет ответа датчика
+    if (v >= 1000) return (int16_t)(-((int)(v / 10) - 100) * 100); // -t: (100+|t|)*10, дробная часть теряется
+    return (int16_t)(v * 10);                                      // x10 -> x100
+}
+
 bool SensorHub::readModule(Mod& m) {
     if (!_mb || !m.addr) return false;
     uint16_t hdr[2];
-    if (_mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr, 2) != 0) return false;
+    uint8_t e = _mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr, 2);
+    if (e == 9 || m.legacy) {                                       // нет регистра 0x40 - прежняя прошивка
+        uint16_t t[LEGACY_TEMPS_CHANNELS];
+        if (_mb->readInputRegisters(m.addr, 0, t, LEGACY_TEMPS_CHANNELS) != 0) return false;
+        if (!m.legacy || m.count != LEGACY_TEMPS_CHANNELS) {
+            m.legacy = true; m.count = LEGACY_TEMPS_CHANNELS; m.gen = 1; m.needRom = false;
+            for (uint8_t i = 0; i < LEGACY_TEMPS_CHANNELS; i++) legacyRom(m.addr, i, m.rom[i]);
+            rebuildFound();
+        }
+        for (uint8_t i = 0; i < LEGACY_TEMPS_CHANNELS; i++) m.temp[i] = legacyDecode(t[i]);
+        return true;
+    }
+    if (e != 0) return false;
     uint8_t n = hdr[0] > TEMPS_MODULE_DEV_MAX ? TEMPS_MODULE_DEV_MAX : (uint8_t)hdr[0];
     if (hdr[1] != m.gen || n != m.count) { m.needRom = true; return true; }   // список изменился - сначала адреса
     if (n == 0) return true;
@@ -317,7 +353,7 @@ void SensorHub::rebuildFound() {
     uint8_t n = 0;
     for (uint8_t k = 0; k < _modCount; k++) {
         const Mod& m = _mod[k];
-        if (m.needRom && m.gen == 0xFFFF) continue;                      // адреса ещё ни разу не прочитаны
+        if (m.needRom && m.gen == 0xFFFF && !m.legacy) continue;          // адреса ещё ни разу не прочитаны
         for (uint8_t i = 0; i < m.count && n < SENSOR_MAX_FOUND; i++) {
             if (!validDs18Addr(m.rom[i])) continue;
             memcpy(_found[n++], m.rom[i], 8);
@@ -337,6 +373,7 @@ void SensorHub::discoveryStep(unsigned long nowMs) {
     }
     for (uint8_t k = 0; k < _modCount; k++) {
         Mod& m = _mod[k];
+        if (m.legacy) { m.needRom = false; continue; }             // у прежней прошивки адреса постоянные
         if (!m.needRom || !m.ok) continue;
         uint16_t oldGen = m.gen; uint8_t oldCount = m.count; uint8_t old[TEMPS_MODULE_DEV_MAX][8];
         memcpy(old, m.rom, sizeof(old));

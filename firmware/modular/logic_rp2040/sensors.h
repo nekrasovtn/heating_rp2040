@@ -98,6 +98,7 @@ private:
         uint8_t  count = 0;           // датчиков на модуле
         uint16_t gen = 0xFFFF;        // номер прохода поиска, для которого прочитаны адреса
         bool     needRom = true;
+        bool     legacy = false;      // модуль прежней прошивки (без списка адресов)
         uint8_t  rom[TEMPS_MODULE_DEV_MAX][8];
         int16_t  temp[TEMPS_MODULE_DEV_MAX];   // x100, 0x7FFF = нет
     };

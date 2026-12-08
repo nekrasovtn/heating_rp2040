@@ -263,6 +263,13 @@ void loop() {
     }
     for (uint8_t i = 0; i < ZONE_COUNT; i++)
       zoneCtrl[i].update(state, sensors, i, dtSec, climate.zone(i));
+    {   // v7.1: зоны от комнатных термостатов (вход платы)
+      bool any = false;
+      for (uint8_t i = 0; i < ZONE_INPUTS; i++) if (OUT.zoneInput(i)) any = true;
+      static unsigned long lastIn = 0;
+      if (any && now - lastIn >= 1000UL) { ioBoard.pollInputs(); lastIn = now; }
+      if (any) applyZoneInputs(state, ioBoard);
+    }
     boilerCtrl.update(state, sensors, dtSec);
     diagnostics.update(state, now);
     bool anyTrustedZoneOpen = computeAnyTrustedZoneOpen();
