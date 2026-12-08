@@ -1757,10 +1757,28 @@ async def api_app(req):
         if "auto_update" in body:
             await supervisor("POST", "/addons/self/options", {"auto_update": bool(body["auto_update"])})
         if body.get("update"):
-            asyncio.get_running_loop().create_task(supervisor("POST", f"/store/addons/{info['slug']}/update"))
+            # Supervisor не даёт приложению обновить само себя - просим HA (сущность обновления приложения)
+            eid = await app_update_entity(info["slug"])
+            if eid:
+                asyncio.get_running_loop().create_task(
+                    ha.call({"type": "call_service", "domain": "update", "service": "install", "target": {"entity_id": eid}}, timeout=600))
+            else:
+                return fail("Не нашёл обновление приложения в Home Assistant — обновите его в Настройки → Приложения")
     except HAError as err:
         return fail(err.message)
     return ok(await app_info())
+
+
+async def app_update_entity(slug: str) -> str | None:
+    """Сущность update.* этого приложения (интеграция Supervisor)."""
+    try:
+        ents = await ha.call({"type": "config/entity_registry/list"})
+    except HAError:
+        return None
+    for e in ents:
+        if e.get("platform") == "hassio" and str(e.get("entity_id", "")).startswith("update.") and slug in str(e.get("unique_id", "")):
+            return e["entity_id"]
+    return None
 
 
 @routes.post("/api/press")
