@@ -15,7 +15,7 @@
 #ifndef SMALL_DISPLAY_ENABLED
 #define SMALL_DISPLAY_ENABLED 1
 #endif
-// v7.2.2: цветной экран ST7735 80×160 (8 проводов), подключён как в модуле OpenTherm примера:
+// v7.2.2: цветной экран ST7735 80×160 (8 проводов), подключён как в тестовой прошивке 251105_LCD_DISP_TEST:
 // DC GP0, RST GP1, SCLK GP2, MOSI(SDA) GP3, CS - на GND, подсветка (BLK) GP5 (ШИМ).
 // Такой экран не «ищется» - он просто рисуется (подключён или нет - контроллеру всё равно).
 // Пока выбран локальный I2C-датчик солнца (GP4/GP5), подсветкой GP5 не управляем.
@@ -27,7 +27,7 @@
 #define ST7735_SCLK   2
 #define ST7735_MOSI   3
 #define ST7735_BL     5
-#define ST7735_BRIGHT 55       // яркость подсветки 0..255 (как в примере)
+#define ST7735_BRIGHT 255      // яркость подсветки 0..255 (как в тестовой прошивке экрана)
 #define SMALL_DISPLAY_ADDR     0x3C
 #define SMALL_DISPLAY_SDA      26
 #define SMALL_DISPLAY_SCL      27

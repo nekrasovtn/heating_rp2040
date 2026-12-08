@@ -5,7 +5,7 @@
 #if SMALL_DISPLAY_ST7735
 #include <Adafruit_ST7735.h>
 #include "small_display_icons.h"
-static Adafruit_ST7735 tft(-1, ST7735_DC, ST7735_MOSI, ST7735_SCLK, ST7735_RST);   // как в примере (CS на GND)
+static Adafruit_ST7735 tft(-1, ST7735_DC, ST7735_MOSI, ST7735_SCLK, ST7735_RST);   // как в тестовой прошивке (CS на GND)
 #endif
 
 static Adafruit_SSD1306* oled = nullptr;
@@ -63,10 +63,9 @@ void SmallDisplay::drawTft(const SystemState& st) {
 void SmallDisplay::update(const SystemState& st, unsigned long nowMs) {
 #if SMALL_DISPLAY_ENABLED
 #if SMALL_DISPLAY_ST7735
-  if (!_tftInit) {                               // инициализация - как в прошивке модуля OpenTherm
+  if (!_tftInit) {                               // инициализация - как в тестовой прошивке экрана 251105_LCD_DISP_TEST
     _tftInit = true;
-    tft.initR(INITR_MINI160x80_PLUGIN);
-    tft.initR(INITR_BLACKTAB);
+    tft.initR(INITR_MINI160x80);
     tft.invertDisplay(true);
     tft.setTextWrap(false);
     tft.fillScreen(ST77XX_BLACK);
