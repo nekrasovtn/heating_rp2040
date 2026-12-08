@@ -160,7 +160,7 @@ class History {
 
 let GID = 0;
 /** Мини-график: ступенчатая линия с мягкой заливкой. */
-function spark(pts, {w = 160, h = 40, color = "var(--accent)", ref = null, spans = null, min = null, max = null, pad = 3} = {}) {
+function spark(pts, {w = 160, h = 40, color = "var(--accent)", ref = null, spans = null, min = null, max = null, pad = 5} = {}) {
   const t1 = Date.now(), t0 = t1 - 24 * 3600e3;
   if (!pts || pts.length < 2) return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="M0 ${h - 1}H${w}" stroke="var(--line)" stroke-width="1" fill="none"/></svg>`;
   let lo = min ?? Math.min(...pts.map(p => p[1])), hi = max ?? Math.max(...pts.map(p => p[1]));
@@ -171,7 +171,8 @@ function spark(pts, {w = 160, h = 40, color = "var(--accent)", ref = null, spans
   pts.forEach(([t, v], i) => { const x = X(t).toFixed(1), y = Y(v).toFixed(1); d += i ? `H${x}V${y}` : `M${x} ${y}`; });
   d += `H${w}`;
   const id = `g${++GID}`;
-  const sp = (spans || []).map(([a, b]) => `<rect x="${X(a).toFixed(1)}" y="0" width="${Math.max(1, X(b) - X(a)).toFixed(1)}" height="${h}" fill="var(--heat)" opacity=".13"/>`).join("");
+  // интервалы нагрева - тонкой полосой внизу, чтобы частые включения не рябили
+  const sp = (spans || []).map(([a, b]) => `<rect x="${X(a).toFixed(1)}" y="${h - 3}" width="${Math.max(1.2, X(b) - X(a)).toFixed(1)}" height="3" rx="1" fill="var(--heat)" opacity=".75"/>`).join("");
   const rl = ref != null ? `<path d="M0 ${Y(ref).toFixed(1)}H${w}" stroke="${color}" stroke-dasharray="3 3" stroke-width="1" opacity=".55" fill="none"/>` : "";
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
