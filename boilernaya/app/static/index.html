@@ -1951,20 +1951,30 @@ async function espModFlash(m) {
 let SNET = null;
 function loadSnet() { if (SNET) return; SNET = {loading: true}; api("api/screen/netcfg").then(d => { SNET = d; render(); }).catch(() => { SNET = {ssid: "", password: "", host: location.hostname}; }); }
 async function espProvision(port) {
+  // 0.28.1: после прошивки esptool-js может не сразу отпустить порт - закрыть, подождать и открыть заново
+  // (до 5 попыток); линии DTR/RTS - в покое (плата работает, не сбрасывается); ждать ответа до 35 с.
   const line = ["BNCFG", SNET.ssid, SNET.password, SNET.host].map(x => String(x || "").replace(/[\t\n\r]/g, " ")).join("\t") + "\n";
   api("api/screen/netcfg", {host: SNET.host}).catch(() => {});
-  let ok = false;
+  const sleep = ms => new Promise(z => setTimeout(z, ms));
+  let ok = false, opened = false;
+  for (let i = 0; i < 5 && !opened; i++) {
+    try { if (port.readable || port.writable) await port.close(); } catch (e) {}
+    await sleep(400 + i * 300);
+    try { await port.open({baudRate: 115200}); opened = true; } catch (e) { opened = !!(port.readable && port.writable && !port.readable.locked && !port.writable.locked); }
+  }
+  if (!opened) return false;
   try {
-    await port.open({baudRate: 115200});
+    try { await port.setSignals({dataTerminalReady: false, requestToSend: false}); } catch (e) {}
     const enc = new TextEncoder(), dec = new TextDecoder(), w = port.writable.getWriter(), r = port.readable.getReader();
     let buf = "", done = false;
     const rd = (async () => { try { while (!done) { const {value, done: d} = await r.read(); if (d) break; buf += dec.decode(value); if (buf.includes("BNCFG OK")) { ok = true; done = true; } if (buf.length > 4000) buf = buf.slice(-200); } } catch (e) {} })();
     const t0 = Date.now();
-    while (!ok && Date.now() - t0 < 25000) { await w.write(enc.encode(line)); await new Promise(z => setTimeout(z, 800)); }
+    await sleep(800);
+    while (!ok && Date.now() - t0 < 35000) { try { await w.write(enc.encode(line)); } catch (e) {} await sleep(800); }
     done = true;
     try { await r.cancel(); } catch (e) {}
     await rd; r.releaseLock(); w.releaseLock();
-  } catch (e) { /* порт занят или плата не ответила */ }
+  } catch (e) { /* плата не ответила */ }
   try { await port.close(); } catch (e) {}
   return ok;
 }

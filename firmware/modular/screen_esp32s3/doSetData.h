@@ -50,7 +50,7 @@ void SetObgktData(const char*objDataTipe,const char*ObjToSet, const char*ObjData
     if ( String(objDataTipe)  == "TempGet")
     { 
 
-      String ObjDataA = String(ObjData)+"*C";
+      String ObjDataA = String(ObjData)+"°";      // v2.2: шрифт Inter - со знаком градуса
       const char* ObjDatac = ObjDataA.c_str();
        lv_label_set_text(LvObjkt, ObjDatac);
     }

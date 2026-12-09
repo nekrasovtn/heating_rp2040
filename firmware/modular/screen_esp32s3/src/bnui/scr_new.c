@@ -1,390 +1,440 @@
-// Экран схемы, вид «Новый»: тёмные карточки, вкладки «Схема / Комнаты / Котельная / Настройки».
-// Анимации умеренные: поток по трубе к отоплению, мерцание пламени, плавная смена вкладок.
+// Экран схемы, вид «Новый» (вариант 0) и «Обзор» (вариант 1): стеклянные карточки поверх «сияния»,
+// вкладки внизу «Схема (или Обзор) / Комнаты / Котельная / Настройки».
+//   «Схема»: котёл → тёплый пол → дом, котёл → бойлер ГВС → рециркуляция, карточки соединены трубами
+//            (по работающим бегут капли потока);
+//   «Обзор»: кольцо температуры котла, состояние отопления, бойлер и улица.
+// Сетка: поля 14, промежутки 10, содержимое 452×334.
 #include "scr_ui.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-#define TH (&SCR_DARK)
-static lv_obj_t *scr, *lb_time, *pl_mode, *pl_bus, *pl_wifi, *tabs[4], *tabbtn[4];
-// схема
-static lv_obj_t *k_sub, *k_val, *k_sp, *k_flame, *d_sub, *d_val, *d_sp, *d_bar, *m_sub, *m_val, *r_sub, *r_pill, *r_pill_l;
-static lv_obj_t *pipe, *pipe_node, *flow[3], *con_cap;
-typedef struct { lv_obj_t *box, *name, *air, *flr, *dot; } tile_t;
-static tile_t tile[SCR_ZONES];
-// комнаты
-typedef struct { lv_obj_t *box, *bar, *name, *sub, *air, *step, *sp; } zrow_t;
-static zrow_t zrow[SCR_ZONES];
-// котельная
-static lv_obj_t *b_kot, *b_dhw, *b_floor, *b_out, *ph_l[3], *ph_bar[3], *v_l;
-static bool g_flow_on, g_flame_on;
-static scr_model_t M;
+#define CW 452                     // ширина содержимого
+#define HW 221                     // половина (две колонки с промежутком 10)
 
-static lv_obj_t* tiny(lv_obj_t* p, const lv_font_t* f, lv_color_t c, int x, int y, const char* t) {
-  lv_obj_t* l = su_label(p, f, c, t); lv_obj_set_pos(l, x, y); return l;
-}
-static lv_obj_t* pill(lv_obj_t* p, const char* t, lv_obj_t** lab) {
-  lv_obj_t* o = lv_obj_create(p);
-  lv_obj_remove_style_all(o);
-  lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_size(o, LV_SIZE_CONTENT, 28);
-  lv_obj_set_style_radius(o, 14, 0);
-  lv_obj_set_style_pad_hor(o, 12, 0);
-  lv_obj_set_style_bg_color(o, TH->card, 0);
-  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-  lv_obj_t* l = su_label(o, &bn_font_14, TH->muted, t);
-  lv_obj_center(l);
-  if (lab) *lab = l;
-  return o;
-}
+static lv_obj_t *scr, *tabs[4], *tabbtn[4], *popup;
+static int g_var;                  // 0 «Новый» (схема), 1 «Обзор»
+// схема
+typedef struct { lv_obj_t *card, *val, *unit, *sub, *pill, *extra; } sc_t;
+static sc_t sk, sf, sh, sb, sr;
+static lv_obj_t *sp_kf, *sp_fh, *sp_kb, *sp_br, *sd_kf, *sd_fh, *sd_kb, *sd_br;
+static su_status_t st;
+// обзор
+static lv_obj_t *h_arc, *h_flame, *h_val, *h_cap, *h_title, *h_line, *h_pow, *h_bar;
+static lv_obj_t *w_val, *w_unit, *w_pill, *w_tank, *o_val, *o_sub, *o_badge;
+// комнаты
+typedef struct { lv_obj_t *box, *name, *heat, *temp, *l1, *l2; } tile_t;
+static tile_t rt[SCR_ZONES];
+static lv_obj_t *sum_val, *sum_sub;
+// котельная
+typedef struct { lv_obj_t *val, *unit, *s1, *s2; } kc_t;
+static kc_t kc[5];
+static lv_obj_t *ph_v[3], *ph_a[3], *ph_bar[3];
 
 // ---------- вкладки ----------
 static int g_tab;
 static void show_tab(int t) {
   g_tab = t;
   for (int i = 0; i < 4; i++) {
-    if (i == t) {
-      lv_obj_clear_flag(tabs[i], LV_OBJ_FLAG_HIDDEN);
-      lv_anim_t a; lv_anim_init(&a);
-      lv_anim_set_var(&a, tabs[i]); lv_anim_set_exec_cb(&a, su_anim_opa);
-      lv_anim_set_values(&a, 60, 255); lv_anim_set_time(&a, 200);
-      lv_anim_start(&a);
-      lv_obj_add_state(tabbtn[i], LV_STATE_CHECKED);
-    } else {
-      lv_obj_add_flag(tabs[i], LV_OBJ_FLAG_HIDDEN);
-      lv_obj_clear_state(tabbtn[i], LV_STATE_CHECKED);
+    bool on = i == t;
+    if (on) lv_obj_clear_flag(tabs[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(tabs[i], LV_OBJ_FLAG_HIDDEN);
+    if (on) lv_obj_add_state(tabbtn[i], LV_STATE_CHECKED); else lv_obj_clear_state(tabbtn[i], LV_STATE_CHECKED);
+    for (uint32_t k = 0; k < lv_obj_get_child_cnt(tabbtn[i]); k++) {
+      lv_obj_t* c = lv_obj_get_child(tabbtn[i], k);
+      su_set_role(c, on ? C_ACCENT : C_MUTED);
     }
   }
 }
 static void tab_cb(lv_event_t* e) { show_tab((int)(intptr_t)lv_event_get_user_data(e)); }
-
-// ---------- поток по трубе: три точки бегут слева направо ----------
-static void flow_x(void* o, int32_t v) { lv_obj_set_x((lv_obj_t*)o, v); }
-static void flow_set(bool on) {
-  if (on == g_flow_on) return;
-  g_flow_on = on;
-  for (int i = 0; i < 3; i++) {
-    lv_anim_del(flow[i], flow_x);
-    if (on) {
-      lv_obj_clear_flag(flow[i], LV_OBJ_FLAG_HIDDEN);
-      lv_anim_t a; lv_anim_init(&a);
-      lv_anim_set_var(&a, flow[i]); lv_anim_set_exec_cb(&a, flow_x);
-      lv_anim_set_values(&a, 164, 306); lv_anim_set_time(&a, 1500);
-      lv_anim_set_delay(&a, i * 500); lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-      lv_anim_start(&a);
-    } else lv_obj_add_flag(flow[i], LV_OBJ_FLAG_HIDDEN);
-  }
-  lv_obj_set_style_line_color(pipe, on ? TH->heat : TH->line, 0);
-  lv_obj_set_style_border_color(pipe_node, on ? TH->heat : TH->line, 0);
-}
-
-// ---------- комнаты: уставка ----------
-static void zstep_cb(lv_event_t* e) {
-  int code = (int)(intptr_t)lv_event_get_user_data(e);    // (зона+1) * знак
-  int z = (code > 0 ? code : -code) - 1;
-  int cur = su_pending(SCR_SET_ZONE1 + z, !isnan(M.z[z].sp) ? (int)lroundf(M.z[z].sp * 10) : 210);
-  int v = cur + (code > 0 ? 5 : -5);
-  if (v < 50) v = 50;
-  if (v > 350) v = 350;
-  su_change(SCR_SET_ZONE1 + z, v);
-  char b[16]; su_fmt_t(b, sizeof b, v / 10.0f, "°");
-  lv_label_set_text(zrow[z].sp, b);
-  lv_obj_set_style_text_color(zrow[z].sp, TH->heat, 0);
-}
+void sn_test_tab(int t) { show_tab(t); }
+void sn_test_scroll(int y) { lv_obj_scroll_to_y(lv_obj_get_child(tabs[3], 0), y, LV_ANIM_OFF); }
 
 static lv_obj_t* make_tab(void) {
-  lv_obj_t* t = lv_obj_create(scr);
-  lv_obj_remove_style_all(t);
-  lv_obj_set_pos(t, 0, 56);
-  lv_obj_set_size(t, 480, 356);
-  lv_obj_clear_flag(t, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_t* t = su_box(scr, SU_M, SU_TOP, CW, 334);
+  lv_obj_add_flag(t, LV_OBJ_FLAG_HIDDEN);
   return t;
 }
-
-lv_obj_t* sn_create(void) {
-  char b[16];
-  scr = lv_obj_create(NULL);
-  lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_color(scr, TH->bg1, 0);
-  lv_obj_set_style_bg_grad_color(scr, TH->bg2, 0);
-  lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_VER, 0);
-
-  lb_time = tiny(scr, &bn_font_28, TH->ink, 18, 12, "--:--");
-  pl_wifi = pill(scr, "Wi-Fi", NULL); lv_obj_align(pl_wifi, LV_ALIGN_TOP_RIGHT, -14, 16);
-  pl_bus = pill(scr, "шина", NULL); lv_obj_align_to(pl_bus, pl_wifi, LV_ALIGN_OUT_LEFT_MID, -6, 0);
-  pl_mode = pill(scr, "зима", NULL); lv_obj_align_to(pl_mode, pl_bus, LV_ALIGN_OUT_LEFT_MID, -6, 0);
-
-  for (int i = 0; i < 4; i++) tabs[i] = make_tab();
-
-  // ===== Схема =====
-  lv_obj_t* T = tabs[0];
-  lv_obj_t* c = su_card(T, TH, 12, 4, 150, 104);
-  tiny(c, &bn_font_16, TH->ink, 0, 0, "Газовый котёл");
-  k_sub = tiny(c, &bn_font_14, TH->muted, 0, 20, "");
-  k_val = tiny(c, &bn_font_28, TH->heat, 0, 44, "—");
-  k_sp = tiny(c, &bn_font_14, TH->muted, 72, 56, "");
-  k_flame = su_icon(c, &bn_ic_flame, TH->heat); lv_obj_align(k_flame, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
-
-  con_cap = su_label(T, &bn_font_14, TH->muted, "на отопление");
-  lv_obj_set_pos(con_cap, 190, 10);
-  static lv_point_t pp[2] = {{162, 56}, {318, 56}};
-  pipe = lv_line_create(T);
-  lv_line_set_points(pipe, pp, 2);
-  lv_obj_set_style_line_width(pipe, 4, 0);
-  lv_obj_set_style_line_dash_width(pipe, 8, 0);
-  lv_obj_set_style_line_dash_gap(pipe, 6, 0);
-  lv_obj_set_style_line_color(pipe, TH->line, 0);
-  pipe_node = su_dot(T, 44, TH->bg1);
-  lv_obj_set_pos(pipe_node, 218, 34);
-  lv_obj_set_style_border_width(pipe_node, 2, 0);
-  lv_obj_set_style_border_color(pipe_node, TH->line, 0);
-  lv_obj_t* pi = su_icon(pipe_node, &bn_ic_pump, TH->muted); lv_obj_center(pi);
-  for (int i = 0; i < 3; i++) { flow[i] = su_dot(T, 8, TH->heat); lv_obj_set_pos(flow[i], 164, 52); lv_obj_add_flag(flow[i], LV_OBJ_FLAG_HIDDEN); }
-  lv_obj_move_foreground(pipe_node);
-
-  c = su_card(T, TH, 318, 4, 150, 104);
-  tiny(c, &bn_font_16, TH->ink, 0, 0, "Бойлер ГВС");
-  d_sub = tiny(c, &bn_font_14, TH->muted, 0, 20, "");
-  d_val = tiny(c, &bn_font_28, TH->ink, 0, 40, "—");
-  d_sp = tiny(c, &bn_font_14, TH->muted, 72, 52, "");
-  d_bar = lv_bar_create(c);
-  lv_obj_set_size(d_bar, 126, 6); lv_obj_set_pos(d_bar, 0, 74);
-  lv_bar_set_range(d_bar, 0, 100);
-  lv_obj_set_style_bg_color(d_bar, TH->line, LV_PART_MAIN);
-  lv_obj_set_style_bg_color(d_bar, TH->heat, LV_PART_INDICATOR);
-
-  c = su_card(T, TH, 12, 116, 224, 84);
-  tiny(c, &bn_font_16, TH->ink, 0, 0, "Смесительный узел");
-  m_sub = tiny(c, &bn_font_14, TH->muted, 0, 20, "");
-  m_val = tiny(c, &bn_font_28, TH->heat, 0, 34, "—");
-  tiny(c, &bn_font_14, TH->muted, 76, 46, "в пол");
-
-  c = su_card(T, TH, 244, 116, 224, 84);
-  tiny(c, &bn_font_16, TH->ink, 0, 0, "Рециркуляция");
-  r_sub = tiny(c, &bn_font_14, TH->muted, 0, 20, "");
-  r_pill = pill(c, "ждёт", &r_pill_l); lv_obj_align(r_pill, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
-  lv_obj_set_style_bg_color(r_pill, TH->bg1, 0);
-
-  for (int i = 0; i < SCR_ZONES; i++) {
-    int col = i % 3, rw = i / 3;
-    tile_t* t = &tile[i];
-    t->box = su_card(T, TH, 12 + col * 154, 208 + rw * 50, 148, 44);
-    lv_obj_set_style_pad_all(t->box, 0, 0);
-    lv_obj_set_style_radius(t->box, 14, 0);
-    t->name = tiny(t->box, &bn_font_14, TH->muted, 10, 3, "");
-    lv_obj_set_width(t->name, 110); lv_label_set_long_mode(t->name, LV_LABEL_LONG_DOT); lv_obj_set_height(t->name, lv_font_get_line_height(lv_obj_get_style_text_font(t->name, 0)));
-    t->air = tiny(t->box, &bn_font_20, TH->ink, 10, 19, "—");
-    t->flr = su_label(t->box, &bn_font_14, TH->muted, ""); lv_obj_align(t->flr, LV_ALIGN_BOTTOM_RIGHT, -10, -5);
-    t->dot = su_dot(t->box, 8, TH->heat); lv_obj_align(t->dot, LV_ALIGN_TOP_RIGHT, -10, 8);
-  }
-
-  // ===== Комнаты =====
-  T = tabs[1];
-  lv_obj_t* list = lv_obj_create(T);
-  lv_obj_remove_style_all(list);
-  lv_obj_set_pos(list, 12, 4); lv_obj_set_size(list, 456, 348);
-  lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(list, 8, 0);
-  lv_obj_set_scroll_dir(list, LV_DIR_VER);
-  for (int i = 0; i < SCR_ZONES; i++) {
-    zrow_t* z = &zrow[i];
-    z->box = su_card(list, TH, 0, 0, 456, 64);
-    lv_obj_set_style_pad_all(z->box, 0, 0);
-    z->bar = lv_obj_create(z->box);
-    lv_obj_remove_style_all(z->bar);
-    lv_obj_set_size(z->bar, 4, 40); lv_obj_set_pos(z->bar, 10, 12);
-    lv_obj_set_style_radius(z->bar, 2, 0);
-    lv_obj_set_style_bg_opa(z->bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(z->bar, TH->line, 0);
-    z->name = tiny(z->box, &bn_font_16, TH->ink, 24, 12, "");
-    lv_obj_set_width(z->name, 150); lv_label_set_long_mode(z->name, LV_LABEL_LONG_DOT); lv_obj_set_height(z->name, lv_font_get_line_height(lv_obj_get_style_text_font(z->name, 0)));
-    z->sub = tiny(z->box, &bn_font_14, TH->muted, 24, 34, "");
-    lv_obj_set_width(z->sub, 150); lv_label_set_long_mode(z->sub, LV_LABEL_LONG_DOT); lv_obj_set_height(z->sub, lv_font_get_line_height(lv_obj_get_style_text_font(z->sub, 0)));
-    z->air = su_label(z->box, &bn_font_28, TH->ink, "—"); lv_obj_align(z->air, LV_ALIGN_RIGHT_MID, -168, 0);
-    z->step = lv_obj_create(z->box);
-    lv_obj_remove_style_all(z->step);
-    lv_obj_clear_flag(z->step, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(z->step, 148, 44);
-    lv_obj_align(z->step, LV_ALIGN_RIGHT_MID, -10, 0);
-    lv_obj_set_style_radius(z->step, 22, 0);
-    lv_obj_set_style_bg_color(z->step, TH->bg1, 0);
-    lv_obj_set_style_bg_opa(z->step, LV_OPA_COVER, 0);
-    for (int k = 0; k < 2; k++) {
-      lv_obj_t* bt = lv_btn_create(z->step);
-      lv_obj_remove_style_all(bt);
-      lv_obj_set_size(bt, 46, 44);
-      lv_obj_align(bt, k ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0, 0);
-      lv_obj_set_style_radius(bt, 22, 0);
-      lv_obj_set_style_bg_color(bt, TH->accent, LV_STATE_PRESSED);
-      lv_obj_set_style_bg_opa(bt, 80, LV_STATE_PRESSED);
-      lv_obj_t* l = su_label(bt, &bn_font_28, TH->ink, k ? "+" : "−"); lv_obj_center(l);
-      lv_obj_add_event_cb(bt, zstep_cb, LV_EVENT_CLICKED, (void*)(intptr_t)(k ? (i + 1) : -(i + 1)));
-    }
-    z->sp = su_label(z->step, &bn_font_20, TH->ink, "—"); lv_obj_center(z->sp);
-  }
-
-  // ===== Котельная =====
-  T = tabs[2];
-  c = su_card(T, TH, 12, 4, 224, 118);
-  lv_obj_t* ic = su_icon(c, &bn_ic_flame, TH->heat); lv_obj_set_pos(ic, 0, 0);
-  tiny(c, &bn_font_16, TH->ink, 32, 2, "Котёл");
-  b_kot = tiny(c, &bn_font_14, TH->muted, 0, 30, "");
-  c = su_card(T, TH, 244, 4, 224, 118);
-  ic = su_icon(c, &bn_ic_drop, TH->cool); lv_obj_set_pos(ic, 0, 0);
-  tiny(c, &bn_font_16, TH->ink, 32, 2, "Бойлер ГВС");
-  b_dhw = tiny(c, &bn_font_14, TH->muted, 0, 30, "");
-  c = su_card(T, TH, 12, 130, 224, 96);
-  ic = su_icon(c, &bn_ic_house, TH->heat); lv_obj_set_pos(ic, 0, 0);
-  tiny(c, &bn_font_16, TH->ink, 32, 2, "Тёплый пол");
-  b_floor = tiny(c, &bn_font_14, TH->muted, 0, 30, "");
-  c = su_card(T, TH, 244, 130, 224, 96);
-  ic = su_icon(c, &bn_ic_thermo, TH->cool); lv_obj_set_pos(ic, 0, 0);
-  tiny(c, &bn_font_16, TH->ink, 32, 2, "Улица");
-  b_out = tiny(c, &bn_font_14, TH->muted, 0, 30, "");
-  c = su_card(T, TH, 12, 234, 456, 64);
-  ic = su_icon(c, &bn_ic_bolt, lv_color_hex(0xe9c46a)); lv_obj_set_pos(ic, 0, 8);
-  for (int i = 0; i < 3; i++) {
-    snprintf(b, sizeof b, "L%d", i + 1);
-    tiny(c, &bn_font_14, TH->muted, 36 + i * 136, 0, b);
-    ph_l[i] = tiny(c, &bn_font_16, TH->ink, 58 + i * 136, -2, "—");
-    ph_bar[i] = lv_bar_create(c);
-    lv_obj_set_size(ph_bar[i], 118, 6); lv_obj_set_pos(ph_bar[i], 36 + i * 136, 28);
-    lv_bar_set_range(ph_bar[i], 0, 320);       // 0..32 А
-    lv_obj_set_style_bg_color(ph_bar[i], TH->line, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(ph_bar[i], lv_color_hex(0xe9c46a), LV_PART_INDICATOR);
-    lv_obj_set_style_anim_time(ph_bar[i], 400, 0);
-  }
-  c = su_card(T, TH, 12, 306, 456, 46);
-  ic = su_icon(c, &bn_ic_fan, TH->muted); lv_obj_set_pos(ic, 0, -2);
-  tiny(c, &bn_font_16, TH->ink, 32, 0, "Вентиляция");
-  v_l = su_label(c, &bn_font_14, TH->muted, "подключится позже"); lv_obj_align(v_l, LV_ALIGN_RIGHT_MID, 0, 0);
-
-  // ===== Настройки =====
-  T = tabs[3];
-  lv_obj_t* sc = lv_obj_create(T);
-  lv_obj_remove_style_all(sc);
-  lv_obj_set_pos(sc, 18, 0); lv_obj_set_size(sc, 444, 352);
-  lv_obj_set_scroll_dir(sc, LV_DIR_VER);
-  su_settings_build(sc, TH);
-
-  // ===== панель вкладок =====
-  lv_obj_t* bar = su_card(scr, TH, 12, 416, 456, 54);
-  lv_obj_set_style_pad_all(bar, 6, 0);
-  lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
-  lv_obj_set_style_pad_column(bar, 4, 0);
-  static const char* names[4] = {"Схема", "Комнаты", "Котельная", "Настройки"};
+static void tabbar(void) {
+  lv_obj_t* bar = su_card(scr, SU_M, 410, CW, 58);
+  lv_obj_set_style_radius(bar, 29, 0);
+  static const char* names[] = {"Схема", "Комнаты", "Котельная", "Настройки"};
+  if (g_var) names[0] = "Обзор"; else names[0] = "Схема";
+  const lv_img_dsc_t* ic[] = {g_var ? &bn_i20_squaresfour : &bn_i20_treestructure, &bn_i20_housesimple, &bn_i20_flame, &bn_i20_sliders};
+  int w = (CW - 8) / 4;
   for (int i = 0; i < 4; i++) {
-    lv_obj_t* bt = lv_btn_create(bar);
-    lv_obj_remove_style_all(bt);
-    lv_obj_set_flex_grow(bt, 1);
-    lv_obj_set_height(bt, 40);
-    lv_obj_set_style_radius(bt, 14, 0);
-    lv_obj_set_style_bg_color(bt, lv_color_hex(0x334055), LV_STATE_CHECKED);
-    lv_obj_set_style_bg_opa(bt, LV_OPA_COVER, LV_STATE_CHECKED);
-    lv_obj_t* l = su_label(bt, &bn_font_14, TH->ink, names[i]); lv_obj_center(l);
-    lv_obj_add_event_cb(bt, tab_cb, LV_EVENT_CLICKED, (void*)(intptr_t)i);
-    tabbtn[i] = bt;
+    lv_obj_t* b = tabbtn[i] = lv_btn_create(bar);
+    lv_obj_remove_style_all(b);
+    lv_obj_set_size(b, w, 50);
+    lv_obj_set_pos(b, 4 + i * w, 3);
+    lv_obj_set_style_radius(b, 25, 0);
+    lv_obj_set_style_bg_color(b, su_t()->accent, LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(b, su_t()->dark ? 40 : 34, LV_STATE_CHECKED);
+    lv_obj_t* im = su_icon(b, ic[i], C_MUTED);
+    lv_obj_align(im, LV_ALIGN_TOP_MID, 0, 6);
+    lv_obj_t* l = su_text(b, &bn_f12, C_MUTED, names[i]);
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 28);
+    lv_obj_add_event_cb(b, tab_cb, LV_EVENT_CLICKED, (void*)(intptr_t)i);
   }
-  show_tab(0);
-  return scr;
 }
 
-static void pill_state(lv_obj_t* p, bool ok, const char* t) {
-  lv_obj_t* l = lv_obj_get_child(p, 0);
-  lv_label_set_text(l, t);
-  lv_obj_set_style_text_color(l, ok ? TH->ok : TH->bad, 0);
+// ---------- карточка «значок + заголовок» ----------
+static lv_obj_t* head(lv_obj_t* card, const lv_img_dsc_t* ic, int role, const char* title, int d) {
+  lv_obj_t* b = su_badge(card, ic, role, d);
+  lv_obj_set_pos(b, 14, 14);
+  lv_obj_t* t = su_text(card, &bn_f14, C_INK2, title);
+  lv_obj_align_to(t, b, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
+  return b;
+}
+
+// ---------- схема (вариант «Новый») ----------
+static lv_obj_t* sh_pipe(lv_obj_t* T, int x, int y, int w, int h) {
+  lv_obj_t* p = su_box(T, x, y, w, h);
+  lv_obj_set_style_radius(p, 3, 0);
+  lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+  return p;
+}
+static void sh_pipe_set(lv_obj_t* p, lv_obj_t* d, bool on, int role, bool hor, int from, int to) {
+  lv_obj_set_style_bg_color(p, on ? su_c(role) : su_t()->ink, 0);
+  lv_obj_set_style_bg_opa(p, on ? LV_OPA_COVER : (su_t()->dark ? 34 : 40), 0);
+  bool was = !lv_obj_has_flag(d, LV_OBJ_FLAG_HIDDEN);
+  if (was == on) return;
+  lv_anim_exec_xcb_t cb = hor ? (lv_anim_exec_xcb_t)lv_obj_set_x : (lv_anim_exec_xcb_t)lv_obj_set_y;
+  lv_anim_del(d, cb);
+  if (!on) { lv_obj_add_flag(d, LV_OBJ_FLAG_HIDDEN); return; }
+  lv_obj_clear_flag(d, LV_OBJ_FLAG_HIDDEN);
+  lv_anim_t a; lv_anim_init(&a);
+  lv_anim_set_var(&a, d); lv_anim_set_exec_cb(&a, cb);
+  lv_anim_set_values(&a, from, to); lv_anim_set_time(&a, 700);
+  lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+  lv_anim_set_repeat_delay(&a, 250);
+  lv_anim_start(&a);
+}
+static lv_obj_t* sh_drop(lv_obj_t* T, int x, int y) {
+  lv_obj_t* d = su_dot(T, 6, C_INK);
+  lv_obj_set_style_bg_color(d, su_t()->dark ? lv_color_white() : su_t()->heat2, 0);
+  lv_obj_set_pos(d, x, y);
+  lv_obj_add_flag(d, LV_OBJ_FLAG_HIDDEN);
+  return d;
+}
+static void sh_card(sc_t* c, lv_obj_t* T, int x, int y, int w, int h, const lv_img_dsc_t* ic, int role, const char* title, const lv_font_t* f) {
+  c->card = su_card(T, x, y, w, h);
+  head(c->card, ic, role, title, 32);
+  c->val = su_text(c->card, f, C_INK, "—");
+  lv_obj_set_pos(c->val, 14, f == &bn_n48 ? 54 : 56);
+  c->unit = su_text(c->card, &bn_f14, C_MUTED, "");
+  c->sub = su_text(c->card, &bn_f12, C_MUTED, "");
+  su_label_fit(c->sub, w - 28);
+  c->pill = su_pill(c->card, "—", C_MUTED);
+  c->extra = NULL;
+}
+static void build_scheme(lv_obj_t* T) {
+  const int w3 = 128, wf = 148, gap = 24, h1 = 150, xf = w3 + gap, xh = xf + wf + gap;
+  // трубы под карточками: котёл → пол → дом, котёл ↓ бойлер → рециркуляция
+  sp_kf = sh_pipe(T, w3 - 4, h1 / 2 - 3, gap + 8, 6);
+  sp_fh = sh_pipe(T, xf + wf - 4, h1 / 2 - 3, gap + 8, 6);
+  sp_kb = sh_pipe(T, 63, h1 - 4, 6, 18);
+  sp_br = sh_pipe(T, HW - 4, 160 + 87 - 3, 18, 6);
+  sh_card(&sk, T, 0, 0, w3, h1, &bn_i20_flame, C_HEAT, "Котёл", &bn_n34);
+  sh_card(&sf, T, xf, 0, wf, h1, &bn_i20_waves, C_HEAT, "Тёплый пол", &bn_n34);
+  sh_card(&sh, T, xh, 0, w3, h1, &bn_i20_housesimple, C_ACCENT, "Дом", &bn_n34);
+  for (sc_t* c = &sk; c != &sb; c = c == &sk ? &sf : c == &sf ? &sh : &sb) {
+    lv_obj_set_pos(c->sub, 16, 100);
+    lv_obj_set_pos(c->pill, 14, 116);
+  }
+  sh.extra = su_bar(sh.card, w3 - 28, 6, C_HEAT);       // мощность дома
+  lv_obj_set_pos(sh.extra, 14, 126);
+  lv_obj_add_flag(sh.pill, LV_OBJ_FLAG_HIDDEN);
+  sh_card(&sb, T, 0, 160, HW, 174, &bn_i20_drop, C_WATER, "Бойлер ГВС", &bn_n48);
+  lv_obj_set_pos(sb.pill, 16, 134);
+  lv_obj_add_flag(sb.sub, LV_OBJ_FLAG_HIDDEN);
+  sb.extra = su_bar(sb.card, 14, 92, C_WATER);
+  lv_obj_set_pos(sb.extra, HW - 14 - 22, 62);
+  sh_card(&sr, T, HW + 10, 160, HW, 174, &bn_i20_arrowsclockwise, C_ACCENT, "Рециркуляция", &bn_n48);
+  lv_obj_set_pos(sr.pill, 16, 134);
+  lv_obj_set_pos(sr.sub, 16, 114);
+  sd_kf = sh_drop(T, w3, h1 / 2 - 3);
+  sd_fh = sh_drop(T, xf + wf, h1 / 2 - 3);
+  sd_kb = sh_drop(T, 63, h1);
+  sd_br = sh_drop(T, HW, 160 + 87 - 3);
+}
+
+// ---------- обзор ----------
+static void build_overview(lv_obj_t* T) {
+  lv_obj_t* c = su_card(T, 0, 0, CW, 150);
+  h_arc = lv_arc_create(c);
+  lv_obj_remove_style_all(h_arc);
+  lv_obj_clear_flag(h_arc, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(h_arc, 118, 118);
+  lv_obj_set_pos(h_arc, 16, 16);
+  lv_arc_set_rotation(h_arc, 135);
+  lv_arc_set_bg_angles(h_arc, 0, 270);
+  lv_arc_set_range(h_arc, 20, 85);
+  lv_obj_set_style_arc_width(h_arc, 10, LV_PART_MAIN);
+  lv_obj_set_style_arc_color(h_arc, su_t()->fill, LV_PART_MAIN);
+  lv_obj_set_style_arc_opa(h_arc, su_t()->fill_opa + 10, LV_PART_MAIN);
+  lv_obj_set_style_arc_rounded(h_arc, true, LV_PART_MAIN);
+  lv_obj_set_style_arc_width(h_arc, 10, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(h_arc, su_t()->heat, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_rounded(h_arc, true, LV_PART_INDICATOR);
+  h_flame = su_icon(c, &bn_i20_flame, C_MUTED);
+  lv_obj_set_pos(h_flame, 16 + 59 - 10, 16 + 24);
+  h_val = su_text(c, &bn_n34, C_INK, "—");
+  lv_obj_align_to(h_val, h_arc, LV_ALIGN_CENTER, 0, 4);
+  h_cap = su_text(c, &bn_f12, C_MUTED, "котёл");
+  lv_obj_align_to(h_cap, h_arc, LV_ALIGN_BOTTOM_MID, 0, -4);
+  int x = 154, w = CW - x - 18;
+  lv_obj_t* o = su_over(c, "ОТОПЛЕНИЕ");
+  lv_obj_set_pos(o, x, 18);
+  h_title = su_text(c, &bn_f20, C_INK, "—");
+  su_label_fit(h_title, w);
+  lv_obj_set_pos(h_title, x, 36);
+  h_line = su_text(c, &bn_f14, C_INK2, "");
+  su_label_fit(h_line, w);
+  lv_obj_set_pos(h_line, x, 66);
+  lv_obj_t* pl = su_text(c, &bn_f14, C_MUTED, "Мощность дома");
+  lv_obj_set_pos(pl, x, 96);
+  h_pow = su_text(c, &bn_f16, C_INK, "—");
+  lv_obj_align(h_pow, LV_ALIGN_TOP_RIGHT, -18, 94);
+  h_bar = su_bar(c, w, 8, C_HEAT);
+  lv_obj_set_pos(h_bar, x, 122);
+
+  c = su_card(T, 0, 160, HW, 174);
+  head(c, &bn_i20_drop, C_WATER, "Бойлер ГВС", 36);
+  w_val = su_text(c, &bn_n48, C_INK, "—");
+  lv_obj_set_pos(w_val, 14, 60);
+  w_unit = su_text(c, &bn_f14, C_MUTED, "");
+  w_pill = su_pill(c, "—", C_MUTED);
+  lv_obj_set_pos(w_pill, 16, 134);
+  w_tank = su_bar(c, 14, 92, C_WATER);                 // уровень нагрева бака (температура / цель)
+  lv_obj_set_pos(w_tank, HW - 14 - 22, 62);
+
+  c = su_card(T, HW + 10, 160, HW, 174);
+  o_badge = head(c, &bn_i20_thermometersimple, C_ACCENT, "Улица", 36);
+  o_val = su_text(c, &bn_n48, C_INK, "—");
+  lv_obj_set_pos(o_val, 14, 60);
+  o_sub = su_text(c, &bn_f14, C_MUTED, "");
+  su_label_fit(o_sub, HW - 30);
+  lv_obj_set_pos(o_sub, 16, 136);
+}
+
+// ---------- комнаты ----------
+static void tile_cb(lv_event_t* e) { su_zone_open(popup, (int)(intptr_t)lv_event_get_user_data(e)); }
+static void build_rooms(lv_obj_t* T) {
+  for (int i = 0; i < SCR_ZONES; i++) {
+    tile_t* t = &rt[i];
+    t->box = su_card(T, (i % 2) * (HW + 10), (i / 2) * 84, HW, 74);
+    lv_obj_add_flag(t->box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(t->box, LV_MIN(255, su_t()->surf_opa + 30), LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(t->box, su_t()->accent, LV_STATE_PRESSED);
+    lv_obj_set_style_border_opa(t->box, 160, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(t->box, tile_cb, LV_EVENT_CLICKED, (void*)(intptr_t)i);
+    t->name = su_text(t->box, &bn_f14, C_INK2, "");
+    su_label_fit(t->name, 150);
+    lv_obj_set_pos(t->name, 16, 11);
+    t->heat = su_icon(t->box, &bn_i20_flame, C_HEAT);
+    lv_obj_set_pos(t->heat, HW - 16 - 20, 10);
+    t->temp = su_text(t->box, &bn_n34, C_INK, "—");
+    lv_obj_set_pos(t->temp, 14, 28);
+    t->l1 = su_text(t->box, &bn_f12, C_MUTED, "");
+    lv_obj_align(t->l1, LV_ALIGN_TOP_RIGHT, -16, 36);
+    t->l2 = su_text(t->box, &bn_f12, C_MUTED, "");
+    lv_obj_align(t->l2, LV_ALIGN_TOP_RIGHT, -16, 52);
+  }
+  lv_obj_t* c = su_card(T, HW + 10, 3 * 84, HW, 74);
+  lv_obj_set_style_bg_opa(c, su_t()->dark ? 120 : 140, 0);
+  lv_obj_t* b = su_badge(c, &bn_i20_housesimple, C_ACCENT, 32);
+  lv_obj_set_pos(b, 14, 21);
+  sum_val = su_text(c, &bn_f16, C_INK, "—");
+  lv_obj_set_pos(sum_val, 58, 16);
+  sum_sub = su_text(c, &bn_f12, C_MUTED, "");
+  su_label_fit(sum_sub, HW - 72);
+  lv_obj_set_pos(sum_sub, 58, 40);
+}
+
+// ---------- котельная ----------
+static lv_obj_t* kcard(lv_obj_t* T, int i, const lv_img_dsc_t* ic, int role, const char* title) {
+  lv_obj_t* c = su_card(T, (i % 2) * (HW + 10), (i / 2) * 114, HW, 104);
+  head(c, ic, role, title, 32);
+  return c;
+}
+static void kfill(lv_obj_t* c, kc_t* k) {
+  k->val = su_text(c, &bn_n34, C_INK, "—");
+  lv_obj_set_pos(k->val, 14, 52);
+  k->unit = su_text(c, &bn_f14, C_MUTED, "");
+  k->s1 = su_text(c, &bn_f12, C_MUTED, "");
+  lv_obj_align(k->s1, LV_ALIGN_TOP_RIGHT, -16, 58);
+  k->s2 = su_text(c, &bn_f12, C_MUTED, "");
+  lv_obj_align(k->s2, LV_ALIGN_TOP_RIGHT, -16, 75);
+}
+static void build_boiler(lv_obj_t* T) {
+  kfill(kcard(T, 0, &bn_i20_flame, C_HEAT, "Котёл"), &kc[0]);
+  kfill(kcard(T, 1, &bn_i20_waves, C_HEAT, "Тёплый пол"), &kc[1]);
+  kfill(kcard(T, 2, &bn_i20_drop, C_WATER, "Бойлер ГВС"), &kc[2]);
+  kfill(kcard(T, 3, &bn_i20_arrowsclockwise, C_ACCENT, "Рециркуляция"), &kc[3]);
+  lv_obj_t* c = kcard(T, 4, &bn_i20_lightning, C_WARN, "Электросеть");
+  for (int i = 0; i < 3; i++) {
+    int x = 14 + i * 66;
+    ph_v[i] = su_text(c, &bn_f14, C_INK, "—");
+    lv_obj_set_pos(ph_v[i], x, 52);
+    ph_bar[i] = su_bar(c, 58, 5, C_WARN);
+    lv_obj_set_pos(ph_bar[i], x, 74);
+    ph_a[i] = su_text(c, &bn_f12, C_MUTED, "");
+    lv_obj_set_pos(ph_a[i], x, 83);
+  }
+  kfill(kcard(T, 5, &bn_i20_fan, C_MUTED, "Вентиляция"), &kc[4]);
+}
+
+lv_obj_t* sn_create(int variant) {
+  g_var = variant ? 1 : 0;
+  scr = su_screen();
+  su_status_build(&st, scr, NULL);
+  for (int i = 0; i < 4; i++) tabs[i] = make_tab();
+  if (g_var) build_overview(tabs[0]); else build_scheme(tabs[0]);
+  build_rooms(tabs[1]);
+  build_boiler(tabs[2]);
+  lv_obj_t* sc = su_card(tabs[3], 0, 0, CW, 334);
+  su_settings_build(sc);
+  tabbar();
+  popup = su_zone_popup(scr);
+  show_tab(g_tab);
+  return scr;
+}
+void sn_forget(void) { scr = NULL; }
+
+// ---------- данные ----------
+static void set_txt(lv_obj_t* l, const char* t) { if (strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t); }
+static void value_unit(lv_obj_t* v, lv_obj_t* u, const char* val, const char* unit, int gap) {
+  set_txt(v, val);
+  set_txt(u, unit);
+  lv_obj_update_layout(v);
+  lv_obj_align_to(u, v, LV_ALIGN_OUT_RIGHT_BOTTOM, gap, -9);
 }
 
 void sn_update(const scr_model_t* m) {
-  char b[96], t1[16], t2[16];
-  M = *m;
-  if (m->minute >= 0) { snprintf(b, sizeof b, "%02d:%02d", m->minute / 60, m->minute % 60); lv_label_set_text(lb_time, b); }
-  lv_label_set_text(lv_obj_get_child(pl_mode, 0), m->summer ? "лето" : "зима");
-  pill_state(pl_bus, m->link, "шина");
-  pill_state(pl_wifi, m->wifi, "Wi-Fi");
-  lv_obj_align(pl_wifi, LV_ALIGN_TOP_RIGHT, -14, 16);
-  lv_obj_align_to(pl_bus, pl_wifi, LV_ALIGN_OUT_LEFT_MID, -6, 0);
-  lv_obj_align_to(pl_mode, pl_bus, LV_ALIGN_OUT_LEFT_MID, -6, 0);
+  if (!scr) return;
+  char b[64], a[24], c2[24];
+  su_status_update(&st, m);
+  if (g_var == 0) {
+    // схема
+    su_fmt_i(a, sizeof a, m->kotel, "°"); set_txt(sk.val, a);
+    if (isnan(m->kotel_sp)) set_txt(sk.sub, ""); else { su_fmt_i(a, sizeof a, m->kotel_sp, "°"); snprintf(b, sizeof b, "цель %s", a); set_txt(sk.sub, b); }
+    su_pill_set(sk.pill, !m->link ? "нет связи" : m->flame ? "горит" : "ждёт", !m->link ? C_BAD : m->flame ? C_HEAT : C_MUTED);
+    su_fmt_i(a, sizeof a, m->supply, "°"); set_txt(sf.val, a);
+    su_fmt_i(a, sizeof a, m->ret, "°"); snprintf(b, sizeof b, "обратка %s", a); set_txt(sf.sub, b);
+    bool pump = m->pump_floor && !m->summer;
+    su_pill_set(sf.pill, m->floor_block ? "блок" : pump ? "работает" : "стоит", m->floor_block ? C_WARN : pump ? C_OK : C_MUTED);
+    int hz = 0, cn = 0; float sm = 0;
+    for (int i = 0; i < m->nz; i++) { if (m->z[i].valve) hz++; if (!isnan(m->z[i].air)) { sm += m->z[i].air; cn++; } }
+    if (cn) su_fmt_t(a, sizeof a, sm / cn, "°"); else snprintf(a, sizeof a, "—");
+    set_txt(sh.val, a);
+    snprintf(b, sizeof b, hz ? "греют %d из %d" : "никто не греет", hz, m->nz); set_txt(sh.sub, b);
+    lv_bar_set_value(sh.extra, m->total_duty > 0 ? m->total_duty : 0, LV_ANIM_ON);
+    su_fmt_i(a, sizeof a, m->dhw, "°"); su_fmt_i(c2, sizeof c2, m->dhw_sp, "°"); snprintf(b, sizeof b, "из %s", c2);
+    value_unit(sb.val, sb.unit, a, isnan(m->dhw_sp) ? "" : b, 8);
+    su_pill_set(sb.pill, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "готов", m->steril ? C_WARN : m->dhw_heat ? C_HEAT : C_OK);
+    int lv0 = (isnan(m->dhw) || isnan(m->dhw_sp) || m->dhw_sp < 1) ? 0 : (int)LV_MIN(100, LV_MAX(0, (m->dhw - 15) * 100 / (m->dhw_sp - 15)));
+    lv_bar_set_value(sb.extra, lv0, LV_ANIM_ON);
+    int rcm = su_pending(SCR_SET_RECIRC, m->recirc_min);
+    if (rcm > 0) { snprintf(a, sizeof a, "%d", rcm); value_unit(sr.val, sr.unit, a, "мин", 8); } else value_unit(sr.val, sr.unit, "—", "", 8);
+    set_txt(sr.sub, "насос включается раз в период");
+    su_pill_set(sr.pill, m->pump_rec ? "насос работает" : "ждёт", m->pump_rec ? C_WATER : C_MUTED);
+    sh_pipe_set(sp_kf, sd_kf, m->flame || m->demand, C_HEAT, true, 128, 146);
+    sh_pipe_set(sp_fh, sd_fh, pump, C_HEAT, true, 300, 318);
+    sh_pipe_set(sp_kb, sd_kb, m->dhw_heat, C_HEAT, false, 148, 158);
+    sh_pipe_set(sp_br, sd_br, m->pump_rec, C_WATER, true, HW - 2, HW + 6);
+  } else {
+  // обзор
+  int kv = isnan(m->kotel) ? 20 : (int)lroundf(m->kotel);
+  lv_arc_set_value(h_arc, kv);
+  su_fmt_i(b, sizeof b, m->kotel, "°"); set_txt(h_val, b);
+  lv_obj_align_to(h_val, h_arc, LV_ALIGN_CENTER, 0, 4);
+  if (isnan(m->kotel_sp)) set_txt(h_cap, "котёл"); else { su_fmt_i(a, sizeof a, m->kotel_sp, "°"); snprintf(b, sizeof b, "цель %s", a); set_txt(h_cap, b); }
+  lv_obj_align_to(h_cap, h_arc, LV_ALIGN_BOTTOM_MID, 0, -4);
+  su_set_role(h_flame, m->flame ? C_HEAT : C_FAINT);
+  su_pulse(h_flame, su_anim_opa, 150, 255, 700, m->flame);
+  if (!m->flame) lv_obj_set_style_opa(h_flame, LV_OPA_COVER, 0);
+  const char* title = !m->link ? "Нет связи с котельной" : m->summer ? "Лето: только горячая вода"
+                    : m->flame ? "Горелка горит" : m->demand ? "Дом просит тепло" : "Котёл ждёт";
+  set_txt(h_title, title);
+  su_set_role(h_title, m->link ? C_INK : C_BAD);
+  su_fmt_i(a, sizeof a, m->supply, "°"); su_fmt_i(c2, sizeof c2, m->ret, "°");
+  snprintf(b, sizeof b, "подача %s · обратка %s", a, c2); set_txt(h_line, b);
+  if (m->total_duty >= 0) { snprintf(b, sizeof b, "%d %%", m->total_duty); lv_bar_set_value(h_bar, m->total_duty, LV_ANIM_ON); }
+  else { snprintf(b, sizeof b, "—"); lv_bar_set_value(h_bar, 0, LV_ANIM_OFF); }
+  set_txt(h_pow, b);
 
-  // котёл
-  lv_label_set_text(k_sub, !m->ext ? (m->flame ? "работает" : "ждёт") : m->flame ? "горелка горит" : m->demand ? "запрос тепла" : m->ot ? "ждёт" : "без OpenTherm");
-  su_fmt_i(t1, sizeof t1, m->kotel, "°"); lv_label_set_text(k_val, t1);
-  if (!isnan(m->kotel_sp)) { su_fmt_i(t2, sizeof t2, m->kotel_sp, "°"); snprintf(b, sizeof b, "→ %s", t2); } else b[0] = 0;
-  lv_label_set_text(k_sp, b);
-  lv_obj_align_to(k_sp, k_val, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -6);
-  if (m->flame != g_flame_on) { g_flame_on = m->flame; su_pulse(k_flame, su_anim_opa, 140, 255, 380, m->flame); if (!m->flame) lv_obj_set_style_opa(k_flame, 90, 0); }
-  flow_set(!m->summer && (m->pump_floor || m->demand));
+  su_fmt_i(a, sizeof a, m->dhw, "°");
+  su_fmt_i(c2, sizeof c2, m->dhw_sp, "°");
+  snprintf(b, sizeof b, "из %s", c2);
+  value_unit(w_val, w_unit, a, isnan(m->dhw_sp) ? "" : b, 8);
+  int lvl = (isnan(m->dhw) || isnan(m->dhw_sp) || m->dhw_sp < 1) ? 0 : (int)LV_MIN(100, LV_MAX(0, (m->dhw - 15) * 100 / (m->dhw_sp - 15)));
+  lv_bar_set_value(w_tank, lvl, LV_ANIM_ON);
+  su_pill_set(w_pill, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "готов", m->steril ? C_WARN : m->dhw_heat ? C_HEAT : C_OK);
 
-  // бойлер
-  lv_label_set_text(d_sub, m->steril ? "стерилизация" : m->dhw_heat ? "греется" : "готов");
-  su_fmt_i(t1, sizeof t1, m->dhw, "°"); lv_label_set_text(d_val, t1);
-  if (!isnan(m->dhw_sp)) { su_fmt_i(t2, sizeof t2, m->dhw_sp, "°"); snprintf(b, sizeof b, "из %s", t2); } else b[0] = 0;
-  lv_label_set_text(d_sp, b);
-  lv_obj_align_to(d_sp, d_val, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -6);
-  int pct = (!isnan(m->dhw) && !isnan(m->dhw_sp) && m->dhw_sp > 10) ? (int)lroundf(m->dhw / m->dhw_sp * 100) : 0;
-  lv_bar_set_value(d_bar, pct > 100 ? 100 : pct < 0 ? 0 : pct, LV_ANIM_ON);
-
-  // смеситель и рециркуляция
-  lv_label_set_text(m_sub, m->floor_block ? "пол ждёт бойлер" : m->pump_floor ? "насос работает" : "насос стоит");
-  su_fmt_i(t1, sizeof t1, m->supply, "°"); lv_label_set_text(m_val, t1);
-  if (m->recirc_min > 0) snprintf(b, sizeof b, "каждые %d мин", m->recirc_min); else snprintf(b, sizeof b, "по расписанию");
-  lv_label_set_text(r_sub, b);
-  lv_label_set_text(r_pill_l, m->pump_rec ? "работает" : "ждёт");
-  lv_obj_set_style_text_color(r_pill_l, m->pump_rec ? TH->heat : TH->muted, 0);
-
-  // комнаты: плитки и список
-  for (int i = 0; i < SCR_ZONES; i++) {
-    const scr_zone_t* z = &m->z[i];
-    bool show = i < m->nz && z->active;
-    tile_t* t = &tile[i]; zrow_t* r = &zrow[i];
-    if (!show) { lv_obj_add_flag(t->box, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(r->box, LV_OBJ_FLAG_HIDDEN); continue; }
-    lv_obj_clear_flag(t->box, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(r->box, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(t->name, z->name);
-    su_fmt_t(t1, sizeof t1, !isnan(z->air) ? z->air : z->floor_t, "°"); lv_label_set_text(t->air, t1);
-    if (!isnan(z->floor_t) && !isnan(z->air)) { su_fmt_i(t2, sizeof t2, z->floor_t, "°"); snprintf(b, sizeof b, "пол %s", t2); } else b[0] = 0;
-    lv_label_set_text(t->flr, b);
-    if (z->valve) lv_obj_clear_flag(t->dot, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(t->dot, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_style_border_color(t->box, z->valve ? TH->heat : TH->line, 0);
-
-    lv_label_set_text(r->name, z->name);
-    lv_obj_set_style_bg_color(r->bar, z->valve ? TH->heat : TH->line, 0);
-    if (!isnan(z->floor_t)) { su_fmt_t(t2, sizeof t2, z->floor_t, "°"); snprintf(b, sizeof b, "%s · пол %s", z->valve ? "греет" : "ожидание", t2); }
-    else snprintf(b, sizeof b, "%s", z->valve ? "греет" : "ожидание");
-    lv_label_set_text(r->sub, b);
-    su_fmt_t(t1, sizeof t1, !isnan(z->air) ? z->air : z->floor_t, "°"); lv_label_set_text(r->air, t1);
-    if (z->sp_edit) lv_obj_clear_flag(r->step, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(r->step, LV_OBJ_FLAG_HIDDEN);
-    int pv = su_pending(SCR_SET_ZONE1 + i, -1);
-    if (pv >= 0) { su_fmt_t(t2, sizeof t2, pv / 10.0f, "°"); lv_obj_set_style_text_color(r->sp, TH->heat, 0); }
-    else { su_fmt_t(t2, sizeof t2, z->sp, "°"); lv_obj_set_style_text_color(r->sp, TH->ink, 0); }
-    lv_label_set_text(r->sp, t2);
+  su_fmt_t(a, sizeof a, m->outdoor, "°"); set_txt(o_val, a);
+  if (isnan(m->outdoor) || isnan(m->fc_delta)) set_txt(o_sub, "прогноз —");
+  else { su_fmt_t(c2, sizeof c2, m->outdoor + m->fc_delta, "°"); snprintf(b, sizeof b, "через 2–5 ч %s", c2); set_txt(o_sub, b); }
+  lv_img_set_src(lv_obj_get_child(o_badge, 0), !isnan(m->outdoor) && m->outdoor < 0 ? &bn_i20_snowflake : &bn_i20_thermometersimple);
   }
+
+  // комнаты
+  int heating = 0, cnt = 0; float sum = 0;
+  for (int i = 0; i < SCR_ZONES; i++) {
+    tile_t* t = &rt[i];
+    if (i >= m->nz || !m->z[i].name[0]) { lv_obj_add_flag(t->box, LV_OBJ_FLAG_HIDDEN); continue; }
+    lv_obj_clear_flag(t->box, LV_OBJ_FLAG_HIDDEN);
+    const scr_zone_t* z = &m->z[i];
+    set_txt(t->name, z->name);
+    su_fmt_t(a, sizeof a, z->air, "°"); set_txt(t->temp, a);
+    su_set_role(t->temp, z->active ? C_INK : C_MUTED);
+    su_fmt_i(a, sizeof a, z->floor_t, "°"); snprintf(b, sizeof b, "пол %s", a); set_txt(t->l1, b);
+    int sp = su_pending(SCR_SET_ZONE1 + i, isnan(z->sp) ? -1 : (int)lroundf(z->sp * 10));
+    if (sp < 0) set_txt(t->l2, "цель —"); else { su_fmt_t(a, sizeof a, sp / 10.0f, "°"); snprintf(b, sizeof b, "цель %s", a); set_txt(t->l2, b); }
+    lv_obj_align(t->l1, LV_ALIGN_TOP_RIGHT, -16, 36);
+    lv_obj_align(t->l2, LV_ALIGN_TOP_RIGHT, -16, 52);
+    if (z->valve) lv_obj_clear_flag(t->heat, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(t->heat, LV_OBJ_FLAG_HIDDEN);
+    if (z->valve) heating++;
+    if (!isnan(z->air)) { sum += z->air; cnt++; }
+  }
+  if (cnt) { su_fmt_t(a, sizeof a, sum / cnt, "°"); snprintf(b, sizeof b, "Дом %s", a); } else snprintf(b, sizeof b, "Дом —");
+  set_txt(sum_val, b);
+  snprintf(b, sizeof b, heating ? "греют %d из %d" : "никто не греет", heating, m->nz); set_txt(sum_sub, b);
+  su_zone_update(popup, m);
 
   // котельная
-  su_fmt_i(t1, sizeof t1, m->kotel, "°"); su_fmt_i(t2, sizeof t2, m->kotel_sp, "°");
-  snprintf(b, sizeof b, "вода %s · уставка %s\n%s\n%s", t1, t2, m->flame ? "горелка горит" : m->demand ? "запрос тепла передан" : "горелка не горит",
-           m->ext ? (m->ot ? "OpenTherm: связь есть" : "OpenTherm: нет связи") : "");
-  lv_label_set_text(b_kot, b);
-  su_fmt_i(t1, sizeof t1, m->dhw, "°"); su_fmt_i(t2, sizeof t2, m->dhw_sp, "°");
-  snprintf(b, sizeof b, "%s из %s\n%s\n%s", t1, t2, m->dhw_heat ? "греется" : "готов", m->steril ? "идёт стерилизация" : m->dhw_prio ? "приоритет ГВС" : "");
-  lv_label_set_text(b_dhw, b);
-  su_fmt_i(t1, sizeof t1, m->supply, "°"); su_fmt_i(t2, sizeof t2, m->ret, "°");
-  if (m->total_duty >= 0) snprintf(b, sizeof b, "подача %s · обратка %s\nмощность дома %d %%", t1, t2, m->total_duty);
-  else snprintf(b, sizeof b, "подача %s · обратка %s", t1, t2);
-  lv_label_set_text(b_floor, b);
-  su_fmt_t(t1, sizeof t1, m->outdoor, "°");
-  if (!isnan(m->fc_delta) && !isnan(m->outdoor)) { su_fmt_i(t2, sizeof t2, m->outdoor + m->fc_delta, "°"); snprintf(b, sizeof b, "сейчас %s\nчерез 2-5 ч %s", t1, t2); }
-  else snprintf(b, sizeof b, "сейчас %s", t1);
-  lv_label_set_text(b_out, b);
+  su_fmt_i(a, sizeof a, m->kotel, "°"); set_txt(kc[0].val, a);
+  su_fmt_i(a, sizeof a, m->kotel_sp, "°"); snprintf(b, sizeof b, "цель %s", a); set_txt(kc[0].s1, b);
+  set_txt(kc[0].s2, m->flame ? "горит" : m->ot ? "ждёт" : "нет связи OT");
+  su_set_role(kc[0].s2, m->flame ? C_HEAT : m->ot ? C_MUTED : C_BAD);
+  su_fmt_i(a, sizeof a, m->supply, "°"); set_txt(kc[1].val, a);
+  su_fmt_i(a, sizeof a, m->ret, "°"); snprintf(b, sizeof b, "обратка %s", a); set_txt(kc[1].s1, b);
+  set_txt(kc[1].s2, m->floor_block ? "блокировка" : m->pump_floor ? "насос работает" : "насос стоит");
+  su_set_role(kc[1].s2, m->floor_block ? C_WARN : m->pump_floor ? C_OK : C_MUTED);
+  su_fmt_i(a, sizeof a, m->dhw, "°"); set_txt(kc[2].val, a);
+  su_fmt_i(a, sizeof a, m->dhw_sp, "°"); snprintf(b, sizeof b, "цель %s", a); set_txt(kc[2].s1, b);
+  set_txt(kc[2].s2, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "готов");
+  su_set_role(kc[2].s2, m->steril ? C_WARN : m->dhw_heat ? C_HEAT : C_OK);
+  int rc = su_pending(SCR_SET_RECIRC, m->recirc_min);
+  if (rc > 0) { snprintf(a, sizeof a, "%d", rc); value_unit(kc[3].val, kc[3].unit, a, "мин", 6); }
+  else value_unit(kc[3].val, kc[3].unit, "—", "", 6);
+  set_txt(kc[3].s1, "период");
+  set_txt(kc[3].s2, m->pump_rec ? "насос работает" : "ждёт");
+  su_set_role(kc[3].s2, m->pump_rec ? C_OK : C_MUTED);
   for (int i = 0; i < 3; i++) {
-    if (isnan(m->ph_v[i]) && isnan(m->ph_a[i])) snprintf(b, sizeof b, "—");
-    else { su_fmt_i(t1, sizeof t1, m->ph_v[i], " В"); su_fmt_t(t2, sizeof t2, m->ph_a[i], " А"); snprintf(b, sizeof b, "%s · %s", t1, t2); }
-    lv_label_set_text(ph_l[i], b);
-    lv_bar_set_value(ph_bar[i], isnan(m->ph_a[i]) ? 0 : (int)lroundf(m->ph_a[i] * 10), LV_ANIM_ON);
+    if (isnan(m->ph_v[i])) set_txt(ph_v[i], "—"); else { snprintf(b, sizeof b, "%d В", (int)lroundf(m->ph_v[i])); set_txt(ph_v[i], b); }
+    if (isnan(m->ph_a[i])) { set_txt(ph_a[i], "L" ); lv_bar_set_value(ph_bar[i], 0, LV_ANIM_OFF); }
+    else {
+      su_fmt_t(a, sizeof a, m->ph_a[i], " А"); snprintf(b, sizeof b, "L%d · %s", i + 1, a); set_txt(ph_a[i], b);
+      lv_bar_set_value(ph_bar[i], (int)LV_MIN(100, m->ph_a[i] * 4), LV_ANIM_ON);
+    }
+    if (isnan(m->ph_a[i])) { snprintf(b, sizeof b, "L%d", i + 1); set_txt(ph_a[i], b); }
   }
-  if (m->vent_have) { su_fmt_i(t1, sizeof t1, m->vent_in, "°"); su_fmt_i(t2, sizeof t2, m->vent_out, "°"); snprintf(b, sizeof b, "приток %s · вытяжка %s · %d %%", t1, t2, m->vent_speed); lv_label_set_text(v_l, b); }
-  else lv_label_set_text(v_l, "подключится позже");
+  if (m->vent_have) {
+    su_fmt_i(a, sizeof a, m->vent_out, "°"); set_txt(kc[4].val, a);
+    su_fmt_i(a, sizeof a, m->vent_in, "°"); snprintf(b, sizeof b, "приток %s", a); set_txt(kc[4].s1, b);
+    snprintf(b, sizeof b, "скорость %d", m->vent_speed); set_txt(kc[4].s2, b);
+  } else {
+    set_txt(kc[4].val, "—"); set_txt(kc[4].s1, "подключится"); set_txt(kc[4].s2, "позже");
+  }
+  for (int i = 0; i < 5; i++) { lv_obj_align(kc[i].s1, LV_ALIGN_TOP_RIGHT, -16, 58); lv_obj_align(kc[i].s2, LV_ALIGN_TOP_RIGHT, -16, 75); }
 }
-
-#ifdef BN_HOST_TEST
-void sn_test_tab(int t) { show_tab(t); }
-#endif

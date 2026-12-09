@@ -111,7 +111,7 @@ extern "C" void bn_netedit_on_save(const char* ssid, const char* pass, const cha
 
 // v2.1.3: вид и яркость пишутся во флеш не сразу, а через 30 с после последнего изменения -
 // во время записи во флеш экран на мгновение сбивается, так он мигнёт не больше одного раза.
-static int g_view_pending = -1, g_bright_pending = -1;
+static int g_view_pending = -1, g_bright_pending = -1, g_theme_pending = -1, g_lf_pending = -1, g_df_pending = -1;
 static unsigned long g_pref_changed = 0;
 static void prefsSaveLater() { g_pref_changed = millis(); if (!g_pref_changed) g_pref_changed = 1; }
 static void prefsSaveIfDue() {
@@ -120,12 +120,20 @@ static void prefsSaveIfDue() {
   Preferences p; p.begin("bn_screen", false);
   if (g_view_pending >= 0 && p.getUChar("view", 255) != g_view_pending) p.putUChar("view", (uint8_t)g_view_pending);
   if (g_bright_pending >= 0 && p.getUChar("bright", 0) != g_bright_pending) p.putUChar("bright", (uint8_t)g_bright_pending);
+  if (g_theme_pending >= 0 && p.getUChar("theme", 255) != g_theme_pending) p.putUChar("theme", (uint8_t)g_theme_pending);
+  if (g_lf_pending >= 0 && p.getUShort("lf", 9999) != g_lf_pending) p.putUShort("lf", (uint16_t)g_lf_pending);
+  if (g_df_pending >= 0 && p.getUShort("df", 9999) != g_df_pending) p.putUShort("df", (uint16_t)g_df_pending);
   p.end();
-  g_view_pending = g_bright_pending = -1;
+  g_view_pending = g_bright_pending = g_theme_pending = g_lf_pending = g_df_pending = -1;
 }
 
 extern "C" void scr_ui_on_view(int v) {
   g_view_pending = v; prefsSaveLater();
+}
+
+// v2.2: тема (0 тёплая, 1 графит, 2 по расписанию) и время смены - тоже с задержкой записи
+extern "C" void scr_ui_on_theme(int mode, int light_from, int dark_from) {
+  g_theme_pending = mode; g_lf_pending = light_from; g_df_pending = dark_from; prefsSaveLater();
 }
 
 extern "C" void scr_ui_on_brightness(int v) {
@@ -149,10 +157,13 @@ static void legacySyncFromExt(const scr_model_t& m) {
 void viewsSetup() {
   Preferences p; p.begin("bn_screen", true);
   int view = p.getUChar("view", 0); g_bright = p.getUChar("bright", 150);
+  int theme = p.getUChar("theme", 1), lf = p.getUShort("lf", 7 * 60), df = p.getUShort("df", 21 * 60);   // по умолчанию «Графит»
   p.end();
+  if (view > 3) view = 0;
   if (g_bright < 10) g_bright = 150;
   bn_backlight((uint8_t)g_bright);
   BN_LV_LOCK();
+  scr_ui_set_theme(theme, lf, df);              // до оформления «Примера»
   scr_ui_attach_picker(ui_SK1, ui_LbTime);
   scr_ui_set_view(view, ui_SK1);
   BN_LV_UNLOCK();

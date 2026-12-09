@@ -3,12 +3,13 @@
 
 python3 tools/gen_lv_font.py <файл шрифта> <размер px> <имя> <выход.c> [символы]
 символы: "full" (латиница, кириллица, °, −, …) или строка нужных символов (например цифры для крупного шрифта).
+[возможности OpenType]: через запятую, например tnum (цифры одинаковой ширины).
 Шрифт Inter - SIL Open Font License.
 """
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
-FULL = [(0x20, 0x7E), (0xB0, 0xB0), (0xB7, 0xB7), (0x401, 0x401), (0x410, 0x44F), (0x451, 0x451), (0x2014, 0x2014), (0x2026, 0x2026), (0x2192, 0x2192), (0x2212, 0x2212)]
+FULL = [(0x20, 0x7E), (0xAB, 0xAB), (0xB0, 0xB0), (0xB7, 0xB7), (0xBB, 0xBB), (0x401, 0x401), (0x410, 0x44F), (0x451, 0x451), (0x2013, 0x2014), (0x2026, 0x2026), (0x2192, 0x2192), (0x2212, 0x2212)]
 
 
 def ranges_of(chars):
@@ -25,8 +26,10 @@ def ranges_of(chars):
 def main():
     path, size, name, out = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     chars = sys.argv[5] if len(sys.argv) > 5 else "full"
+    feats = [f for f in (sys.argv[6] if len(sys.argv) > 6 else "").split(",") if f]   # напр. tnum - цифры одной ширины
     rng = FULL if chars == "full" else ranges_of(" " + chars)
-    font = ImageFont.truetype(path, size)
+    font = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.RAQM if feats else ImageFont.Layout.BASIC)
+    kw = {"features": feats} if feats else {}
     ascent, descent = font.getmetrics()
     bits = []            # непрерывный поток 4-битных значений
     dsc = ["    {.bitmap_index = 0, .adv_w = 0, .box_w = 0, .box_h = 0, .ofs_x = 0, .ofs_y = 0} /* id = 0 reserved */"]
@@ -36,13 +39,13 @@ def main():
         cmaps.append((a, b - a + 1, gid))
         for cp in range(a, b + 1):
             ch = chr(cp)
-            adv = font.getlength(ch)
-            x0, y0, x1, y1 = font.getbbox(ch, anchor="ls")
+            adv = font.getlength(ch, **kw)
+            x0, y0, x1, y1 = font.getbbox(ch, anchor="ls", **kw)
             w, h = max(0, x1 - x0), max(0, y1 - y0)
             start = len(bits) // 2
             if w and h:
                 img = Image.new("L", (w, h), 0)
-                ImageDraw.Draw(img).text((-x0, -y0), ch, font=font, fill=255, anchor="ls")
+                ImageDraw.Draw(img).text((-x0, -y0), ch, font=font, fill=255, anchor="ls", **kw)
                 px = img.load()
                 for yy in range(h):
                     for xx in range(w):

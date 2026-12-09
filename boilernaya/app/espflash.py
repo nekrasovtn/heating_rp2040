@@ -78,7 +78,7 @@ def flash(parts: list[tuple[int, bytes]], port: str, progress) -> None:
             raise FlashError(f"esptool: {tail[:300] or 'ошибка ' + str(code)}")
 
 
-def provision(port: str, ssid: str, password: str, host: str, wait_s: float = 25.0) -> bool:
+def provision(port: str, ssid: str, password: str, host: str, wait_s: float = 35.0) -> bool:
     """Передать плате WiFi и адрес HA (прошивка 1.2+). True - плата ответила «BNCFG OK»."""
     import serial
     clean = lambda x: re.sub(r"[\t\r\n]", " ", str(x or ""))  # noqa: E731
