@@ -12,6 +12,11 @@
 //   * LVGL работает в своей задаче (ядро 1); код из loop(), который меняет интерфейс,
 //     берёт BN_LV_LOCK() / BN_LV_UNLOCK().
 //   Не хватило памяти на два кадра - один кадр и две полосы во внутренней памяти (как v1.1).
+//
+//  v2.1.1 - по умолчанию снова ОДИН кадр и развёртка прямо из PSRAM на 12 МГц, как в образце
+//   (GFX Library), LVGL рисует полосами во внутренней памяти. На реальной плате режим двух кадров
+//   с промежуточными буферами давал розовые цвета и мигание. Включить его: BN_DOUBLE_FB 1.
+//   При включении 2 с показываются цветные полосы (проверка проводов цвета, BN_COLOR_BARS 0 - убрать).
 // =======================================================================
 #pragma once
 #include <freertos/FreeRTOS.h>
@@ -19,6 +24,7 @@
 #include <esp_heap_caps.h>
 #include <esp_lcd_panel_rgb.h>
 #include <esp_lcd_panel_ops.h>
+#include <esp_cache.h>
 #include "bn_st7701.h"
 
 #ifndef BN_UI_INIT
@@ -27,7 +33,13 @@
 #define BN_W 480
 #define BN_H 480
 #define BN_BL_PIN 38
-#define BN_PCLK_HZ 11000000
+#ifndef BN_DOUBLE_FB
+#define BN_DOUBLE_FB 0               // 1 - два кадра + bounce-буферы (экспериментально)
+#endif
+#ifndef BN_COLOR_BARS
+#define BN_COLOR_BARS 1
+#endif
+#define BN_PCLK_HZ (BN_DOUBLE_FB ? 11000000 : 12000000)
 #define BN_BOUNCE_LINES 10           // 2 × 480×10×2 = 19 КБ внутренней памяти
 #define BN_LV_LINES 40               // запасной вариант: полосы по 40 строк
 
@@ -103,7 +115,7 @@ static bool bn_panel_create(int nfb) {
   c.timings.flags.de_idle_high = 0; c.timings.flags.pclk_active_neg = 0; c.timings.flags.pclk_idle_high = 0;
   c.data_width = 16; c.bits_per_pixel = 16;
   c.num_fbs = nfb;
-  c.bounce_buffer_size_px = BN_W * BN_BOUNCE_LINES;
+  c.bounce_buffer_size_px = (nfb > 1) ? BN_W * BN_BOUNCE_LINES : 0;
   c.dma_burst_size = 64;
   c.hsync_gpio_num = 16; c.vsync_gpio_num = 17; c.de_gpio_num = 18; c.pclk_gpio_num = 21; c.disp_gpio_num = -1;
   const int pins[16] = {4, 5, 6, 7, 15, 8, 20, 3, 46, 9, 10, 11, 12, 13, 14, 0};   // B0..B4, G0..G5, R0..R4
@@ -117,6 +129,30 @@ static bool bn_panel_create(int nfb) {
   esp_lcd_panel_init(bn_panel);
   return true;
 }
+
+#if BN_COLOR_BARS
+// Проверка цветов: сверху 8 полос (красный, зелёный, синий, белый, жёлтый, голубой, пурпурный, чёрный),
+// снизу плавные шкалы красного, зелёного, синего и серого. Если цвет «не тот» - сфотографировать.
+static void bn_color_bars() {
+  void* fb = nullptr;
+  if (esp_lcd_rgb_panel_get_frame_buffer(bn_panel, 1, &fb) != ESP_OK || !fb) return;
+  uint16_t* p = (uint16_t*)fb;
+  static const uint16_t bars[8] = {0xF800, 0x07E0, 0x001F, 0xFFFF, 0xFFE0, 0x07FF, 0xF81F, 0x0000};
+  for (int y = 0; y < BN_H; y++)
+    for (int x = 0; x < BN_W; x++) {
+      uint16_t c;
+      if (y < 240) c = bars[x * 8 / BN_W];
+      else {
+        int r = x * 32 / BN_W, g = x * 64 / BN_W;
+        switch ((y - 240) / 60) { case 0: c = r << 11; break; case 1: c = g << 5; break; case 2: c = r; break;
+                                  default: c = (r << 11) | (g << 5) | r; }
+      }
+      p[y * BN_W + x] = c;
+    }
+  esp_cache_msync(fb, BN_W * BN_H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  delay(2000);
+}
+#endif
 
 // Два кадра: перенести изменённые области только что показанного кадра в другой
 static void bn_sync_other(lv_color_t* shown) {
@@ -176,13 +212,16 @@ void setup_display() {
   bn_vsync = xSemaphoreCreateBinary();
 
   lv_init();
-  if (bn_panel_create(2) && esp_lcd_rgb_panel_get_frame_buffer(bn_panel, 2, &bn_fb[0], &bn_fb[1]) == ESP_OK) {
+  if (BN_DOUBLE_FB && bn_panel_create(2) && esp_lcd_rgb_panel_get_frame_buffer(bn_panel, 2, &bn_fb[0], &bn_fb[1]) == ESP_OK) {
     bn_double_fb = true;
     memset(bn_fb[0], 0, BN_W * BN_H * 2); memset(bn_fb[1], 0, BN_W * BN_H * 2);
     lv_disp_draw_buf_init(&draw_buf, bn_fb[0], bn_fb[1], BN_W * BN_H);
   } else {
     if (bn_panel) { esp_lcd_panel_del(bn_panel); bn_panel = nullptr; }
     if (!bn_panel_create(1)) return;
+#if BN_COLOR_BARS
+    bn_color_bars();
+#endif
     size_t px = BN_W * BN_LV_LINES;
     lv_color_t* b1 = (lv_color_t*)heap_caps_malloc(px * sizeof(lv_color_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     lv_color_t* b2 = (lv_color_t*)heap_caps_malloc(px * sizeof(lv_color_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);

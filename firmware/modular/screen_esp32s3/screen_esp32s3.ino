@@ -22,7 +22,8 @@
 //  Библиотеки: lvgl 8.3.11 (+ lv_conf.h), TAMC_GT911,
 //  GParser, GyverNTP, BnModule (firmware/modular/lib).
 // =======================================================================
-#define SCREEN_FW_VERSION 210      // 2.1.0: без MQTT (данные идут в HA через модуль логики и ESP-шлюз)
+#define SCREEN_FW_VERSION 211      // 2.1.1: экран как в образце (один кадр, 12 МГц), без USB-CDC на GPIO19/20, WiFi без записи во флеш
+                                   // 2.1.0: без MQTT (данные идут в HA через модуль логики и ESP-шлюз)
 #include <lvgl.h>
 #include "src/ui/ui.h"
 #include <WiFi.h>

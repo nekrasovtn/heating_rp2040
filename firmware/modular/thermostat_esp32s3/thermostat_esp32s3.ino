@@ -28,7 +28,7 @@
 //  Библиотеки: lvgl 8.3.11 (+ lv_conf.h из папки экрана),
 //  TAMC_GT911, BnModule (firmware/modular/lib).
 // =======================================================================
-#define THERMO_FW_VERSION 210      // 2.1.0: сеть - только WiFi и адрес HA
+#define THERMO_FW_VERSION 211      // 2.1.1: экран как в образце (один кадр, 12 МГц), без USB-CDC на GPIO19/20, WiFi без записи во флеш
 #include <lvgl.h>
 #include <Preferences.h>
 #include <BnModule.h>
@@ -102,6 +102,8 @@ void setup() {
   mb.begin(Serial1, 9600, THERMO_BASE_ADDR + zone, &regs, BnModuleInfo{BN_TYPE_THERMOSTAT, THERMO_FW_VERSION, 1});
   mb.onFwStart = bnOtaStart;
   netConfigLoad();
+  WiFi.persistent(false);          // v2.1.1: настройки WiFi не пишутся во флеш при каждом подключении
+  WiFi.setAutoReconnect(true);
   if (g_net.ssid.length()) { WiFi.mode(WIFI_STA); WiFi.begin(g_net.ssid.c_str(), g_net.pass.c_str()); }
 }
 
