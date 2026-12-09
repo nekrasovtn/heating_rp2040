@@ -10,7 +10,7 @@ static const uint8_t bn_st7701_init[] = {
     WRITE_C8_D16, 0xC0, 0x3B, 0x00,
     WRITE_C8_D16, 0xC1, 0x0D, 0x02,
     WRITE_C8_D16, 0xC2, 0x31, 0x05,
-    WRITE_C8_D8, 0xCD, 0x08,
+    WRITE_C8_D8, 0xCD, 0x00,       // v2.1.4: флаг MDT выключен (как в рабочей конфигурации Guition 4848S040; с 0x08 разряды цвета перепутаны)
 
     WRITE_COMMAND_8, 0xB0, // Positive Voltage Gamma Control
     WRITE_BYTES, 16,

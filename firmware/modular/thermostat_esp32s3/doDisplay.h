@@ -39,7 +39,7 @@
 #define BN_DOUBLE_FB 0               // 1 - два кадра + bounce-буферы (экспериментально)
 #endif
 #ifndef BN_COLOR_BARS
-#define BN_COLOR_BARS 1
+#define BN_COLOR_BARS 0              // проверочные полосы при включении (выключены)
 #endif
 #define BN_PCLK_HZ (BN_DOUBLE_FB ? 11000000 : 12000000)
 #define BN_BOUNCE_LINES 20           // 2 × 480×20×2 = 38 КБ внутренней памяти
@@ -133,26 +133,31 @@ static bool bn_panel_create(int nfb) {
 }
 
 #if BN_COLOR_BARS
-// Проверка цветов: сверху 8 полос (красный, зелёный, синий, белый, жёлтый, голубой, пурпурный, чёрный),
-// снизу плавные шкалы красного, зелёного, синего и серого. Если цвет «не тот» - сфотографировать.
+// Проверка проводов цвета (4 с при включении). Слева направо 16 полос - по одной на линию данных
+// (0-4 синий B0..B4, 5-10 зелёный G0..G5, 11-15 красный R0..R4), белые черты - границы цветов.
+//  верхняя треть:  горит ТОЛЬКО эта линия (видно её цвет и «вес»: старший разряд - ярко);
+//  средняя треть:  горят ВСЕ линии, КРОМЕ этой (белый с оттенком);
+//  нижняя треть:   плавные шкалы красного, зелёного, синего и серого (по 40 строк).
 static void bn_color_bars() {
   void* fb = nullptr;
   if (esp_lcd_rgb_panel_get_frame_buffer(bn_panel, 1, &fb) != ESP_OK || !fb) return;
   uint16_t* p = (uint16_t*)fb;
-  static const uint16_t bars[8] = {0xF800, 0x07E0, 0x001F, 0xFFFF, 0xFFE0, 0x07FF, 0xF81F, 0x0000};
   for (int y = 0; y < BN_H; y++)
     for (int x = 0; x < BN_W; x++) {
       uint16_t c;
-      if (y < 240) c = bars[x * 8 / BN_W];
-      else {
+      int line = x / 30;
+      if (y < 320) {
+        c = (y < 160) ? (uint16_t)(1u << line) : (uint16_t)(0xFFFF ^ (1u << line));
+        if (x == 150 || x == 151 || x == 330 || x == 331) c = 0xFFFF;     // границы B|G|R
+      } else {
         int r = x * 32 / BN_W, g = x * 64 / BN_W;
-        switch ((y - 240) / 60) { case 0: c = r << 11; break; case 1: c = g << 5; break; case 2: c = r; break;
+        switch ((y - 320) / 40) { case 0: c = r << 11; break; case 1: c = g << 5; break; case 2: c = r; break;
                                   default: c = (r << 11) | (g << 5) | r; }
       }
       p[y * BN_W + x] = c;
     }
   esp_cache_msync(fb, BN_W * BN_H * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
-  delay(2000);
+  delay(4000);
 }
 #endif
 

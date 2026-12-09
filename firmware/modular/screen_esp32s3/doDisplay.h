@@ -39,7 +39,7 @@
 #define BN_DOUBLE_FB 0               // 1 - два кадра + bounce-буферы (экспериментально)
 #endif
 #ifndef BN_COLOR_BARS
-#define BN_COLOR_BARS 1
+#define BN_COLOR_BARS 0              // проверочные полосы при включении (выключены)
 #endif
 #define BN_PCLK_HZ (BN_DOUBLE_FB ? 11000000 : 12000000)
 #define BN_BOUNCE_LINES 20           // 2 × 480×20×2 = 38 КБ внутренней памяти
