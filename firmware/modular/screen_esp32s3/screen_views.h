@@ -109,8 +109,23 @@ extern "C" void bn_netedit_on_save(const char* ssid, const char* pass, const cha
   netConfigSave(String(ssid), strlen(pass) ? String(pass) : g_net.pass, String(host));
 }
 
+// v2.1.3: вид и яркость пишутся во флеш не сразу, а через 30 с после последнего изменения -
+// во время записи во флеш экран на мгновение сбивается, так он мигнёт не больше одного раза.
+static int g_view_pending = -1, g_bright_pending = -1;
+static unsigned long g_pref_changed = 0;
+static void prefsSaveLater() { g_pref_changed = millis(); if (!g_pref_changed) g_pref_changed = 1; }
+static void prefsSaveIfDue() {
+  if (!g_pref_changed || millis() - g_pref_changed < 30000) return;
+  g_pref_changed = 0;
+  Preferences p; p.begin("bn_screen", false);
+  if (g_view_pending >= 0 && p.getUChar("view", 255) != g_view_pending) p.putUChar("view", (uint8_t)g_view_pending);
+  if (g_bright_pending >= 0 && p.getUChar("bright", 0) != g_bright_pending) p.putUChar("bright", (uint8_t)g_bright_pending);
+  p.end();
+  g_view_pending = g_bright_pending = -1;
+}
+
 extern "C" void scr_ui_on_view(int v) {
-  Preferences p; p.begin("bn_screen", false); p.putUChar("view", (uint8_t)v); p.end();
+  g_view_pending = v; prefsSaveLater();
 }
 
 extern "C" void scr_ui_on_brightness(int v) {
@@ -118,8 +133,7 @@ extern "C" void scr_ui_on_brightness(int v) {
   if (v > 255) v = 255;
   g_bright = v;
   bn_backlight((uint8_t)v);
-  static unsigned long savedAt = 0;          // не пишем флеш на каждое движение ползунка
-  if (millis() - savedAt > 3000) { savedAt = millis(); Preferences p; p.begin("bn_screen", false); p.putUChar("bright", (uint8_t)v); p.end(); }
+  g_bright_pending = v; prefsSaveLater();     // во флеш - через 30 с после последнего движения ползунка
 }
 
 // С логикой 7.7: держать элементы примера в соответствии с настройками логики
@@ -145,6 +159,7 @@ void viewsSetup() {
 }
 
 void viewsLoop() {
+  prefsSaveIfDue();
   static unsigned long last = 0;
   if (millis() - last < 1000) return;
   last = millis();

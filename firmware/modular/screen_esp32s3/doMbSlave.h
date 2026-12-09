@@ -104,7 +104,7 @@ unsigned long lastSeenReqMs = 0;
 const int EEPROM_SIZE = 128;            // Размер EEPROM (байт)
 const int SETTINGS_START_ADDR = 0;      // Адрес начала настроек в EEPROM
 unsigned long lastSaveTime = 0;         // Время последнего сохранения
-const unsigned long SAVE_INTERVAL = 10000; // Интервал сохранения (10 сек)
+const unsigned long SAVE_INTERVAL = 30000; // v2.1.3: сохранять, когда настройки 30 с не менялись
 int16_t lastSavedSettings[8] = {0};     // Кеш последних сохраненных значений
 
 // Для отслеживания связи Modbus
@@ -164,45 +164,35 @@ void SyncFromModbus() {
   
 }
 
-//Проверяет необходимость сохранения настроек
+//Проверяет необходимость сохранения настроек.
+// v2.1.3: запись во флеш - только когда настройки 30 с не менялись (во время записи во флеш экран
+// на мгновение сбивается: так он мигнёт один раз после правки, а не на каждое изменение).
 void CheckSettingsSave() {
+  static int16_t seen[8];
+  static bool seenInit = false;
+  static unsigned long changedAt = 0;
+  if (!seenInit) { memcpy(seen, MassOfSettings, sizeof seen); seenInit = true; }
+  if (memcmp(seen, MassOfSettings, sizeof seen) != 0) { memcpy(seen, MassOfSettings, sizeof seen); changedAt = millis(); }
+
   bool needSave = false;
-  // Проверяем все настройки
+  for (int i = 0; i < 8; i++) if (MassOfSettings[i] != lastSavedSettings[i]) { needSave = true; break; }
+  if (!needSave || millis() - changedAt < SAVE_INTERVAL) return;
+
+  uint16_t signature = 0x55AB;
+  EEPROM.put(SETTINGS_START_ADDR, signature);
   for (int i = 0; i < 8; i++) {
-    if (MassOfSettings[i] != lastSavedSettings[i]) {
-      needSave = true;
-      Serial.printf("Setting %d changed: %d -> %d\n", i, lastSavedSettings[i], MassOfSettings[i]);
-      break;
-    }
+    EEPROM.put(SETTINGS_START_ADDR + 2 + i * sizeof(int16_t), MassOfSettings[i]);
+    lastSavedSettings[i] = MassOfSettings[i];
   }
-  
-  if (needSave && (millis() - lastSaveTime > SAVE_INTERVAL)) {
-    // Запись сигнатуры
-    uint16_t signature = 0x55AB;
-    EEPROM.put(SETTINGS_START_ADDR, signature);
-    
-    // Запись массива настроек
-    for (int i = 0; i < 8; i++) {
-      EEPROM.put(SETTINGS_START_ADDR + 2 + i * sizeof(int16_t), MassOfSettings[i]);
-      lastSavedSettings[i] = MassOfSettings[i]; // Обновляем кеш
-    }
-    
-    EEPROM.commit();
-    Serial.print("Settings saved: ");
-    for (int i = 0; i < 8; i++) {
-      Serial.printf("%d:%d ", i, MassOfSettings[i]);
-    }
-    Serial.println();
-    
-    lastSaveTime = millis();
-  }
+  EEPROM.commit();
+  Serial.println("Settings saved");
+  lastSaveTime = millis();
 }
 void WriteSetting(uint8_t index, int16_t value) {
   if (index < 8) {
     // Принудительно обновляем кеш для инициирования сохранения
     if (MassOfSettings[index] != value) {
       MassOfSettings[index] = value;
-      Serial.printf("[WriteSetting] Setting %d set to: %d\n", index, value);
        // Для режима зима/лето немедленно обновляем Modbus DI
       if (index == 0) {
         // только обновляем DI для чтения
