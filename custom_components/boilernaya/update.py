@@ -56,6 +56,29 @@ class RpFirmwareUpdate(UpdateEntity):
         self._seen = False
 
     @property
+    def title(self) -> str | None:
+        return "Модуль логики (RP2040)" if self.hub.opts.get("system") == "modular" else "Контроллер отопления RP2040"
+
+    def _mismatch(self) -> str | None:
+        """Плата не той системы: контроллер «один контроллер» и модуль логики - разные платы
+        (RS-485 на GP8/GP9 и датчики на плате против GP4/GP5 и модуля температур). Прошивка другой
+        системы по воздуху оборвёт связь платы с ESP - вернуть её можно будет только по USB.
+        Модуль логики присылает таблицу модулей шины («MOD RP: модули»), контроллер - нет."""
+        if self.installed_version is None:
+            return None
+        st = self.hub.state(self.hub.h("mod_table"))
+        s = st.state if st and st.state not in ("unknown", "unavailable") else ""
+        has_bus = bool(parse_modules(s))
+        if self.hub.opts.get("system") == "modular" and not has_bus:
+            return ("К ESP подключён контроллер системы «один контроллер», а в приложении выбраны «модули на шине». "
+                    "Прошивка модуля логики по воздуху ему не подойдёт (другие выводы RS-485) - связь с платой пропадёт. "
+                    "Модуль логики прошивается по USB: «Бойлерная» → Устройства → «Прошить плату».")
+        if self.hub.opts.get("system") != "modular" and has_bus:
+            return ("К ESP подключён модуль логики, а в приложении выбрана система «один контроллер». "
+                    "Выберите «модули на шине» в мастере настройки - иначе прошивка не подойдёт.")
+        return None
+
+    @property
     def _base(self) -> str:
         b = (self.hub.opts.get(CONF_FW_URL) or DEFAULT_FW_URL).strip()
         b = b if b.endswith("/") else b + "/"
@@ -144,7 +167,13 @@ class RpFirmwareUpdate(UpdateEntity):
 
     @property
     def latest_version(self) -> str | None:
+        if self._mismatch():
+            return self.installed_version          # плата не той системы - обновление не предлагаем
         return code_to_version(self._manifest[2]) if self._manifest else self.installed_version
+
+    @property
+    def release_summary(self) -> str | None:
+        return self._mismatch()
 
     @property
     def in_progress(self) -> bool:
@@ -163,6 +192,8 @@ class RpFirmwareUpdate(UpdateEntity):
         return "https://github.com/nekrasovtn/heating_rp2040/commits/main"
 
     async def async_install(self, version, backup, **kwargs) -> None:
+        if (why := self._mismatch()):
+            raise HomeAssistantError(why)
         if not self._manifest:
             await self._check()
         if not self._manifest:
@@ -240,6 +271,13 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
     @property
     def _base(self) -> str:
         return super()._base + self.folder + "/"
+
+    @property
+    def title(self) -> str | None:
+        return self._attr_title
+
+    def _mismatch(self) -> str | None:
+        return None
 
     def _modules(self) -> list[dict]:
         st = self.hub.state(self.hub.h("mod_table"))

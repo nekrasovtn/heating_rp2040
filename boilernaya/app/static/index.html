@@ -609,7 +609,7 @@ function secHave() {
       ${on && k === "heating_device" ? `<div class="rb"><div class="lbl2" style="margin-top:0">Какая система</div>
         <div class="bigopts two">${[["classic", "Один контроллер", "классическая система: плата RP2040 с датчиками, ESP32 для связи с HA и плата реле"], ["modular", "Модули на шине", "модульная система: модуль логики, температур, OpenTherm, реле, экран и термостаты на проводе RS-485"]].map(([v, t, d]) =>
           `<button type="button" class="bigopt ${(draft.options.system || "classic") === v ? "on" : ""}" data-sys="${v}"><b>${t}</b><small>${d}</small></button>`).join("")}</div>
-        ${isModular() && (S.ha?.options?.system || "classic") === "classic" && S.ha?.entry ? `<div class="help" style="margin-top:10px"><b>Переходите с одного контроллера на модули?</b><div class="hint" style="margin-top:4px">Контроллер RP2040 больше не нужен — его работу берёт модуль логики. Плата ESP32 остаётся та же: прошивка у неё общая для обеих систем, перепрошивать не нужно. Модуль логики, экран и термостаты один раз прошейте через «Устройства» → «Прошить плату» — в мастере их прошивать не нужно.</div></div>` : ""}
+        ${isModular() && (S.ha?.options?.system || "classic") === "classic" && S.ha?.entry ? `<div class="help" style="margin-top:10px"><b>Переходите с одного контроллера на модули?</b><div class="hint" style="margin-top:4px">Контроллер и модуль логики — разные платы, хоть на обеих стоит RP2040: у контроллера шина RS-485 на выводах GP8/GP9 и датчики прямо на плате, у модуля логики — шина на GP4/GP5, а датчики на модуле температур. Поэтому по воздуху контроллер в модуль логики не превратить: после такой прошивки он потеряет связь с ESP. Модуль логики, экран и термостаты один раз прошейте по USB: «Устройства» → «Прошить плату». Плата ESP32 остаётся та же — её прошивка общая для обеих систем.</div></div>` : ""}
         ${isModular() ? modularPresence() : ""}</div>` : ""}</div>`; };
   return `<div class="wzhead"><h2>Что есть в доме?</h2><div class="hint">Нажмите на всё, что у вас установлено. Можно только отопление, только водоочистку или всё вместе.</div>
     ${!S.ha?.entry ? `<div class="row" style="gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><span class="muted">Платы ещё не прошиты?</span><button type="button" class="secondary" data-flashonly>⚡ Прошить плату</button></div>` : ""}</div>
@@ -645,7 +645,7 @@ function secLink() {
   h += discBlock();
   if (draft.use.heating_device) {
     const M = isModular() ? modsCfg() : null;
-    const bus = isModular() ? [["🧠", "Модуль логики", "Контроллер отопления RP2040"], ...(M.temps.on ? [["🌡️", "Модуль температур", "Модуль температур"]] : []), ...(M.ot.on ? [["♨️", "Модуль OpenTherm", "Модуль OpenTherm"]] : []),
+    const bus = isModular() ? [["🧠", "Модуль логики", "Модуль логики (RP2040)"], ...(M.temps.on ? [["🌡️", "Модуль температур", "Модуль температур"]] : []), ...(M.ot.on ? [["♨️", "Модуль OpenTherm", "Модуль OpenTherm"]] : []),
       ["🔌", "Плата реле", ""], ...(M.screen.on ? [["🖥️", "Экран схемы", "Экран схемы"]] : []), ...(M.thermo.on ? [["🎛️", "Термостаты комнат", "Термостаты комнат"]] : [])]
       : [["🔥", "Контроллер отопления RP2040", "Контроллер отопления RP2040"]];
     const espOk = !!draft.devices.heating_device;
