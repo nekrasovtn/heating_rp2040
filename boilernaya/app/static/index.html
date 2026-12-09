@@ -544,7 +544,7 @@ function secDevices() {
     ${discBlock()}
     ${ROLES3.map(roleCard).join("")}
     <div class="hint">Водоочистка: два клапана — отметьте оба; комбинированный фильтр или один умягчитель — только «Умягчитель»; один клапан без соли — только «Обезжелезивание».</div>
-    ${!wiz && draft.devices.heating_device ? rpFlashCard("Первая прошивка плат RP2040 по USB (новая или заменённая плата)") : ""}
+    ${!wiz && (draft.devices.heating_device || draft.use?.heating_device || isModular()) ? rpFlashCard(isModular() ? "Прошивка модулей системы по USB (новый, заменённый или без связи)" : "Прошивка RP2040 по USB (новая, заменённая или без связи)") : ""}
     ${!wiz ? `<h3 style="margin-top:18px">Wi-Fi для контроллеров</h3>${wifiBlock()}` : ""}
     ${!wiz ? `<div class="dash" style="margin-top:16px"><b>Добавить новое устройство</b><div class="hint">Например, сначала подключили водоочистку, а теперь появился контроллер отопления. Мастер настройки проведёт по шагам: прошивка, зоны, панели. Текущие настройки сохранятся.</div><button style="margin-top:8px" data-rewiz>➕ Запустить мастер настройки</button></div>` : ""}`;
 }
@@ -1989,7 +1989,9 @@ function secFlash() {
   let h = `<div class="secthead"><span class="ico">⚡</span><div><h2>Первая прошивка контроллеров</h2><div class="hint">Выберите плату и способ прошивки. Приложение скачает прошивку с GitHub и соберёт её в ESPHome Device Builder. После прошивки плата подключится к Wi-Fi и сама появится в Home Assistant.</div></div></div>`;
   if (!want.length) {} else if (!addon.installed) h += `<div class="card banner bad"><div><b>Нужно приложение ESPHome Device Builder</b><div class="hint">Настройки → Приложения → Магазин приложений → ESPHome Device Builder → Установить и Запустить. Потом вернитесь сюда.</div></div></div>`;
   else if (addon.state !== "started") h += `<div class="card banner"><div><b>Запустите ESPHome Device Builder</b><div class="hint">Настройки → Приложения → ESPHome Device Builder → Запустить.</div></div></div>`;
-  if (isModular() && modFlashNeeded() && !want.includes("heating")) h += rpFlashCard("Модули системы (один раз, по USB)", true);
+  if (draft.use?.heating_device && !want.includes("heating"))
+    h += `<div class="hint" style="margin:6px 0">Прошивать можно в любой момент — связь с ${isModular() ? "модулем логики" : "RP2040"} и ESP для этого не нужна, плата подключается к этому компьютеру или к компьютеру с HA по USB.</div>`
+      + rpFlashCard(isModular() ? "Модули системы (по USB)" : "RP2040 (по USB)", true);
   if (want.length) h += wifiBlock();
   for (const role of want) { const B = boardsOf(role); boardSel[role] = boardSel[role] || B.def; flashSel[role] = flashSel[role] || "ha";
     h += `<div class="dash"><b>${roleTitle(role)}</b>
@@ -1999,19 +2001,19 @@ function secFlash() {
     ${role !== "heating" ? `<div class="lbl2">Модель клапана</div><div class="opts">${VALVES().map(v => `<div class="radio ${(valveSel[role] || "f63p3") === v.id ? "on" : ""}" data-vm="${role}" data-id="${esc(v.id)}"><input type="radio" ${(valveSel[role] || "f63p3") === v.id ? "checked" : ""}><span><b>${esc(v.title)}</b><small>${v.tested ? "проверена" : "профиль из обучения"}</small></span></div>`).join("")}
       <div class="radio ${valveSel[role] === "other" ? "on" : ""}" data-vm="${role}" data-id="other"><input type="radio" ${valveSel[role] === "other" ? "checked" : ""}><span><b>Другая модель</b><small>прошить и пройти обучение</small></span></div></div>
       ${valveSel[role] === "other" ? `<div class="hint">Плата прошьётся с профилем ${esc(VALVES()[0].title)}. После прошивки откройте «Настройки водоочистки» → «Обучение: экран и кнопки» и отправьте результат — по нему будет сделан профиль вашей модели.</div>` : ""}` : ""}
-    ${role === "heating" ? (isModular() && !modFlashNeeded() ? "" : rpFlashCard(isModular() ? "Модули системы (один раз, по USB)" : "RP2040 (один раз, по USB)", true)) + `<div class="hint" style="margin-top:12px"><b>${isModular() ? "ESP-шлюз" : "ESP"}</b> — плата ESP32, прошейте её здесь:</div>` : ""}
+    ${role === "heating" ? rpFlashCard(isModular() ? "Модули системы (по USB)" : "RP2040 (по USB)", true) + `<div class="hint" style="margin-top:12px"><b>${isModular() ? "ESP-шлюз" : "ESP"}</b> — плата ESP32, прошейте её здесь:</div>` : ""}
     <div class="lbl2">Как прошить</div>
     <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
     ${flashSel[role] === "ha" ? `<div class="row" style="margin-top:10px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div>`
       : `<div class="row" style="margin-top:10px">${flashSel[role] === "browser" && !serialApi() ? `<span class="badpill">браузер не дал доступ к USB в окне приложения</span><a class="btn" style="background:var(--chip);color:var(--ink)" href="${esc(location.href)}" target="_blank">Открыть отдельно ↗</a>` : ""}<button data-flash="${role}">${flashSel[role] === "browser" ? "Собрать и прошить" : "Собрать и скачать"}</button></div>`}</div>`; }
-  if (!want.length && !modFlashNeeded()) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
+  if (!want.length && !draft.use?.heating_device) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
   return h;
 }
 
 // ---------- мастер ----------
 function skipStep(i) {
   const heat = draft.devices.heating_device && draft.devices.heating_device !== "__new__";
-  if (i === 1) return !Object.values(draft.devices).includes("__new__") && !modFlashNeeded();
+  if (i === 1) return !Object.values(draft.devices).includes("__new__") && !modFlashNeeded() && !draft.use?.heating_device;
   if (i === 2 || i === 4 || i === 5) return !heat;
   return false;
 }
@@ -2073,7 +2075,9 @@ function render() {
       if (!ROLES3.some(([k]) => u[k])) return toast("Отметьте хотя бы одно устройство", true);
       const miss = ROLES3.find(([k]) => u[k] && !draft.devices[slot(k)]); if (miss) return toast(`«${miss[2]}»: выберите контроллер или «Прошить новую плату»`, true); }
     if (step === 4 && energyBad()) return toast(energyBad(), true);
-    if (step === 1 && Object.values(draft.devices).includes("__new__")) return toast("Сначала прошейте новые платы (или вернитесь и выберите «— нет —»)", true);
+    if (step === 1 && Object.values(draft.devices).includes("__new__")) {
+      if (!confirm("Новые платы ESP ещё не появились в Home Assistant. Продолжить без них? Их можно будет добавить позже на вкладке «Устройства».")) return;
+      for (const k in draft.devices) if (draft.devices[k] === "__new__") draft.devices[k] = ""; }
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
   on("cancelwiz", () => { rewiz = false; draft = null; initDraft(); tab = "devices"; render(); });
