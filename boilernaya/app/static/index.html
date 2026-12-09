@@ -443,8 +443,9 @@ function bindInputs(root) {
       else { k.need = !!r.need_key; if (r.reason) toast("Не получилось: " + (typeof r.reason === "string" ? r.reason : "неверный ключ"), true); else if (k.key) toast("Ключ не подошёл", true); }
     } catch (e) { toast(e.message, true); }
     k.busy = false; render(); });
-  root.querySelectorAll("[data-rewiz]").forEach(b => b.onclick = () => { rewiz = true; WZ.mode = ""; flReset(); step = 0; draft.use = null; window.scrollTo(0, 0); render(); });
-  root.querySelectorAll("[data-flashonly]").forEach(b => b.onclick = () => { rewiz = true; WZ.mode = "flash"; flReset(); window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-rewiz]").forEach(b => b.onclick = () => { rewiz = true; WZ.mode = "setup"; flReset(); step = 0; draft.use = null; window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-flashonly]").forEach(b => b.onclick = () => { if (S.ha?.entry) rewiz = true; WZ.mode = "flash"; flReset(); window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-research]").forEach(b => b.onclick = async () => { b.disabled = true; b.textContent = "Ищу…"; await refresh(); linkAuto(); render(); });
   // мастер: выбор пути и прошивка платы
   root.querySelectorAll("[data-wzmode]").forEach(b => b.onclick = () => { WZ.mode = b.dataset.wzmode; step = 0; flReset(); if (WZ.mode === "setup") useInit(); window.scrollTo(0, 0); render(); });
   root.querySelectorAll("[data-fldev]").forEach(b => b.onclick = () => { FL.dev = b.dataset.fldev; FL.how = ""; window.scrollTo(0, 0); render(); });
@@ -455,17 +456,17 @@ function bindInputs(root) {
   root.querySelectorAll("[data-flrecheck]").forEach(b => b.onclick = () => { ESP = null; loadEsp().then(render); render(); });
   root.querySelectorAll("[data-flback]").forEach(b => b.onclick = () => {
     if (FL.how) Object.assign(FL, {how: "", st: "", kind: "", done: false, ports: null, port: ""});
-    else if (FL.dev && !(FL.from === "setup" && FL.preset)) FL.dev = "";
-    else if (FL.from === "setup") flReset();
-    else WZ.mode = "";
+    else if (FL.dev) FL.dev = "";
     window.scrollTo(0, 0); render(); });
-  root.querySelectorAll("[data-flreset]").forEach(b => b.onclick = () => { const fr = FL.from; flReset("", fr); FL.open = fr === "setup"; window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-flreset]").forEach(b => b.onclick = () => { flReset(); window.scrollTo(0, 0); render(); });
   root.querySelectorAll("[data-flexit]").forEach(b => b.onclick = () => {
-    if (FL.from === "setup") { flReset(); render(); }
-    else { WZ.mode = ""; flReset(); if (S.ha?.entry) { rewiz = false; refresh(); } else render(); }
+    WZ.mode = ""; flReset();
+    if (S.ha?.entry) { rewiz = false; refresh(); } else refresh();   // без интеграции - обратно к настройке системы
     window.scrollTo(0, 0); });
   root.querySelectorAll("[data-flsetup]").forEach(b => b.onclick = () => { flReset(b.dataset.flsetup, "setup"); FL.open = true; FL.preset = true; window.scrollTo(0, 0); render(); });
-  root.querySelectorAll("[data-modtog]").forEach(b => b.onclick = () => { const M = modsCfg(); M[b.dataset.modtog].on = !M[b.dataset.modtog].on; render(); });
+  root.querySelectorAll("[data-modtog]").forEach(b => b.onclick = () => { const k = b.dataset.modtog, M = modsCfg(); M[k].on = !M[k].on;
+    if (k === "ot") { const o = draft.options; if (!M.ot.on) { o.boiler_ctrl = "relay"; if (o.gas_method === "opentherm") o.gas_method = "indirect"; } else if (o.boiler_ctrl === "relay") o.boiler_ctrl = "opentherm"; }
+    render(); });
   root.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { const inp = b.parentElement.querySelector("input"); inp.select();
     let okc = false; try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(inp.value); okc = true; } } catch (e) {}
     if (!okc) { try { okc = document.execCommand("copy"); } catch (e) {} }
@@ -606,34 +607,52 @@ function secHave() {
   const card = ([k, ico, title, sub]) => { const on = draft.use[k];
     return `<div class="role ${on ? "on" : ""}"><div class="rh" data-use="${k}"><span class="ri">${ico}</span><div style="flex:1"><b>${title}</b><small>${sub}</small></div><span class="cb ${on ? "on" : ""}">${on ? "✓" : ""}</span></div>
       ${on && k === "heating_device" ? `<div class="rb"><div class="lbl2" style="margin-top:0">Какая система</div>
-        <div class="bigopts two">${[["classic", "Классическая", "одна плата RP2040 с датчиками + ESP32 + плата реле"], ["modular", "Модульная", "отдельные модули на шине RS-485: логика, температуры, OpenTherm, реле, экран"]].map(([v, t, d]) =>
+        <div class="bigopts two">${[["classic", "Один контроллер", "классическая система: плата RP2040 с датчиками, ESP32 для связи с HA и плата реле"], ["modular", "Модули на шине", "модульная система: модуль логики, температур, OpenTherm, реле, экран и термостаты на проводе RS-485"]].map(([v, t, d]) =>
           `<button type="button" class="bigopt ${(draft.options.system || "classic") === v ? "on" : ""}" data-sys="${v}"><b>${t}</b><small>${d}</small></button>`).join("")}</div>
+        ${isModular() && (S.ha?.options?.system || "classic") === "classic" && S.ha?.entry ? `<div class="help" style="margin-top:10px"><b>Переходите с одного контроллера на модули?</b><div class="hint" style="margin-top:4px">Контроллер RP2040 больше не нужен — его работу берёт модуль логики. Плата ESP32 остаётся та же: прошивка у неё общая для обеих систем, перепрошивать не нужно. Модуль логики, экран и термостаты один раз прошейте через «Устройства» → «Прошить плату» — в мастере их прошивать не нужно.</div></div>` : ""}
         ${isModular() ? modularPresence() : ""}</div>` : ""}</div>`; };
-  return `<div class="wzhead"><h2>Что есть в доме?</h2><div class="hint">Нажмите на всё, что у вас установлено. Можно только отопление, только водоочистку или всё вместе.</div></div>
+  return `<div class="wzhead"><h2>Что есть в доме?</h2><div class="hint">Нажмите на всё, что у вас установлено. Можно только отопление, только водоочистку или всё вместе.</div>
+    ${!S.ha?.entry ? `<div class="row" style="gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><span class="muted">Платы ещё не прошиты?</span><button type="button" class="secondary" data-flashonly>⚡ Прошить плату</button></div>` : ""}</div>
     ${ROLES3.map(card).join("")}
     <div class="hint">Водоочистка: два клапана — отметьте оба; комбинированный фильтр или один умягчитель — только «Умягчитель»; один клапан без соли — только «Обезжелезивание».</div>`;
 }
-// ---------- шаг 2: подключение плат к Home Assistant ----------
-function secLink() {
+// ---------- шаг 2: поиск плат в Home Assistant ----------
+// Платы ESP32 (котельная, водоочистка) приложение находит само по их датчикам. Модули на шине RS-485
+// своей связи с HA не имеют - их видно через плату ESP32 котельной (по записям обновлений).
+function linkAuto() {
   useInit();
-  const devs = S.ha?.esphome_devices || [];
+  for (const [k] of ROLES3) { const dk = slot(k); if (draft.use[k] && !draft.devices[dk] && S.ha?.devices?.[dk]) draft.devices[dk] = S.ha.devices[dk].id; }
+}
+function busState(title) {   // модуль на шине: версия из записи обновления
+  const e = (S.ha?.updates || []).find(id => (S.ha.states[id]?.attr?.title || "") === title);
+  const st = e && S.ha.states[e];
+  if (!st || st.state === "unavailable") return null;
+  return st.attr?.installed_version || "на связи";
+}
+function secLink() {
+  linkAuto();
   const used = ROLES3.filter(([k]) => draft.use[k]);
-  const card = ([k, ico, title]) => { const dk = slot(k), v = draft.devices[dk];
-    const name = v ? ((devs.find(d => d.id === v) || {}).name || S.ha?.devices?.[dk]?.name || v) : "";
-    return `<div class="role on"><div class="rh" style="cursor:default"><span class="ri">${ico}</span><div style="flex:1"><b>${k === "softener_device" && soloSoft() ? "Умягчитель" : title}</b><small>${v ? "подключено к Home Assistant" : "выберите плату или прошейте новую"}</small></div>${v ? `<span class="okpill">готово</span>` : ""}</div>
-      <div class="rb">${v && !DEVEDIT[dk] ? `<div class="row" style="gap:8px;align-items:center"><span class="cb on">✓</span><b>${esc(name)}</b><button type="button" class="ghost" data-devedit="${dk}">Другая плата</button></div>`
-        : `${devs.length ? `<label class="field" style="margin:0"><span>Плата в Home Assistant</span>${select(dk, v, devs, "— выберите —", "data-dev")}</label>` : `<div class="hint" style="margin:0">В Home Assistant пока нет плат ESPHome.</div>`}
-           <div class="row" style="gap:8px;margin-top:10px;align-items:center"><span class="muted">Плата новая или не прошита?</span><button type="button" class="secondary" data-flsetup="${FKEY_OF(k)}">⚡ Прошить плату</button></div>`}</div></div>`; };
-  let h = `<div class="wzhead"><h2>Подключение к Home Assistant</h2><div class="hint">Для каждого устройства выберите его плату. Новую плату можно прошить прямо отсюда — потом она появится в списке сама.</div></div>`;
-  h += used.map(card).join("");
+  const espRow = ([k, ico, title]) => { const dk = slot(k), v = draft.devices[dk];
+    const name = v ? ((S.ha?.esphome_devices || []).find(d => d.id === v) || {}).name || S.ha?.devices?.[dk]?.name || "" : "";
+    const t = k === "softener_device" && soloSoft() ? "Умягчитель" : title;
+    return `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${t}</b><small>${v ? "найдена: " + esc(name) : "не найдена"}</small></div>${v ? `<span class="okpill">на связи</span>` : `<span class="badpill">нет</span>`}</div>`; };
+  const miss = used.filter(([k]) => !draft.devices[slot(k)]);
+  let h = `<div class="wzhead"><h2>Поиск плат</h2><div class="hint">Приложение само ищет платы «Бойлерной» в Home Assistant — выбирать ничего не нужно.</div></div>
+    <div class="dash" style="padding:6px 14px"><div class="lbl2" style="margin-top:6px">Платы с Wi-Fi — связь с Home Assistant</div>${used.map(espRow).join("")}</div>`;
+  if (miss.length) h += `<div class="help"><b>Не нашлась плата: ${miss.map(m => m[0] === "softener_device" && soloSoft() ? "Умягчитель" : m[2]).join(", ")}</b>
+    <div class="hint" style="margin:6px 0 10px">Проверьте, что плата прошита прошивкой «Бойлерной», включена и видит Wi-Fi. Новая плата в сети появляется в списке ниже — нажмите «Добавить». Если платы ещё нет, можно продолжить: найдётся потом.</div>
+    <button type="button" class="secondary" data-research>Искать снова</button></div>`;
   h += discBlock();
   if (draft.use.heating_device) {
     const M = isModular() ? modsCfg() : null;
-    const boards = isModular() ? [["logic", "обязательно, если на нём прошивка из примера"], ...(M.temps.on ? [["temps", "по желанию — тогда он обновляется из приложения"]] : []), ...(M.ot.on ? [["ot", "по желанию"]] : []),
-      ...(M.screen.on ? [["screen", "если экран ещё не прошит или на старой прошивке"]] : []), ...(M.thermo.on ? [["thermo", "каждый термостат по очереди"]] : [])]
-      : [["classic", "если на плате ещё нет прошивки «Бойлерной»"]];
-    h += `<div class="dash"><b>${isModular() ? "Платы модульной системы" : "Плата RP2040"}</b><div class="hint">Прошиваются по USB один раз, дальше обновляются из приложения. Если плата уже на прошивке «Бойлерной» — ничего делать не нужно.</div>
-      ${boards.map(([b, why]) => `<div class="brow"><span class="ti">${FDEV[b].ic}</span><div style="flex:1"><b>${FDEV[b].t}</b><small>${why}</small></div><button type="button" class="secondary" data-flsetup="${b}">Прошить</button></div>`).join("")}</div>`;
+    const bus = isModular() ? [["🧠", "Модуль логики", "Контроллер отопления RP2040"], ...(M.temps.on ? [["🌡️", "Модуль температур", "Модуль температур"]] : []), ...(M.ot.on ? [["♨️", "Модуль OpenTherm", "Модуль OpenTherm"]] : []),
+      ["🔌", "Плата реле", ""], ...(M.screen.on ? [["🖥️", "Экран схемы", "Экран схемы"]] : []), ...(M.thermo.on ? [["🎛️", "Термостаты комнат", "Термостаты комнат"]] : [])]
+      : [["🔥", "Контроллер отопления RP2040", "Контроллер отопления RP2040"]];
+    const espOk = !!draft.devices.heating_device;
+    h += `<div class="dash" style="padding:6px 14px"><div class="lbl2" style="margin-top:6px">${isModular() ? "Модули на шине RS-485 — связь через плату ESP32 котельной" : "Контроллер — связь через плату ESP32 котельной"}</div>
+      ${bus.map(([ic, t, ut]) => { const v = ut ? busState(ut) : null;
+        return `<div class="brow"><span class="ti">${ic}</span><div style="flex:1"><b>${t}</b><small>${!espOk ? "станет виден, когда найдётся плата ESP32 котельной" : v ? (/^\d/.test(v) ? "прошивка " + esc(v) : "на связи") : ut ? "пока не отвечает — проверьте провод шины и питание" : "работает через модуль логики"}</small></div>${espOk && v ? `<span class="okpill">на связи</span>` : ""}</div>`; }).join("")}
+      <div class="hint" style="margin:8px 0 6px">Своей связи с Home Assistant у ${isModular() ? "модулей нет: их данные приносит модуль логики через плату ESP32 по шине" : "контроллера нет: его данные приносит плата ESP32"}. Если что-то не на связи — систему можно настроить сейчас, данные появятся сами.</div></div>`;
   }
   return h;
 }
@@ -1323,6 +1342,9 @@ function secGas() {
   const o = draft.options, c = C(), relay = o.boiler_ctrl === "relay", m = o.gas_method;
   const ch = (k, v, t, sub, dis) => `<div class="radio ${o[k] === v ? "on" : ""}" ${dis ? "" : `data-ochoose="${k}|${v}"`} style="${dis ? "opacity:.45" : ""}"><input type="radio" ${o[k] === v ? "checked" : ""} ${dis ? "disabled" : ""}><span><b>${t}</b><small>${sub}</small></span></div>`;
   const num = (k, t, min, max, step) => `<label class="field"><span>${t}</span><input type="number" min="${min}" max="${max}" step="${step}" data-opt="${k}" value="${o[k]}"></label>`;
+  const noOT = isModular() && modsCfg().ot.on === false;   // систему настроили без модуля OpenTherm
+  if (noOT) { if (o.boiler_ctrl !== "relay") o.boiler_ctrl = "relay"; if (o.gas_method === "opentherm") o.gas_method = "indirect"; }
+  const otOff = "Недоступно: в мастере выбрана система без модуля OpenTherm. Добавить модуль — «Устройства» → «Мастер настройки» → «Что есть в доме».";
   const H = S.ha.maps?.H || {}, st = S.ha.states, hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
   const outs = String(st[hk(/OUT3 RP: выходы сейчас/)]?.state || "").split(",").map(Number);
   const demandOut = outs.length >= 13 ? outs[10] : null;
@@ -1334,12 +1356,12 @@ function secGas() {
   let h = `<h2>Газовый котёл</h2>${models}
   <div class="row" style="gap:10px;flex-wrap:wrap">${num("gas_pmin", "Мощность мин., кВт", 1, 100, 0.1)}${num("gas_pmax", "Мощность макс., кВт", 1, 100, 0.1)}${num("gas_eff", "КПД, %", 50, 110, 0.1)}</div>
   <h3>Управление котлом</h3>
-  ${ch("boiler_ctrl", "opentherm", "Через модуль OpenTherm", "Модуль на шине RS-485 (адрес 56) разрешает котлу греть и сообщает пламя, температуру воды и уставку котла.")}
+  ${ch("boiler_ctrl", "opentherm", "Через модуль OpenTherm", noOT ? otOff : "Модуль на шине RS-485 (адрес 56) разрешает котлу греть и сообщает пламя, температуру воды и уставку котла.", noOT)}
   ${ch("boiler_ctrl", "relay", "Без модуля OpenTherm — реле «запрос тепла»", "Сухой контакт реле на клеммы комнатного термостата котла. Модуль OpenTherm не опрашивается.")}
   ${relay && demandOut === 0 ? `<div class="hint" style="color:var(--warn,#c77)">⚠ Выход «Запрос тепла котлу» сейчас не подключён — назначьте его в «Настройки отопления → Выходы и входы платы реле», иначе котёл не включится.</div>` : ""}
   <h3>Как считать газ</h3>
   ${ch("gas_method", "meter", "По счётчику газа", "Точно, как в квитанции. Нужен счётчик с импульсным выходом (геркон), подключённый к Home Assistant. Оценка контроллера сама подстраивается под счётчик — по ней же считаются теплопотери дома.")}
-  ${ch("gas_method", "opentherm", "По OpenTherm (оценка)", "Пока горит пламя: мощность от мин. до макс. по разнице «уставка котла − температура воды». Точность ±15–25 %, улучшается показаниями счётчика ниже.", relay)}
+  ${noOT ? ch("gas_method", "opentherm", "По OpenTherm (оценка)", otOff, true) : ch("gas_method", "opentherm", "По OpenTherm (оценка)", "Пока горит пламя: мощность от мин. до макс. по разнице «уставка котла − температура воды». Точность ±15–25 %, улучшается показаниями счётчика ниже.", relay)}
   ${ch("gas_method", "indirect", "Совсем косвенно", "Время запроса тепла × макс. мощность × средняя загрузка. Грубо (±30–50 %), подходит без модуля OpenTherm; уточняется показаниями счётчика.")}
   ${m === "meter" ? `<h3>Счётчик газа (м³)</h3>${picker("gas_meter", o.gas_meter ? [o.gas_meter] : [], c.gas || [], false)}` : ""}
   ${m === "indirect" ? num("gas_load", "Средняя загрузка котла во время запроса тепла, %", 5, 100, 1) : ""}
@@ -2117,16 +2139,16 @@ let FL = {};
 function flReset(dev, from) { FL = {dev: dev || "", how: "", st: "", kind: "", busy: false, done: false, port: "", ports: null, salt: "", from: from || ""}; }
 flReset();
 const FDEV = {
-  classic: {k: "rp", t: "Контроллер RP2040", d: "главная плата классической системы: датчики, насосы, котёл", ic: "🔥"},
-  esp: {k: "esphome", role: "heating", t: "Плата ESP32 котельной", d: "связь контроллера или модулей с Home Assistant", ic: "📡"},
-  logic: {k: "rp", t: "Модуль логики", d: "RP2040 — главный на шине RS-485", ic: "🧠"},
-  temps: {k: "rp", t: "Модуль температур", d: "RP2040 с датчиками DS18B20", ic: "🌡️"},
-  ot: {k: "rp", t: "Модуль OpenTherm", d: "RP2040 — связь с газовым котлом", ic: "♨️"},
-  screen: {k: "s3", t: "Экран схемы", d: "ESP32-S3 с экраном 4 дюйма", ic: "🖥️"},
-  thermo: {k: "s3", t: "Термостат комнаты", d: "ESP32-S3 с экраном 4 дюйма", ic: "🎛️"},
-  wfilter: {k: "esphome", role: "water-filter", t: "Обезжелезивание", d: "ESP32 у клапана без соли", ic: "💧"},
-  wsoft: {k: "esphome", role: "water-softener", t: "Умягчитель", d: "ESP32 у клапана с солью", ic: "🧂"}};
-const FGROUPS = [["Классическая система отопления", ["classic", "esp"]], ["Модульная система отопления", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]]];
+  classic: {k: "rp", t: "Контроллер отопления", d: "плата RP2040 «один контроллер»: датчики, насосы, котёл", ic: "🔥"},
+  esp: {k: "esphome", role: "heating", t: "Связь с Home Assistant", d: "плата ESP32 котельной — общая для обеих систем", ic: "📡"},
+  logic: {k: "rp", t: "Модуль логики", d: "плата RP2040 — управляет всей котельной", ic: "🧠"},
+  temps: {k: "rp", t: "Модуль температур", d: "плата RP2040 с датчиками DS18B20", ic: "🌡️"},
+  ot: {k: "rp", t: "Модуль OpenTherm", d: "плата RP2040 — связь с газовым котлом", ic: "♨️"},
+  screen: {k: "s3", t: "Экран схемы", d: "экран 4 дюйма в котельной (ESP32-S3)", ic: "🖥️"},
+  thermo: {k: "s3", t: "Термостат комнаты", d: "экран 4 дюйма в комнате (ESP32-S3)", ic: "🎛️"},
+  wfilter: {k: "esphome", role: "water-filter", t: "Обезжелезивание", d: "плата ESP32 у клапана без соли", ic: "💧"},
+  wsoft: {k: "esphome", role: "water-softener", t: "Умягчитель", d: "плата ESP32 у клапана с солью", ic: "🧂"}};
+const FGROUPS = [["Отопление: один контроллер", ["classic", "esp"]], ["Отопление: модули на шине", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]]];
 const FHOW = {ha: ["🏠", "К компьютеру с Home Assistant", "мини-ПК или Raspberry Pi, где работает HA. Подходит любой браузер, даже телефон"],
   browser: ["💻", "К этому компьютеру", "прошьёт браузер Chrome, Edge, Opera или Яндекс"]};
 function flRole() { const d = FDEV[FL.dev] || {}; return d.role === "water-softener" && FL.salt === "one" ? "water-filter" : d.role; }
@@ -2172,7 +2194,7 @@ function flDone() {
     classic: "Дальше контроллер обновляется из приложения по воздуху."}[FL.dev];
   return `<div class="okbox"><div class="big">✓</div><div><b>Готово</b><div class="hint">${esc(FL.st || "Плата прошита.")}${tip ? " " + esc(tip) : ""}</div></div></div>
     <div class="row" style="gap:8px;margin-top:14px;flex-wrap:wrap"><button type="button" data-flreset>Прошить ещё одну плату</button>
-    <button type="button" class="secondary" data-flexit>${FL.from === "setup" ? "Вернуться к настройке" : "Закончить"}</button></div>`;
+    <button type="button" class="secondary" data-flexit>${S.ha?.entry ? "Закончить" : "К настройке системы"}</button></div>`;
 }
 function flPage() {
   const d = FDEV[FL.dev];
@@ -2334,8 +2356,8 @@ function wzStart() {
 }
 function flWizard() {
   return `<div class="card wz">${flPage()}
-    <div class="footer"><button class="secondary" data-flback ${FL.busy ? "disabled" : ""}>← Назад</button>
-    ${FL.from === "setup" ? `<button class="ghost" data-flexit>Вернуться к настройке</button>` : S.ha?.entry ? `<button class="ghost" id="cancelwiz">Закрыть мастер</button>` : ""}</div></div>`;
+    <div class="footer">${FL.dev ? `<button class="secondary" data-flback ${FL.busy ? "disabled" : ""}>← Назад</button>` : "<span></span>"}
+    <button class="ghost" data-flexit>${S.ha?.entry ? "Закрыть" : "← К настройке системы"}</button></div></div>`;
 }
 
 // ---------- мастер ----------
@@ -2343,14 +2365,13 @@ function skipStep(i) {
   if (i === 2 || i === 4 || i === 5) return !draft.devices.heating_device;   // зоны, энергия, погода - только с отоплением
   return false;
 }
-const STEPS = [["Что есть в доме", secHave], ["Подключение", secLink], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
+const STEPS = [["Что есть в доме", secHave], ["Поиск плат", secLink], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
 function wizard() {
-  if (!WZ.mode) return wzStart();
-  if (WZ.mode === "flash" || FL.open) return flWizard();
+  if (WZ.mode === "flash") return flWizard();
   const s = STEPS[step];
   return `<div class="card wz"><div class="steps">${STEPS.map((x, i) => i !== step && skipStep(i) ? "" : `<span class="step ${i === step ? "on" : i < step ? "done" : ""}">${i < step ? "✓ " : ""}${x[0]}</span>`).join("")}</div>
   <div id="sec">${s[1]()}</div>
-  <div class="footer"><div class="row"><button class="secondary" id="back">← Назад</button>${rewiz ? `<button class="ghost" id="cancelwiz">Закрыть мастер</button>` : ""}</div>
+  <div class="footer"><div class="row">${step > 0 ? `<button class="secondary" id="back">← Назад</button>` : ""}${rewiz ? `<button class="ghost" id="cancelwiz">Закрыть мастер</button>` : ""}</div>
   ${step < STEPS.length - 1 ? `<button id="next">Далее →</button>` : `<button id="finish">Готово — применить</button>`}</div></div>`;
 }
 
@@ -2397,11 +2418,11 @@ function render() {
   on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("restart", async () => { busy = true; render(); try { await api("api/reboot_ha", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
-  on("back", () => { if (step === 0) { WZ.mode = ""; return render(); } step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
+  on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
   on("next", () => {
     if (step === 0) { const u = draft.use || {}; if (!ROLES3.some(([k]) => u[k])) return toast("Нажмите хотя бы на одно устройство", true); }
     if (step === 1) { const miss = ROLES3.filter(([k]) => draft.use?.[k] && !draft.devices[slot(k)]);
-      if (miss.length && !confirm(`Не выбрана плата: ${miss.map(m => m[2]).join(", ")}. Продолжить без неё? Подключить можно потом в мастере.`)) return; }
+      if (miss.length && !confirm(`Не нашлась плата: ${miss.map(m => m[2]).join(", ")}. Продолжить без неё? Когда она появится в сети, запустите мастер ещё раз.`)) return; }
     if (step === 4 && energyBad()) return toast(energyBad(), true);
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
