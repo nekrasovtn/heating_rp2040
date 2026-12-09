@@ -16,6 +16,8 @@
 //  v2.1.1 - по умолчанию снова ОДИН кадр и развёртка прямо из PSRAM на 12 МГц, как в образце
 //   (GFX Library), LVGL рисует полосами во внутренней памяти. На реальной плате режим двух кадров
 //   с промежуточными буферами давал розовые цвета и мигание. Включить его: BN_DOUBLE_FB 1.
+//  v2.1.2: убрана инверсия цветов (0x21 -> 0x20); развёртка через bounce-буферы во внутренней памяти
+//   (экран не сбивается, когда WiFi и отрисовка нагружают PSRAM); память LVGL - во внутренней RAM.
 //   При включении 2 с показываются цветные полосы (проверка проводов цвета, BN_COLOR_BARS 0 - убрать).
 // =======================================================================
 #pragma once
@@ -40,7 +42,7 @@
 #define BN_COLOR_BARS 1
 #endif
 #define BN_PCLK_HZ (BN_DOUBLE_FB ? 11000000 : 12000000)
-#define BN_BOUNCE_LINES 10           // 2 × 480×10×2 = 19 КБ внутренней памяти
+#define BN_BOUNCE_LINES 20           // 2 × 480×20×2 = 38 КБ внутренней памяти
 #define BN_LV_LINES 40               // запасной вариант: полосы по 40 строк
 
 #include "touch.h"
@@ -90,7 +92,7 @@ static void st7701_init() {
   digitalWrite(ST_CS, HIGH); digitalWrite(ST_SCK, LOW); digitalWrite(ST_SDA, LOW);
   st_cmd(0x01); delay(120);                                  // программный сброс
   st_run(bn_st7701_init, sizeof(bn_st7701_init));
-  st_cmd(0x21);                                              // инверсия для IPS (как в прежней прошивке)
+  st_cmd(0x20);                                              // v2.1.2: БЕЗ инверсии (с 0x21 цвета были негативом - розовые)
   static const uint8_t rot0[] = {BEGIN_WRITE, WRITE_COMMAND_8, 0xFF, WRITE_BYTES, 5, 0x77, 0x01, 0x00, 0x00, 0x10,
     WRITE_C8_D8, 0xC7, 0x00, WRITE_COMMAND_8, 0xFF, WRITE_BYTES, 5, 0x77, 0x01, 0x00, 0x00, 0x00,
     WRITE_C8_D8, 0x36, 0x00, END_WRITE};
@@ -115,7 +117,7 @@ static bool bn_panel_create(int nfb) {
   c.timings.flags.de_idle_high = 0; c.timings.flags.pclk_active_neg = 0; c.timings.flags.pclk_idle_high = 0;
   c.data_width = 16; c.bits_per_pixel = 16;
   c.num_fbs = nfb;
-  c.bounce_buffer_size_px = (nfb > 1) ? BN_W * BN_BOUNCE_LINES : 0;
+  c.bounce_buffer_size_px = BN_W * BN_BOUNCE_LINES;   // экран читает кадр через буферы во внутренней памяти
   c.dma_burst_size = 64;
   c.hsync_gpio_num = 16; c.vsync_gpio_num = 17; c.de_gpio_num = 18; c.pclk_gpio_num = 21; c.disp_gpio_num = -1;
   const int pins[16] = {4, 5, 6, 7, 15, 8, 20, 3, 46, 9, 10, 11, 12, 13, 14, 0};   // B0..B4, G0..G5, R0..R4

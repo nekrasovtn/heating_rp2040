@@ -60,10 +60,14 @@
     #endif
 
 #else       /*LV_MEM_CUSTOM*/
-    #define LV_MEM_CUSTOM_INCLUDE <stdlib.h>   /*Header for the dynamic memory function*/
-    #define LV_MEM_CUSTOM_ALLOC   malloc
-    #define LV_MEM_CUSTOM_FREE    free
-    #define LV_MEM_CUSTOM_REALLOC realloc
+    /*v2.1.2: память LVGL сначала из внутренней RAM, при нехватке - из PSRAM (меньше нагрузка на PSRAM)*/
+    #define LV_MEM_CUSTOM_INCLUDE <esp_heap_caps.h>
+    /*во внутренней RAM всегда остаётся не меньше 64 КБ для WiFi*/
+    #define LV_MEM_CUSTOM_ALLOC(s)      ({ size_t _bs = (s); void* _bp = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) > _bs + 65536 ? \
+                                           heap_caps_malloc(_bs, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : NULL; \
+                                           _bp ? _bp : heap_caps_malloc(_bs, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); })
+    #define LV_MEM_CUSTOM_FREE          heap_caps_free
+    #define LV_MEM_CUSTOM_REALLOC(p, s) heap_caps_realloc_prefer((p), (s), 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #endif     /*LV_MEM_CUSTOM*/
 
 /*Number of the intermediate memory buffer used during rendering and other internal processing mechanisms.
