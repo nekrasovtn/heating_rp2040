@@ -318,26 +318,26 @@ void sn_update(const scr_model_t* m) {
     // схема
     su_fmt_i(a, sizeof a, m->kotel, "°"); set_txt(sk.val, a);
     if (isnan(m->kotel_sp)) set_txt(sk.sub, ""); else { su_fmt_i(a, sizeof a, m->kotel_sp, "°"); snprintf(b, sizeof b, "цель %s", a); set_txt(sk.sub, b); }
-    su_pill_set(sk.pill, !m->link ? "нет связи" : m->flame ? "горит" : "ждёт", !m->link ? C_BAD : m->flame ? C_HEAT : C_MUTED);
+    su_pill_set(sk.pill, !m->link ? "нет связи" : m->flame ? "нагрев" : "ожидание", !m->link ? C_BAD : m->flame ? C_HEAT : C_MUTED);
     su_fmt_i(a, sizeof a, m->supply, "°"); set_txt(sf.val, a);
     su_fmt_i(a, sizeof a, m->ret, "°"); snprintf(b, sizeof b, "обратка %s", a); set_txt(sf.sub, b);
     bool pump = m->pump_floor && !m->summer;
-    su_pill_set(sf.pill, m->floor_block ? "блок" : pump ? "работает" : "стоит", m->floor_block ? C_WARN : pump ? C_OK : C_MUTED);
+    su_pill_set(sf.pill, m->floor_block ? "блокировка" : pump ? "насос работает" : "насос стоит", m->floor_block ? C_WARN : pump ? C_OK : C_MUTED);
     int hz = 0, cn = 0; float sm = 0;
     for (int i = 0; i < m->nz; i++) { if (m->z[i].valve) hz++; if (!isnan(m->z[i].air)) { sm += m->z[i].air; cn++; } }
     if (cn) su_fmt_t(a, sizeof a, sm / cn, "°"); else snprintf(a, sizeof a, "—");
     set_txt(sh.val, a);
-    snprintf(b, sizeof b, hz ? "греют %d из %d" : "никто не греет", hz, m->nz); set_txt(sh.sub, b);
+    snprintf(b, sizeof b, hz ? "обогрев: %d из %d" : "всё прогрето", hz, m->nz); set_txt(sh.sub, b);
     lv_bar_set_value(sh.extra, m->total_duty > 0 ? m->total_duty : 0, LV_ANIM_ON);
     su_fmt_i(a, sizeof a, m->dhw, "°"); su_fmt_i(c2, sizeof c2, m->dhw_sp, "°"); snprintf(b, sizeof b, "из %s", c2);
     value_unit(sb.val, sb.unit, a, isnan(m->dhw_sp) ? "" : b, 8);
-    su_pill_set(sb.pill, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "готов", m->steril ? C_WARN : m->dhw_heat ? C_HEAT : C_OK);
+    su_pill_set(sb.pill, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "нагрет", m->steril ? C_WARN : m->dhw_heat ? C_HEAT : C_OK);
     int lv0 = (isnan(m->dhw) || isnan(m->dhw_sp) || m->dhw_sp < 1) ? 0 : (int)LV_MIN(100, LV_MAX(0, (m->dhw - 15) * 100 / (m->dhw_sp - 15)));
     lv_bar_set_value(sb.extra, lv0, LV_ANIM_ON);
     int rcm = su_pending(SCR_SET_RECIRC, m->recirc_min);
     if (rcm > 0) { snprintf(a, sizeof a, "%d", rcm); value_unit(sr.val, sr.unit, a, "мин", 8); } else value_unit(sr.val, sr.unit, "—", "", 8);
-    set_txt(sr.sub, "насос включается раз в период");
-    su_pill_set(sr.pill, m->pump_rec ? "насос работает" : "ждёт", m->pump_rec ? C_WATER : C_MUTED);
+    set_txt(sr.sub, "интервал включения насоса");
+    su_pill_set(sr.pill, m->pump_rec ? "насос работает" : "ожидание", m->pump_rec ? C_WATER : C_MUTED);
     sh_pipe_set(sp_kf, sd_kf, m->flame || m->demand, C_HEAT, true, 128, 146);
     sh_pipe_set(sp_fh, sd_fh, pump, C_HEAT, true, 300, 318);
     sh_pipe_set(sp_kb, sd_kb, m->dhw_heat, C_HEAT, false, 148, 158);
@@ -353,8 +353,8 @@ void sn_update(const scr_model_t* m) {
   su_set_role(h_flame, m->flame ? C_HEAT : C_FAINT);
   su_pulse(h_flame, su_anim_opa, 150, 255, 700, m->flame);
   if (!m->flame) lv_obj_set_style_opa(h_flame, LV_OPA_COVER, 0);
-  const char* title = !m->link ? "Нет связи с котельной" : m->summer ? "Лето: только горячая вода"
-                    : m->flame ? "Горелка горит" : m->demand ? "Дом просит тепло" : "Котёл ждёт";
+  const char* title = !m->link ? "Нет связи с котельной" : m->flame ? "Нагрев" : m->summer ? "Лето: только горячая вода"
+                    : m->demand ? "Запрос тепла" : "Ожидание";
   set_txt(h_title, title);
   su_set_role(h_title, m->link ? C_INK : C_BAD);
   su_fmt_i(a, sizeof a, m->supply, "°"); su_fmt_i(c2, sizeof c2, m->ret, "°");
@@ -369,7 +369,7 @@ void sn_update(const scr_model_t* m) {
   value_unit(w_val, w_unit, a, isnan(m->dhw_sp) ? "" : b, 8);
   int lvl = (isnan(m->dhw) || isnan(m->dhw_sp) || m->dhw_sp < 1) ? 0 : (int)LV_MIN(100, LV_MAX(0, (m->dhw - 15) * 100 / (m->dhw_sp - 15)));
   lv_bar_set_value(w_tank, lvl, LV_ANIM_ON);
-  su_pill_set(w_pill, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "готов", m->steril ? C_WARN : m->dhw_heat ? C_HEAT : C_OK);
+  su_pill_set(w_pill, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "нагрет", m->steril ? C_WARN : m->dhw_heat ? C_HEAT : C_OK);
 
   su_fmt_t(a, sizeof a, m->outdoor, "°"); set_txt(o_val, a);
   if (isnan(m->outdoor) || isnan(m->fc_delta)) set_txt(o_sub, "прогноз —");
@@ -398,13 +398,13 @@ void sn_update(const scr_model_t* m) {
   }
   if (cnt) { su_fmt_t(a, sizeof a, sum / cnt, "°"); snprintf(b, sizeof b, "Дом %s", a); } else snprintf(b, sizeof b, "Дом —");
   set_txt(sum_val, b);
-  snprintf(b, sizeof b, heating ? "греют %d из %d" : "никто не греет", heating, m->nz); set_txt(sum_sub, b);
+  snprintf(b, sizeof b, heating ? "обогрев: %d из %d" : "всё прогрето", heating, m->nz); set_txt(sum_sub, b);
   su_zone_update(popup, m);
 
   // котельная
   su_fmt_i(a, sizeof a, m->kotel, "°"); set_txt(kc[0].val, a);
   su_fmt_i(a, sizeof a, m->kotel_sp, "°"); snprintf(b, sizeof b, "цель %s", a); set_txt(kc[0].s1, b);
-  set_txt(kc[0].s2, m->flame ? "горит" : m->ot ? "ждёт" : "нет связи OT");
+  set_txt(kc[0].s2, m->flame ? "нагрев" : m->ot ? "ожидание" : "нет связи с котлом");
   su_set_role(kc[0].s2, m->flame ? C_HEAT : m->ot ? C_MUTED : C_BAD);
   su_fmt_i(a, sizeof a, m->supply, "°"); set_txt(kc[1].val, a);
   su_fmt_i(a, sizeof a, m->ret, "°"); snprintf(b, sizeof b, "обратка %s", a); set_txt(kc[1].s1, b);
@@ -412,13 +412,13 @@ void sn_update(const scr_model_t* m) {
   su_set_role(kc[1].s2, m->floor_block ? C_WARN : m->pump_floor ? C_OK : C_MUTED);
   su_fmt_i(a, sizeof a, m->dhw, "°"); set_txt(kc[2].val, a);
   su_fmt_i(a, sizeof a, m->dhw_sp, "°"); snprintf(b, sizeof b, "цель %s", a); set_txt(kc[2].s1, b);
-  set_txt(kc[2].s2, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "готов");
+  set_txt(kc[2].s2, m->steril ? "стерилизация" : m->dhw_heat ? "нагрев" : "нагрет");
   su_set_role(kc[2].s2, m->steril ? C_WARN : m->dhw_heat ? C_HEAT : C_OK);
   int rc = su_pending(SCR_SET_RECIRC, m->recirc_min);
   if (rc > 0) { snprintf(a, sizeof a, "%d", rc); value_unit(kc[3].val, kc[3].unit, a, "мин", 6); }
   else value_unit(kc[3].val, kc[3].unit, "—", "", 6);
-  set_txt(kc[3].s1, "период");
-  set_txt(kc[3].s2, m->pump_rec ? "насос работает" : "ждёт");
+  set_txt(kc[3].s1, "интервал");
+  set_txt(kc[3].s2, m->pump_rec ? "насос работает" : "ожидание");
   su_set_role(kc[3].s2, m->pump_rec ? C_OK : C_MUTED);
   for (int i = 0; i < 3; i++) {
     if (isnan(m->ph_v[i])) set_txt(ph_v[i], "—"); else { snprintf(b, sizeof b, "%d В", (int)lroundf(m->ph_v[i])); set_txt(ph_v[i], b); }

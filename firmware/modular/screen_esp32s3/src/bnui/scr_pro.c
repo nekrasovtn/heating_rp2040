@@ -286,8 +286,8 @@ void sp_update(const scr_model_t* m) {
   // котёл
   su_fmt_i(a, sizeof a, m->kotel, "°"); set_txt(b_val, a);
   lv_obj_align(b_val, LV_ALIGN_TOP_MID, 0, 62);
-  if (isnan(m->kotel_sp)) set_txt(b_sub, m->flame ? "горит" : "ждёт");
-  else { su_fmt_i(a, sizeof a, m->kotel_sp, "°"); snprintf(b, sizeof b, "цель %s · %s", a, m->flame ? "горит" : "ждёт"); set_txt(b_sub, b); }
+  if (isnan(m->kotel_sp)) set_txt(b_sub, m->flame ? "нагрев" : "ожидание");
+  else { su_fmt_i(a, sizeof a, m->kotel_sp, "°"); snprintf(b, sizeof b, "цель %s · %s", a, m->flame ? "нагрев" : "ожидание"); set_txt(b_sub, b); }
   if (m->flame != g_flame_on) {
     g_flame_on = m->flame;
     lv_img_set_src(b_ic, m->flame ? &bn_i48_flamefill : &bn_i48_flame);
@@ -345,7 +345,7 @@ void sp_update(const scr_model_t* m) {
     lv_obj_set_style_radius(tank, 26, 0);
   }
   int rcm = su_pending(SCR_SET_RECIRC, m->recirc_min);
-  if (rcm > 0) snprintf(b, sizeof b, "раз в %d мин", rcm); else snprintf(b, sizeof b, "—");
+  if (rcm > 0) snprintf(b, sizeof b, "каждые %d мин", rcm); else snprintf(b, sizeof b, "—");
   set_txt(rec_cap, b);
   lv_obj_align_to(rec_cap, rec, LV_ALIGN_OUT_BOTTOM_MID, 0, 23);
   pipe_set(pipe_rec, m->pump_rec, C_WATER);

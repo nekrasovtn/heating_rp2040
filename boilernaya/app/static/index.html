@@ -31,7 +31,7 @@ button:disabled{opacity:.5;cursor:default}
 .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.spread{justify-content:space-between}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 label.field{display:block;margin:10px 0}label.field>span{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}
-select,input[type=text],input[type=number],input[type=time],input[type=search]{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:100%}
+select,input[type=text],input[type=password],input[type=number],input[type=time],input[type=search]{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:100%}
 .switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .switch:last-child{border-bottom:0}.switch small{display:block;color:var(--muted)}
 .toggle{position:relative;width:44px;height:26px;flex:none}.toggle input{opacity:0;width:0;height:0}
@@ -170,6 +170,31 @@ a{color:var(--accent)}
 .pmode{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:10px 12px;border-radius:14px;border:1px solid var(--line,#ddd);background:transparent;color:inherit;cursor:pointer;font:inherit}
 .pmode small{opacity:.7;font-size:12px;font-weight:400}
 .pmode.on{border-color:var(--accent,#c0703a);background:color-mix(in srgb,var(--accent,#c0703a) 10%,transparent)}
+.wz .wzhead{margin-bottom:14px}.wzhead h2{margin:4px 0 6px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:6px 0 16px}
+.tile{display:flex;gap:12px;align-items:center;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px;font-weight:400;transition:border-color .15s,transform .1s}
+.tile:hover{border-color:var(--accent)}.tile:active{transform:scale(.98)}.tile b{display:block;font-size:15px}.tile small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.35}
+.ti{font-size:22px;width:42px;height:42px;border-radius:12px;background:var(--chip);display:grid;place-items:center;flex:none}
+.bigopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin:8px 0}
+.bigopt{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;background:var(--card);color:var(--ink);border:1.5px solid var(--line);border-radius:16px;padding:18px;font-weight:400;transition:border-color .15s,transform .1s}
+.bigopt .bi{font-size:30px;margin-bottom:4px}.bigopt b{font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bigopt small{color:var(--muted);font-size:13px;line-height:1.4}
+.bigopt:hover,.bigopt.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--card))}.bigopt:active{transform:scale(.99)}
+.bigopt.dim{opacity:.8}.bigopt small.warn{color:var(--bad)}
+.chipline{display:inline-flex;align-items:center;gap:8px;background:var(--chip);border-radius:999px;padding:4px 14px 4px 4px;margin-bottom:8px}.chipline .ti{width:30px;height:30px;font-size:16px;background:var(--card)}
+.fsteps.big{gap:14px;margin:16px 0}.fsteps.big .n{width:30px;height:30px;font-size:15px;background:var(--accent);color:#fff}.fsteps.big li>div{padding-top:5px;font-size:15px;line-height:1.45}
+.row.act{margin:10px 0 4px}.row.act button,.row.act a.btn{padding:12px 28px;font-size:16px}
+.flst{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--chip);display:flex;gap:10px;align-items:center;font-weight:600}
+.flst.ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}.flst.bad{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}
+.flst .sp{width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s 1s linear infinite;flex:none}
+.okbox{display:flex;gap:14px;align-items:center;padding:16px;border-radius:14px;background:color-mix(in srgb,var(--ok) 12%,transparent)}.okbox .big{font-size:32px;color:var(--ok);font-weight:700;line-height:1}
+.help{border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));background:color-mix(in srgb,var(--warn) 7%,transparent);border-radius:14px;padding:14px 16px;margin:10px 0}
+.copy{display:flex;gap:6px;margin-top:6px;max-width:640px;width:100%}.copy input{min-width:0}.copy input{flex:1;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.chks{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.chk{display:flex;gap:10px;align-items:center;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-weight:400}
+.chk b{display:block;font-size:14px}.chk small{display:block;color:var(--muted);font-size:12px}.chk.on{border-color:var(--accent)}.chk.fixed{opacity:.75}
+.cb{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700;flex:none;color:#fff}
+.cb.on,.chk.on .cb{background:var(--accent);border-color:var(--accent)}
+.brow{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.brow:last-child{border-bottom:0}.brow small{display:block;color:var(--muted);font-size:12.5px}.brow .ti{width:36px;height:36px;font-size:19px}
 </style>
 </head>
 <body>
@@ -418,7 +443,33 @@ function bindInputs(root) {
       else { k.need = !!r.need_key; if (r.reason) toast("Не получилось: " + (typeof r.reason === "string" ? r.reason : "неверный ключ"), true); else if (k.key) toast("Ключ не подошёл", true); }
     } catch (e) { toast(e.message, true); }
     k.busy = false; render(); });
-  root.querySelectorAll("[data-rewiz]").forEach(b => b.onclick = () => { rewiz = true; step = 0; draft.use = null; window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-rewiz]").forEach(b => b.onclick = () => { rewiz = true; WZ.mode = ""; flReset(); step = 0; draft.use = null; window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-flashonly]").forEach(b => b.onclick = () => { rewiz = true; WZ.mode = "flash"; flReset(); window.scrollTo(0, 0); render(); });
+  // мастер: выбор пути и прошивка платы
+  root.querySelectorAll("[data-wzmode]").forEach(b => b.onclick = () => { WZ.mode = b.dataset.wzmode; step = 0; flReset(); if (WZ.mode === "setup") useInit(); window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-fldev]").forEach(b => b.onclick = () => { FL.dev = b.dataset.fldev; FL.how = ""; window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-flhow]").forEach(b => b.onclick = () => { Object.assign(FL, {how: b.dataset.flhow, st: "", kind: "", done: false, ports: null, port: ""}); window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-flgo]").forEach(b => b.onclick = () => flGo());
+  root.querySelectorAll("[data-flport]").forEach(el => el.onchange = () => { FL.port = el.value; });
+  root.querySelectorAll("[data-flsalt]").forEach(b => b.onclick = () => { FL.salt = b.dataset.flsalt; render(); });
+  root.querySelectorAll("[data-flrecheck]").forEach(b => b.onclick = () => { ESP = null; loadEsp().then(render); render(); });
+  root.querySelectorAll("[data-flback]").forEach(b => b.onclick = () => {
+    if (FL.how) Object.assign(FL, {how: "", st: "", kind: "", done: false, ports: null, port: ""});
+    else if (FL.dev && !(FL.from === "setup" && FL.preset)) FL.dev = "";
+    else if (FL.from === "setup") flReset();
+    else WZ.mode = "";
+    window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-flreset]").forEach(b => b.onclick = () => { const fr = FL.from; flReset("", fr); FL.open = fr === "setup"; window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-flexit]").forEach(b => b.onclick = () => {
+    if (FL.from === "setup") { flReset(); render(); }
+    else { WZ.mode = ""; flReset(); if (S.ha?.entry) { rewiz = false; refresh(); } else render(); }
+    window.scrollTo(0, 0); });
+  root.querySelectorAll("[data-flsetup]").forEach(b => b.onclick = () => { flReset(b.dataset.flsetup, "setup"); FL.open = true; FL.preset = true; window.scrollTo(0, 0); render(); });
+  root.querySelectorAll("[data-modtog]").forEach(b => b.onclick = () => { const M = modsCfg(); M[b.dataset.modtog].on = !M[b.dataset.modtog].on; render(); });
+  root.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => { const inp = b.parentElement.querySelector("input"); inp.select();
+    let okc = false; try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(inp.value); okc = true; } } catch (e) {}
+    if (!okc) { try { okc = document.execCommand("copy"); } catch (e) {} }
+    toast(okc ? "Скопировано" : "Выделено — нажмите Ctrl+C"); });
   root.querySelectorAll("[data-ksstart]").forEach(b => b.onclick = () => keyscanWizard(b.dataset.ksstart));
   root.querySelectorAll("[data-vsel]").forEach(el => el.addEventListener("change", () => { valveSel[el.dataset.vsel] = el.value; render(); }));
   root.querySelectorAll("[data-vapply]").forEach(b => b.onclick = async () => { const role = b.dataset.vapply, w = (ESP.wrappers || []).find(x => x.role === role);
@@ -533,27 +584,74 @@ function sysPick() {
   return `<div class="lbl2" style="margin-top:10px">Какая система отопления</div><div class="seg"><button type="button" class="${!m ? "on" : ""}" data-sys="classic">Классическая</button><button type="button" class="${m ? "on" : ""}" data-sys="modular">Модульная</button></div>
     <div class="hint" style="margin-top:6px">${m ? "Отдельные платы на шине RS-485: модуль логики (RP2040), модуль температур (RP2040, датчики DS18B20), плата реле и ESP-шлюз в Home Assistant. Функции те же, что у классической." : "RP2040 с датчиками DS18B20 + ESP32 + плата гальваноразвязки (реле)."}</div>` + (m ? modulesPick() : "");
 }
-function secDevices() {
-  const devs = S.ha?.esphome_devices || [], wiz = !S.ha?.entry || rewiz;
-  if (!draft.use) { draft.use = Object.fromEntries(ROLES3.map(([k]) => [k, !!draft.devices[k]]));
-    if (S.settings?.water_scheme === "salt" && draft.devices.water_device && !draft.devices.softener_device) { draft.use.water_device = false; draft.use.softener_device = true; } }
-  const roleCard = ([k, ico, title, sub]) => { const on = draft.use[k], dk = slot(k), v = draft.devices[dk], isNew = v === "__new__";
-    return `<div class="role ${on ? "on" : ""}"><div class="rh" data-use="${k}"><span class="toggle"><input type="checkbox" ${on ? "checked" : ""} tabindex="-1"><i></i></span><span class="ri">${ico}</span><div><b>${title}</b><small>${sub}</small></div>
-      ${on && v && !isNew ? `<span class="okpill" style="margin-left:auto">подключён</span>` : on && isNew ? `<span class="badpill" style="margin-left:auto;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)">прошьём</span>` : ""}</div>
-      ${on ? `<div class="rb">${wiz ? `<div class="seg"><button type="button" class="${!isNew ? "on" : ""}" data-mode="${dk}" data-v="have">Плата уже работает</button><button type="button" class="${isNew ? "on" : ""}" data-mode="${dk}" data-v="new">Прошить новую плату</button></div>` : ""}
-        ${k === "heating_device" ? sysPick() : ""}
-        ${k === "softener_device" && soloSoft() ? `<div class="hint" style="margin-top:8px">Клапан один — плата прошивается полной прошивкой водоочистки: сама считает соль, ресурс, BB20 и шлёт уведомления. Если на ней сейчас прошивка «второго умягчителя», её нужно прошить заново.</div>` : ""}
-        ${isNew ? `<div class="hint" style="margin-top:8px">На следующем шаге выберете модель платы и способ прошивки.</div>`
-          : v && !DEVEDIT[dk] ? `<div class="row" style="margin-top:10px;gap:8px"><span class="muted">Контроллер в Home Assistant:</span><b>${esc((devs.find(d => d.id === v) || {}).name || S.ha?.devices?.[dk]?.name || v)}</b><button type="button" class="ghost" data-devedit="${dk}">Сменить</button></div>`
-          : `<label class="field" style="margin-top:10px"><span>Какой это контроллер в Home Assistant</span>${select(dk, v, devs, devs.length ? "— выберите —" : "— в Home Assistant нет контроллеров ESPHome —", "data-dev")}</label>
-             ${!devs.length ? `<div class="hint">Если плата прошита, но не видна — она могла не добавиться в HA (например, после переустановки). Посмотрите список «Найдены в сети» ниже или прошейте плату заново.</div>` : ""}`}</div>` : ""}</div>`; };
-  return `<h2>Устройства</h2><div class="hint">Отметьте, что есть в доме. Можно только отопление, только водоочистку или всё сразу. Для каждой платы укажите, работает ли она уже или её нужно прошить.</div>
-    ${discBlock()}
-    ${ROLES3.map(roleCard).join("")}
-    <div class="hint">Водоочистка: два клапана — отметьте оба; комбинированный фильтр или один умягчитель — только «Умягчитель»; один клапан без соли — только «Обезжелезивание».</div>
-    ${!wiz && (draft.devices.heating_device || draft.use?.heating_device || isModular()) ? rpFlashCard(isModular() ? "Прошивка модулей системы по USB (новый, заменённый или без связи)" : "Прошивка RP2040 по USB (новая, заменённая или без связи)") : ""}
-    ${!wiz ? `<h3 style="margin-top:18px">Wi-Fi для контроллеров</h3>${wifiBlock()}` : ""}
-    ${!wiz ? `<div class="dash" style="margin-top:16px"><b>Добавить новое устройство</b><div class="hint">Например, сначала подключили водоочистку, а теперь появился контроллер отопления. Мастер настройки проведёт по шагам: прошивка, зоны, панели. Текущие настройки сохранятся.</div><button style="margin-top:8px" data-rewiz>➕ Запустить мастер настройки</button></div>` : ""}`;
+// ---------- мастер, «Настроить систему», шаг 1: что есть в доме ----------
+const FKEY_OF = k => k === "heating_device" ? "esp" : k === "water_device" && !soloSoft() ? "wfilter" : "wsoft";
+function useInit() {
+  if (draft.use) return;
+  draft.use = Object.fromEntries(ROLES3.map(([k]) => [k, !!draft.devices[k]]));
+  if (S.settings?.water_scheme === "salt" && draft.devices.water_device && !draft.devices.softener_device) { draft.use.water_device = false; draft.use.softener_device = true; }
+}
+function modularPresence() {
+  const M = modsCfg();
+  const chip = (k, t, d, must) => must ? `<div class="chk on fixed"><span class="cb">✓</span><span><b>${t}</b><small>${d}</small></span></div>`
+    : `<button type="button" class="chk ${M[k].on ? "on" : ""}" data-modtog="${k}"><span class="cb">${M[k].on ? "✓" : ""}</span><span><b>${t}</b><small>${d}</small></span></button>`;
+  return `<div class="lbl2" style="margin-top:14px">Какие модули стоят</div>
+    <div class="chks">${chip("logic", "Модуль логики", "всегда есть", true)}${chip("relay", "Плата реле", "всегда есть", true)}
+    ${chip("temps", "Модуль температур", "датчики DS18B20")}${chip("ot", "Модуль OpenTherm", "газовый котёл по OpenTherm")}
+    ${chip("screen", "Экран схемы", "4\" экран в котельной")}${chip("thermo", "Термостаты", "экраны в комнатах")}</div>
+    ${!M.ot.on ? `<div class="hint">Без модуля OpenTherm котёл включается реле «запрос тепла».</div>` : ""}`;
+}
+function secHave() {
+  useInit();
+  const card = ([k, ico, title, sub]) => { const on = draft.use[k];
+    return `<div class="role ${on ? "on" : ""}"><div class="rh" data-use="${k}"><span class="ri">${ico}</span><div style="flex:1"><b>${title}</b><small>${sub}</small></div><span class="cb ${on ? "on" : ""}">${on ? "✓" : ""}</span></div>
+      ${on && k === "heating_device" ? `<div class="rb"><div class="lbl2" style="margin-top:0">Какая система</div>
+        <div class="bigopts two">${[["classic", "Классическая", "одна плата RP2040 с датчиками + ESP32 + плата реле"], ["modular", "Модульная", "отдельные модули на шине RS-485: логика, температуры, OpenTherm, реле, экран"]].map(([v, t, d]) =>
+          `<button type="button" class="bigopt ${(draft.options.system || "classic") === v ? "on" : ""}" data-sys="${v}"><b>${t}</b><small>${d}</small></button>`).join("")}</div>
+        ${isModular() ? modularPresence() : ""}</div>` : ""}</div>`; };
+  return `<div class="wzhead"><h2>Что есть в доме?</h2><div class="hint">Нажмите на всё, что у вас установлено. Можно только отопление, только водоочистку или всё вместе.</div></div>
+    ${ROLES3.map(card).join("")}
+    <div class="hint">Водоочистка: два клапана — отметьте оба; комбинированный фильтр или один умягчитель — только «Умягчитель»; один клапан без соли — только «Обезжелезивание».</div>`;
+}
+// ---------- шаг 2: подключение плат к Home Assistant ----------
+function secLink() {
+  useInit();
+  const devs = S.ha?.esphome_devices || [];
+  const used = ROLES3.filter(([k]) => draft.use[k]);
+  const card = ([k, ico, title]) => { const dk = slot(k), v = draft.devices[dk];
+    const name = v ? ((devs.find(d => d.id === v) || {}).name || S.ha?.devices?.[dk]?.name || v) : "";
+    return `<div class="role on"><div class="rh" style="cursor:default"><span class="ri">${ico}</span><div style="flex:1"><b>${k === "softener_device" && soloSoft() ? "Умягчитель" : title}</b><small>${v ? "подключено к Home Assistant" : "выберите плату или прошейте новую"}</small></div>${v ? `<span class="okpill">готово</span>` : ""}</div>
+      <div class="rb">${v && !DEVEDIT[dk] ? `<div class="row" style="gap:8px;align-items:center"><span class="cb on">✓</span><b>${esc(name)}</b><button type="button" class="ghost" data-devedit="${dk}">Другая плата</button></div>`
+        : `${devs.length ? `<label class="field" style="margin:0"><span>Плата в Home Assistant</span>${select(dk, v, devs, "— выберите —", "data-dev")}</label>` : `<div class="hint" style="margin:0">В Home Assistant пока нет плат ESPHome.</div>`}
+           <div class="row" style="gap:8px;margin-top:10px;align-items:center"><span class="muted">Плата новая или не прошита?</span><button type="button" class="secondary" data-flsetup="${FKEY_OF(k)}">⚡ Прошить плату</button></div>`}</div></div>`; };
+  let h = `<div class="wzhead"><h2>Подключение к Home Assistant</h2><div class="hint">Для каждого устройства выберите его плату. Новую плату можно прошить прямо отсюда — потом она появится в списке сама.</div></div>`;
+  h += used.map(card).join("");
+  h += discBlock();
+  if (draft.use.heating_device) {
+    const M = isModular() ? modsCfg() : null;
+    const boards = isModular() ? [["logic", "обязательно, если на нём прошивка из примера"], ...(M.temps.on ? [["temps", "по желанию — тогда он обновляется из приложения"]] : []), ...(M.ot.on ? [["ot", "по желанию"]] : []),
+      ...(M.screen.on ? [["screen", "если экран ещё не прошит или на старой прошивке"]] : []), ...(M.thermo.on ? [["thermo", "каждый термостат по очереди"]] : [])]
+      : [["classic", "если на плате ещё нет прошивки «Бойлерной»"]];
+    h += `<div class="dash"><b>${isModular() ? "Платы модульной системы" : "Плата RP2040"}</b><div class="hint">Прошиваются по USB один раз, дальше обновляются из приложения. Если плата уже на прошивке «Бойлерной» — ничего делать не нужно.</div>
+      ${boards.map(([b, why]) => `<div class="brow"><span class="ti">${FDEV[b].ic}</span><div style="flex:1"><b>${FDEV[b].t}</b><small>${why}</small></div><button type="button" class="secondary" data-flsetup="${b}">Прошить</button></div>`).join("")}</div>`;
+  }
+  return h;
+}
+// ---------- вкладка «Устройства» (только просмотр; всё меняется в мастере) ----------
+function secDevicesTab() {
+  const devs = S.ha?.devices || {};
+  const rows = ROLES3.filter(([k]) => devs[k]).map(([k, ico, title]) => `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${k === "water_device" && isSalt() ? "Умягчитель" : title}</b><small>${esc(devs[k].name || "")}</small></div><span class="okpill">подключено</span></div>`).join("");
+  let mods = "";
+  if (isModularHA()) { const M = (S.ha?.options?.modules) || {};
+    const names = [["logic", "Модуль логики"], ["temps", "Модуль температур"], ["ot", "Модуль OpenTherm"], ["relay", "Плата реле"], ["screen", "Экран схемы"], ["thermo", "Термостаты"]].filter(([k]) => k === "logic" || k === "relay" || M[k]?.on !== false && M[k]);
+    mods = `<div class="lbl2">Модули системы</div><div class="pills">${names.map(([, t]) => `<span class="pill on">${t}</span>`).join("")}</div>`; }
+  if (!ESP) loadEsp().then(render);
+  return `<h2>Устройства</h2>
+    ${rows ? `<div class="dash" style="padding:4px 14px">${rows}</div>` : `<div class="hint">Устройства не подключены.</div>`}
+    ${mods}
+    ${ESP && ESP.wifi_ok ? `<div class="hint" style="margin-top:10px">📶 Wi-Fi для плат: <b>${esc(ESP.wifi_ssid || "задан")}</b></div>` : ""}
+    <div class="row" style="gap:10px;margin-top:16px;flex-wrap:wrap"><button type="button" data-rewiz>🧭 Мастер настройки</button><button type="button" class="secondary" data-flashonly>⚡ Прошить плату</button></div>
+    <div class="hint" style="margin-top:8px">Добавить или заменить устройство, сменить систему, прошить плату — всё в мастере, по шагам. Текущие настройки при этом сохраняются.</div>`;
 }
 function secZones() {
   const off = new Set((draft.options.inactive_zones || []).map(String));
@@ -1768,7 +1866,7 @@ async function buildEsp(role, opts, m) {
     if (!hit) throw new Error("Не нашёл файл этого контроллера в ESPHome Device Builder");
     opts.config = hit.configuration;
   }
-  const names = !opts.config && role === "water-filter" && isSalt() ? {device_name: "water-softener", friendly_name: "Умягчитель"} : {};
+  const names = opts.names || (!opts.config && role === "water-filter" && isSalt() ? {device_name: "water-softener", friendly_name: "Умягчитель"} : {});
   const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board, ...names, ...(opts.valve_model ? {valve_model: opts.valve_model} : {})});
   m.status(`Собираю прошивку ${p.version} в ESPHome Device Builder — это 3–10 минут…`);
   if (!await esphomeCmd("compile", {configuration: p.config}, m)) throw new Error("сборка не удалась, посмотрите журнал выше");
@@ -1998,43 +2096,6 @@ function snetBlock(m) {
 `;
 }
 const rpSel = {}, rpState = {};
-function rpModules(wizard, rest) {
-  if (!isModular()) return rest ? [] : ["classic"];
-  const all = ["logic", "temps", "ot", "screen", "thermo"];
-  if (!wizard) return rest ? [] : all;
-  const M = modsCfg(); return all.filter(k => M[k].on && (rest ? !M[k].flash : M[k].flash));
-}
-function rpFlashCard(title, wizard) {
-  const mods = rpModules(wizard), rest = rpModules(wizard, true);
-  const R = rpModCard;
-  return `<div class="dash"><b>${esc(title || "Первая прошивка плат RP2040 (один раз, по USB)")}</b>
-    <div class="hint">Один раз по USB — дальше всё обновляется из приложения («Обновления»): модуль логики по воздуху, остальные модули по шине RS-485 (экран и термостаты — по WiFi, если он есть).
-    Файлы собраны с областью памяти для обновлений (Flash «2MB: Sketch 1.5MB, FS 512KB»), настройки в этой области прошивка не стирает.
-    ${isModular() ? "<br>При переходе с рабочего примера обязательно прошить только модуль логики; модули температур и OpenTherm работают и на прошивках примера, но тогда их можно обновить только по USB." : ""}</div>
-    ${mods.map(R).join("")}
-    ${rest.length ? `<details class="cl" style="margin-top:10px"><summary>Уже работают (${rest.map(m => esc(RP_INFO[m][0].replace(/ \(.*\)$/, "").toLowerCase())).join(", ")}) — прошить при необходимости</summary>${rest.map(R).join("")}</details>` : ""}</div>`;
-}
-function rpModCard(m) { const esp = ESP_MODS.includes(m); rpSel[m] = rpSel[m] || (esp ? (serialProblem() ? "ha" : "browser") : "ha"); const st = rpState[m] || "", sel = rpSel[m];
-      if (esp) { const prob = sel === "browser" ? serialProblem() : "";
-        return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
-      <div class="opts" style="margin-top:6px">${ESP_FLASH.map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
-      ${sel !== "download" ? snetBlock(m) : ""}
-      ${prob ? `<div class="hint" style="color:var(--bad);margin-top:8px">${prob}</div>` : ""}
-      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${
-        sel === "ha" ? `<button type="button" class="secondary" data-espscan="${m}">Найти плату</button><select data-espport="${m}" style="max-width:260px">${(ESPPORTS[m] || []).length ? ESPPORTS[m].map(p => `<option value="${esc(p.port)}" ${ESPPORT[m] === p.port ? "selected" : ""}>${esc(p.name)} (${esc(p.port)})</option>`).join("") : `<option value="">— сначала «Найти плату» —</option>`}</select><button type="button" data-esphaflash="${m}">Прошить</button><button type="button" class="secondary" data-esphanet="${m}">Передать WiFi</button>`
-        : sel === "browser" ? (prob ? `<a class="btn secondary" href="${esc(location.href)}" target="_blank">Открыть в отдельной вкладке ↗</a>` : `<button type="button" data-espmod="${m}">Прошить</button><button type="button" class="secondary" data-espnet="${m}">Передать WiFi</button>`)
-        : ESP_PARTS.map(([n, a]) => `<a class="btn" style="background:var(--chip);color:var(--ink)" href="api/esp32/${m}/${n}">0x${a.toString(16).toUpperCase()}</a>`).join("")}
-        ${st ? `<span class="muted">${esc(st)}</span>` : ""}</div>
-      ${sel === "ha" ? `<div class="hint">Подключите экран USB-кабелем к мини-ПК / Raspberry Pi, где работает Home Assistant. Прошивку делает само приложение — подходит любой браузер и телефон. Если плата не находится или не подключается — зажмите BOOT и нажмите RESET.</div>` : ""}
-      ${sel === "download" ? `<div class="hint">Записать по адресам 0x0, 0x8000, 0xE000, 0x10000 (не стирая всю память — так сохранятся настройки).</div>` : ""}</div>`; }
-      return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
-      <div class="opts" style="margin-top:6px">${RP_FLASH.map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
-      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${
-        sel === "ha" ? `<button type="button" class="secondary" data-rpscan="${m}">Найти плату</button><button type="button" data-rpflash="${m}">Прошить</button>`
-        : sel === "browser" ? (window.showDirectoryPicker ? `<button type="button" data-rpdisk="${m}">Выбрать диск RPI-RP2 и записать</button>` : `<span class="badpill">${!window.isSecureContext ? "HA открыт по http — запись на диск из браузера только по https; выберите «USB к компьютеру с HA» или «Скачать файл»" : "этот браузер не умеет записывать на диск — используйте Chrome/Edge/Opera или «Скачать файл»"}</span>`)
-        : `<a class="btn" href="api/rp/uf2/${m}" download="${m}_firmware.uf2">Скачать ${m}_firmware.uf2</a>`}
-        ${st ? `<span class="muted">${esc(st)}</span>` : ""}</div>
-      ${sel === "download" ? `<div class="hint">Зажмите BOOT на плате, подключите её USB к компьютеру — появится диск RPI-RP2. Скопируйте на него файл; плата перезагрузится сама.</div>` : ""}</div>`; }
 async function rpDisk(m) {
   try {
     rpState[m] = "скачиваю прошивку…"; render();
@@ -2048,55 +2109,256 @@ async function rpDisk(m) {
     rpState[m] = "готово: плата перезагрузилась в новую прошивку (диск RPI-RP2 пропал)"; render();
   } catch (e) { rpState[m] = e.name === "AbortError" ? "" : "ошибка: " + e.message; render(); }
 }
-function secFlash() {
-  const want = Object.entries(draft.devices).filter(([, v]) => v === "__new__").map(([k]) => ROLE_OF[k]);
-  if (!ESP) { loadEsp().then(render); return `<div class="spinner"></div>`; }
-  const addon = ESP.addon || {};
-  let h = `<div class="secthead"><span class="ico">⚡</span><div><h2>Первая прошивка контроллеров</h2><div class="hint">Выберите плату и способ прошивки. Приложение скачает прошивку с GitHub и соберёт её в ESPHome Device Builder. После прошивки плата подключится к Wi-Fi и сама появится в Home Assistant.</div></div></div>`;
-  if (!want.length) {} else if (!addon.installed) h += `<div class="card banner bad"><div><b>Нужно приложение ESPHome Device Builder</b><div class="hint">Настройки → Приложения → Магазин приложений → ESPHome Device Builder → Установить и Запустить. Потом вернитесь сюда.</div></div></div>`;
-  else if (addon.state !== "started") h += `<div class="card banner"><div><b>Запустите ESPHome Device Builder</b><div class="hint">Настройки → Приложения → ESPHome Device Builder → Запустить.</div></div></div>`;
-  if (draft.use?.heating_device && !want.includes("heating"))
-    h += `<div class="hint" style="margin:6px 0">Прошивать можно в любой момент — связь с ${isModular() ? "модулем логики" : "RP2040"} и ESP для этого не нужна, плата подключается к этому компьютеру или к компьютеру с HA по USB.</div>`
-      + rpFlashCard(isModular() ? "Модули системы (по USB)" : "RP2040 (по USB)", true);
-  if (want.length) h += wifiBlock();
-  for (const role of want) { const B = boardsOf(role); boardSel[role] = boardSel[role] || B.def; flashSel[role] = flashSel[role] || "ha";
-    h += `<div class="dash"><b>${roleTitle(role)}</b>
-    <div class="lbl2">Какая у вас плата</div>
-    <div class="boards">${B.list.map(b => `<label class="radio ${boardSel[role] === b.id ? "on" : ""}" data-board="${role}" data-id="${b.id}"><input type="radio" ${boardSel[role] === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b><small>${esc(BOARD_PIC[b.id] || "")}${b.tested ? " · проверена" : " · не проверялась, но должна подойти"}</small></span></label>`).join("")}</div>
-    <div class="row" style="margin:6px 0 2px"><button type="button" class="ghost" data-wiring="${role}">ⓘ Как подключить плату (схема)</button></div>
-    ${role !== "heating" ? `<div class="lbl2">Модель клапана</div><div class="opts">${VALVES().map(v => `<div class="radio ${(valveSel[role] || "f63p3") === v.id ? "on" : ""}" data-vm="${role}" data-id="${esc(v.id)}"><input type="radio" ${(valveSel[role] || "f63p3") === v.id ? "checked" : ""}><span><b>${esc(v.title)}</b><small>${v.tested ? "проверена" : "профиль из обучения"}</small></span></div>`).join("")}
-      <div class="radio ${valveSel[role] === "other" ? "on" : ""}" data-vm="${role}" data-id="other"><input type="radio" ${valveSel[role] === "other" ? "checked" : ""}><span><b>Другая модель</b><small>прошить и пройти обучение</small></span></div></div>
-      ${valveSel[role] === "other" ? `<div class="hint">Плата прошьётся с профилем ${esc(VALVES()[0].title)}. После прошивки откройте «Настройки водоочистки» → «Обучение: экран и кнопки» и отправьте результат — по нему будет сделан профиль вашей модели.</div>` : ""}` : ""}
-    ${role === "heating" ? rpFlashCard(isModular() ? "Модули системы (по USB)" : "RP2040 (по USB)", true) + `<div class="hint" style="margin-top:12px"><b>${isModular() ? "ESP-шлюз" : "ESP"}</b> — плата ESP32, прошейте её здесь:</div>` : ""}
-    <div class="lbl2">Как прошить</div>
-    <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
-    ${flashSel[role] === "ha" ? `<div class="row" style="margin-top:10px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div>`
-      : `<div class="row" style="margin-top:10px">${flashSel[role] === "browser" && serialProblem() ? `<div class="hint" style="color:var(--bad);flex-basis:100%">${esc(serialProblem().replace("«USB к компьютеру с Home Assistant»", "«USB к компьютеру с HA»"))}</div>${window.top !== window ? `<a class="btn" style="background:var(--chip);color:var(--ink)" href="${esc(location.href)}" target="_blank">Открыть отдельно ↗</a>` : ""}` : ""}<button data-flash="${role}">${flashSel[role] === "browser" ? "Собрать и прошить" : "Собрать и скачать"}</button></div>`}</div>`; }
-  if (!want.length && !draft.use?.heating_device) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
-  return h;
+// ================= мастер настройки =================
+// Начало: «Настроить систему» или «Прошить плату». Прошивка - отдельный короткий путь из трёх экранов
+// (какая плата → куда подключена → прошить), не зависит от остальных настроек и от связи с другими платами.
+let WZ = {mode: ""};   // "" - выбор, "setup" - настройка системы, "flash" - прошить одну плату
+let FL = {};
+function flReset(dev, from) { FL = {dev: dev || "", how: "", st: "", kind: "", busy: false, done: false, port: "", ports: null, salt: "", from: from || ""}; }
+flReset();
+const FDEV = {
+  classic: {k: "rp", t: "Контроллер RP2040", d: "главная плата классической системы: датчики, насосы, котёл", ic: "🔥"},
+  esp: {k: "esphome", role: "heating", t: "Плата ESP32 котельной", d: "связь контроллера или модулей с Home Assistant", ic: "📡"},
+  logic: {k: "rp", t: "Модуль логики", d: "RP2040 — главный на шине RS-485", ic: "🧠"},
+  temps: {k: "rp", t: "Модуль температур", d: "RP2040 с датчиками DS18B20", ic: "🌡️"},
+  ot: {k: "rp", t: "Модуль OpenTherm", d: "RP2040 — связь с газовым котлом", ic: "♨️"},
+  screen: {k: "s3", t: "Экран схемы", d: "ESP32-S3 с экраном 4 дюйма", ic: "🖥️"},
+  thermo: {k: "s3", t: "Термостат комнаты", d: "ESP32-S3 с экраном 4 дюйма", ic: "🎛️"},
+  wfilter: {k: "esphome", role: "water-filter", t: "Обезжелезивание", d: "ESP32 у клапана без соли", ic: "💧"},
+  wsoft: {k: "esphome", role: "water-softener", t: "Умягчитель", d: "ESP32 у клапана с солью", ic: "🧂"}};
+const FGROUPS = [["Классическая система отопления", ["classic", "esp"]], ["Модульная система отопления", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]]];
+const FHOW = {ha: ["🏠", "К компьютеру с Home Assistant", "мини-ПК или Raspberry Pi, где работает HA. Подходит любой браузер, даже телефон"],
+  browser: ["💻", "К этому компьютеру", "прошьёт браузер Chrome, Edge, Opera или Яндекс"]};
+function flRole() { const d = FDEV[FL.dev] || {}; return d.role === "water-softener" && FL.salt === "one" ? "water-filter" : d.role; }
+// почему не выйдет прошить через браузер этого компьютера (пусто - всё хорошо)
+function flBrowserProblem() {
+  const d = FDEV[FL.dev] || {};
+  if (d.k === "rp") {
+    if (!window.isSecureContext) return "http";
+    if (/Android|iPhone|iPad/i.test(navigator.userAgent)) return "На телефоне браузер не умеет записывать файлы на плату.";
+    if (!(window.showDirectoryPicker || (() => { try { return window.top.showDirectoryPicker; } catch (e) { return null; } })())) return "Этот браузер не умеет записывать файлы на плату — нужен Chrome, Edge, Opera или Яндекс на компьютере.";
+    return "";
+  }
+  if (!window.isSecureContext) return "http";
+  const p = serialProblem(); return p ? p.replace(/ Выберите «USB к компьютеру с Home Assistant»\.?/, "").replace(/ или выберите «USB к компьютеру с Home Assistant»/, "") : "";
+}
+function copyBox(v) { return `<div class="copy"><input type="text" readonly value="${esc(v)}" data-copysrc><button type="button" class="secondary" data-copy>Копировать</button></div>`; }
+function httpHelp() {
+  return `<div class="help"><b>Браузер не даёт доступ к USB, потому что Home Assistant открыт по http</b>
+    <div class="hint" style="margin:4px 0 10px">Разрешить можно один раз на этом компьютере — в Chrome, Edge, Opera или Яндекс Браузере:</div>
+    <ol class="fsteps">
+      <li><span class="n">1</span><div>Откройте <b>новую вкладку</b> и вставьте в адресную строку:${copyBox("chrome://flags/#unsafely-treat-insecure-origin-as-secure")}
+        <div class="hint">В Edge начало адреса — <code>edge://</code>, в Opera — <code>opera://</code>, в Яндексе — <code>browser://</code>.</div></div></li>
+      <li><span class="n">2</span><div>У пункта <b>Insecure origins treated as secure</b> выберите <b>Enabled</b> и впишите в поле адрес Home Assistant:${copyBox(location.origin)}</div></li>
+      <li><span class="n">3</span><div>Нажмите внизу кнопку <b>Relaunch</b> — браузер перезапустится. Вернитесь сюда и обновите страницу.</div></li>
+    </ol>
+    <div class="row" style="gap:10px;margin-top:12px;align-items:center;flex-wrap:wrap"><span class="muted">Не хотите менять настройки браузера?</span><button type="button" class="secondary" data-flhow="ha">Прошить через компьютер с Home Assistant</button></div></div>`;
+}
+function flSteps(list) { return `<ol class="fsteps big">${list.map((t, i) => `<li><span class="n">${i + 1}</span><div>${t}</div></li>`).join("")}</ol>`; }
+function flStatus() {
+  if (!FL.st) return "";
+  return `<div class="flst ${FL.kind}">${FL.busy ? `<span class="sp"></span>` : FL.kind === "ok" ? "✓ " : FL.kind === "bad" ? "⚠ " : ""}${esc(FL.st)}</div>`;
+}
+function flNet() {   // Wi-Fi и адрес HA для экрана и термостата
+  loadSnet();
+  if (!SNET || SNET.loading) return `<div class="hint">Wi-Fi: загрузка…</div>`;
+  const f = (k, t, type = "text") => `<label class="field" style="flex:1;min-width:150px;margin:0"><span>${t}</span><input type="${type}" data-snet="${k}" value="${esc(SNET[k] || "")}" autocomplete="off"></label>`;
+  return `<div class="dash"><b>Wi-Fi для платы</b><div class="hint">Плата получит их по тому же кабелю сразу после прошивки. Без Wi-Fi она работает, но обновляется медленно (по шине, около 40 минут).</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">${f("ssid", "Сеть Wi-Fi")}${f("password", "Пароль Wi-Fi", "password")}${f("host", "Адрес Home Assistant")}</div></div>`;
+}
+function flDone() {
+  const tip = {screen: "Вид экрана меняется долгим нажатием на часы.", thermo: "Долгое нажатие на название комнаты → выберите зону (1–7).",
+    logic: "Дальше модуль обновляется из приложения по воздуху.", temps: "Дальше модуль обновляется из приложения по шине.", ot: "Дальше модуль обновляется из приложения по шине.",
+    classic: "Дальше контроллер обновляется из приложения по воздуху."}[FL.dev];
+  return `<div class="okbox"><div class="big">✓</div><div><b>Готово</b><div class="hint">${esc(FL.st || "Плата прошита.")}${tip ? " " + esc(tip) : ""}</div></div></div>
+    <div class="row" style="gap:8px;margin-top:14px;flex-wrap:wrap"><button type="button" data-flreset>Прошить ещё одну плату</button>
+    <button type="button" class="secondary" data-flexit>${FL.from === "setup" ? "Вернуться к настройке" : "Закончить"}</button></div>`;
+}
+function flPage() {
+  const d = FDEV[FL.dev];
+  if (!d) {   // 1. какая плата
+    return `<div class="wzhead"><h2>Какую плату прошиваем?</h2><div class="hint">Подойдёт новая плата, заменённая или та, что сейчас на старой прошивке. Остальные устройства и настройки не меняются.</div></div>
+      ${FGROUPS.map(([g, keys]) => `<div class="lbl2">${g}</div><div class="tiles">${keys.map(k => `<button type="button" class="tile" data-fldev="${k}"><span class="ti">${FDEV[k].ic}</span><span><b>${esc(FDEV[k].t)}</b><small>${esc(FDEV[k].d)}</small></span></button>`).join("")}</div>`).join("")}`;
+  }
+  const head = `<div class="wzhead"><div class="chipline"><span class="ti">${d.ic}</span><b>${esc(d.t)}</b></div>`;
+  if (!FL.how) {   // 2. куда подключена
+    const prob = flBrowserProblem();
+    return `${head}<h2>Куда подключена плата?</h2><div class="hint">Возьмите USB-кабель с передачей данных (не только зарядный).</div></div>
+      <div class="bigopts">${["ha", "browser"].map(k => `<button type="button" class="bigopt ${k === "browser" && prob ? "dim" : ""}" data-flhow="${k}"><span class="bi">${FHOW[k][0]}</span><b>${FHOW[k][1]}${k === "ha" ? ` <span class="okpill">проще всего</span>` : ""}</b><small>${FHOW[k][2]}</small>
+        ${k === "browser" && prob ? `<small class="warn">${prob === "http" ? "сейчас недоступно: Home Assistant открыт по http — покажем, как включить" : esc(prob)}</small>` : ""}</button>`).join("")}</div>
+      <div style="margin-top:10px"><button type="button" class="ghost" data-flhow="download">Скачать файл прошивки и прошить самому</button></div>`;
+  }
+  // 3. прошивка
+  let h = `${head}<h2>${FL.done ? "Плата прошита" : "Прошивка"}</h2></div>`;
+  if (FL.done) return h + flDone();
+  const prob = FL.how === "browser" ? flBrowserProblem() : "";
+  if (prob) return h + (prob === "http" ? httpHelp() : `<div class="help"><b>${esc(prob)}</b><div class="row" style="gap:10px;margin-top:10px;align-items:center;flex-wrap:wrap"><span class="muted">Так работает в любом браузере:</span><button type="button" class="secondary" data-flhow="ha">Прошить через компьютер с Home Assistant</button></div></div>`);
+  if (d.k === "rp") {
+    if (FL.how === "ha") h += flSteps(["Найдите на плате кнопку <b>BOOT</b>.", "Зажмите её и, <b>не отпуская</b>, подключите плату к компьютеру с Home Assistant.", "Отпустите кнопку и нажмите «Прошить»."])
+      + `<div class="row act"><button type="button" data-flgo ${FL.busy ? "disabled" : ""}>Прошить</button></div>`;
+    else if (FL.how === "browser") h += flSteps(["Зажмите на плате кнопку <b>BOOT</b> и, не отпуская, подключите плату к этому компьютеру.", "Отпустите кнопку — на компьютере появится диск <b>RPI-RP2</b>.", "Нажмите «Записать прошивку» и выберите этот диск."])
+      + `<div class="row act"><button type="button" data-flgo ${FL.busy ? "disabled" : ""}>Записать прошивку</button></div>`;
+    else h += flSteps(["Скачайте файл прошивки.", "Зажмите на плате <b>BOOT</b> и подключите её к компьютеру — появится диск <b>RPI-RP2</b>.", "Скопируйте файл на этот диск — плата перезагрузится сама."])
+      + `<div class="row act"><a class="btn" href="api/rp/uf2/${FL.dev}" download="${FL.dev}_firmware.uf2">⬇ Скачать ${FL.dev}_firmware.uf2</a></div>`;
+  } else if (d.k === "s3") {
+    if (FL.how !== "download") h += flNet();
+    if (FL.how === "ha") h += flSteps(["Подключите плату USB-кабелем к компьютеру с Home Assistant.", "Нажмите «Прошить» — приложение само найдёт плату, запишет прошивку и передаст Wi-Fi."])
+      + (FL.ports && FL.ports.length > 1 ? `<label class="field" style="max-width:420px"><span>Найдено несколько плат — выберите нужную</span><select data-flport>${FL.ports.map(p => `<option value="${esc(p.port)}" ${FL.port === p.port ? "selected" : ""}>${esc(p.name)} (${esc(p.port)})</option>`).join("")}</select></label>` : "")
+      + `<div class="row act"><button type="button" data-flgo ${FL.busy ? "disabled" : ""}>Прошить</button></div>`;
+    else if (FL.how === "browser") h += flSteps(["Подключите плату USB-кабелем к этому компьютеру.", "Нажмите «Прошить» и выберите в окне браузера порт платы (USB JTAG, CH340 или CP210x)."])
+      + `<div class="row act"><button type="button" data-flgo ${FL.busy ? "disabled" : ""}>Прошить</button></div>`;
+    else h += flSteps(["Скачайте 4 файла.", "Запишите их по указанным адресам программой esptool или ESP Flash Download Tool, не стирая всю память — так сохранятся настройки."])
+      + `<div class="row act" style="flex-wrap:wrap">${ESP_PARTS.map(([n, a]) => `<a class="btn" style="background:var(--chip);color:var(--ink)" href="api/esp32/${FL.dev}/${n}">${n} → 0x${a.toString(16).toUpperCase()}</a>`).join("")}</div>`;
+  } else {   // ESPHome
+    if (!ESP) { loadEsp().then(render); return h + `<div class="spinner"></div>`; }
+    const ad = ESP.addon || {};
+    if (!ad.installed || ad.state !== "started") return h + `<div class="help"><b>${!ad.installed ? "Нужно приложение ESPHome Device Builder" : "Запустите приложение ESPHome Device Builder"}</b>
+      <div class="hint" style="margin:6px 0 10px">Эта плата прошивается через него. ${!ad.installed ? "В Home Assistant: Настройки → Приложения → Магазин приложений → найдите ESPHome Device Builder → Установить → Запустить." : "В Home Assistant: Настройки → Приложения → ESPHome Device Builder → Запустить."}</div>
+      <button type="button" class="secondary" data-flrecheck>Проверить снова</button></div>`;
+    const role = d.role;
+    if (role === "water-softener") h += `<div class="lbl2">Сколько клапанов водоочистки</div><div class="bigopts two">
+      <button type="button" class="bigopt ${FL.salt === "one" ? "on" : ""}" data-flsalt="one"><b>Один</b><small>только умягчитель или комбинированный фильтр</small></button>
+      <button type="button" class="bigopt ${FL.salt === "two" ? "on" : ""}" data-flsalt="two"><b>Два</b><small>обезжелезивание + этот умягчитель</small></button></div>`;
+    if (role === "water-softener" && !FL.salt) return h;
+    const r = flRole(), B = boardsOf(r); boardSel[r] = boardSel[r] || B.def;
+    h += wifiBlock();
+    if (B.list.length > 1) h += `<div class="lbl2">Какая у вас плата</div><div class="boards">${B.list.map(b => `<label class="radio ${boardSel[r] === b.id ? "on" : ""}" data-board="${r}" data-id="${b.id}"><input type="radio" ${boardSel[r] === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b><small>${esc(BOARD_PIC[b.id] || "")}</small></span></label>`).join("")}</div>`;
+    h += `<div style="margin:6px 0"><button type="button" class="ghost" data-wiring="${r}">ⓘ Как подключить плату к клапану или котельной</button></div>`;
+    if (r !== "heating") h += `<div class="lbl2">Модель клапана</div><div class="opts">${VALVES().map(v => `<div class="radio ${(valveSel[r] || "f63p3") === v.id ? "on" : ""}" data-vm="${r}" data-id="${esc(v.id)}"><input type="radio" ${(valveSel[r] || "f63p3") === v.id ? "checked" : ""}><span><b>${esc(v.title)}</b></span></div>`).join("")}</div>`;
+    h += FL.how === "ha" ? flSteps(["Подключите плату USB-кабелем к компьютеру с Home Assistant.", "Нажмите «Прошить». Сборка прошивки займёт 3–10 минут, потом плата сама появится в Home Assistant."])
+      : FL.how === "browser" ? flSteps(["Подключите плату USB-кабелем к этому компьютеру.", "Нажмите «Прошить». Когда прошивка соберётся (3–10 минут), выберите порт платы — и плата сама появится в Home Assistant."])
+      : flSteps(["Нажмите «Собрать прошивку» и скачайте файл.", "Запишите его через web.esphome.io — подробная подсказка появится в окне."]);
+    if (FL.how === "ha" && FL.ports && FL.ports.length > 1) h += `<label class="field" style="max-width:420px"><span>Найдено несколько плат — выберите нужную</span><select data-flport>${FL.ports.map(p => `<option value="${esc(p.port)}" ${FL.port === p.port ? "selected" : ""}>${esc(p.desc || p.port)} (${esc(p.port)})</option>`).join("")}</select></label>`;
+    h += `<div class="row act"><button type="button" data-flgo ${FL.busy ? "disabled" : ""}>${FL.how === "download" ? "Собрать прошивку" : "Прошить"}</button></div>`;
+  }
+  return h + flStatus();
+}
+const flSay = (t, kind = "", busy = false) => { FL.st = t; FL.kind = kind; FL.busy = busy; render(); };
+async function flGo() {
+  const d = FDEV[FL.dev]; if (!d || FL.busy) return;
+  try {
+    if (d.k === "rp" && FL.how === "ha") {
+      flSay("Ищу плату…", "", true);
+      const s = await api("api/rp/scan", {});
+      if (!s.boards.length) return flSay("Плата не найдена. Проверьте кабель (нужен кабель с передачей данных) и что кнопку BOOT держали в момент подключения, затем нажмите «Прошить» ещё раз.", "bad");
+      flSay("Записываю прошивку… обычно до минуты", "", true);
+      const r = await api("api/rp/flash", {module: FL.dev});
+      FL.done = true; return flSay(`Плата прошита за ${r.seconds} с и перезагрузилась.`, "ok");
+    }
+    if (d.k === "rp" && FL.how === "browser") {
+      flSay("Скачиваю прошивку…", "", true);
+      const resp = await fetch(`api/rp/uf2/${FL.dev}`); if (!resp.ok) throw new Error("файл прошивки недоступен");
+      const blob = await resp.blob();
+      flSay("Выберите диск RPI-RP2…", "", true);
+      const pick = window.showDirectoryPicker || window.top.showDirectoryPicker;
+      const dir = await pick.call(window.showDirectoryPicker ? window : window.top, {mode: "readwrite"});
+      const fh = await dir.getFileHandle("firmware.uf2", {create: true}), w = await fh.createWritable();
+      flSay("Записываю…", "", true);
+      try { await w.write(blob); await w.close(); } catch (e) { /* плата перезагружается сразу после записи */ }
+      FL.done = true; return flSay("Файл записан — плата перезагрузилась с новой прошивкой (диск RPI-RP2 пропал).", "ok");
+    }
+    if (d.k === "s3" && FL.how === "ha") {
+      if (!FL.port) {
+        flSay("Ищу плату…", "", true);
+        const r = await api("api/esp32/ports", {}); FL.ports = r.ports;
+        if (!r.ports.length) return flSay("Плата не найдена. Проверьте кабель и что он подключён к компьютеру с Home Assistant, затем нажмите «Прошить» ещё раз.", "bad");
+        FL.port = r.ports[0].port;
+        if (r.ports.length > 1) return flSay("Выберите плату в списке и нажмите «Прошить».");
+      }
+      const net = SNET && SNET.ssid ? {ssid: SNET.ssid, password: SNET.password, host: SNET.host} : {};
+      flSay("Начинаю…", "", true);
+      await api("api/esp32/flash", {module: FL.dev, port: FL.port, net});
+      for (;;) {
+        await new Promise(z => setTimeout(z, 1000));
+        let j; try { j = await api("api/esp32/flash_status"); } catch (e) { continue; }
+        if (j.state === "run") { flSay(`${j.text}${j.pct ? " · " + j.pct + " %" : ""}`, "", true); continue; }
+        if (j.state === "error") return flSay(j.text, "bad");
+        FL.done = true; return flSay(j.text.replace(/^готово —\s*/i, "").replace(/^./, c => c.toUpperCase()), "ok");
+      }
+    }
+    if (d.k === "s3" && FL.how === "browser") {
+      flSay("Скачиваю прошивку…", "", true);
+      const parts = [];
+      for (const [n, a] of ESP_PARTS) { const r = await fetch(`api/esp32/${FL.dev}/${n}`); if (!r.ok) throw new Error("файл прошивки недоступен"); parts.push([new Uint8Array(await r.arrayBuffer()), a]); }
+      flSay("Выберите порт платы в окне браузера…", "", true);
+      const port = await serialApi().requestPort();
+      const {ESPLoader, Transport} = await loadEsptool();
+      const loader = new ESPLoader({transport: new Transport(port, true), baudrate: 460800, terminal: {clean() {}, writeLine() {}, write() {}}});
+      flSay("Подключаюсь к плате… (если долго — зажмите BOOT и нажмите RESET)", "", true);
+      await (loader.main || loader.main_fn).call(loader);
+      const fileArray = parts.map(([u8, address]) => { let bin = ""; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return {data: bin, address}; });
+      await (loader.writeFlash || loader.write_flash).call(loader, {fileArray, flashSize: "keep", flashMode: "keep", flashFreq: "keep", eraseAll: false, compress: true,
+        reportProgress: (i, w, t) => flSay(`Записываю прошивку: ${Math.round(((i + w / t) / fileArray.length) * 100)} %`, "", true)});
+      if (loader.after) await loader.after("hard_reset"); else await loader.hard_reset();
+      try { await loader.transport.disconnect(); } catch (e) {}
+      if (SNET && SNET.ssid) { flSay("Передаю Wi-Fi на плату…", "", true); const okn = await espProvision(port); FL.done = true;
+        return flSay(okn ? "Плата прошита, Wi-Fi передан." : "Плата прошита. Wi-Fi передать не удалось — его можно ввести на самом экране: Настройки → WiFi.", "ok"); }
+      FL.done = true; return flSay("Плата прошита и перезагрузилась.", "ok");
+    }
+    if (d.k === "esphome") {
+      const r = flRole();
+      if (!ESP?.wifi_ok) return flSay("Сначала укажите Wi-Fi и нажмите «Сохранить» — без него плата не подключится к сети.", "bad");
+      let port = null;
+      if (FL.how === "ha") {
+        if (!FL.port) {
+          flSay("Ищу плату…", "", true);
+          const ports = ((await fetch(ESP.addon.ingress_url + "serial-ports").then(x => x.json()).catch(() => [])) || []).filter(p => p.port && p.port !== "OTA");
+          FL.ports = ports;
+          if (!ports.length) return flSay("Плата не найдена. Проверьте кабель и что он подключён к компьютеру с Home Assistant, затем нажмите «Прошить» ещё раз.", "bad");
+          FL.port = ports[0].port;
+          if (ports.length > 1) return flSay("Выберите плату в списке и нажмите «Прошить».");
+        }
+        port = FL.port;
+      }
+      flSay("Идёт прошивка — ход виден в окне", "", true);
+      const vm = valveSel[r] && valveSel[r] !== "other" ? valveSel[r] : null;
+      const names = r === "water-filter" && FL.dev === "wsoft" ? {device_name: "water-softener", friendly_name: "Умягчитель"} : null;
+      const okk = await flashEsp(r, {port, board: boardSel[r], method: FL.how, ...(vm ? {valve_model: vm} : {}), ...(names ? {names} : {})});
+      if (!okk) return flSay("Не получилось — подробности в окне прошивки. Можно попробовать ещё раз.", "bad");
+      ESP = null; FL.done = true;
+      if (FL.from === "setup") { await new Promise(z => setTimeout(z, 3000)); const prev = {...draft.devices}; await refresh();
+        for (const [rk] of ROLES3) { const dk = slot(rk); if (draft.use?.[rk] && !prev[dk] && S.ha.devices?.[dk]) draft.devices[dk] = S.ha.devices[dk].id; } }
+      return flSay("Плата прошита и добавлена в Home Assistant.", "ok");
+    }
+  } catch (e) { flSay(e.name === "NotFoundError" || e.name === "AbortError" ? "" : "Ошибка: " + e.message, e.name === "NotFoundError" || e.name === "AbortError" ? "" : "bad"); }
+}
+function wzStart() {
+  const first = !S.ha?.entry;
+  return `<div class="card wz"><div class="wzhead"><h2>${first ? "Добро пожаловать в «Бойлерную»" : "Мастер настройки"}</h2><div class="hint">${first ? "Начнём. " : ""}Что хотите сделать?</div></div>
+    <div class="bigopts two">
+      <button type="button" class="bigopt" data-wzmode="setup"><span class="bi">🏠</span><b>${first ? "Настроить систему" : "Изменить настройку системы"}</b><small>что есть в доме, связь с Home Assistant, зоны, уведомления, панели — по шагам</small></button>
+      <button type="button" class="bigopt" data-wzmode="flash"><span class="bi">⚡</span><b>Прошить плату</b><small>записать прошивку «Бойлерной» в одну плату по USB — новую, заменённую или любую другую</small></button>
+    </div>
+    ${first ? `<div class="hint" style="margin-top:12px">Если платы ещё не прошиты — можно начать с «Прошить плату», а потом вернуться к настройке. Или сразу «Настроить систему»: прошить можно и по ходу.</div>` : ""}
+    ${!first ? `<div class="footer"><span></span><button class="secondary" id="cancelwiz">Закрыть мастер</button></div>` : ""}</div>`;
+}
+function flWizard() {
+  return `<div class="card wz">${flPage()}
+    <div class="footer"><button class="secondary" data-flback ${FL.busy ? "disabled" : ""}>← Назад</button>
+    ${FL.from === "setup" ? `<button class="ghost" data-flexit>Вернуться к настройке</button>` : S.ha?.entry ? `<button class="ghost" id="cancelwiz">Закрыть мастер</button>` : ""}</div></div>`;
 }
 
 // ---------- мастер ----------
 function skipStep(i) {
-  const heat = draft.devices.heating_device && draft.devices.heating_device !== "__new__";
-  if (i === 1) return !Object.values(draft.devices).includes("__new__") && !modFlashNeeded() && !draft.use?.heating_device;
-  if (i === 2 || i === 4 || i === 5) return !heat;
+  if (i === 2 || i === 4 || i === 5) return !draft.devices.heating_device;   // зоны, энергия, погода - только с отоплением
   return false;
 }
-const STEPS = [["Устройства", secDevices], ["Прошивка", secFlash], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
+const STEPS = [["Что есть в доме", secHave], ["Подключение", secLink], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
 function wizard() {
+  if (!WZ.mode) return wzStart();
+  if (WZ.mode === "flash" || FL.open) return flWizard();
   const s = STEPS[step];
-  return `<div class="card"><div class="steps">${STEPS.map((x, i) => i !== step && skipStep(i) ? "" : `<span class="step ${i === step ? "on" : i < step ? "done" : ""}">${i < step ? "✓ " : ""}${x[0]}</span>`).join("")}</div>
+  return `<div class="card wz"><div class="steps">${STEPS.map((x, i) => i !== step && skipStep(i) ? "" : `<span class="step ${i === step ? "on" : i < step ? "done" : ""}">${i < step ? "✓ " : ""}${x[0]}</span>`).join("")}</div>
   <div id="sec">${s[1]()}</div>
-  <div class="footer"><div class="row"><button class="secondary" id="back" ${step === 0 ? "disabled" : ""}>Назад</button>${rewiz ? `<button class="ghost" id="cancelwiz">Отменить мастер</button>` : ""}</div>
-  ${step < STEPS.length - 1 ? `<button id="next">Далее</button>` : `<button id="finish">Готово — применить</button>`}</div></div>`;
+  <div class="footer"><div class="row"><button class="secondary" id="back">← Назад</button>${rewiz ? `<button class="ghost" id="cancelwiz">Закрыть мастер</button>` : ""}</div>
+  ${step < STEPS.length - 1 ? `<button id="next">Далее →</button>` : `<button id="finish">Готово — применить</button>`}</div></div>`;
 }
 
 async function saveAll(withDash) {
   if (busy) return; busy = true; render();
   try {
     await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old, ...(draft.use && schemeOf() ? {water_scheme: schemeOf()} : {})});
-    rewiz = false;
+    rewiz = false; WZ.mode = ""; flReset();
     if (withDash) await api("api/dashboards", {action: "apply", names: null, hide_old: draft.hide_old});
     toast(withDash ? "Готово: настройки применены, панели созданы" : "Сохранено");
     GAS = null;
@@ -2118,11 +2380,11 @@ function render() {
     else {
       const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (!T.some(t => t[0] === tab)) tab = "overview";
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevices, ctrlH: secCtrlH, ctrlW: secCtrlW, upd: secUpdates}[tab];
+      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, upd: secUpdates}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${t}</button>`).join("")}</div>`;
-      const noSave = tab === "ctrlH" || tab === "ctrlW" || tab === "upd" || tab === "dash";
+      const noSave = tab === "ctrlH" || tab === "ctrlW" || tab === "upd" || tab === "dash" || tab === "devices";
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
   }
@@ -2135,18 +2397,15 @@ function render() {
   on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("restart", async () => { busy = true; render(); try { await api("api/reboot_ha", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
-  on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); });
+  on("back", () => { if (step === 0) { WZ.mode = ""; return render(); } step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
   on("next", () => {
-    if (step === 0) { const u = draft.use || {};
-      if (!ROLES3.some(([k]) => u[k])) return toast("Отметьте хотя бы одно устройство", true);
-      const miss = ROLES3.find(([k]) => u[k] && !draft.devices[slot(k)]); if (miss) return toast(`«${miss[2]}»: выберите контроллер или «Прошить новую плату»`, true); }
+    if (step === 0) { const u = draft.use || {}; if (!ROLES3.some(([k]) => u[k])) return toast("Нажмите хотя бы на одно устройство", true); }
+    if (step === 1) { const miss = ROLES3.filter(([k]) => draft.use?.[k] && !draft.devices[slot(k)]);
+      if (miss.length && !confirm(`Не выбрана плата: ${miss.map(m => m[2]).join(", ")}. Продолжить без неё? Подключить можно потом в мастере.`)) return; }
     if (step === 4 && energyBad()) return toast(energyBad(), true);
-    if (step === 1 && Object.values(draft.devices).includes("__new__")) {
-      if (!confirm("Новые платы ESP ещё не появились в Home Assistant. Продолжить без них? Их можно будет добавить позже на вкладке «Устройства».")) return;
-      for (const k in draft.devices) if (draft.devices[k] === "__new__") draft.devices[k] = ""; }
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
-  on("cancelwiz", () => { rewiz = false; draft = null; initDraft(); tab = "devices"; render(); });
+  on("cancelwiz", () => { rewiz = false; WZ.mode = ""; flReset(); draft = null; initDraft(); tab = "devices"; render(); });
   on("save", () => { if (tab === "energy" && energyBad()) return toast(energyBad(), true); saveAll(false); });
   on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });

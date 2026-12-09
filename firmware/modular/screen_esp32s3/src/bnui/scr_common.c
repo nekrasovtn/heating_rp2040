@@ -480,7 +480,7 @@ void su_settings_build(lv_obj_t* parent) {
   su_stepper(&S->boil, r, 140, step_cb, 1);
   lv_obj_align(S->boil.box, LV_ALIGN_RIGHT_MID, 0, 0);
 
-  r = srow(parent, &bn_i20_arrowsclockwise, C_ACCENT, "Рециркуляция", "насос раз в … минут", false);
+  r = srow(parent, &bn_i20_arrowsclockwise, C_ACCENT, "Рециркуляция", "интервал включения насоса", false);
   su_stepper(&S->rec, r, 140, step_cb, 2);
   lv_obj_align(S->rec.box, LV_ALIGN_RIGHT_MID, 0, 0);
 
@@ -634,7 +634,7 @@ lv_obj_t* su_zone_popup(lv_obj_t* scr) {
   lv_obj_t* line = su_box(c, 24, 238, 372, 1);
   lv_obj_set_style_bg_color(line, g_th->ink, 0);
   lv_obj_set_style_bg_opa(line, g_th->dark ? 22 : 26, 0);
-  z->chip = su_pill(c, "ожидает", C_MUTED);
+  z->chip = su_pill(c, "тепло", C_MUTED);
   lv_obj_set_pos(z->chip, 24, 258);
   z->barv = su_text(c, &bn_f14, C_INK2, "");
   lv_obj_align(z->barv, LV_ALIGN_TOP_RIGHT, -24, 260);
@@ -668,11 +668,11 @@ void su_zone_update(lv_obj_t* ov, const scr_model_t* m) {
     if (q->sp_edit) { lv_obj_clear_state(btn, LV_STATE_DISABLED); lv_obj_set_style_opa(btn, LV_OPA_COVER, 0); }
     else { lv_obj_add_state(btn, LV_STATE_DISABLED); lv_obj_set_style_opa(btn, 90, 0); }
   }
-  su_pill_set(z->chip, q->valve ? "греет" : q->active ? "ожидает" : "выключена", q->valve ? C_HEAT : C_MUTED);
+  su_pill_set(z->chip, q->valve ? "обогрев" : q->active ? "тепло" : "выключена", q->valve ? C_HEAT : C_MUTED);
   if (q->duty >= 0) { snprintf(b, sizeof b, "клапан %d %%", q->duty); lv_bar_set_value(z->bar, q->duty, LV_ANIM_ON); }
   else { snprintf(b, sizeof b, "клапан —"); lv_bar_set_value(z->bar, 0, LV_ANIM_OFF); }
   lv_label_set_text(z->barv, b);
-  lv_label_set_text(z->note, q->sp_edit ? "Новая цель уходит в котельную через пару секунд" : "Цель этой комнаты меняется в приложении");
+  lv_label_set_text(z->note, q->sp_edit ? "Новая цель уйдёт в котельную через пару секунд" : "Цель этой комнаты меняется в приложении");
 }
 
 // ---------- окно выбора вида ----------
