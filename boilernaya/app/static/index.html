@@ -338,6 +338,11 @@ function bindInputs(root) {
   root.querySelectorAll("[data-rpdisk]").forEach(el => el.onclick = () => rpDisk(el.dataset.rpdisk));
   root.querySelectorAll("[data-espmod]").forEach(el => el.onclick = () => espModFlash(el.dataset.espmod));
   root.querySelectorAll("[data-espnet]").forEach(el => el.onclick = () => espModNet(el.dataset.espnet));
+  root.querySelectorAll("[data-devedit]").forEach(el => el.onclick = () => { DEVEDIT[el.dataset.devedit] = true; render(); });
+  root.querySelectorAll("[data-espscan]").forEach(el => el.onclick = () => espHaScan(el.dataset.espscan));
+  root.querySelectorAll("[data-esphaflash]").forEach(el => el.onclick = () => espHaFlash(el.dataset.esphaflash));
+  root.querySelectorAll("[data-esphanet]").forEach(el => el.onclick = () => espHaNet(el.dataset.esphanet));
+  root.querySelectorAll("[data-espport]").forEach(el => el.onchange = () => { ESPPORT[el.dataset.espport] = el.value; });
   root.querySelectorAll("[data-snet]").forEach(el => el.addEventListener("input", () => { if (SNET) SNET[el.dataset.snet] = el.value; }));
   root.querySelectorAll("[data-rpscan]").forEach(el => el.onclick = async () => { const m = el.dataset.rpscan;
     try { const r = await api("api/rp/scan", {}); rpState[m] = r.boards.length ? `найдено плат в режиме BOOT: ${r.boards.length}` : "плата не найдена: зажмите BOOT и подключите USB к компьютеру с HA"; }
@@ -473,6 +478,7 @@ function slot(k) { return k === "softener_device" && soloSoft() ? "water_device"
 function isSalt() { return (draft?.use ? schemeOf() : S.settings?.water_scheme) === "salt"; }
 function roleTitle(role) { return role === "water-filter" && isSalt() ? "Умягчитель (комбинированный фильтр)" : ROLE_TITLE[role]; }
 function wLbl(t) { return isSalt() ? t.replace(/Обезжелезивание \(Оксидайзер\)/g, "Умягчитель").replace(/оксидайзер/g, "умягчитель").replace(/Оксидайзер/g, "Умягчитель") : t; }
+const DEVEDIT = {};
 let DISC = null, DISCKEY = {}, rewiz = false, WIFI = {edit: false, ssid: "", pass: ""};
 function loadDisc() { DISC = DISC || "…"; api("api/esp/discover").then(d => { DISC = d; render(); }).catch(() => { DISC = []; render(); }); }
 function wifiBlock() {
@@ -538,6 +544,7 @@ function secDevices() {
         ${k === "heating_device" ? sysPick() : ""}
         ${k === "softener_device" && soloSoft() ? `<div class="hint" style="margin-top:8px">Клапан один — плата прошивается полной прошивкой водоочистки: сама считает соль, ресурс, BB20 и шлёт уведомления. Если на ней сейчас прошивка «второго умягчителя», её нужно прошить заново.</div>` : ""}
         ${isNew ? `<div class="hint" style="margin-top:8px">На следующем шаге выберете модель платы и способ прошивки.</div>`
+          : v && !DEVEDIT[dk] ? `<div class="row" style="margin-top:10px;gap:8px"><span class="muted">Контроллер в Home Assistant:</span><b>${esc((devs.find(d => d.id === v) || {}).name || S.ha?.devices?.[dk]?.name || v)}</b><button type="button" class="ghost" data-devedit="${dk}">Сменить</button></div>`
           : `<label class="field" style="margin-top:10px"><span>Какой это контроллер в Home Assistant</span>${select(dk, v, devs, devs.length ? "— выберите —" : "— в Home Assistant нет контроллеров ESPHome —", "data-dev")}</label>
              ${!devs.length ? `<div class="hint">Если плата прошита, но не видна — она могла не добавиться в HA (например, после переустановки). Посмотрите список «Найдены в сети» ниже или прошейте плату заново.</div>` : ""}`}</div>` : ""}</div>`; };
   return `<h2>Устройства</h2><div class="hint">Отметьте, что есть в доме. Можно только отопление, только водоочистку или всё сразу. Для каждой платы укажите, работает ли она уже или её нужно прошить.</div>
@@ -1847,7 +1854,7 @@ async function flashEsp(role, opts = {}) {
         else { b.disabled = false; b.textContent = "Искать ещё раз"; } }; });
     }
     // browser: прошить прямо отсюда через Web Serial
-    if (!serialApi()) throw new Error("браузер не дал доступ к USB. Откройте приложение в отдельной вкладке (кнопка «Открыть отдельно» на шаге прошивки) или выберите «Скачать прошивку».");
+    if (!serialApi()) throw new Error(serialProblem().replace("«USB к компьютеру с Home Assistant»", "«USB к компьютеру с HA» или «Скачать прошивку»") || "браузер не дал доступ к USB");
     m.status("Прошивка собрана. Подключите плату к USB этого компьютера и нажмите кнопку.", "ok");
     const a = m.act(`<div class="row"><button type="button" data-ser>Подключиться к плате и прошить</button></div>`);
     return await new Promise(res => { const b = a.querySelector("[data-ser]"); b.onclick = async () => {
@@ -1869,6 +1876,49 @@ const RP_INFO = {
   thermo: ["Термостат комнаты (ESP32-S3)", "Та же плата 4\" 480×480. После прошивки: долгое нажатие на название → выберите зону (1–7). Обновляется из приложения."],
 };
 const ESP_MODS = ["screen", "thermo"];
+const ESP_FLASH = [["ha", "USB к компьютеру с Home Assistant", "плата подключена к мини-ПК / Raspberry Pi с HA — прошьёт приложение, подходит любой браузер"],
+  ["browser", "USB к этому компьютеру", "плата подключена сюда — прошьёт браузер (Chrome, Edge, Opera, Яндекс на компьютере)"],
+  ["download", "Скачать файлы", "4 файла с адресами — для esptool / ESP Flash Download Tool"]];
+const ESPPORTS = {}, ESPPORT = {};
+// Почему браузер не даст доступ к USB (пусто - всё в порядке)
+function serialProblem() {
+  if (!window.isSecureContext) return "Home Assistant открыт по http — браузеры дают доступ к USB только по https. Выберите «USB к компьютеру с Home Assistant» или откройте HA по https-адресу.";
+  if (!navigator.serial) {
+    try { if (window.top !== window && window.top.navigator.serial) return ""; } catch (e) {}
+    if (/Android|iPhone|iPad/i.test(navigator.userAgent)) return "На телефоне браузер не работает с USB-платами. Выберите «USB к компьютеру с Home Assistant».";
+    if (window.top !== window) return "Браузер не даёт доступ к USB внутри окна Home Assistant — откройте приложение в отдельной вкладке (кнопка ниже) или выберите «USB к компьютеру с Home Assistant».";
+    return "Этот браузер не умеет работать с USB-платами (нужен Chrome, Edge, Opera или Яндекс на компьютере). Выберите «USB к компьютеру с Home Assistant».";
+  }
+  return "";
+}
+async function espHaScan(m) {
+  rpState[m] = "ищу плату…"; render();
+  try { const r = await api("api/esp32/ports", {}); ESPPORTS[m] = r.ports; ESPPORT[m] = r.ports[0]?.port || "";
+    rpState[m] = r.ports.length ? `найдено: ${r.ports.length}` : "плата не найдена — проверьте кабель (нужен кабель с данными) и подключение к компьютеру с HA"; }
+  catch (e) { rpState[m] = "ошибка: " + e.message; }
+  render();
+}
+async function espHaFlash(m) {
+  if (!ESPPORT[m]) return espHaScan(m);
+  loadSnet();
+  try { await api("api/esp32/flash", {module: m, port: ESPPORT[m], net: SNET && SNET.ssid ? {ssid: SNET.ssid, password: SNET.password, host: SNET.host} : {}}); }
+  catch (e) { rpState[m] = "ошибка: " + e.message; return render(); }
+  const poll = async () => {
+    let j; try { j = await api("api/esp32/flash_status"); } catch (e) { setTimeout(poll, 2000); return; }
+    rpState[m] = j.state === "run" ? `${j.text}${j.pct ? " · " + j.pct + " %" : ""}` : j.text; render();
+    if (j.state === "run") setTimeout(poll, 1000);
+  };
+  poll();
+}
+async function espHaNet(m) {
+  if (!ESPPORT[m]) return espHaScan(m);
+  if (!SNET || !SNET.ssid) { rpState[m] = "укажите сеть WiFi"; return render(); }
+  rpState[m] = "передаю WiFi…"; render();
+  try { const r = await api("api/esp32/provision", {port: ESPPORT[m], net: {ssid: SNET.ssid, password: SNET.password, host: SNET.host}});
+    rpState[m] = r.ok ? "WiFi передан — плата подключится к сети" : "плата не ответила (нужна прошивка 1.2+; нажмите RESET и повторите)"; }
+  catch (e) { rpState[m] = "ошибка: " + e.message; }
+  render();
+}
 const ESP_PARTS = [["bootloader.bin", 0x0], ["partitions.bin", 0x8000], ["boot_app0.bin", 0xE000], ["firmware.bin.gz", 0x10000]];
 // программа прошивки: из приложения (без интернета на ноутбуке), иначе - из интернета
 async function loadEsptool() {
@@ -1878,7 +1928,7 @@ async function loadEsptool() {
 async function espModFlash(m) {
   const say = t => { rpState[m] = t; render(); };
   try {
-    if (!serialApi()) throw new Error("браузер не дал доступ к USB — откройте приложение в отдельной вкладке Chrome/Edge или скачайте файлы");
+    if (!serialApi()) throw new Error(serialProblem() || "браузер не дал доступ к USB");
     say("скачиваю прошивку…");
     const parts = [];
     for (const [n, a] of ESP_PARTS) { const r = await fetch(`api/esp32/${m}/${n}`); if (!r.ok) throw new Error("файл прошивки недоступен"); parts.push([new Uint8Array(await r.arrayBuffer()), a]); }
@@ -1921,7 +1971,7 @@ async function espProvision(port) {
 async function espModNet(m) {
   const say = t => { rpState[m] = t; render(); };
   try {
-    if (!serialApi()) throw new Error("браузер не дал доступ к USB — откройте приложение в отдельной вкладке Chrome/Edge");
+    if (!serialApi()) throw new Error(serialProblem() || "браузер не дал доступ к USB");
     if (!SNET || !SNET.ssid) throw new Error("укажите сеть WiFi");
     say("выберите порт платы…");
     const port = await serialApi().requestPort();
@@ -1954,18 +2004,24 @@ function rpFlashCard(title, wizard) {
     ${mods.map(R).join("")}
     ${rest.length ? `<details class="cl" style="margin-top:10px"><summary>Уже работают (${rest.map(m => esc(RP_INFO[m][0].replace(/ \(.*\)$/, "").toLowerCase())).join(", ")}) — прошить при необходимости</summary>${rest.map(R).join("")}</details>` : ""}</div>`;
 }
-function rpModCard(m) { const esp = ESP_MODS.includes(m); rpSel[m] = rpSel[m] || (esp ? "browser" : "ha"); const st = rpState[m] || "", sel = rpSel[m];
-      if (esp) return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
-      <div class="opts" style="margin-top:6px">${[["browser", "USB к этому компьютеру", "плата подключена USB-кабелем сюда, браузер (Chrome/Edge) прошьёт сам"], ["download", "Скачать файлы", "4 файла с адресами — для esptool / ESP Flash Download Tool"]].map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
-      ${sel === "browser" ? snetBlock(m) : ""}
-      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${sel === "browser" ? `<button type="button" data-espmod="${m}">Прошить</button><button type="button" class="secondary" data-espnet="${m}">Передать WiFi</button>` : ESP_PARTS.map(([n, a]) => `<a class="btn" style="background:var(--chip);color:var(--ink)" href="api/esp32/${m}/${n}">0x${a.toString(16).toUpperCase()}</a>`).join("")}
+function rpModCard(m) { const esp = ESP_MODS.includes(m); rpSel[m] = rpSel[m] || (esp ? (serialProblem() ? "ha" : "browser") : "ha"); const st = rpState[m] || "", sel = rpSel[m];
+      if (esp) { const prob = sel === "browser" ? serialProblem() : "";
+        return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
+      <div class="opts" style="margin-top:6px">${ESP_FLASH.map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
+      ${sel !== "download" ? snetBlock(m) : ""}
+      ${prob ? `<div class="hint" style="color:var(--bad);margin-top:8px">${prob}</div>` : ""}
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${
+        sel === "ha" ? `<button type="button" class="secondary" data-espscan="${m}">Найти плату</button><select data-espport="${m}" style="max-width:260px">${(ESPPORTS[m] || []).length ? ESPPORTS[m].map(p => `<option value="${esc(p.port)}" ${ESPPORT[m] === p.port ? "selected" : ""}>${esc(p.name)} (${esc(p.port)})</option>`).join("") : `<option value="">— сначала «Найти плату» —</option>`}</select><button type="button" data-esphaflash="${m}">Прошить</button><button type="button" class="secondary" data-esphanet="${m}">Передать WiFi</button>`
+        : sel === "browser" ? (prob ? `<a class="btn secondary" href="${esc(location.href)}" target="_blank">Открыть в отдельной вкладке ↗</a>` : `<button type="button" data-espmod="${m}">Прошить</button><button type="button" class="secondary" data-espnet="${m}">Передать WiFi</button>`)
+        : ESP_PARTS.map(([n, a]) => `<a class="btn" style="background:var(--chip);color:var(--ink)" href="api/esp32/${m}/${n}">0x${a.toString(16).toUpperCase()}</a>`).join("")}
         ${st ? `<span class="muted">${esc(st)}</span>` : ""}</div>
-      ${sel === "download" ? `<div class="hint">Записать по адресам 0x0, 0x8000, 0xE000, 0x10000 (не стирая всю память — так сохранятся настройки). Прошивка через USB к компьютеру с HA для плат ESP32 пока недоступна.</div>` : ""}</div>`;
+      ${sel === "ha" ? `<div class="hint">Подключите экран USB-кабелем к мини-ПК / Raspberry Pi, где работает Home Assistant. Прошивку делает само приложение — подходит любой браузер и телефон. Если плата не находится или не подключается — зажмите BOOT и нажмите RESET.</div>` : ""}
+      ${sel === "download" ? `<div class="hint">Записать по адресам 0x0, 0x8000, 0xE000, 0x10000 (не стирая всю память — так сохранятся настройки).</div>` : ""}</div>`; }
       return `<div class="ucard" style="margin-top:10px"><b>${esc(RP_INFO[m][0])}</b><div class="muted">${esc(RP_INFO[m][1])}</div>
       <div class="opts" style="margin-top:6px">${RP_FLASH.map(([k, t, d]) => `<div class="radio ${sel === k ? "on" : ""}" data-rpm="${m}" data-k="${k}"><input type="radio" ${sel === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
       <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">${
         sel === "ha" ? `<button type="button" class="secondary" data-rpscan="${m}">Найти плату</button><button type="button" data-rpflash="${m}">Прошить</button>`
-        : sel === "browser" ? (window.showDirectoryPicker ? `<button type="button" data-rpdisk="${m}">Выбрать диск RPI-RP2 и записать</button>` : `<span class="badpill">этот браузер не умеет записывать на диск — используйте Chrome/Edge или «Скачать файл»</span>`)
+        : sel === "browser" ? (window.showDirectoryPicker ? `<button type="button" data-rpdisk="${m}">Выбрать диск RPI-RP2 и записать</button>` : `<span class="badpill">${!window.isSecureContext ? "HA открыт по http — запись на диск из браузера только по https; выберите «USB к компьютеру с HA» или «Скачать файл»" : "этот браузер не умеет записывать на диск — используйте Chrome/Edge/Opera или «Скачать файл»"}</span>`)
         : `<a class="btn" href="api/rp/uf2/${m}" download="${m}_firmware.uf2">Скачать ${m}_firmware.uf2</a>`}
         ${st ? `<span class="muted">${esc(st)}</span>` : ""}</div>
       ${sel === "download" ? `<div class="hint">Зажмите BOOT на плате, подключите её USB к компьютеру — появится диск RPI-RP2. Скопируйте на него файл; плата перезагрузится сама.</div>` : ""}</div>`; }
@@ -2005,7 +2061,7 @@ function secFlash() {
     <div class="lbl2">Как прошить</div>
     <div class="opts">${FLASH_METHODS.map(([k, t, d]) => `<div class="radio ${flashSel[role] === k ? "on" : ""}" data-fm="${role}" data-k="${k}"><input type="radio" ${flashSel[role] === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`).join("")}</div>
     ${flashSel[role] === "ha" ? `<div class="row" style="margin-top:10px"><button class="secondary" data-ports="${role}">Найти плату на USB</button><select data-port="${role}" style="max-width:280px"><option value="">— сначала найдите порт —</option></select><button data-flash="${role}">Прошить</button></div>`
-      : `<div class="row" style="margin-top:10px">${flashSel[role] === "browser" && !serialApi() ? `<span class="badpill">браузер не дал доступ к USB в окне приложения</span><a class="btn" style="background:var(--chip);color:var(--ink)" href="${esc(location.href)}" target="_blank">Открыть отдельно ↗</a>` : ""}<button data-flash="${role}">${flashSel[role] === "browser" ? "Собрать и прошить" : "Собрать и скачать"}</button></div>`}</div>`; }
+      : `<div class="row" style="margin-top:10px">${flashSel[role] === "browser" && serialProblem() ? `<div class="hint" style="color:var(--bad);flex-basis:100%">${esc(serialProblem().replace("«USB к компьютеру с Home Assistant»", "«USB к компьютеру с HA»"))}</div>${window.top !== window ? `<a class="btn" style="background:var(--chip);color:var(--ink)" href="${esc(location.href)}" target="_blank">Открыть отдельно ↗</a>` : ""}` : ""}<button data-flash="${role}">${flashSel[role] === "browser" ? "Собрать и прошить" : "Собрать и скачать"}</button></div>`}</div>`; }
   if (!want.length && !draft.use?.heating_device) h += `<div class="hint">Все выбранные контроллеры уже есть — прошивать ничего не нужно.</div>`;
   return h;
 }

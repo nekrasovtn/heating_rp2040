@@ -1312,6 +1312,77 @@ async def api_rp_uf2(req):
                         headers={"Content-Disposition": f'attachment; filename="{req.match_info["module"]}_firmware.uf2"'})
 
 
+# ---------- ESP32-S3 (экран, термостаты) через USB компьютера с HA ----------
+ESPJOB: dict = {"state": "idle", "text": "", "pct": 0, "module": ""}
+
+
+@routes.post("/api/esp32/ports")
+async def api_esp32_ports(_req):
+    import espflash
+    if not espflash.available():
+        return fail("В приложении нет программы прошивки (esptool). Обновите приложение «Бойлерная» "
+                    "(она ставится при сборке) или прошейте из браузера / файлами.")
+    ports = await asyncio.get_running_loop().run_in_executor(None, espflash.find_ports)
+    return ok({"ports": ports})
+
+
+async def _espjob(module: str, port: str, net: dict) -> None:
+    import espflash
+    loop = asyncio.get_running_loop()
+
+    def progress(text: str, pct: int) -> None:
+        ESPJOB.update(text=text, pct=pct)
+    try:
+        ESPJOB.update(state="run", text="скачиваю прошивку…", pct=0)
+        parts = [(addr, await esp_part(module, name)) for name, addr in ESP_PARTS.items()]
+        await loop.run_in_executor(None, espflash.flash, parts, port, progress)
+        if net.get("ssid"):
+            ESPJOB.update(text="передаю WiFi на плату…", pct=100)
+            await asyncio.sleep(1.5)
+            okn = await loop.run_in_executor(None, espflash.provision, port, net.get("ssid"), net.get("password", ""), net.get("host", ""))
+            ESPJOB.update(state="done", text="готово — прошито, WiFi передан" if okn else
+                          "прошито; WiFi не передан — нажмите RESET на плате и «Передать WiFi»")
+        else:
+            ESPJOB.update(state="done", text="готово — прошито (WiFi не задан)")
+        LOG.info("ESP32 %s прошит по USB HA (%s)", module, port)
+    except (HAError, espflash.FlashError) as err:
+        ESPJOB.update(state="error", text="ошибка: " + getattr(err, "message", str(err)))
+    except Exception as err:  # noqa: BLE001
+        LOG.exception("Прошивка ESP32 по USB HA")
+        ESPJOB.update(state="error", text=f"ошибка: {err}")
+
+
+@routes.post("/api/esp32/flash")
+async def api_esp32_flash(req):
+    """Прошить экран/термостат, подключённый по USB к компьютеру с HA; ход - /api/esp32/flash_status."""
+    b = await req.json()
+    if ESPJOB.get("state") == "run":
+        return fail("Уже идёт прошивка")
+    if b.get("module") not in ESP_MODULES or not b.get("port"):
+        return fail("Не выбрана плата")
+    net = b.get("net") or {}
+    if net.get("host") is not None:
+        s = load_settings(); s["screen_host"] = net.get("host") or ""; save_settings(s)
+    ESPJOB.update(state="run", text="начинаю…", pct=0, module=b["module"])
+    asyncio.get_running_loop().create_task(_espjob(b["module"], b["port"], net))
+    return ok({})
+
+
+@routes.post("/api/esp32/provision")
+async def api_esp32_provision(req):
+    import espflash
+    b = await req.json()
+    net = b.get("net") or {}
+    okn = await asyncio.get_running_loop().run_in_executor(None, espflash.provision, b.get("port", ""), net.get("ssid", ""),
+                                                          net.get("password", ""), net.get("host", ""))
+    return ok({"ok": okn})
+
+
+@routes.get("/api/esp32/flash_status")
+async def api_esp32_flash_status(_req):
+    return ok(ESPJOB)
+
+
 @routes.post("/api/rp/scan")
 async def api_rp_scan(_req):
     import rpflash

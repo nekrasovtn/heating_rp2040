@@ -7,6 +7,12 @@ RUN apk add --no-cache python3 py3-aiohttp
 RUN (timeout 180 apk add --no-cache libusb py3-usb \
      || echo "py3-usb недоступен - прошивка RP2040 через USB HA отключена") || true
 
+# esptool + pyserial - прошивка экрана и термостатов по USB компьютера с HA (из любого браузера).
+# Тоже необязательно: не поставилось - этот способ подскажет другой (браузер / файлы).
+RUN (timeout 300 apk add --no-cache py3-pyserial py3-pip py3-cryptography py3-yaml \
+     && timeout 300 pip3 install --no-cache-dir --break-system-packages "esptool>=4.7,<6" \
+     || echo "esptool недоступен - прошивка ESP32 через USB HA отключена") || true
+
 ARG BUILD_VERSION
 COPY app /app
 RUN echo "${BUILD_VERSION}" > /app/VERSION
