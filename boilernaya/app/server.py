@@ -2158,7 +2158,7 @@ async def esptool_js() -> bytes | None:
 
 
 async def ha_lan_host() -> str:
-    """IP Home Assistant в домашней сети - экран берёт с него обновления и подключается к MQTT."""
+    """IP Home Assistant в домашней сети - экран и термостаты берут с него обновления по WiFi."""
     try:
         info = await supervisor("GET", "/network/info")
         for itf in info.get("interfaces", []):
@@ -2174,15 +2174,14 @@ async def api_screen_netcfg(_req):
     """Сеть для экрана схемы и термостатов (передаётся им по USB после прошивки)."""
     sec, s = read_secrets(), load_settings()
     return ok({"ssid": sec.get("wifi_ssid", ""), "password": sec.get("wifi_password", ""),
-               "host": s.get("screen_host") or await ha_lan_host(),
-               "mqtt_user": s.get("screen_mqtt_user", ""), "mqtt_pass": s.get("screen_mqtt_pass", "")})
+               "host": s.get("screen_host") or await ha_lan_host()})
 
 
 @routes.post("/api/screen/netcfg")
 async def api_screen_netcfg_save(req):
     b = await req.json()
     s = load_settings()
-    for k, v in (("screen_host", "host"), ("screen_mqtt_user", "mqtt_user"), ("screen_mqtt_pass", "mqtt_pass")):
+    for k, v in (("screen_host", "host"),):
         if v in b:
             s[k] = str(b[v] or "")
     save_settings(s)

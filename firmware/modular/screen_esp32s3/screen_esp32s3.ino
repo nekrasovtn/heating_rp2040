@@ -2,7 +2,7 @@
 //  Модульная система «Бойлерная»: ЭКРАН СХЕМЫ (ESP32-S3, 4" 480×480, ST7701 + GT911)
 //
 //  Прошивка-пример 250706_Ekran_bez_mozgov без изменений в работе (интерфейс, регистры
-//  Modbus на адресе 66, MQTT, время по NTP), плюс:
+//  Modbus на адресе 66, время по NTP), плюс:
 //    * паспорт модуля и ОБНОВЛЕНИЕ ИЗ ПРИЛОЖЕНИЯ: по WiFi из Home Assistant (секунды),
 //      без WiFi - по шине RS-485 через модуль логики (около получаса);
 //    * имя/пароль WiFi и MQTT не в исходниках, а в памяти модуля (см. net_config.h, secrets_example.h).
@@ -11,7 +11,7 @@
 //      схема) - см. screen_views.h; на «Примере» вид меняется долгим нажатием на часы;
 //    * отрисовка в отдельной задаче, быстрые буферы (doDisplay.h) - анимации плавные;
 //    * с модулем логики 7.7: все зоны с названиями, котёл, фазы сети, уставки всех зон с экрана.
-//  v1.2: WiFi/MQTT - по USB сразу после прошивки из приложения или в настройках на экране;
+//  v1.2: WiFi - по USB сразу после прошивки из приложения или в настройках на экране;
 //    время вида «Пример» без интернета - от модуля логики.
 //
 //  v2.0: ЯДРО Arduino ESP32 3.x (ESP-IDF 5) - дисплей через esp_lcd: два кадра без разрывов,
@@ -20,19 +20,17 @@
 //  Partition Scheme: «16M Flash (3MB APP/9.9MB FATFS)» - ДВЕ области приложения, иначе
 //  обновление невозможно (экран сообщит «мала область» в приложении).
 //  Библиотеки: lvgl 8.3.11 (+ lv_conf.h), TAMC_GT911,
-//  PubSubClient, GParser, GyverNTP, BnModule (firmware/modular/lib).
+//  GParser, GyverNTP, BnModule (firmware/modular/lib).
 // =======================================================================
-#define SCREEN_FW_VERSION 200      // 2.0.0
+#define SCREEN_FW_VERSION 210      // 2.1.0: без MQTT (данные идут в HA через модуль логики и ESP-шлюз)
 #include <lvgl.h>
 #include "src/ui/ui.h"
 #include <WiFi.h>
-#include <PubSubClient.h>
 #include <GParser.h>
 #include <EEPROM.h>
 #include "doSetData.h"
 #include "doGetData.h"
 #include "doMbSlave.h"
-#include "doMqtt.h"          // MQTT модуль
 #include "doWiFi.h"
 #include "doDisplay.h"
 #include <GyverNTP.h>
@@ -56,9 +54,8 @@ void setup() {
   Serial1.begin(9600, SERIAL_8N1, 1, 2);
 
   // Инициализация сетевых компонентов
-  netConfigLoad();    // имя/пароль сети и MQTT - из памяти модуля
+  netConfigLoad();    // сеть и адрес HA - из памяти модуля
   setup_wifi();
-  mqttSetup();        // Инициализация MQTT
   NTP.begin(3);       // Запуск NTP клиента
 
   // Инициализация Modbus и дисплея
@@ -74,12 +71,11 @@ void loop() {
   unsigned long currentMillis = millis();
 
   // Обязательные частые вызовы
-  //mqttLoop();         // Обслуживание MQTT
   display_loop();     // Обслуживание дисплея (если задача отрисовки не запустилась)
   MBloop();           // Обслуживание Modbus
   viewsLoop();        // новые виды экрана: данные раз в секунду
-  netSerialPoll();    // WiFi/MQTT по USB из приложения
-  if (g_net_changed) { netApplyIfChanged(); mqttSetup(); }
+  netSerialPoll();    // WiFi и адрес HA по USB из приложения
+  netApplyIfChanged();
 
   // Обновление времени каждую секунду
   if (currentMillis - lastTimeUpdate >= TIME_UPDATE_INTERVAL) {
@@ -103,7 +99,6 @@ void loop() {
   // Обновление данных каждые 2 секунды
   if (currentMillis - lastDataUpdate >= DATA_UPDATE_INTERVAL) {
     lastDataUpdate = currentMillis;
-    mqttLoop();
     // Проверка и восстановление WiFi
     BN_LV_LOCK();
     wifi_loop_status();

@@ -1,37 +1,44 @@
 #pragma once
 // =======================================================================
-//  Сеть экрана (WiFi, MQTT) - не в исходниках, а в памяти модуля (NVS).
-//  Если при сборке есть secrets.h с непустыми значениями - они записываются в NVS
-//  (первая прошивка по USB из Arduino IDE). Прошивки из обновлений secrets.h не имеют
-//  и берут сохранённое. Нет ни того, ни другого - экран работает без WiFi (только RS-485).
-//  v1.2: WiFi и MQTT можно передать и без Arduino IDE:
+//  Сеть экрана / термостата: WiFi и адрес Home Assistant - в памяти модуля (NVS «bn_net»).
+//  Адрес HA нужен для обновления по WiFi (файл прошивки берётся из HA). MQTT не используется
+//  (v2.1): все данные идут по RS-485 через модуль логики и ESP-шлюз.
+//  Как задать:
 //   * по USB - приложение «Бойлерная» сразу после прошивки шлёт строку
-//     «BNCFG<TAB>сеть<TAB>пароль<TAB>адрес HA/MQTT<TAB>логин MQTT<TAB>пароль MQTT», модуль отвечает «BNCFG OK»;
-//   * на самом экране - в настройках (экранная клавиатура).
+//     «BNCFG<TAB>сеть<TAB>пароль<TAB>адрес HA», модуль отвечает «BNCFG OK»;
+//   * на самом экране - в настройках (экранная клавиатура);
+//   * при сборке в Arduino IDE - secrets.h (BN_WIFI_SSID, BN_WIFI_PASSWORD, BN_HA_HOST).
+//  Без сети модуль работает (только RS-485), обновляется по шине.
 // =======================================================================
 #include <Preferences.h>
+#include <WiFi.h>
 #if __has_include("secrets.h")
   #include "secrets.h"
-#else
+#endif
+#ifndef BN_WIFI_SSID
   #define BN_WIFI_SSID      ""
   #define BN_WIFI_PASSWORD  ""
-  #define BN_MQTT_SERVER    ""
-  #define BN_MQTT_USER      ""
-  #define BN_MQTT_PASSWORD  ""
+#endif
+#ifndef BN_HA_HOST
+  #ifdef BN_MQTT_SERVER                 // прежний secrets.h: адрес MQTT был адресом HA
+    #define BN_HA_HOST BN_MQTT_SERVER
+  #else
+    #define BN_HA_HOST ""
+  #endif
 #endif
 
-#include <WiFi.h>
-struct NetCfg { String ssid, pass, mqtt, mqttUser, mqttPass; };
+struct NetCfg { String ssid, pass, host; };
 inline NetCfg g_net;
 inline volatile bool g_net_changed = false;     // сеть сменили - переподключиться
 
-inline void netConfigSave(const String& ssid, const String& pass, const String& mqtt, const String& mu, const String& mp) {
+// ключ «mqtt» оставлен прежним: там же хранился адрес HA у прошивок 1.x
+inline void netConfigSave(const String& ssid, const String& pass, const String& host) {
   Preferences p;
   p.begin("bn_net", false);
-  p.putString("ssid", ssid); p.putString("pass", pass);
-  p.putString("mqtt", mqtt); p.putString("muser", mu); p.putString("mpass", mp);
+  p.putString("ssid", ssid); p.putString("pass", pass); p.putString("mqtt", host);
+  p.remove("muser"); p.remove("mpass");
   p.end();
-  g_net.ssid = ssid; g_net.pass = pass; g_net.mqtt = mqtt; g_net.mqttUser = mu; g_net.mqttPass = mp;
+  g_net.ssid = ssid; g_net.pass = pass; g_net.host = host;
   g_net_changed = true;
 }
 
@@ -42,13 +49,13 @@ inline void netSerialLine(Stream& s, String& buf) {
     if (c == '\r') continue;
     if (c != '\n') { if (buf.length() < 300) buf += c; continue; }
     if (buf.startsWith("BNCFG\t")) {
-      String f[5]; int from = 6;
-      for (int i = 0; i < 5; i++) {
+      String f[3]; int from = 6;
+      for (int i = 0; i < 3; i++) {
         int t = buf.indexOf('\t', from);
         f[i] = t < 0 ? buf.substring(from) : buf.substring(from, t);
         from = t < 0 ? buf.length() : t + 1;
       }
-      if (f[0].length()) { netConfigSave(f[0], f[1], f[2], f[3], f[4]); s.println("BNCFG OK"); }
+      if (f[0].length()) { netConfigSave(f[0], f[1], f[2]); s.println("BNCFG OK"); }
       else s.println("BNCFG ERR");
     }
     buf = "";
@@ -81,10 +88,8 @@ inline void netConfigLoad() {
   Preferences p;
   p.begin("bn_net", false);
   if (strlen(BN_WIFI_SSID)) {                    // собрано со своим secrets.h - запомнить
-    p.putString("ssid", BN_WIFI_SSID); p.putString("pass", BN_WIFI_PASSWORD);
-    p.putString("mqtt", BN_MQTT_SERVER); p.putString("muser", BN_MQTT_USER); p.putString("mpass", BN_MQTT_PASSWORD);
+    p.putString("ssid", BN_WIFI_SSID); p.putString("pass", BN_WIFI_PASSWORD); p.putString("mqtt", BN_HA_HOST);
   }
-  g_net.ssid = p.getString("ssid", ""); g_net.pass = p.getString("pass", "");
-  g_net.mqtt = p.getString("mqtt", ""); g_net.mqttUser = p.getString("muser", ""); g_net.mqttPass = p.getString("mpass", "");
+  g_net.ssid = p.getString("ssid", ""); g_net.pass = p.getString("pass", ""); g_net.host = p.getString("mqtt", "");
   p.end();
 }

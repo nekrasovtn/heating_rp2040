@@ -23,7 +23,7 @@ static char g_otaMd5[33] = {0};
 
 // вызывается библиотекой при команде «обновить»: true - качаем сами
 bool bnOtaStart(uint32_t size, const char* md5) {
-  if (WiFi.status() != WL_CONNECTED || !g_net.mqtt.length()) return false;
+  if (WiFi.status() != WL_CONNECTED || !g_net.host.length()) return false;
   g_otaSize = size; strncpy(g_otaMd5, md5, 32); g_otaReq = true;
   return true;
 }
@@ -31,7 +31,7 @@ bool bnOtaStart(uint32_t size, const char* md5) {
 void bnOtaLoop(BnSlave& bus) {
   if (!g_otaReq) return;
   g_otaReq = false;
-  String url = "http://" + g_net.mqtt + ":" + String(BN_HA_PORT) + "/local/rp2040/m" + String(bus.address()) + "/firmware.bin.gz";
+  String url = "http://" + g_net.host + ":" + String(BN_HA_PORT) + "/local/rp2040/m" + String(bus.address()) + "/firmware.bin.gz";
   HTTPClient http;
   http.setTimeout(15000);
   if (!http.begin(url) || http.GET() != 200 || (uint32_t)http.getSize() != g_otaSize) {

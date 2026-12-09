@@ -28,7 +28,7 @@ static void fillModel(scr_model_t& m) {
   m.wifi = WiFi.status() == WL_CONNECTED;
   m.brightness = g_bright;
   strncpy(m.ssid, g_net.ssid.c_str(), sizeof m.ssid - 1);
-  strncpy(m.host, g_net.mqtt.c_str(), sizeof m.host - 1);
+  strncpy(m.host, g_net.host.c_str(), sizeof m.host - 1);
   for (int i = 0; i < 3; i++) { m.ph_v[i] = NAN; m.ph_a[i] = NAN; }
   m.vent_have = false; m.vent_in = m.vent_out = NAN;
   m.ext = extFresh();
@@ -106,7 +106,7 @@ extern "C" void scr_ui_on_change(int id, int value) {
 
 // Сеть, введённая на самом экране (настройки -> WiFi). Пароль пустой - оставить прежний.
 extern "C" void bn_netedit_on_save(const char* ssid, const char* pass, const char* host) {
-  netConfigSave(String(ssid), strlen(pass) ? String(pass) : g_net.pass, String(host), g_net.mqttUser, g_net.mqttPass);
+  netConfigSave(String(ssid), strlen(pass) ? String(pass) : g_net.pass, String(host));
 }
 
 extern "C" void scr_ui_on_view(int v) {

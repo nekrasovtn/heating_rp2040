@@ -28,7 +28,7 @@
 //  Библиотеки: lvgl 8.3.11 (+ lv_conf.h из папки экрана),
 //  TAMC_GT911, BnModule (firmware/modular/lib).
 // =======================================================================
-#define THERMO_FW_VERSION 200      // 2.0.0
+#define THERMO_FW_VERSION 210      // 2.1.0: сеть - только WiFi и адрес HA
 #include <lvgl.h>
 #include <Preferences.h>
 #include <BnModule.h>
@@ -83,7 +83,7 @@ static void applyZone(int z) {
 }
 // Сеть, введённая на термостате (окно зоны -> «WiFi…»). Пароль пустой - оставить прежний.
 extern "C" void bn_netedit_on_save(const char* ssid, const char* pass, const char* host) {
-  netConfigSave(String(ssid), strlen(pass) ? String(pass) : g_net.pass, String(host), g_net.mqttUser, g_net.mqttPass);
+  netConfigSave(String(ssid), strlen(pass) ? String(pass) : g_net.pass, String(host));
 }
 extern "C" void thermo_ui_on_style(int s) {
   Preferences p; p.begin("bn_thermo", false); p.putUChar("style", (uint8_t)s); p.end();
@@ -129,7 +129,7 @@ void loop() {
     v.supply = t10(hr[25]); v.dhw_t = t10(hr[26]); v.kotel = t10(hr[27]);
     v.duty = v.ext ? (int)hr[28] : -1; v.fc_delta = t10(hr[29]);
     BN_LV_LOCK();
-    thermo_ui_set_net(g_net.ssid.c_str(), g_net.mqtt.c_str(), WiFi.status() == WL_CONNECTED);
+    thermo_ui_set_net(g_net.ssid.c_str(), g_net.host.c_str(), WiFi.status() == WL_CONNECTED);
     thermo_ui_update(&v);
     BN_LV_UNLOCK();
   }
