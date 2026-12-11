@@ -70,8 +70,6 @@ def build(root: Path, source_ref: str, output_dir: Path) -> tuple[Path, Path]:
             continue
         relative_path = path.relative_to(app_root).as_posix()
         data = path.read_bytes()
-        if not data:
-            raise ValueError(f"Application file is empty: {path}")
         payloads["application/" + relative_path] = data
         application_files[relative_path] = {
             "size": len(data),
