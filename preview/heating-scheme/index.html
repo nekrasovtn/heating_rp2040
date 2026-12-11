@@ -67,16 +67,6 @@ h1{font-size:clamp(28px,4vw,39px);line-height:1.12;letter-spacing:-.043em;font-w
 .scenario[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 16%,var(--solid));border-color:color-mix(in srgb,var(--accent) 27%,transparent);color:var(--ink)}
 .focus{font-size:12px}
 .focus select{background:transparent;padding:5px 8px;max-width:100%}
-.mobile-metrics{display:none}
-.mobile-metrics button{
-  min-width:0;padding:6px 5px 7px;text-align:center;border:1px solid var(--line);border-radius:10px;
-  background:color-mix(in srgb,var(--solid) 55%,transparent);
-}
-.mobile-metrics span,.mobile-metrics strong{display:block;white-space:nowrap;line-height:1.28}
-.mobile-metrics span{color:var(--muted-strong);font-size:11px}
-.mobile-metrics strong{margin-top:3px;font-size:clamp(14px,4.2vw,19px);font-variant-numeric:tabular-nums}
-.mobile-metrics .metric-sup{color:var(--hot-text)}
-.mobile-metrics .metric-ret{color:var(--cold-text)}
 .canvas{
   position:relative;overflow:hidden;border:1px solid var(--line);border-radius:16px;
   background:
@@ -120,6 +110,9 @@ svg .route.rec{--tone:var(--recirc)}
 svg .pipe,svg .rim,svg .motion{fill:none;stroke-linecap:round;stroke-linejoin:round}
 svg .rim{stroke:var(--solid);stroke-width:9;opacity:.65}
 svg .pipe{stroke:var(--tone);stroke-width:4.4;opacity:.29}
+svg .branch .pipe{stroke-width:3}
+svg .branch .rim{stroke-width:6.5}
+svg .branch .motion{stroke-width:1.7}
 svg .rec .pipe,svg .cw .pipe{stroke-dasharray:6 5}
 svg .rec .pipe{opacity:.53}
 svg .cw .pipe{opacity:.56}
@@ -146,12 +139,13 @@ svg .node:hover .hit,svg .node:focus-visible .hit,.node.route-selected .hit{
   stroke:color-mix(in srgb,var(--accent) 83%,var(--ink));stroke-width:1.7;
 }
 svg .port{fill:url(#metal);stroke:color-mix(in srgb,var(--ink) 21%,transparent)}
-svg .rail-edge{stroke:color-mix(in srgb,var(--ink) 15%,transparent);stroke-width:19;stroke-linecap:round}
-svg .rail{stroke-width:15;stroke-linecap:round;stroke:var(--tone)}
-svg .rail.supply{--tone:var(--heat)}
-svg .rail.return{--tone:var(--cold)}
+svg .rail-edge{stroke:color-mix(in srgb,var(--ink) 24%,var(--solid));stroke-width:10.5;stroke-linecap:round}
+svg .rail{stroke-width:7;stroke-linecap:round;stroke:var(--tone)}
+svg .rail.supply{--tone:color-mix(in srgb,var(--heat) 72%,var(--solid))}
+svg .rail.return{--tone:color-mix(in srgb,var(--cold) 72%,var(--solid))}
 svg .stopped .rail{opacity:.42}
-svg .rail-gloss{stroke:var(--solid);opacity:.57;stroke-width:2;stroke-linecap:round}
+svg .rail-gloss{stroke:var(--solid);opacity:.6;stroke-width:1.2;stroke-linecap:round}
+svg .mount{fill:url(#metal);stroke:var(--line)}
 svg .zone-current{font-size:16px;font-weight:735;letter-spacing:-.32px}
 svg .zone-plate{fill:color-mix(in srgb,var(--solid) 69%,transparent);stroke:var(--line)}
 svg .zone-plate.open{stroke:color-mix(in srgb,var(--heat) 38%,var(--line))}
@@ -224,7 +218,6 @@ dd{margin:0;text-align:right;font-weight:650}
   .scenario{padding:5px 7px;font-size:12px}
   .focus{flex:1}
   .focus select{width:auto}
-  .mobile-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:0 0 8px}
   .canvas{border-radius:13px}
   .legend{gap:7px 13px;font-size:11.5px}
 }
@@ -262,7 +255,6 @@ dd{margin:0;text-align:right;font-weight:650}
         <option value="tank">Подсветить нагрев бойлера</option><option value="water">Подсветить ГВС</option>
       </select></label>
     </div>
-    <div class="mobile-metrics" id="mobile-metrics" role="group" aria-label="Температуры контура"></div>
     <div class="canvas" id="canvas"></div>
     <div class="transition-status">
       <div class="status-label" id="status" role="status"><span class="dot"></span><span id="status-text"></span></div>
@@ -434,20 +426,20 @@ function defs() {
 function screw(x,y) {
   return `<circle cx="${x}" cy="${y}" r="2.4" class="metal"/><path d="M${x-1} ${y}h2" class="case-line"/>`;
 }
-function coupling(x,y,angle=0) {
-  return `<g transform="translate(${x} ${y}) rotate(${angle})">
+function coupling(x,y,angle=0,scale=1) {
+  return `<g transform="translate(${x} ${y}) rotate(${angle}) scale(${scale})">
     <rect x="-7" y="-6" width="14" height="12" rx="2.5" class="port"/>
     <path d="M-3 -5V5M3 -5V5" class="case-line"/></g>`;
 }
-function sensor(d, key, x, y, title, align="side", tiny=false) {
+function sensor(d, key, x, y, title, position="above") {
   const val = temp(d[key]);
   const tone = key === "sup" ? "hottext" : "coldtext";
   const shape = `<circle r="5.6" class="inset hit"/><circle r="2.2" fill="var(--${key === "sup" ? "heat" : "cold"})"/>`;
-  const position = align === "below" ? 19 : -12;
-  const place = tiny ? (align === "below" ? 31 : -25) : (align === "below" ? 36 : -30);
-  const info = align === "point" ? "" : align === "side"
-    ? `${label(0, -34, title, "micro", "middle")}${label(0, -15, val, "temp "+tone, "middle")}`
-    : `${label(0, place, title, "micro", "middle")}${label(0, position, val, (tiny ? "label " : "temp ")+tone, "middle")}`;
+  const below=position === "below";
+  const info = position === "right"
+    ? `<path d="M7 0H83" class="hardware" style="stroke-opacity:.55"/>${label(90,-5,title,"small")}${label(90,14,val,"temp "+tone)}`
+    : label(0,below ? 22 : -45,title,"small","middle")
+      + label(0,below ? 41 : -25,val,"temp "+tone,"middle");
   return node(key, "shared", title + " " + val,
     `<g transform="translate(${x} ${y})">${shape}${info}</g>`);
 }
@@ -557,12 +549,19 @@ function fitting(x,y,angle,type,open=false) {
   return `<g transform="translate(${x} ${y}) rotate(${angle})"><rect x="-8" y="-2" width="16" height="6" rx="1.8" class="port"/>${inner}</g>`;
 }
 function rail(x1,y1,x2,y2,kind) {
+  const vertical=x1 === x2;
   const line = `x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"`;
-  const top = x1 === x2
-    ? `x1="${x1-3}" y1="${y1}" x2="${x2-3}" y2="${y2}"`
-    : `x1="${x1}" y1="${y1-3}" x2="${x2}" y2="${y2-3}"`;
+  const top = vertical
+    ? `x1="${x1-1.6}" y1="${y1}" x2="${x2-1.6}" y2="${y2}"`
+    : `x1="${x1}" y1="${y1-1.6}" x2="${x2}" y2="${y2-1.6}"`;
   return `<line ${line} class="rail-edge"/><line ${line} class="rail ${kind}"/><line ${top} class="rail-gloss"/>
-    ${coupling(x1,y1,x1===x2 ? 90 : 0)}${coupling(x2,y2,x1===x2 ? 90 : 0)}`;
+    ${coupling(x1,y1,vertical ? 90 : 0,.72)}${coupling(x2,y2,vertical ? 90 : 0,.72)}`;
+}
+function bracket(x,y,rotate=0) {
+  return `<g transform="translate(${x} ${y}) rotate(${rotate})">
+    <rect x="-7" y="-25" width="14" height="50" rx="4" class="mount"/>
+    ${screw(0,-21)}${screw(0,21)}
+  </g>`;
 }
 
 function railStatus(d) {
@@ -628,84 +627,92 @@ function detailedZoneGraph(z,i) {
       <div class="chart-legend"><span><i></i>Температура</span><span class="target"><i></i>Уставка</span><span class="period"><i></i>Нагрев</span></div>` : ""}
   `;
 }
-function roomCard(d,z,i,x,y,w,h,wide) {
+function roomCard(d,z,i,x,y,w,h) {
   const state = zoneState(d,z);
   const isOpen = zoneFlow(d,z);
   const dot = z.fault && d.connected ? "fault-dot" : isOpen ? "open-dot" : "idle-dot";
   const title = esc(z.name);
   const body = `<g transform="translate(${x} ${y})">
     <rect width="${w}" height="${h}" rx="10" class="zone-plate hit${isOpen ? " open" : ""}"/>
-    <circle cx="${wide ? 13 : 7}" cy="14" r="2.8" class="${dot}"/>
-    <text x="${wide ? 22 : 13}" y="17.5" class="${wide ? "label" : "micro"}" style="fill:var(--ink)">${title}</text>
-    ${label(wide ? w-12 : 7,wide ? 20 : 37,temp(z.cur),"zone-current",wide ? "end" : "start")}
-    ${wide ? label(w-12,36,"Цель "+temp(z.set),"micro","end") : ""}
-    ${label(wide ? 13 : 7,wide ? 35 : 52,state,"micro")}
-    ${zoneGraph(z,i,wide ? 13 : 7,wide ? 44 : 58,w-(wide ? 26 : 14),wide ? 31 : 25)}
-    ${wide && Number.isFinite(z.pow) ? `<rect x="13" y="81" width="${w-26}" height="2.5" rx="1.25" class="zone-bar"/>
-      <rect x="13" y="81" width="${(w-26)*z.pow/100}" height="2.5" rx="1.25" class="zone-pwm"/>` : ""}
+    <circle cx="11" cy="14" r="2.8" class="${dot}"/>
+    <text x="19" y="18" class="label">${title}</text>
+    ${label(w-10,21,temp(z.cur),"zone-current","end")}
+    ${label(w-10,37,"Цель "+temp(z.set),"micro","end")}
+    ${label(11,37,state,"micro")}
+    ${zoneGraph(z,i,11,45,w-22,h-62)}
+    ${Number.isFinite(z.pow) ? `<rect x="11" y="${h-10}" width="${w-22}" height="2.5" rx="1.25" class="zone-bar"/>
+      <rect x="11" y="${h-10}" width="${(w-22)*z.pow/100}" height="2.5" rx="1.25" class="zone-pwm"/>` : ""}
   </g>`;
   return node("zone-"+i,"floor",z.name+". "+temp(z.cur)+". "+state,body);
 }
+const desktopFloor = {left:68,right:1116,sup:409,ret:441};
+const mobileFloor = {top:394,sup:23,ret:53,step:112};
+const mobileFloorBottom = d => mobileFloor.top+d.zones.length*mobileFloor.step+9;
 function manifoldDesktop(d) {
-  const n = Math.max(1,d.zones.length);
-  const step = 647/n;
-  const casing = `<rect x="446" y="398" width="678" height="198" rx="17" class="plate hit"/>`;
-  const base = node("manifold","floor","Гребёнки. "+railStatus(d),casing);
-  const zones = d.zones.map((zone,i) => {
-    const x = 462+(i+.5)*step, w = Math.min(87,step-17);
-    const offset = w/2+5, left = x-offset, right = x+offset, open = zoneFlow(d,zone);
-    return path(`M${left} 413 V539 Q${left} 549 ${left+9} 549 H${x}`,"feed","floor",open)
-      + path(`M${x} 549 H${right-9} Q${right} 549 ${right} 559 V577`,"ret","floor",open)
-      + coupling(left,413,90)+coupling(right,577,90)
-      + fitting(left,432,0,"feed",open)+fitting(right,568,180,"return",open)
-      + roomCard(d,zone,i,x-w/2,448,w,92,false);
+  const {left,right,sup,ret} = desktopFloor;
+  const step=(right-left)/Math.max(1,d.zones.length);
+  const base=node("manifold","floor","Гребёнки. "+railStatus(d),
+    '<rect x="48" y="388" width="1087" height="258" rx="16" class="plate hit"/>');
+  let behind="";
+  const zones=d.zones.map((zone,i) => {
+    const x=left+(i+.5)*step, w=step-27, inlet=x-w/2-5, outlet=x+w/2+5;
+    const open=zoneFlow(d,zone);
+    // Участок подачи проходит за обратной гребёнкой, без точки соединения.
+    behind+=path(`M${inlet} ${sup} V${ret-3}`,"feed branch","floor",open);
+    return path(`M${inlet} ${ret+7} V608 Q${inlet} 619 ${inlet+10} 619 H${x}`,"feed branch","floor",open)
+      + path(`M${x} 619 H${outlet-10} Q${outlet} 619 ${outlet} 609 V${ret}`,"ret branch","floor",open)
+      + `<g class="${relevance("floor")}">${fitting(inlet,sup+13,0,"feed",open)}${fitting(outlet,ret+10,180,"return",open)}</g>`
+      + roomCard(d,zone,i,x-w/2,473,w,134);
   }).join("");
-  return base + `<g class="${d.floorFlow ? "" : "stopped"}${relevance("floor")}">${rail(453,413,1114,413,"supply")}${rail(453,577,1114,577,"return")}</g>` + zones;
+  return base+`<g class="${relevance("floor")}">${[94,592,1092].map(x => bracket(x,(sup+ret)/2)).join("")}</g>`
+    +behind+`<g class="${d.floorFlow ? "" : "stopped"}${relevance("floor")}">
+      ${rail(left,sup,right,sup,"supply")}${rail(left,ret,right,ret,"return")}
+    </g>`+zones;
 }
-const mobileFloorTop = 407;
-const mobileZoneStep = 109;
-const mobileFloorBottom = d => mobileFloorTop+d.zones.length*mobileZoneStep+12;
 function manifoldMobile(d) {
-  const y0=mobileFloorTop, y1=mobileFloorBottom(d);
-  const base = node("manifold","floor","Гребёнки. "+railStatus(d),
-    `<rect x="12" y="${y0-12}" width="376" height="${y1-y0+24}" rx="16" class="plate hit"/>`);
-  const zones = d.zones.map((zone,i) => {
-    const y = y0+46+i*mobileZoneStep, open=zoneFlow(d,zone);
-    return path(`M23 ${y} H52 Q59 ${y} 59 ${y+7} V${y+60} Q59 ${y+67} 66 ${y+67} H200`,"feed","floor",open)
-      + path(`M200 ${y+67} H334 Q341 ${y+67} 341 ${y+60} V${y+7} Q341 ${y} 348 ${y} H377`,"ret","floor",open)
-      + fitting(42,y,-90,"feed",open)+fitting(359,y,90,"return",open)
-      + roomCard(d,zone,i,66,y-31,268,91,true);
+  const {top,sup,ret,step}=mobileFloor, bottom=mobileFloorBottom(d);
+  const base=node("manifold","floor","Гребёнки. "+railStatus(d),
+    `<rect x="11" y="${top-11}" width="54" height="${bottom-top+22}" rx="12" class="plate hit"/>`);
+  let behind="";
+  const zones=d.zones.map((zone,i) => {
+    const y=top+43+i*step, inlet=y-5, outlet=y+29, open=zoneFlow(d,zone);
+    behind+=path(`M${sup} ${inlet} H${ret-3}`,"feed branch","floor",open);
+    return path(`M${ret+7} ${inlet} H96`,"feed branch","floor",open)
+      +path(`M96 ${outlet} H${ret}`,"ret branch","floor",open)
+      +`<g class="${relevance("floor")}">${fitting(36,inlet,-90,"feed",open)}${fitting(66,outlet,90,"return",open)}</g>`
+      +roomCard(d,zone,i,96,y-23,288,101);
   }).join("");
-  return base+`<g class="${d.floorFlow ? "" : "stopped"}${relevance("floor")}">${rail(23,y0,23,y1,"supply")}${rail(377,y0,377,y1,"return")}</g>`+zones;
+  return base+`<g class="${relevance("floor")}">${[top+14,(top+bottom)/2,bottom-14].map(y => bracket((sup+ret)/2,y,90)).join("")}</g>`
+    +behind+`<g class="${d.floorFlow ? "" : "stopped"}${relevance("floor")}">
+      ${rail(sup,top,sup,bottom,"supply")}${rail(ret,top,ret,bottom,"return")}
+    </g>`+zones;
 }
 function desktop(d) {
   const schedule = d.recFrom ? d.recMode+" · "+d.recFrom+"–"+d.recTo : "";
-  return `<svg viewBox="0 0 1160 620" aria-label="Гидравлическая схема. Выберите узел, чтобы увидеть его состояние.">
+  const {left,sup,ret} = desktopFloor;
+  return `<svg viewBox="0 0 1160 657" aria-label="Гидравлическая схема. Выберите узел, чтобы увидеть его состояние.">
     ${defs()}
     ${label(44,40,"Источник тепла","region")}
     ${label(598,40,"Бойлер косвенного нагрева","region")}
     ${outside(d,1026,24)}
-    ${path("M559 296 Q559 308 547 308 H234","ret","tank",d.tankFlow,[[489,308,180]])}
+    ${path("M559 296 Q559 308 547 308 H118","ret","tank",d.tankFlow,[[489,308,180]])}
     ${path("M600 203 H571 Q559 203 559 215 V296","ret","tank",d.tankFlow,[[559,247,90]])}
-    ${path("M453 577 H249 Q234 577 234 563 V308","ret","floor",d.floorFlow,[[234,479,-90]])}
-    ${path("M234 308 H132 Q118 308 118 294 V272","ret","shared",d.primaryFlow,[[152,308,180]])}
-    ${path("M308 124 V294 C325 294 325 322 308 322 V357 Q308 369 320 369 H419 Q431 369 431 381 V401 Q431 413 443 413 H453",
-      "feed","floor",d.floorFlow,[[308,236,90],[411,369,0]])}
+    ${path(`M${left} ${ret} H46 Q32 ${ret} 32 ${ret-14} V322 Q32 308 46 308 H118`,"ret","floor",d.floorFlow,[[32,367,-90]])}
+    ${path("M118 308 V272","ret","shared",d.primaryFlow)}
+    ${path(`M308 124 V294 C325 294 325 322 308 322 V343 Q308 356 295 356 H70 Q55 356 55 371 V396 Q55 ${sup} ${left} ${sup}`,
+      "feed","floor",d.floorFlow,[[308,236,90],[171,356,180]])}
     ${path("M192 124 H308","feed","shared",d.primaryFlow,[[267,124,0]])}
     ${path("M308 124 H600","feed","tank",d.tankFlow,[[516,124,0]])}
     ${path("M717 66 V64 Q717 56 725 56 H940 Q954 56 954 70 V102","hw","water",d.recFlow,[[857,56,0]])}
     ${path("M930 166 H902 Q890 166 890 178 Q890 190 878 190 H755","rec","water",d.recFlow,[[792,190,180]])}
     ${path("M897 279 H719 Q705 279 705 269 V265","cw","water",false,[[815,279,180]])}
-    <circle cx="234" cy="308" r="3" fill="var(--cold)" opacity="${d.primaryFlow ? .88 : .43}"/>
+    <circle cx="118" cy="308" r="3" fill="var(--cold)" opacity="${d.primaryFlow ? .88 : .43}"/>
     <circle cx="897" cy="279" r="3" fill="var(--cold)"/>
     ${label(850,267,"Ввод ХВС","small","middle")}
     ${label(892,46,"Горячая вода","small","middle")}
     ${label(329,174,"Трёхходовой клапан","small")}
     ${label(329,189,valveState(d),"micro")}
-    ${label(181,356,d.delta == null ? "ΔT —" : "ΔT "+temp(d.delta)+"C","small","middle")}
-    ${label(453,382,"Подающая гребёнка","small hottext")}
-    ${label(453,610,"Обратная гребёнка","small coldtext")}
-    ${label(1115,382,railStatus(d),"small","end")}
+    ${label(209,328,d.delta == null ? "ΔT —" : "ΔT "+temp(d.delta)+"C","small")}
     ${manifoldDesktop(d)}
     ${boiler(d,43,91)}
     ${tank(d,600,66)}
@@ -713,22 +720,23 @@ function desktop(d) {
     ${label(1015,213,schedule,"small","middle")}
     ${valve(d,308,124)}
     ${pump(d,"pumpBoiler","tank",439,124,1,[439,153])}
-    ${pump(d,"pumpFloor","floor",367,369,1,[367,399])}
+    ${pump(d,"pumpFloor","floor",220,356,1,[220,382])}
     ${pump(d,"pumpRec","water",846,190,.88,[846,214])}
     ${sensor(d,"sup",234,124,"Подача")}
-    ${sensor(d,"ret",181,308,"Обратка","below",true)}
+    ${sensor(d,"ret",118,285,"Обратка","right")}
   </svg>`;
 }
 function handheld(d) {
   const bottom=mobileFloorBottom(d);
+  const {top,sup,ret}=mobileFloor;
   return `<svg viewBox="0 0 400 ${bottom+38}" aria-label="Гидравлическая схема. Выберите узел, чтобы увидеть его состояние.">
     ${defs()}
     ${label(19,31,"Источник тепла","region")}
     ${outside(d,274,19)}
     ${path("M253 166 H231 Q222 166 222 175 V221 Q222 232 207 232","ret","tank",d.tankFlow,[[222,199,90]])}
-    ${path(`M377 ${mobileFloorTop} V403 Q377 389 363 389 H223 Q207 389 207 373 V232`,"ret","floor",d.floorFlow,[[207,309,-90]])}
+    ${path(`M${ret} ${top} V386 Q${ret} 375 65 375 H193 Q207 375 207 361 V232`,"ret","floor",d.floorFlow,[[207,309,-90]])}
     ${path("M207 232 H83 Q71 232 71 220 V190","ret","shared",d.primaryFlow,[[152,232,180]])}
-    ${path(`M163 90 V201 Q163 215 149 215 H36 Q23 215 23 228 V${mobileFloorTop}`,"feed","floor",d.floorFlow,[[117,215,180],[23,364,90]])}
+    ${path(`M163 90 V201 Q163 215 149 215 H36 Q${sup} 215 ${sup} 228 V${top}`,"feed","floor",d.floorFlow,[[117,215,180],[23,364,90]])}
     ${path("M122 90 H163","feed","shared",d.primaryFlow)}
     ${path("M163 90 H237 Q243 90 243 95 Q243 111 253 111","feed","tank",d.tankFlow)}
     ${path("M335 70 V61 Q335 54 343 54 H372 Q382 54 382 64 V259 Q382 271 370 271 H254 V283","hw","water",d.recFlow,[[382,123,90]])}
@@ -747,10 +755,9 @@ function handheld(d) {
     ${pump(d,"pumpFloor","floor",23,321,.78,[40,325,"Насос пола","start"])}
     ${taps(d,236,283,.70)}
     ${pump(d,"pumpRec","water",304,240,.72,[304,259])}
-    ${sensor(d,"sup",130,90,"Подача","point")}
-    ${sensor(d,"ret",101,232,"Обратка","point")}
-    ${label(39,384,"Подача","small hottext")}
-    ${label(362,383,"Обратка","small coldtext","end")}
+    ${sensor(d,"sup",139,90,"Подача")}
+    ${sensor(d,"ret",96,232,"Обратка","below")}
+    ${label(145,272,d.delta == null ? "ΔT —" : "ΔT "+temp(d.delta)+"C","small")}
     ${manifoldMobile(d)}
   </svg>`;
 }
@@ -765,8 +772,6 @@ function statusFor(d) {
 function render() {
   const d = model();
   $("canvas").innerHTML=mobile.matches ? handheld(d) : desktop(d);
-  $("mobile-metrics").innerHTML=[["sup","Подача"],["ret","Обратка"],["delta","Разница"]].map(([key,title]) =>
-    `<button type="button" data-detail="${key}"><span>${title}</span><strong class="metric-${key}">${temp(d[key])}</strong></button>`).join("");
   const [tone,status] = statusFor(d);
   $("status").dataset.tone=tone;
   $("status-text").textContent=status;
@@ -798,9 +803,7 @@ function showDetails(key,trigger) {
     water:["Горячее водоснабжение","На схеме показан контур рециркуляции по сигналу насоса.",[
       ["Рециркуляция",pumpState(d.pumpRec)],["Режим",d.recMode || unknown],["Расписание",schedule],["Температура бойлера",temp(d.tank)]]],
     manifold:["Гребёнки тёплого пола","Каждая петля подключена к подающей и обратной гребёнкам. Статус петли рассчитывается по насосу пола и сигналу открытия зоны.",[
-      ["Насос пола",pumpState(d.pumpFloor)],["Контуры",railStatus(d)],["Подача",temp(d.sup)],["Обратка",temp(d.ret)]]],
-    delta:["Разница температур","Расчёт по датчикам общей подачи и обратки.",[
-      ["Подача",temp(d.sup)],["Обратка",temp(d.ret)],["ΔT",temp(d.delta)]]]
+      ["Насос пола",pumpState(d.pumpFloor)],["Контуры",railStatus(d)],["Подача",temp(d.sup)],["Обратка",temp(d.ret)]]]
   };
   if (key in sensors) {
     entries[key]=[sensors[key],"Датчик первичного контура.",
@@ -837,12 +840,10 @@ $("next").addEventListener("click",() => {
   render();
 });
 $("focus").addEventListener("change",render);
-for (const id of ["canvas","mobile-metrics"]) {
-  $(id).addEventListener("click",event => {
-    const target=event.target.closest("[data-detail]");
-    if (target) showDetails(target.dataset.detail,target);
-  });
-}
+$("canvas").addEventListener("click",event => {
+  const target=event.target.closest("[data-detail]");
+  if (target) showDetails(target.dataset.detail,target);
+});
 $("canvas").addEventListener("keydown",event => {
   const target=event.target.closest("[data-detail]");
   if (target && (event.key === "Enter" || event.key === " ")) {
