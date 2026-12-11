@@ -68,11 +68,10 @@ h1{font-size:clamp(28px,4vw,39px);line-height:1.12;letter-spacing:-.043em;font-w
 .focus{font-size:12px}
 .focus select{background:transparent;padding:5px 8px;max-width:100%}
 .canvas{
-  position:relative;overflow:hidden;border:1px solid var(--line);border-radius:16px;
+  position:relative;overflow-x:auto;border:1px solid var(--line);border-radius:16px;
   background:
     radial-gradient(ellipse at 34% 27%,color-mix(in srgb,var(--heat) 7%,transparent),transparent 51%),
     radial-gradient(ellipse at 84% 82%,color-mix(in srgb,var(--cold) 7%,transparent),transparent 49%),
-    radial-gradient(circle,color-mix(in srgb,var(--ink) 13%,transparent) 0.75px,transparent 1px) 2px 2px / 17px 17px,
     color-mix(in srgb,var(--solid) 25%,transparent);
 }
 .canvas svg{width:100%;height:auto;display:block}
@@ -159,9 +158,7 @@ svg .tank-thermal{animation:tank-rise 2.8s cubic-bezier(.16,.62,.27,1) both}
 svg .tank-surface{fill:none;stroke:var(--heat);stroke-opacity:.72;stroke-width:1.5}
 svg .tank-charging .tank-surface{animation:water-rock 3.2s ease-in-out infinite}
 svg .boiler-heated{animation:heat-pulse 2.3s ease-in-out infinite}
-svg .flame-core{transform-box:fill-box;transform-origin:center bottom;animation:flicker .94s ease-in-out infinite alternate}
-svg .flame-core:nth-child(2){animation-delay:-.48s}
-svg .flame-core:nth-child(3){animation-delay:-.72s}
+svg .element-current{fill:none;stroke:var(--heat);stroke-width:1.75;stroke-linecap:round;stroke-dasharray:3 10;animation:element-current 1.4s linear infinite}
 svg .spark-line,svg .spark-target{fill:none;stroke:var(--heat);stroke-linecap:round;stroke-linejoin:round}
 svg .spark-line{stroke-width:1.6}
 svg .spark-target{stroke-width:1;stroke-dasharray:3 3;opacity:.63}
@@ -183,16 +180,17 @@ svg .spark-empty{stroke:var(--line)}
 @keyframes tank-rise{from{transform:translateY(31px)}to{transform:translateY(0)}}
 @keyframes water-rock{50%{transform:translateY(2.1px)}}
 @keyframes heat-pulse{50%{opacity:.46}}
-@keyframes flicker{50%{transform:scale(.94,.73)}to{transform:scale(1.05,1.08)}}
+@keyframes element-current{to{stroke-dashoffset:-26}}
 :root[data-motion="soft"] .motion{animation-duration:3.3s}
 :root[data-motion="soft"] .running .rotor{animation-duration:4.8s}
 :root[data-motion="soft"] .tank-thermal{animation-duration:4s}
-:root[data-motion="soft"] .tank-surface,:root[data-motion="soft"] .flame-core,:root[data-motion="soft"] .boiler-heated{animation-duration:4.6s}
+:root[data-motion="soft"] .tank-surface,:root[data-motion="soft"] .element-current,:root[data-motion="soft"] .boiler-heated{animation-duration:4.6s}
 :root[data-motion="off"] .motion{display:none}
-:root[data-motion="off"] :is(.rotor,.tank-thermal,.tank-surface,.flame-core,.boiler-heated){animation:none}
+:root[data-motion="off"] :is(.rotor,.tank-thermal,.tank-surface,.boiler-heated){animation:none}
+:root[data-motion="off"] .element-current{display:none}
 @media (prefers-reduced-motion:reduce){
   svg *,*::backdrop{animation:none!important;transition:none!important}
-  svg .motion{display:none}
+  svg .motion,svg .element-current{display:none}
 }
 dialog{color:var(--ink);max-height:calc(100dvh - 32px);width:min(435px,calc(100vw - 28px));padding:20px 21px;overflow:auto}
 dialog::backdrop{background:rgba(24,22,22,.31);backdrop-filter:blur(3px)}
@@ -275,6 +273,7 @@ dd{margin:0;text-align:right;font-weight:650}
   <label>Прозрачность <output id="glass-value">28%</output><input id="glass" type="range" min="0" max="90" value="28"></label>
   <label>Размытие <output id="blur-value">18 px</output><input id="blur" type="range" min="0" max="36" value="18"></label>
   <label>Анимации <select id="motion"><option value="full">Плавные</option><option value="soft">Сдержанные</option><option value="off">Выключены</option></select></label>
+  <label>Зон в демо <output id="zone-count-value">6</output><input id="zone-count" type="range" min="1" max="12" value="6"></label>
 </dialog>
 <script>
 
@@ -303,14 +302,12 @@ const baseline = {
   pumpFloor:true, pumpBoiler:false, pumpRec:false, priority:false, charging:false, demand:true,
   recMode:"Расписание", recFrom:"06:30", recTo:"23:00", connected:true, moving:false
 };
-const settledZones = zonesLive.map(zone => ({...zone, real:false, pow:0}));
 const scenarios = {
   heat:{},
   charge:{sup:54.6, ret:42.8, tank:46.7, pumpFloor:false, pumpBoiler:true, priority:true, charging:true},
-  recirc:{sup:26.4, ret:25.1, tank:54.8, pumpFloor:false, pumpRec:true, demand:false, zones:settledZones},
+  recirc:{sup:26.4, ret:25.1, tank:54.8, pumpFloor:false, pumpRec:true, demand:false},
   offline:{sup:null, ret:null, tank:null, tankSet:null, out:null, recMode:null, recFrom:null, recTo:null,
-    pumpFloor:null, pumpBoiler:null, pumpRec:null, priority:null, charging:null, demand:null, connected:false,
-    zones:zonesLive.map(zone => ({...zone, cur:null, set:null, floorV:null, pow:null, real:null, mode:"unavailable"}))}
+    pumpFloor:null, pumpBoiler:null, pumpRec:null, priority:null, charging:null, demand:null, connected:false}
 };
 const transition = [
   {tank:47.2, priority:true, charging:true, demand:false},
@@ -335,13 +332,17 @@ const systemDark = matchMedia("(prefers-color-scheme:dark)");
 
 function model() {
   const values = selected === "change" ? transition[phase] : scenarios[selected];
-  const d = {zones:zonesLive, ...baseline, ...values};
+  const d = {...baseline, ...values};
+  d.zones = Array.from({length:Number($("zone-count").value)}, (_,i) => {
+    const sample=zonesLive[i%zonesLive.length];
+    const zone=i<zonesLive.length ? sample : {...sample,name:i===6 ? "Кабинет" : "Зона "+(i+1)};
+    if (!d.connected) return {...zone,cur:null,set:null,floorV:null,pow:null,real:null,mode:"unavailable"};
+    return selected === "recirc" ? {...zone,real:false,pow:0} : zone;
+  });
   d.floorFlow = d.connected && d.pumpFloor === true && !d.moving;
   d.tankFlow = d.connected && d.pumpBoiler === true && !d.moving;
   d.recFlow = d.connected && d.pumpRec === true;
   d.primaryFlow = d.floorFlow || d.tankFlow;
-  // Демо имитирует подтверждение пламени отдельным сигналом котла.
-  d.flame = d.connected ? (values.flame ?? d.demand) : null;
   d.delta = Number.isFinite(d.sup) && Number.isFinite(d.ret) ? d.sup - d.ret : null;
   d.floorCount = d.zones.filter(z => zoneFlow(d, z)).length;
   return d;
@@ -369,8 +370,7 @@ function pumpState(value) {
 }
 function boilerState(d) {
   if (d.demand == null) return "Нет данных";
-  if (d.flame) return "Горелка работает";
-  return d.demand ? "Есть запрос тепла" : "Без запроса";
+  return d.demand ? "Запрошен нагрев" : "Без запроса";
 }
 function valveState(d) {
   if (!d.connected) return "Нет данных";
@@ -444,29 +444,25 @@ function sensor(d, key, x, y, title, position="above") {
     `<g transform="translate(${x} ${y})">${shape}${info}</g>`);
 }
 function boiler(d, x,y, scale=1) {
-  const wave = "M33 59 h9 q7 -11 14 0t14 0t14 0t14 0t14 0h9";
-  const exchanger = wave + " M33 80 h9 q7 -11 14 0t14 0t14 0t14 0t14 0h9";
-  const flames = d.flame ? `<g fill="var(--heat)">
-    <path class="flame-core" d="M56 100c-4-1-5-3-4-6 .4-1 1-2 2-3 0 2 2 2 2 4 2-1 3-3 2-5 5 5 3 10-2 10Z"/>
-    <path class="flame-core" d="M75 100c-5 0-7-4-5-7 1-2 4-2 4-6 4 3 6 6 5 9-.7 2-2 4-4 4Z"/>
-    <path class="flame-core" d="M94 100c-4-1-5-3-4-6 .4-1 1-2 2-3 0 2 2 2 2 4 2-1 3-3 2-5 5 5 3 10-2 10Z"/>
-  </g>` : "";
+  const element="M31 57H111Q118 57 118 63T111 69H39Q32 69 32 75T39 81H111Q118 81 118 87T111 93H31";
+  const on=d.demand === true;
   const body = `<g transform="translate(${x} ${y}) scale(${scale})">
     ${coupling(147,33)}${coupling(75,181,90)}
     <rect x="0" y="0" width="150" height="181" rx="19" class="case hit"/>
     <rect x="6" y="6" width="138" height="169" rx="15" class="case-line"/>
     ${screw(14,14)}${screw(136,14)}${screw(14,166)}${screw(136,166)}
-    ${label(75,29,"Котёл","region","middle")}
+    ${label(75,29,"Электрокотёл","region","middle")}
     <rect x="19" y="41" width="112" height="63" rx="12" class="inner"/>
-    <path d="${exchanger}" fill="none" stroke="var(--${d.flame ? "heat" : "muted"})" stroke-width="2.4" stroke-linecap="round"/>
-    ${d.flame ? `<path d="${exchanger}" fill="none" stroke="var(--heat)" stroke-width="5" opacity=".19" class="boiler-heated"/>` : ""}
-    <path d="M44 101H106M32 117H118M41 123H109" class="case-line"/>
-    ${flames}
+    <path d="${element}" fill="none" stroke="var(--${on ? "warn" : "muted"})" stroke-width="2.5" stroke-linecap="round"/>
+    ${on ? `<path d="${element}" fill="none" stroke="var(--heat)" stroke-width="5" opacity=".22" class="boiler-heated"/>
+      <path d="${element}" class="element-current"/>` : ""}
+    <path d="M39 117H63M87 117H111" class="case-line"/>
+    <path d="M76 111L70 119H75L74 124L81 116H76Z" fill="var(--${on ? "heat" : "muted"})"/>
     <rect x="20" y="133" width="110" height="27" rx="8" class="inset"/>
     <circle cx="31" cy="146.5" r="3" class="${d.demand ? "open-dot" : "idle-dot"}"/>
     ${label(39,150,boilerState(d),"micro")}
   </g>`;
-  return node("boiler","shared","Котёл. " + boilerState(d),body);
+  return node("boiler","shared","Электрокотёл. " + boilerState(d),body);
 }
 function valve(d,x,y, scale=1) {
   const body = `<g transform="translate(${x} ${y}) scale(${scale})">
@@ -598,13 +594,13 @@ function zoneGraph(z,i,x,y,w,h,large=false) {
       ${large ? label(w/2,h/2,"Нет данных для графика","small","middle") : ""}
     </g>`;
   }
-  const series=temperatureOffsets[i].map(offset => z.cur+offset);
+  const series=temperatureOffsets[i%temperatureOffsets.length].map(offset => z.cur+offset);
   const low=Math.min(...series,z.set)-.12, high=Math.max(...series,z.set)+.12;
   const Y=value => 3+(high-value)/(high-low)*(h-9);
   const points=series.map((value,index) => [index*w/(series.length-1),Y(value)]);
   const d=historyCurve(points);
   const fill=large ? "zone-detail-fill" : "zone-history-fill";
-  const periods=heatingPeriods[i].map(([start,end]) =>
+  const periods=heatingPeriods[i%heatingPeriods.length].map(([start,end]) =>
     `<rect x="${start*w}" y="${h-3}" width="${(end-start)*w}" height="3" rx="1" class="spark-on"/>`).join("");
   return `<g transform="translate(${x} ${y})" aria-hidden="true">
     <path d="${d}L${w} ${h}H0Z" fill="url(#${fill})"/>
@@ -632,41 +628,45 @@ function roomCard(d,z,i,x,y,w,h) {
   const isOpen = zoneFlow(d,z);
   const dot = z.fault && d.connected ? "fault-dot" : isOpen ? "open-dot" : "idle-dot";
   const title = esc(z.name);
+  const tight=w<139;
+  const graphTop=tight ? 64 : 45;
   const body = `<g transform="translate(${x} ${y})">
     <rect width="${w}" height="${h}" rx="10" class="zone-plate hit${isOpen ? " open" : ""}"/>
     <circle cx="11" cy="14" r="2.8" class="${dot}"/>
     <text x="19" y="18" class="label">${title}</text>
-    ${label(w-10,21,temp(z.cur),"zone-current","end")}
-    ${label(w-10,37,"Цель "+temp(z.set),"micro","end")}
-    ${label(11,37,state,"micro")}
-    ${zoneGraph(z,i,11,45,w-22,h-62)}
+    ${label(tight ? 11 : w-10,tight ? 40 : 21,temp(z.cur),"zone-current",tight ? "start" : "end")}
+    ${label(w-10,tight ? 40 : 37,"Цель "+temp(z.set),"micro","end")}
+    ${label(11,tight ? 56 : 37,state,"micro")}
+    ${zoneGraph(z,i,11,graphTop,w-22,h-graphTop-17)}
     ${Number.isFinite(z.pow) ? `<rect x="11" y="${h-10}" width="${w-22}" height="2.5" rx="1.25" class="zone-bar"/>
       <rect x="11" y="${h-10}" width="${(w-22)*z.pow/100}" height="2.5" rx="1.25" class="zone-pwm"/>` : ""}
   </g>`;
   return node("zone-"+i,"floor",z.name+". "+temp(z.cur)+". "+state,body);
 }
 const desktopFloor = {left:68,right:1116,sup:409,ret:441};
+const desktopWidth = zones => Math.max(1160,148*zones+112);
 const mobileFloor = {top:394,sup:23,ret:53,step:112};
 const mobileFloorBottom = d => mobileFloor.top+d.zones.length*mobileFloor.step+9;
 function manifoldDesktop(d) {
   const {left,right,sup,ret} = desktopFloor;
-  const step=(right-left)/Math.max(1,d.zones.length);
+  const far=right+desktopWidth(d.zones.length)-1160;
+  const step=(far-left)/Math.max(1,d.zones.length);
   const base=node("manifold","floor","Гребёнки. "+railStatus(d),
-    '<rect x="48" y="388" width="1087" height="258" rx="16" class="plate hit"/>');
+    `<rect x="48" y="388" width="${far-29}" height="241" rx="16" class="plate hit"/>`);
   let behind="";
   const zones=d.zones.map((zone,i) => {
-    const x=left+(i+.5)*step, w=step-27, inlet=x-w/2-5, outlet=x+w/2+5;
+    const x=left+(i+.5)*step, w=step-27, inlet=x-23, outlet=x+23;
     const open=zoneFlow(d,zone);
     // Участок подачи проходит за обратной гребёнкой, без точки соединения.
     behind+=path(`M${inlet} ${sup} V${ret-3}`,"feed branch","floor",open);
-    return path(`M${inlet} ${ret+7} V608 Q${inlet} 619 ${inlet+10} 619 H${x}`,"feed branch","floor",open)
-      + path(`M${x} 619 H${outlet-10} Q${outlet} 619 ${outlet} 609 V${ret}`,"ret branch","floor",open)
+    return path(`M${inlet} ${ret+7} V473`,"feed branch","floor",open)
+      + path(`M${outlet} 473 V${ret}`,"ret branch","floor",open)
       + `<g class="${relevance("floor")}">${fitting(inlet,sup+13,0,"feed",open)}${fitting(outlet,ret+10,180,"return",open)}</g>`
       + roomCard(d,zone,i,x-w/2,473,w,134);
   }).join("");
-  return base+`<g class="${relevance("floor")}">${[94,592,1092].map(x => bracket(x,(sup+ret)/2)).join("")}</g>`
+  return base+`<g class="${relevance("floor")}">${[94,(left+far)/2,far-24].map(x => bracket(x,(sup+ret)/2)).join("")}</g>`
     +behind+`<g class="${d.floorFlow ? "" : "stopped"}${relevance("floor")}">
-      ${rail(left,sup,right,sup,"supply")}${rail(left,ret,right,ret,"return")}
+      ${rail(left,sup,far,sup,"supply")}${rail(left,ret,far,ret,"return")}
     </g>`+zones;
 }
 function manifoldMobile(d) {
@@ -690,7 +690,8 @@ function manifoldMobile(d) {
 function desktop(d) {
   const schedule = d.recFrom ? d.recMode+" · "+d.recFrom+"–"+d.recTo : "";
   const {left,sup,ret} = desktopFloor;
-  return `<svg viewBox="0 0 1160 657" aria-label="Гидравлическая схема. Выберите узел, чтобы увидеть его состояние.">
+  const width=desktopWidth(d.zones.length);
+  return `<svg viewBox="0 0 ${width} 640" style="width:${width/11.6}%" aria-label="Гидравлическая схема. Выберите узел, чтобы увидеть его состояние.">
     ${defs()}
     ${label(44,40,"Источник тепла","region")}
     ${label(598,40,"Бойлер косвенного нагрева","region")}
@@ -788,8 +789,8 @@ function showDetails(key,trigger) {
   const sensors = {sup:"Общая подача",ret:"Общая обратка"};
   let chart = "";
   const entries = {
-    boiler:["Котёл","Анимация теплообменника и пламени следует за сигналом работы горелки.",[
-      ["Запрос тепла",bool(d.demand)],["Горелка",bool(d.flame)],["Подача",temp(d.sup)],["Обратка",temp(d.ret)]]],
+    boiler:["Электрокотёл","Анимация ТЭНов следует за запросом нагрева от RP2040.",[
+      ["Запрос тепла",bool(d.demand)],["Подача",temp(d.sup)],["Обратка",temp(d.ret)]]],
     valve:["Трёхходовой клапан","Схема определяет активный контур по сигналам насосов. Отдельная фаза движения клапана показана в демонстрации.",[
       ["Текущий контур",valveState(d)],["Приоритет бойлера",bool(d.priority)],["Насос пола",pumpState(d.pumpFloor)],["Насос бойлера",pumpState(d.pumpBoiler)]]],
     tank:["Бойлер косвенного нагрева","Змеевик нагревает воду через отдельный первичный контур. Заливка показывает, насколько вода прогрета до уставки.",[
@@ -860,6 +861,10 @@ systemDark.addEventListener("change",updateTheme);
 mobile.addEventListener("change",render);
 $("appearance").addEventListener("click",() => $("settings").showModal());
 $("motion").addEventListener("change",event => { document.documentElement.dataset.motion=event.target.value; });
+$("zone-count").addEventListener("input",event => {
+  $("zone-count-value").textContent=event.target.value;
+  render();
+});
 for (const [id,unit,pad] of [["glass","%",false],["blur","px",true]]) {
   $(id).addEventListener("input",event => {
     const value=event.target.value;
