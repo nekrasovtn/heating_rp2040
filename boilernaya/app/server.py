@@ -1333,7 +1333,7 @@ def firmware_from_backup(backup_id: str, component: str, filename: str) -> bytes
 
 
 async def create_firmware_backup() -> dict:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     components, payloads = {}, {}
     for component, spec in FW_COMPONENTS.items():
         files = {}
