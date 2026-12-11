@@ -1327,14 +1327,45 @@ function secUpdates() {
   + toggleRaw("appauto", app.auto_update, "Обновлять приложение автоматически", "новые версии ставятся сами; компонент HA обновится и попросит перезапуск") : `<div class="hint">Нет доступа к Supervisor — проверьте версию приложения в магазине приложений.</div>`}
   ${app ? secChannel(app) : ""}`;
 }
+let developerHoldTimer = null;
+let developerHoldTriggered = false;
+let developerHoldStart = null;
+let suppressChannelClickUntil = 0;
+document.addEventListener("pointerdown", e => {
+  if (!e.target.closest('[data-chan="beta"]') || (e.pointerType === "mouse" && e.button !== 0)) return;
+  developerHoldTriggered = false;
+  developerHoldStart = {x: e.clientX, y: e.clientY};
+  clearTimeout(developerHoldTimer);
+  developerHoldTimer = setTimeout(() => {
+    developerHoldTriggered = true;
+    localStorage.setItem("developerChannel", localStorage.getItem("developerChannel") === "1" ? "0" : "1");
+    suppressChannelClickUntil = Date.now() + 2000;
+    toast(localStorage.getItem("developerChannel") === "1" ? "Канал для разработчиков показан" : "Канал для разработчиков скрыт");
+    refresh();
+  }, 10000);
+});
+for (const event of ["pointerup", "pointercancel", "pointermove"]) {
+  document.addEventListener(event, e => {
+    if (event === "pointermove" && developerHoldStart && Math.hypot(e.clientX - developerHoldStart.x, e.clientY - developerHoldStart.y) < 15) return;
+    if (developerHoldTriggered) suppressChannelClickUntil = Date.now() + 1000;
+    clearTimeout(developerHoldTimer);
+  }, true);
+}
+window.addEventListener("blur", () => clearTimeout(developerHoldTimer));
+document.addEventListener("contextmenu", e => {
+  if (e.target.closest('[data-chan="beta"]')) e.preventDefault();
+});
+
 function secChannel(app) {
-  const ch = app.channel || "stable", C = app.channels || {}, st = C.stable || {}, bt = C.beta || {}, s = S.settings || {};
+  const ch = app.channel || "stable", C = app.channels || {}, st = C.stable || {}, bt = C.beta || {}, dev = C.developer || {}, s = S.settings || {};
   const fw = c => Object.entries(c.fw || {}).map(([r, v]) => `${esc(roleTitle(r))} ${esc(v)}`).join(", ");
   const radio = (v, t, d) => `<div class="radio ${ch === v ? "on" : ""}" data-chan="${v}"><input type="radio" ${ch === v ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`;
   return `<div class="ucard"><b>Канал обновлений</b>
-    <div class="muted" style="margin:4px 0 8px">${app.rollback ? `Сейчас работает восстановленная версия приложения ${esc(app.beta_version || "")}.` : app.running_beta ? `Сейчас работает бета-версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
+    <div class="muted" style="margin:4px 0 8px">${app.rollback ? `Сейчас работает восстановленная версия приложения ${esc(app.beta_version || "")}.` : app.running_beta ? `Сейчас работает ${ch === "developer" ? "версия для разработчиков" : "бета-версия"} приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
     ${radio("stable", "Стабильный", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
     ${radio("beta", "Бета", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
+    ${localStorage.getItem("developerChannel") === "1" ? radio("developer", "Для разработчиков", `экспериментальные изменения${dev.app ? " · приложение " + esc(dev.app) : ""}`) : ""}
+    ${ch === "developer" ? `<button id="devupd">Обновить версию для разработчиков</button>` : ""}
     ${ch === "beta" && bt.app && vcmp(bt.app, app.running_beta ? app.beta_version : app.version) > 0 ? `<div class="row" style="margin-top:8px"><button id="betaupd">Обновить бета-версию до ${esc(bt.app)}</button></div>` : ""}
     <div class="hint" style="margin-top:6px">В бета-канале прошивки ESP и приложение берутся из ветки beta. Вернуться на стабильный можно в любой момент — приложение перезапустится на версии из магазина; прошивки обновятся до стабильных при следующем обновлении.</div>
     ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "приложение и прошивки, раз в 6 часов")}
@@ -2503,9 +2534,10 @@ function render() {
   const fbs = $("#fwbackup-select"); if(fbs) fbs.onchange = () => { FWB.selected = fbs.value; render(); };
   on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
-  document.querySelectorAll("[data-chan]").forEach(b => b.onclick = async () => { const v = b.dataset.chan; if (v === (S.app?.channel || "stable")) return;
-    if (!confirm(v === "beta" ? "Перейти на бета-канал? Приложение скачает бета-версию из GitHub и перезапустится." : "Вернуться на стабильный канал? Приложение перезапустится.")) return;
+  document.querySelectorAll("[data-chan]").forEach(b => b.onclick = async () => { if (Date.now() < suppressChannelClickUntil) return; const v = b.dataset.chan; if (v === (S.app?.channel || "stable")) return;
+    if (!confirm(v === "developer" ? "Перейти на канал для разработчиков? Приложение скачает экспериментальную версию и перезапустится." : v === "beta" ? "Перейти на бета-канал? Приложение скачает бета-версию из GitHub и перезапустится." : "Вернуться на стабильный канал? Приложение перезапустится.")) return;
     try { const r = await api("api/channel", {channel: v}); toast(r.restart ? "Перезапуск приложения… обновите страницу через минуту" : "Канал изменён"); if (r.restart) setTimeout(() => location.reload(), 45000); else refresh(); } catch (e) { toast(e.message, true); } });
+  const du = $("#devupd"); if (du) du.onclick = async () => { try { await api("api/channel", {channel: "developer", update: true}); toast("Скачано, перезапуск…"); setTimeout(() => location.reload(), 45000); } catch (e) { toast(e.message, true); } };
   const bu = $("#betaupd"); if (bu) bu.onclick = async () => { try { await api("api/channel", {channel: "beta", update: true}); toast("Скачано, перезапуск… обновите страницу через минуту"); setTimeout(() => location.reload(), 45000); } catch (e) { toast(e.message, true); } };
   for (const [id, k] of [["notifupd", "notify_updates"], ["notifbeta", "notify_beta"]]) { const t = $("#" + id); if (t) t.onchange = async () => { try { await api("api/channel", {[k]: t.checked}); S.settings = {...(S.settings || {}), [k]: t.checked}; toast("Сохранено"); } catch (e) { toast(e.message, true); } }; }
   document.querySelectorAll("[data-uith],[data-uibg]").forEach(b => b.onclick = async () => {
