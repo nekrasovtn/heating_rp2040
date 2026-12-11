@@ -1238,6 +1238,75 @@ function whatsNew(kind, installed, latest) {
 function updRow(title, sub, btn, cl) {
   return `<div class="ucard"><div class="row spread" style="flex-wrap:nowrap"><div><b>${title}</b><div class="muted">${sub}</div></div><div>${btn}</div></div>${cl || ""}</div>`;
 }
+// Резервные копии только бинарных прошивок; данные Home Assistant не экспортируются.
+let FWB = {loaded:false, loading:false, backups:[], selected:"", status:"", busy:false};
+const FW_UI = [["classic","Контроллер RP2040"],["logic","Модуль логики"],["temps","Модуль температур"],["ot","Модуль OpenTherm"],["screen","Экран схемы ESP32-S3"],["thermo","Термостат комнаты ESP32-S3"]];
+async function loadFwBackups(force=false) {
+  if(FWB.loading)return; FWB.loading=true;
+  try {const r=await api("api/firmware-backups"+(force?"?refresh=1":"")); FWB.backups=r.backups||[]; FWB.loaded=true;
+    if(!FWB.backups.some(x=>x.id===FWB.selected))FWB.selected=FWB.backups[0]?.id||"";
+  } catch(e){FWB.status="Не удалось загрузить список: "+e.message;}
+  FWB.loading=false;if(tab==="upd")render();
+}
+function fwBackupBlock() {
+  if(!FWB.loaded&&!FWB.loading)loadFwBackups();
+  const selected=FWB.backups.find(b=>b.id===FWB.selected);
+  const options=FWB.backups.map(b=>`<option value="${esc(b.id)}" ${b.id===FWB.selected?"selected":""}>${esc(b.app_version||b.id)} · ${esc(new Date(b.created||"").toLocaleString())}</option>`).join("");
+  return `<div class="ucard" style="margin-top:14px"><b>Архивы предыдущих версий приложения</b>
+    <div class="hint" style="margin:5px 0 10px">Архивы хранятся в GitHub Releases и привязаны к конкретной версии и commit. При публикации нового релиза GitHub автоматически прикладывает прошивки компонентов и исходники приложения предыдущей версии. Это архив опубликованного commit, а не снимок установленных плат. Откат приложения возвращает его исходники в отдельном слоте; системный образ и зависимости контейнера не откатываются.</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="secondary" id="fwbackup-reload" ${FWB.busy?"disabled":""}>Обновить список</button></div>
+    <div class="lbl2" style="margin-top:14px">Восстановить из версии</div>
+    ${FWB.backups.length?`<label class="field"><span>Версия приложения и прошивок</span><select id="fwbackup-select">${options}</select></label>
+    ${selected?.source_ref?`<div class="hint">Источник: ${esc(selected.source_ref)} · commit ${esc((selected.source_commit||"").slice(0,12))}</div>`:""}
+    <div class="hint" style="margin:8px 0">Отметьте компоненты, которые нужно вернуть к выбранной версии:</div>
+    <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
+      <label class="radio ${selected?.application_available?"":"dis"}"><input type="checkbox" data-fwapp ${selected?.application_available?"":"disabled"}><span><b>Само приложение «Бойлерная»</b><small>${selected?.application_available?"исходники и интерфейс из выбранной версии":"нет исходников приложения"}</small></span></label>
+      ${FW_UI.map(([id,title])=>{const exists=!!selected?.components?.[id];return `<label class="radio ${exists?"":"dis"}"><input type="checkbox" data-fwcomponent="${id}" ${exists?"":"disabled"}><span><b>${title}</b><small>${exists?"есть в архиве":"нет в этой версии"}</small></span></label>`;}).join("")}
+    </div>
+    <div class="hint" style="margin-top:8px">Прошивка выполняется по USB. Для RP2040 потребуется режим BOOT, для ESP32-S3 — USB-порт. Перед записью каждого компонента приложение попросит подтверждение.</div>
+    <div class="row" style="margin-top:10px"><button type="button" id="fwbackup-restore" ${FWB.busy?"disabled":""}>Восстановить выбранные компоненты</button></div>`:`<div class="hint" style="margin-top:8px">${FWB.loading?"Загружаю список архивов…":"В опубликованных GitHub Releases пока нет архивов отката. Первый появится вместе с выпуском версии, для которой уже будет сохранена предыдущая версия."}</div>`}
+    <div class="hint" id="fwbackup-status" style="margin-top:10px">${esc(FWB.status)}</div>
+    <div class="hint" style="margin-top:8px">Персональные сборки ESPHome для конкретных плат не включаются в общий архив: они могут содержать индивидуальные параметры устройств.</div></div>`;
+}
+async function restoreFwBackup(){
+  if(FWB.busy)return;const sel=$("#fwbackup-select");if(sel)FWB.selected=sel.value;
+  const chosen=Array.from(document.querySelectorAll("[data-fwcomponent]:checked")).map(x=>x.dataset.fwcomponent);
+  const restoreApp=!!document.querySelector("[data-fwapp]:checked");
+  if(!FWB.selected||(!chosen.length&&!restoreApp))return toast("Выберите приложение или хотя бы один компонент",true);
+  const componentNames=chosen.map(k=>FW_UI.find(x=>x[0]===k)?.[1]||k);
+  const names=componentNames.concat(restoreApp?["Приложение «Бойлерная»"]:[]);
+  if(!confirm("Будут восстановлены:\n\n"+names.join("\n")+"\n\nНастройки плат и Wi-Fi не передаются и не меняются. Откат приложения вызовет его перезапуск. Продолжить?"))return;
+  FWB.busy=true;const say=t=>{FWB.status=t;const e=$("#fwbackup-status");if(e)e.textContent=t;};render();
+  try{
+    for(let i=0;i<chosen.length;i++){
+      const m=chosen[i],title=componentNames[i];
+      if(!confirm(`Шаг ${i+1}/${chosen.length}. Подключите «${title}» к USB компьютера с Home Assistant. Для RP2040 зажмите BOOT при подключении. Нажмите OK, когда плата готова.`))throw new Error("Восстановление остановлено пользователем");
+      if(["classic","logic","temps","ot"].includes(m)){
+        say(title+": поиск платы в режиме BOOT…");const scan=await api("api/rp/scan",{});
+        if(!scan.boards?.length)throw new Error(title+": плата не найдена. Проверьте кабель и режим BOOT.");
+        say(title+": запись прошивки из архива…");const result=await api("api/rp/flash",{module:m,backup_id:FWB.selected});
+        say(title+": готово за "+(result.seconds??"?")+" с.");
+      }else{
+        say(title+": поиск USB-порта…");const scan=await api("api/esp32/ports",{});
+        if(!scan.ports?.length)throw new Error(title+": плата не найдена. Проверьте USB.");
+        let port=scan.ports[0].port;
+        if(scan.ports.length>1){const answer=prompt("Номер USB-порта:\n"+scan.ports.map((p,j)=>`${j+1}. ${p.name} (${p.port})`).join("\n"),"1");if(answer===null)throw new Error("Восстановление остановлено");const ix=Number(answer)-1;if(!Number.isInteger(ix)||!scan.ports[ix])throw new Error("Некорректный номер порта");port=scan.ports[ix].port;}
+        say(title+": запись сохранённой прошивки…");await api("api/esp32/flash",{module:m,port,net:{},backup_id:FWB.selected});
+        for(;;){await new Promise(r=>setTimeout(r,1000));const st=await api("api/esp32/flash_status");say(title+": "+(st.text||"прошивка…")+(st.pct?" · "+st.pct+"%":""));if(st.state==="error")throw new Error(st.text||"Ошибка прошивки");if(st.state!=="run")break;}
+      }
+    }
+    if(restoreApp){
+      say("Проверяю и восстанавливаю исходники приложения…");
+      const result=await api("api/app/rollback",{backup_id:FWB.selected});
+      say("Приложение "+result.version+" восстановлено. Перезапускаю…");
+      toast("Приложение откатится на версию "+result.version);
+      setTimeout(()=>location.reload(),45000);
+    }else{
+      say("Все выбранные компоненты восстановлены. Проверьте работу плат.");toast("Восстановление прошивок завершено");
+    }
+  }catch(e){say(e.message);toast(e.message,true);}
+  FWB.busy=false;render();
+}
 function secUpdates() {
   const ha = S.ha, app = S.app, f = S.files;
   const CLK = {"Модуль температур": "mod-temps", "Модуль OpenTherm": "mod-ot", "Экран схемы": "mod-screen", "Термостаты комнат": "mod-thermostat"};
@@ -1252,6 +1321,7 @@ function secUpdates() {
   <div class="row" style="margin:8px 0 14px"><button id="chk">Проверить обновления</button></div>
   ${ups || ""}
   ${espRows()}
+  ${fwBackupBlock()}
   ${updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}, в приложении ${esc(f.bundled || "—")}`, `<span class="${f.up_to_date ? "okpill" : "ro val"}">${f.up_to_date ? "актуален" : "обновится при перезапуске приложения"}</span>`, whatsNew("integration", f.installed, f.bundled))}
   ${app ? updRow("Приложение «Бойлерная»", `${esc(app.version)}${app.update ? " → доступна " + esc(app.latest) : ""}`, app.update ? `<button id="appupd">Обновить</button>` : `<span class="okpill">актуально</span>`, whatsNew("app", app.version, app.update ? app.latest : app.version))
   + toggleRaw("appauto", app.auto_update, "Обновлять приложение автоматически", "новые версии ставятся сами; компонент HA обновится и попросит перезапуск") : `<div class="hint">Нет доступа к Supervisor — проверьте версию приложения в магазине приложений.</div>`}
@@ -1262,7 +1332,7 @@ function secChannel(app) {
   const fw = c => Object.entries(c.fw || {}).map(([r, v]) => `${esc(roleTitle(r))} ${esc(v)}`).join(", ");
   const radio = (v, t, d) => `<div class="radio ${ch === v ? "on" : ""}" data-chan="${v}"><input type="radio" ${ch === v ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`;
   return `<div class="ucard"><b>Канал обновлений</b>
-    <div class="muted" style="margin:4px 0 8px">${app.running_beta ? `Сейчас работает бета-версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
+    <div class="muted" style="margin:4px 0 8px">${app.rollback ? `Сейчас работает восстановленная версия приложения ${esc(app.beta_version || "")}.` : app.running_beta ? `Сейчас работает бета-версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
     ${radio("stable", "Стабильный", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
     ${radio("beta", "Бета", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
     ${ch === "beta" && bt.app && vcmp(bt.app, app.running_beta ? app.beta_version : app.version) > 0 ? `<div class="row" style="margin-top:8px"><button id="betaupd">Обновить бета-версию до ${esc(bt.app)}</button></div>` : ""}
@@ -2428,6 +2498,9 @@ function render() {
   on("finish", () => saveAll(true));
   on("cancelwiz", () => { rewiz = false; WZ.mode = ""; flReset(); draft = null; initDraft(); tab = "devices"; render(); });
   on("save", () => { if (tab === "energy" && energyBad()) return toast(energyBad(), true); saveAll(false); });
+  on("fwbackup-restore", restoreFwBackup);
+  on("fwbackup-reload", () => { FWB.loaded = false; loadFwBackups(true); });
+  const fbs = $("#fwbackup-select"); if(fbs) fbs.onchange = () => { FWB.selected = fbs.value; render(); };
   on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
   document.querySelectorAll("[data-chan]").forEach(b => b.onclick = async () => { const v = b.dataset.chan; if (v === (S.app?.channel || "stable")) return;

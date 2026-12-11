@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import filecmp
+import hashlib
+import io
 import json
 import logging
 import os
 import re
 import shutil
+import zipfile
+from datetime import datetime, timezone
 
 import aiohttp
 from aiohttp import web
@@ -1033,6 +1037,7 @@ async def app_info() -> dict | None:
                 "update": bool(i.get("update_available")), "auto_update": bool(i.get("auto_update")),
                 "channel": update_channel(), "running_beta": RUNNING_BETA, "beta_version": beta_ver,
                 "beta_failed": os.path.exists(os.path.join(BETA_DIR, "failed")),
+                "rollback": os.path.exists(os.path.join(BETA_DIR, "rollback")),
                 "channels": _chan_cache.get("data")}
     except Exception as err:  # noqa: BLE001
         LOG.debug("supervisor info: %s", err)
@@ -1256,8 +1261,10 @@ ESP_PARTS = {"bootloader.bin": 0x0, "partitions.bin": 0x8000, "boot_app0.bin": 0
 _uf2_cache: dict[str, tuple[float, bytes]] = {}
 
 
-async def rp_uf2(module: str) -> bytes:
+async def rp_uf2(module: str, backup_id: str | None = None) -> bytes:
     import time as _t
+    if backup_id:
+        return await firmware_from_backup(backup_id, module, "firmware.uf2")
     if module not in RP_MODULES:
         raise HAError("bad_module", "Неизвестный модуль")
     hit = _uf2_cache.get(module)
@@ -1272,8 +1279,10 @@ async def rp_uf2(module: str) -> bytes:
     return data
 
 
-async def esp_part(module: str, name: str) -> bytes:
+async def esp_part(module: str, name: str, backup_id: str | None = None) -> bytes:
     import time as _t
+    if backup_id:
+        return await firmware_from_backup(backup_id, module, name)
     if module not in ESP_MODULES or name not in ESP_PARTS:
         raise HAError("bad_module", "Неизвестный файл")
     key = f"{module}/{name}"
@@ -1289,12 +1298,318 @@ async def esp_part(module: str, name: str) -> bytes:
     return data
 
 
+# ---------------------------------------------------------------- архивы отката прошивок из GitHub Releases
+FW_COMPONENTS = {
+    "classic": {"kind": "rp", "title": "Контроллер RP2040 (классический)", "files": ["firmware.uf2"]},
+    "logic": {"kind": "rp", "title": "Модуль логики RP2040", "files": ["firmware.uf2"]},
+    "temps": {"kind": "rp", "title": "Модуль температур RP2040", "files": ["firmware.uf2"]},
+    "ot": {"kind": "rp", "title": "Модуль OpenTherm RP2040", "files": ["firmware.uf2"]},
+    "screen": {"kind": "s3", "title": "Экран схемы ESP32-S3", "files": list(ESP_PARTS)},
+    "thermo": {"kind": "s3", "title": "Комнатный термостат ESP32-S3", "files": list(ESP_PARTS)},
+}
+FW_RELEASES_URL = "https://api.github.com/repos/" + GH_REPO + "/releases?per_page=100"
+FW_BACKUP_ASSETS: dict[str, str] = {}
+FW_BACKUP_MANIFESTS: dict[str, dict] = {}
+_FW_BACKUP_BLOBS: dict[str, bytes] = {}
+_FW_BACKUPS_CACHE: dict = {"time": 0.0, "items": []}
+_FW_BACKUP_CACHE_SECONDS = 3600
+_FW_BACKUP_MAX_BYTES = 64 * 1024 * 1024
+
+
+async def list_firmware_backups(force: bool = False) -> list[dict]:
+    """Список неизменяемых архивов предыдущих версий из опубликованных GitHub Releases."""
+    import time as _time
+    if not force and _time.monotonic() - _FW_BACKUPS_CACHE["time"] < _FW_BACKUP_CACHE_SECONDS:
+        return _FW_BACKUPS_CACHE["items"]
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "Boilernaya"}
+    async with ha.session.get(FW_RELEASES_URL, headers=headers,
+                              timeout=aiohttp.ClientTimeout(total=20)) as r:
+        if r.status != 200:
+            raise HAError("github", f"GitHub Releases недоступны (HTTP {r.status})")
+        releases = await r.json()
+    items, assets_by_id, manifests_by_id = [], {}, {}
+    for release in releases if isinstance(releases, list) else []:
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        assets = release.get("assets") or []
+        archive = next((a for a in assets if re.fullmatch(
+            r"boilernaya-rollback-[A-Za-z0-9._-]+\.zip", a.get("name", ""))), None)
+        manifest_asset = next((a for a in assets if re.fullmatch(
+            r"boilernaya-rollback-[A-Za-z0-9._-]+\.manifest\.json", a.get("name", ""))), None)
+        if not archive or not manifest_asset:
+            continue
+        manifest_url = manifest_asset.get("browser_download_url", "")
+        archive_url = archive.get("browser_download_url", "")
+        if not manifest_url.startswith("https://github.com/" + GH_REPO + "/releases/download/"):
+            continue
+        if not archive_url.startswith("https://github.com/" + GH_REPO + "/releases/download/"):
+            continue
+        try:
+            async with ha.session.get(manifest_url, headers=headers,
+                                      timeout=aiohttp.ClientTimeout(total=20)) as mr:
+                if mr.status != 200:
+                    continue
+                manifest = await mr.json()
+            backup_id = manifest.get("id", "")
+            if (manifest.get("format") != "boilernaya-release-backup"
+                    or manifest.get("version") != 1
+                    or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", backup_id)
+                    or not isinstance(manifest.get("components"), dict)):
+                continue
+            valid = True
+            for component, item in manifest["components"].items():
+                if component not in FW_COMPONENTS or not isinstance(item, dict):
+                    valid = False
+                    break
+                files = item.get("files", {})
+                if not isinstance(files, dict) or set(files) != set(FW_COMPONENTS[component]["files"]):
+                    valid = False
+                    break
+                for filename, meta in files.items():
+                    if (not isinstance(meta, dict) or not isinstance(meta.get("size"), int)
+                            or not 0 < meta["size"] <= 16 * 1024 * 1024
+                            or not re.fullmatch(r"[a-f0-9]{64}", str(meta.get("sha256", "")))):
+                        valid = False
+                        break
+                if not valid:
+                    break
+            application = manifest.get("application")
+            application_files = application.get("files") if isinstance(application, dict) else None
+            if not isinstance(application_files, dict) or not application_files or "server.py" not in application_files or len(application_files) > 200:
+                valid = False
+            if valid:
+                for relative_path, meta in application_files.items():
+                    parts = relative_path.split("/") if isinstance(relative_path, str) else []
+                    if (not parts or relative_path.startswith("/") or "\\" in relative_path
+                            or any(part in ("", ".", "..") for part in parts)
+                            or not isinstance(meta, dict) or not isinstance(meta.get("size"), int)
+                            or not 0 <= meta["size"] <= 16 * 1024 * 1024
+                            or not re.fullmatch(r"[a-f0-9]{64}", str(meta.get("sha256", "")))):
+                        valid = False
+                        break
+            if not valid or not manifest["components"]:
+                continue
+            assets_by_id[backup_id] = archive_url
+            manifests_by_id[backup_id] = manifest
+            items.append({
+                "id": backup_id,
+                "app_version": str(manifest.get("app_version") or backup_id),
+                "source_ref": str(manifest.get("source_ref") or ""),
+                "source_commit": str(manifest.get("source_commit") or ""),
+                "created": manifest.get("created") or release.get("published_at"),
+                "components": manifest["components"],
+                "application_available": True,
+                "application_file_count": len(application_files),
+                "release_tag": release.get("tag_name"),
+                "release_url": release.get("html_url"),
+            })
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+            LOG.warning("Не удалось прочитать manifest архива отката из GitHub")
+    items.sort(key=lambda x: str(x.get("created") or ""), reverse=True)
+    FW_BACKUP_ASSETS.clear()
+    FW_BACKUP_ASSETS.update(assets_by_id)
+    FW_BACKUP_MANIFESTS.clear()
+    FW_BACKUP_MANIFESTS.update(manifests_by_id)
+    _FW_BACKUPS_CACHE.update(time=_time.monotonic(), items=items)
+    return items
+
+
+async def _firmware_backup_blob(backup_id: str) -> tuple[bytes, dict]:
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", str(backup_id or "")):
+        raise HAError("backup", "Некорректный идентификатор архива")
+    if backup_id not in FW_BACKUP_ASSETS:
+        await list_firmware_backups()
+    url = FW_BACKUP_ASSETS.get(backup_id)
+    expected_manifest = FW_BACKUP_MANIFESTS.get(backup_id)
+    if not url or not expected_manifest:
+        raise HAError("backup", "Архив этой версии не найден в опубликованных GitHub Releases")
+    blob = _FW_BACKUP_BLOBS.get(backup_id)
+    if blob is None:
+        try:
+            async with ha.session.get(url, headers={"Accept": "application/octet-stream"},
+                                      timeout=aiohttp.ClientTimeout(total=120)) as r:
+                if r.status != 200:
+                    raise HAError("backup", f"Не удалось скачать архив с GitHub (HTTP {r.status})")
+                if r.content_length and r.content_length > _FW_BACKUP_MAX_BYTES:
+                    raise HAError("backup", "Архив отката превышает допустимый размер")
+                blob = await r.read()
+            if len(blob) > _FW_BACKUP_MAX_BYTES:
+                raise HAError("backup", "Архив отката превышает допустимый размер")
+        except HAError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise HAError("backup", "Не удалось скачать архив отката с GitHub") from err
+        _FW_BACKUP_BLOBS[backup_id] = blob
+        while len(_FW_BACKUP_BLOBS) > 2:
+            _FW_BACKUP_BLOBS.pop(next(iter(_FW_BACKUP_BLOBS)))
+    return blob, expected_manifest
+
+
+async def firmware_from_backup(backup_id: str, component: str, filename: str) -> bytes:
+    if component not in FW_COMPONENTS or filename not in FW_COMPONENTS[component]["files"]:
+        raise HAError("backup", "Компонент или файл отсутствует в архиве")
+    blob, expected_manifest = await _firmware_backup_blob(backup_id)
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob), "r") as z:
+            infos = z.infolist()
+            names = [x.filename for x in infos]
+            if len(names) > 256 or len(names) != len(set(names)) or "manifest.json" not in names:
+                raise HAError("backup", "Некорректная структура архива")
+            manifest = json.loads(z.read("manifest.json"))
+            if manifest != expected_manifest or manifest.get("id") != backup_id:
+                raise HAError("backup", "Manifest архива не совпадает с опубликованным описанием")
+            item = manifest.get("components", {}).get(component)
+            if not item or filename not in item.get("files", {}):
+                raise HAError("backup", "В выбранной версии нет этого компонента")
+            expected_members = {"manifest.json"}
+            for component_key, component_item in manifest["components"].items():
+                for file_key, file_meta in component_item["files"].items():
+                    member_name = "firmware/" + component_key + "/" + file_key
+                    expected_members.add(member_name)
+                    info = z.getinfo(member_name)
+                    if info.file_size != file_meta["size"] or info.file_size > 16 * 1024 * 1024:
+                        raise HAError("backup", "Размер файла прошивки в архиве не совпадает с manifest")
+            app_files = manifest.get("application", {}).get("files", {})
+            for relative_path, file_meta in app_files.items():
+                member_name = "application/" + relative_path
+                expected_members.add(member_name)
+                info = z.getinfo(member_name)
+                if info.file_size != file_meta["size"] or info.file_size > 16 * 1024 * 1024:
+                    raise HAError("backup", "Размер файла приложения в архиве не совпадает с manifest")
+            if set(names) != expected_members:
+                raise HAError("backup", "В архиве есть лишние или отсутствующие файлы")
+            member = "firmware/" + component + "/" + filename
+            meta = item["files"][filename]
+            data = z.read(member)
+            if len(data) != meta["size"] or hashlib.sha256(data).hexdigest() != meta["sha256"]:
+                raise HAError("backup", "Размер или контрольная сумма прошивки не совпадает")
+            return data
+    except HAError:
+        raise
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as err:
+        raise HAError("backup", "Не удалось проверить архив отката с GitHub") from err
+
+
+@routes.get("/api/firmware-backups")
+async def api_firmware_backups(req):
+    try:
+        force = req.query.get("refresh") == "1"
+        return ok({"backups": await list_firmware_backups(force=force), "components": FW_COMPONENTS})
+    except HAError as err:
+        return fail(err.message)
+    except Exception as err:  # noqa: BLE001
+        LOG.exception("Список архивов отката GitHub")
+        return fail(f"Не удалось получить архивы отката: {err}")
+
+
+@routes.post("/api/app/rollback")
+async def api_app_rollback(req):
+    """Восстановить исходники приложения из GitHub-архива и запустить их через защищённый beta-slot."""
+    body = await req.json()
+    backup_id = body.get("backup_id", "")
+    tmp = os.path.join(BETA_DIR, "app.rollback.new")
+    app_dir = os.path.join(BETA_DIR, "app")
+    old_dir = os.path.join(BETA_DIR, "app.rollback.old")
+    moved_old = False
+    try:
+        # Общая проверка ZIP, manifest, точного состава и размеров всех файлов.
+        await firmware_from_backup(backup_id, "classic", "firmware.uf2")
+        blob, expected_manifest = await _firmware_backup_blob(backup_id)
+        app_files = expected_manifest.get("application", {}).get("files", {})
+        if not app_files or "server.py" not in app_files:
+            raise HAError("backup", "В архиве нет исходников приложения")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(blob), "r") as z:
+            manifest = json.loads(z.read("manifest.json"))
+            if manifest != expected_manifest:
+                raise HAError("backup", "Manifest приложения не совпадает с GitHub")
+            for relative_path, meta in app_files.items():
+                parts = relative_path.split("/") if isinstance(relative_path, str) else []
+                if (not parts or relative_path.startswith("/") or "\\" in relative_path
+                        or any(part in ("", ".", "..") for part in parts)):
+                    raise HAError("backup", "В manifest найден небезопасный путь приложения")
+                member = "application/" + relative_path
+                info = z.getinfo(member)
+                if info.file_size != meta["size"] or info.file_size > 16 * 1024 * 1024:
+                    raise HAError("backup", "Размер файла приложения не совпадает с manifest")
+                data = z.read(member)
+                if len(data) != meta["size"] or hashlib.sha256(data).hexdigest() != meta["sha256"]:
+                    raise HAError("backup", "Контрольная сумма файла приложения не совпадает")
+                target = os.path.join(tmp, *parts)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "wb") as fh:
+                    fh.write(data)
+        server_path = os.path.join(tmp, "server.py")
+        if not os.path.isfile(server_path):
+            raise HAError("backup", "В архиве отсутствует server.py")
+        # В старых версиях приложения проверка beta-version могла отменить откат,
+        # потому что версия из пакета новее. Добавляем совместимый guard в восстановленный код.
+        server_source = open(server_path, encoding="utf-8").read()
+        beta_check = server_source.find("async def _beta_outdated_check")
+        if beta_check >= 0:
+            check_tail = server_source[beta_check:]
+            guard = '    if os.path.exists(os.path.join(BETA_DIR, "rollback")):\n        return\n'
+            if guard not in check_tail:
+                needle = "    await asyncio.sleep(5)\n    try:"
+                if needle not in check_tail:
+                    raise HAError("backup", "Не удалось безопасно подготовить запуск старой версии приложения")
+                check_tail = check_tail.replace(needle, "    await asyncio.sleep(5)\n" + guard + "    try:", 1)
+                server_source = server_source[:beta_check] + check_tail
+                with open(server_path, "w", encoding="utf-8") as fh:
+                    fh.write(server_source)
+        compile(server_source, server_path, "exec")
+        os.makedirs(BETA_DIR, exist_ok=True)
+        shutil.rmtree(old_dir, ignore_errors=True)
+        if os.path.exists(app_dir):
+            os.replace(app_dir, old_dir)
+            moved_old = True
+        try:
+            os.replace(tmp, app_dir)
+        except Exception:
+            if moved_old and not os.path.exists(app_dir):
+                os.replace(old_dir, app_dir)
+            raise
+        shutil.rmtree(old_dir, ignore_errors=True)
+        version = str(expected_manifest.get("app_version") or "unknown")
+        version_tmp = os.path.join(BETA_DIR, "version.tmp")
+        with open(version_tmp, "w", encoding="utf-8") as fh:
+            fh.write(version)
+        os.replace(version_tmp, os.path.join(BETA_DIR, "version"))
+        try:
+            with open("/app/VERSION", encoding="utf-8") as fh:
+                store_version = fh.read().strip()
+        except OSError:
+            store_version = ""
+        with open(os.path.join(BETA_DIR, "rollback_store_version"), "w", encoding="utf-8") as fh:
+            fh.write(store_version)
+        with open(os.path.join(BETA_DIR, "rollback"), "w", encoding="utf-8"):
+            pass
+        # Включаем откат последним: run.sh не увидит частично подготовленный слот.
+        with open(os.path.join(BETA_DIR, "enabled"), "w", encoding="utf-8"):
+            pass
+        try:
+            os.remove(os.path.join(BETA_DIR, "failed"))
+        except OSError:
+            pass
+        LOG.warning("Подготовлен откат приложения «Бойлерная» на версию %s из %s", version, backup_id)
+        asyncio.get_running_loop().create_task(restart_self())
+        return ok({"version": version, "restart": True})
+    except HAError as err:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return fail(err.message)
+    except Exception as err:  # noqa: BLE001
+        shutil.rmtree(tmp, ignore_errors=True)
+        LOG.exception("Откат приложения «Бойлерная»")
+        return fail(f"Не удалось восстановить приложение: {err}")
+
+
 @routes.get("/api/esp32/{module}/{name}")
 async def api_esp32_part(req):
     """Части прошивки модуля ESP32-S3 (экран, термостат) для записи из браузера или скачивания."""
     m, n = req.match_info["module"], req.match_info["name"]
     try:
-        data = await esp_part(m, n)
+        data = await esp_part(m, n, req.query.get("backup"))
     except HAError as err:
         return fail(err.message)
     fname = f"{m}_app_0x10000.bin" if n == "firmware.bin.gz" else f"{m}_{n.replace('.bin', '')}_0x{ESP_PARTS[n]:X}.bin"
@@ -1305,7 +1620,7 @@ async def api_esp32_part(req):
 @routes.get("/api/rp/uf2/{module}")
 async def api_rp_uf2(req):
     try:
-        data = await rp_uf2(req.match_info["module"])
+        data = await rp_uf2(req.match_info["module"], req.query.get("backup"))
     except HAError as err:
         return fail(err.message)
     return web.Response(body=data, content_type="application/octet-stream",
@@ -1326,7 +1641,7 @@ async def api_esp32_ports(_req):
     return ok({"ports": ports})
 
 
-async def _espjob(module: str, port: str, net: dict) -> None:
+async def _espjob(module: str, port: str, net: dict, backup_id: str | None = None) -> None:
     import espflash
     loop = asyncio.get_running_loop()
 
@@ -1334,7 +1649,7 @@ async def _espjob(module: str, port: str, net: dict) -> None:
         ESPJOB.update(text=text, pct=pct)
     try:
         ESPJOB.update(state="run", text="скачиваю прошивку…", pct=0)
-        parts = [(addr, await esp_part(module, name)) for name, addr in ESP_PARTS.items()]
+        parts = [(addr, await esp_part(module, name, backup_id)) for name, addr in ESP_PARTS.items()]
         await loop.run_in_executor(None, espflash.flash, parts, port, progress)
         if net.get("ssid"):
             ESPJOB.update(text="передаю WiFi на плату…", pct=100)
@@ -1364,7 +1679,7 @@ async def api_esp32_flash(req):
     if net.get("host") is not None:
         s = load_settings(); s["screen_host"] = net.get("host") or ""; save_settings(s)
     ESPJOB.update(state="run", text="начинаю…", pct=0, module=b["module"])
-    asyncio.get_running_loop().create_task(_espjob(b["module"], b["port"], net))
+    asyncio.get_running_loop().create_task(_espjob(b["module"], b["port"], net, b.get("backup_id")))
     return ok({})
 
 
@@ -1398,7 +1713,7 @@ async def api_rp_flash(req):
     import rpflash
     b = await req.json()
     try:
-        data = await rp_uf2(b.get("module", ""))
+        data = await rp_uf2(b.get("module", ""), b.get("backup_id"))
         res = await asyncio.get_running_loop().run_in_executor(None, rpflash.flash_uf2, data, b.get("board") or None)
     except HAError as err:
         return fail(err.message)
@@ -1769,6 +2084,11 @@ def _extract_beta(blob: bytes) -> str:
     with open(os.path.join(BETA_DIR, "version"), "w", encoding="utf-8") as fh:
         fh.write(ver)
     open(os.path.join(BETA_DIR, "enabled"), "w").close()
+    for marker in ("rollback", "rollback_store_version"):
+        try:
+            os.remove(os.path.join(BETA_DIR, marker))
+        except OSError:
+            pass
     try:
         os.remove(os.path.join(BETA_DIR, "failed"))
     except OSError:
@@ -1816,10 +2136,11 @@ async def api_channel(req):
         restart = True
     elif ch == "stable" and (s.get("channel") == "beta" or RUNNING_BETA):
         s["channel"] = "stable"
-        try:
-            os.remove(os.path.join(BETA_DIR, "enabled"))
-        except OSError:
-            pass
+        for marker in ("enabled", "rollback", "rollback_store_version"):
+            try:
+                os.remove(os.path.join(BETA_DIR, marker))
+            except OSError:
+                pass
         restart = RUNNING_BETA
     save_settings(s)
     _versions_cache.update(t=0, data=None)
@@ -1831,10 +2152,10 @@ async def api_channel(req):
 
 
 async def _beta_outdated_check() -> None:
-    """Из магазина поставили версию не старее беты - бета больше не нужна: работаем на версии из магазина.
-
-    Раньше в бета-канале обновление из магазина «не применялось» - продолжала работать старая бета."""
+    """Бета уступает версии магазина; явный откат приложения не отменяется этой проверкой."""
     await asyncio.sleep(5)
+    if os.path.exists(os.path.join(BETA_DIR, "rollback")):
+        return
     try:
         info = await app_info() or {}
         beta, store = info.get("beta_version"), info.get("version")

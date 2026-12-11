@@ -1,0 +1,83 @@
+name: Validate Boilernaya changes
+
+on:
+  pull_request:
+    paths:
+      - "boilernaya/app/**"
+      - "tests/**"
+      - "tools/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Python syntax
+        run: |
+          python -m compileall -q boilernaya/app
+          python -m compileall -q tools
+          sh -n boilernaya/app/run.sh
+          bash -n tools/create_release_rollback.sh
+      - name: Run focused unit tests
+        run: |
+          python -m pip install --disable-pip-version-check pytest pyyaml
+          pytest -q tests/test_gas.py tests/test_logic.py tests/test_rpflash_guard.py
+      - name: Check GitHub Actions workflow YAML
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          for path in Path(".github/workflows").glob("*.yml"):
+              yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+          PY
+      - name: Build and verify a rollback archive from the previous revision
+        run: |
+          mkdir -p /tmp/rollback-source
+          git archive HEAD^ | tar -x -C /tmp/rollback-source
+          python tools/build_firmware_rollback.py --root /tmp/rollback-source --source-ref HEAD^ --output-dir /tmp/rollback-test
+          python - <<'PY'
+          import hashlib
+          import json
+          import zipfile
+          from pathlib import Path
+          archives = list(Path("/tmp/rollback-test").glob("*.zip"))
+          manifests = list(Path("/tmp/rollback-test").glob("*.manifest.json"))
+          assert len(archives) == 1 and len(manifests) == 1
+          manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+          with zipfile.ZipFile(archives[0]) as z:
+              assert json.loads(z.read("manifest.json")) == manifest
+              for component, item in manifest["components"].items():
+                  for filename, meta in item["files"].items():
+                      data = z.read(f"firmware/{component}/{filename}")
+                      assert len(data) == meta["size"]
+                      assert hashlib.sha256(data).hexdigest() == meta["sha256"]
+              for relative_path, meta in manifest["application"]["files"].items():
+                  data = z.read(f"application/{relative_path}")
+                  assert len(data) == meta["size"]
+                  assert hashlib.sha256(data).hexdigest() == meta["sha256"]
+          PY
+      - name: Check application JavaScript syntax
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("boilernaya/app/static/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script\b[^>]*>(.*?)</script\s*>", html, flags=re.I | re.S)
+          if not scripts:
+              raise SystemExit("No inline application script found")
+          Path("/tmp/boilernaya-index.js").write_text("\n".join(scripts), encoding="utf-8")
+          PY
+          node --check /tmp/boilernaya-index.js
