@@ -95,6 +95,13 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
     if is_gas(hub.opts):
         src_names["rp"] = {"meter": "RP2040 (поправка по счётчику газа)", "indirect": "косвенный (RP2040)"}.get(
             hub.opts.get("gas_method"), "OpenTherm (RP2040)")
+
+    def energy_attrs(index: int) -> dict:
+        return {
+            "источник": src_names.get(energy.source, energy.source),
+            "cost_at_current_tariff": _rub(energy.values()[index], energy._tariff()),
+        }
+
     out: list[SensorEntity] = [
         ValueSensor(hub, "boiler_load_24h", "Загрузка котла на отопление за 24 ч", "heating",
                     lambda: load.value, [load.listeners], unit=PERCENTAGE, precision=0, icon="mdi:fire",
@@ -103,11 +110,11 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
         ValueSensor(hub, "energy_heat", "Энергия: отопление", "heating", lambda: energy.values()[0],
                     [energy.listeners], unit=KWH, device_class=E,
                     state_class=SensorStateClass.TOTAL_INCREASING, precision=1,
-                    attrs_fn=lambda: {"источник": src_names.get(energy.source, energy.source)}),
+                    attrs_fn=lambda: energy_attrs(0)),
         ValueSensor(hub, "energy_dhw", "Энергия: горячая вода", "heating", lambda: energy.values()[1],
                     [energy.listeners], unit=KWH, device_class=E,
                     state_class=SensorStateClass.TOTAL_INCREASING, precision=1,
-                    attrs_fn=lambda: {"источник": src_names.get(energy.source, energy.source)}),
+                    attrs_fn=lambda: energy_attrs(1)),
         ValueSensor(hub, "kwh_day", "Энергия за сегодня", "heating", costs.today, [energy.listeners],
                     unit=KWH, device_class=E, state_class=SensorStateClass.TOTAL, precision=1),
         ValueSensor(hub, "kwh_month", "Энергия за месяц", "heating", costs.month, [energy.listeners],

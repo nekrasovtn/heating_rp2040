@@ -219,7 +219,7 @@ class EnergyCounter:
             self.acc.dhw = float(data.get("dhw", 0.0))
         self.rub = {"heat": float((data.get("rub") or {}).get("heat", 0.0)),
                     "dhw": float((data.get("rub") or {}).get("dhw", 0.0))}
-        ents = [self.hub.h("energy_heat"), self.hub.h("energy_dhw")]
+        ents = [self.hub.h("energy_heat"), self.hub.h("energy_dhw"), self.hub.h("price")]
         if self.source != ENERGY_RP:
             ents += self.meters
             for m in self.meters:            # базовые значения, чтобы не терять первое приращение

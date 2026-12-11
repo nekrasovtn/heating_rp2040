@@ -193,6 +193,10 @@ Object.assign(BoilernayaPanel.prototype, {
     const now = new Date(), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     const part = (now.getDate() - 1 + (now.getHours() + now.getMinutes() / 60) / 24) / dim;
     const rubM = ctx.num(B("rub_month")), kwhM = ctx.num(B("kwh_month"));
+    const costAtTariff = eid => {
+      const cost = ctx.st(eid)?.attributes.cost_at_current_tariff;
+      return Number.isFinite(cost) ? `≈ ${fmt(cost, 0)} ₽ по текущему тарифу` : "";
+    };
     const fc = part > 0.03 && rubM != null ? rubM / part : null, fck = part > 0.03 && kwhM != null ? kwhM / part : null;
     const lvl = H("select/Счётчик энергии: мощность котла"), ls = ctx.st(lvl);
     return `<div class="grid g-hero">
@@ -200,8 +204,8 @@ Object.assign(BoilernayaPanel.prototype, {
         ${this._tile(ctx, {eid: B("kwh_month"), label: "Энергия за месяц", icon: "bolt", d: 0, sub: rubM != null ? `${fmt(rubM, 0)} ₽` : ""})}
         ${this._tile(ctx, {label: "Прогноз на месяц", icon: "calendar", val: fc != null ? Math.round(fc) : null, d: 0, unit: " ₽", sub: fck != null ? `≈ ${fmt(fck, 0)} кВт·ч` : "мало данных"})}
         ${this._tile(ctx, {eid: B("boiler_load_24h"), label: "Загрузка котла за сутки", icon: "flame", color: "heat", d: 0})}
-        ${this._tile(ctx, {eid: B("energy_heat"), label: "Отопление, всего", icon: "flame", color: "heat", d: 0, sub: ctx.num(B("cost_heat_total")) != null ? `${fmt(ctx.num(B("cost_heat_total")), 0)} ₽` : ""})}
-        ${this._tile(ctx, {eid: B("energy_dhw"), label: "Горячая вода, всего", icon: "drop", color: "cold", d: 0, sub: ctx.num(B("cost_dhw_total")) != null ? `${fmt(ctx.num(B("cost_dhw_total")), 0)} ₽` : ""})}
+        ${this._tile(ctx, {eid: B("energy_heat"), label: "Отопление, всего", icon: "flame", color: "heat", d: 0, sub: costAtTariff(B("energy_heat"))})}
+        ${this._tile(ctx, {eid: B("energy_dhw"), label: "Горячая вода, всего", icon: "drop", color: "cold", d: 0, sub: costAtTariff(B("energy_dhw"))})}
       </div>
       ${ls ? `<div class="card" style="margin-top:14px"><h3>${ico("bolt")} Мощность котла</h3><div class="pills">${(ls.attributes.options || []).map(o => `<button class="pill ${o === ls.state ? "on" : ""}" data-act="select" data-eid="${lvl}" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>
         <div class="muted" style="margin-top:8px">Укажите ступень, на которую включены автоматы котла, — по ней считается энергия.</div></div>` : ""}`;

@@ -56,7 +56,12 @@ class BoilernayaPanel extends HTMLElement {
     this._calcCompact();
     const s = this._hass.states;
     let g = [this._page, this._drawer, this._unlocked, this._compact, this._narrow, this._chart && this._chart.stamp].join("|");
-    for (const e of this._used) { const x = s[e]; g += x ? x.state + "|" + (x.attributes.temperature ?? "") + (x.attributes.current_temperature ?? "") + (x.attributes.hvac_action ?? "") + (x.attributes.preset_mode ?? "") : "-"; }
+    for (const e of this._used) {
+      const x = s[e];
+      g += x ? x.state + "|" + (x.attributes.temperature ?? "") + (x.attributes.current_temperature ?? "")
+        + (x.attributes.hvac_action ?? "") + (x.attributes.preset_mode ?? "")
+        + "|" + (x.attributes.cost_at_current_tariff ?? "") : "-";
+    }
     return g;
   }
   _maybeRender() {
