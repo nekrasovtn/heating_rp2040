@@ -1241,9 +1241,9 @@ function updRow(title, sub, btn, cl) {
 // Резервные копии только бинарных прошивок; данные Home Assistant не экспортируются.
 let FWB = {loaded:false, loading:false, backups:[], selected:"", status:"", busy:false};
 const FW_UI = [["classic","Контроллер RP2040"],["logic","Модуль логики"],["temps","Модуль температур"],["ot","Модуль OpenTherm"],["screen","Экран схемы ESP32-S3"],["thermo","Термостат комнаты ESP32-S3"]];
-async function loadFwBackups() {
+async function loadFwBackups(force=false) {
   if(FWB.loading)return; FWB.loading=true;
-  try {const r=await api("api/firmware-backups"); FWB.backups=r.backups||[]; FWB.loaded=true;
+  try {const r=await api("api/firmware-backups"+(force?"?refresh=1":"")); FWB.backups=r.backups||[]; FWB.loaded=true;
     if(!FWB.backups.some(x=>x.id===FWB.selected))FWB.selected=FWB.backups[0]?.id||"";
   } catch(e){FWB.status="Не удалось загрузить список: "+e.message;}
   FWB.loading=false;if(tab==="upd")render();
@@ -2486,7 +2486,7 @@ function render() {
   on("cancelwiz", () => { rewiz = false; WZ.mode = ""; flReset(); draft = null; initDraft(); tab = "devices"; render(); });
   on("save", () => { if (tab === "energy" && energyBad()) return toast(energyBad(), true); saveAll(false); });
   on("fwbackup-restore", restoreFwBackup);
-  on("fwbackup-reload", () => { FWB.loaded = false; loadFwBackups(); });
+  on("fwbackup-reload", () => { FWB.loaded = false; loadFwBackups(true); });
   const fbs = $("#fwbackup-select"); if(fbs) fbs.onchange = () => { FWB.selected = fbs.value; render(); };
   on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
