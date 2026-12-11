@@ -1263,7 +1263,7 @@ _uf2_cache: dict[str, tuple[float, bytes]] = {}
 async def rp_uf2(module: str, backup_id: str | None = None) -> bytes:
     import time as _t
     if backup_id:
-        return firmware_from_backup(backup_id, module, "firmware.uf2")
+        return await firmware_from_backup(backup_id, module, "firmware.uf2")
     if module not in RP_MODULES:
         raise HAError("bad_module", "Неизвестный модуль")
     hit = _uf2_cache.get(module)
@@ -1281,7 +1281,7 @@ async def rp_uf2(module: str, backup_id: str | None = None) -> bytes:
 async def esp_part(module: str, name: str, backup_id: str | None = None) -> bytes:
     import time as _t
     if backup_id:
-        return firmware_from_backup(backup_id, module, name)
+        return await firmware_from_backup(backup_id, module, name)
     if module not in ESP_MODULES or name not in ESP_PARTS:
         raise HAError("bad_module", "Неизвестный файл")
     key = f"{module}/{name}"
@@ -1297,8 +1297,7 @@ async def esp_part(module: str, name: str, backup_id: str | None = None) -> byte
     return data
 
 
-# ---------------------------------------------------------------- резервные копии только бинарных прошивок (никаких файлов HA/config)
-FW_BACKUP_DIR = "/data/firmware_backups"
+# ---------------------------------------------------------------- архивы отката прошивок из GitHub Releases
 FW_COMPONENTS = {
     "classic": {"kind": "rp", "title": "Контроллер RP2040 (классический)", "files": ["firmware.uf2"]},
     "logic": {"kind": "rp", "title": "Модуль логики RP2040", "files": ["firmware.uf2"]},
@@ -1307,92 +1306,151 @@ FW_COMPONENTS = {
     "screen": {"kind": "s3", "title": "Экран схемы ESP32-S3", "files": list(ESP_PARTS)},
     "thermo": {"kind": "s3", "title": "Комнатный термостат ESP32-S3", "files": list(ESP_PARTS)},
 }
+FW_RELEASES_URL = "https://api.github.com/repos/" + GH_REPO + "/releases?per_page=100"
+FW_BACKUP_ASSETS: dict[str, str] = {}
+FW_BACKUP_MANIFESTS: dict[str, dict] = {}
+_FW_BACKUPS_CACHE: dict = {"time": 0.0, "items": []}
+_FW_BACKUP_CACHE_SECONDS = 60
+_FW_BACKUP_MAX_BYTES = 64 * 1024 * 1024
 
 
-def _backup_path(backup_id: str) -> str:
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(backup_id or "")):
-        raise HAError("backup", "Некорректный идентификатор резервной копии")
-    return os.path.join(FW_BACKUP_DIR, backup_id + ".zip")
-
-
-def firmware_from_backup(backup_id: str, component: str, filename: str) -> bytes:
-    if component not in FW_COMPONENTS or filename not in FW_COMPONENTS[component]["files"]:
-        raise HAError("backup", "Компонент или файл отсутствует в резервной копии")
-    try:
-        with zipfile.ZipFile(_backup_path(backup_id), "r") as z:
-            manifest = json.loads(z.read("manifest.json"))
-            item = manifest.get("components", {}).get(component)
-            if manifest.get("format") != "boilernaya-firmware-backup" or manifest.get("version") != 1 or not item or filename not in item.get("files", {}):
-                raise HAError("backup", "В этой копии нет выбранного компонента")
-            data = z.read(f"firmware/{component}/{filename}")
-            if hashlib.sha256(data).hexdigest() != item["files"][filename].get("sha256"):
-                raise HAError("backup", "Контрольная сумма прошивки не совпадает")
-            return data
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as err:
-        raise HAError("backup", "Не удалось прочитать резервную копию") from err
-
-
-async def create_firmware_backup() -> dict:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    components, payloads = {}, {}
-    for component, spec in FW_COMPONENTS.items():
-        files = {}
-        if spec["kind"] == "rp":
-            data = await rp_uf2(component)
-            payloads[f"firmware/{component}/firmware.uf2"] = data
-            files["firmware.uf2"] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-        else:
-            for filename in spec["files"]:
-                data = await esp_part(component, filename)
-                payloads[f"firmware/{component}/{filename}"] = data
-                files[filename] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-        components[component] = {"title": spec["title"], "kind": spec["kind"], "files": files}
-    manifest = {"format": "boilernaya-firmware-backup", "version": 1, "id": stamp,
-                "created": datetime.now(timezone.utc).isoformat(), "components": components}
-    os.makedirs(FW_BACKUP_DIR, exist_ok=True)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-        for name, data in payloads.items():
-            z.writestr(name, data)
-    tmp = _backup_path(stamp) + ".tmp"
-    with open(tmp, "wb") as fh:
-        fh.write(buf.getvalue())
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, _backup_path(stamp))
-    return {"id": stamp, "created": manifest["created"], "components": components, "size": len(buf.getvalue())}
-
-
-def list_firmware_backups() -> list[dict]:
-    out = []
-    try:
-        names = sorted((n for n in os.listdir(FW_BACKUP_DIR) if n.endswith(".zip")), reverse=True)
-    except OSError:
-        return out
-    for name in names:
+async def list_firmware_backups() -> list[dict]:
+    """Список неизменяемых архивов предыдущих версий из опубликованных GitHub Releases."""
+    import time as _time
+    if _time.monotonic() - _FW_BACKUPS_CACHE["time"] < _FW_BACKUP_CACHE_SECONDS:
+        return _FW_BACKUPS_CACHE["items"]
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "Boilernaya"}
+    async with ha.session.get(FW_RELEASES_URL, headers=headers,
+                              timeout=aiohttp.ClientTimeout(total=20)) as r:
+        if r.status != 200:
+            raise HAError("github", f"GitHub Releases недоступны (HTTP {r.status})")
+        releases = await r.json()
+    items, assets_by_id, manifests_by_id = [], {}, {}
+    for release in releases if isinstance(releases, list) else []:
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        assets = release.get("assets") or []
+        archive = next((a for a in assets if re.fullmatch(
+            r"boilernaya-rollback-[A-Za-z0-9._-]+\.zip", a.get("name", ""))), None)
+        manifest_asset = next((a for a in assets if re.fullmatch(
+            r"boilernaya-rollback-[A-Za-z0-9._-]+\.manifest\.json", a.get("name", ""))), None)
+        if not archive or not manifest_asset:
+            continue
+        manifest_url = manifest_asset.get("browser_download_url", "")
+        archive_url = archive.get("browser_download_url", "")
+        if not manifest_url.startswith("https://github.com/" + GH_REPO + "/releases/download/"):
+            continue
+        if not archive_url.startswith("https://github.com/" + GH_REPO + "/releases/download/"):
+            continue
         try:
-            with zipfile.ZipFile(os.path.join(FW_BACKUP_DIR, name), "r") as z:
-                m = json.loads(z.read("manifest.json"))
-            if m.get("format") == "boilernaya-firmware-backup" and m.get("version") == 1:
-                out.append({"id": m["id"], "created": m["created"], "components": m["components"]})
-        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
-            LOG.warning("Пропускаю повреждённую резервную копию %s", name)
-    return out
+            async with ha.session.get(manifest_url, headers=headers,
+                                      timeout=aiohttp.ClientTimeout(total=20)) as mr:
+                if mr.status != 200:
+                    continue
+                manifest = await mr.json()
+            backup_id = manifest.get("id", "")
+            if (manifest.get("format") != "boilernaya-firmware-backup"
+                    or manifest.get("version") != 1
+                    or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", backup_id)
+                    or not isinstance(manifest.get("components"), dict)):
+                continue
+            valid = True
+            for component, item in manifest["components"].items():
+                if component not in FW_COMPONENTS or not isinstance(item, dict):
+                    valid = False
+                    break
+                files = item.get("files", {})
+                if not isinstance(files, dict) or set(files) != set(FW_COMPONENTS[component]["files"]):
+                    valid = False
+                    break
+                for filename, meta in files.items():
+                    if (not isinstance(meta, dict) or not isinstance(meta.get("size"), int)
+                            or not 0 < meta["size"] <= 16 * 1024 * 1024
+                            or not re.fullmatch(r"[a-f0-9]{64}", str(meta.get("sha256", "")))):
+                        valid = False
+                        break
+                if not valid:
+                    break
+            if not valid or not manifest["components"]:
+                continue
+            assets_by_id[backup_id] = archive_url
+            manifests_by_id[backup_id] = manifest
+            items.append({
+                "id": backup_id,
+                "app_version": str(manifest.get("app_version") or backup_id),
+                "source_ref": str(manifest.get("source_ref") or ""),
+                "source_commit": str(manifest.get("source_commit") or ""),
+                "created": manifest.get("created") or release.get("published_at"),
+                "components": manifest["components"],
+                "release_tag": release.get("tag_name"),
+                "release_url": release.get("html_url"),
+            })
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError):
+            LOG.warning("Не удалось прочитать manifest архива отката из GitHub")
+    items.sort(key=lambda x: str(x.get("created") or ""), reverse=True)
+    FW_BACKUP_ASSETS.clear()
+    FW_BACKUP_ASSETS.update(assets_by_id)
+    FW_BACKUP_MANIFESTS.clear()
+    FW_BACKUP_MANIFESTS.update(manifests_by_id)
+    _FW_BACKUPS_CACHE.update(time=_time.monotonic(), items=items)
+    return items
+
+
+async def firmware_from_backup(backup_id: str, component: str, filename: str) -> bytes:
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", str(backup_id or "")):
+        raise HAError("backup", "Некорректный идентификатор архива")
+    if component not in FW_COMPONENTS or filename not in FW_COMPONENTS[component]["files"]:
+        raise HAError("backup", "Компонент или файл отсутствует в архиве")
+    if backup_id not in FW_BACKUP_ASSETS:
+        await list_firmware_backups()
+    url = FW_BACKUP_ASSETS.get(backup_id)
+    expected_manifest = FW_BACKUP_MANIFESTS.get(backup_id)
+    if not url or not expected_manifest:
+        raise HAError("backup", "Архив этой версии не найден в опубликованных GitHub Releases")
+    try:
+        async with ha.session.get(url, headers={"Accept": "application/octet-stream"},
+                                  timeout=aiohttp.ClientTimeout(total=120)) as r:
+            if r.status != 200:
+                raise HAError("backup", f"Не удалось скачать архив с GitHub (HTTP {r.status})")
+            if r.content_length and r.content_length > _FW_BACKUP_MAX_BYTES:
+                raise HAError("backup", "Архив отката превышает допустимый размер")
+            blob = await r.read()
+        if len(blob) > _FW_BACKUP_MAX_BYTES:
+            raise HAError("backup", "Архив отката превышает допустимый размер")
+        with zipfile.ZipFile(io.BytesIO(blob), "r") as z:
+            infos = z.infolist()
+            names = [x.filename for x in infos]
+            if len(names) > 32 or len(names) != len(set(names)) or "manifest.json" not in names:
+                raise HAError("backup", "Некорректная структура архива")
+            manifest = json.loads(z.read("manifest.json"))
+            if manifest != expected_manifest or manifest.get("id") != backup_id:
+                raise HAError("backup", "Manifest архива не совпадает с опубликованным описанием")
+            item = manifest.get("components", {}).get(component)
+            if not item or filename not in item.get("files", {}):
+                raise HAError("backup", "В выбранной версии нет этого компонента")
+            member = "firmware/" + component + "/" + filename
+            if member not in names:
+                raise HAError("backup", "Файл прошивки отсутствует в архиве")
+            meta = item["files"][filename]
+            data = z.read(member)
+            if len(data) != meta["size"] or hashlib.sha256(data).hexdigest() != meta["sha256"]:
+                raise HAError("backup", "Размер или контрольная сумма прошивки не совпадает")
+            return data
+    except HAError:
+        raise
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile, aiohttp.ClientError, asyncio.TimeoutError) as err:
+        raise HAError("backup", "Не удалось проверить архив отката с GitHub") from err
 
 
 @routes.get("/api/firmware-backups")
 async def api_firmware_backups(_req):
-    return ok({"backups": list_firmware_backups(), "components": FW_COMPONENTS})
-
-
-@routes.post("/api/firmware-backups")
-async def api_firmware_backup_create(_req):
     try:
-        return ok(await create_firmware_backup())
-    except (HAError, OSError) as err:
-        LOG.exception("Создание резервной копии прошивок")
-        return fail(getattr(err, "message", str(err)))
+        return ok({"backups": await list_firmware_backups(), "components": FW_COMPONENTS})
+    except HAError as err:
+        return fail(err.message)
+    except Exception as err:  # noqa: BLE001
+        LOG.exception("Список архивов отката GitHub")
+        return fail(f"Не удалось получить архивы отката: {err}")
 
 
 @routes.get("/api/esp32/{module}/{name}")
