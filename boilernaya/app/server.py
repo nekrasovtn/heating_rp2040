@@ -628,7 +628,7 @@ async def esp_versions(force: bool = False) -> dict | None:
 async def channel_info(ch: str) -> dict:
     """Что лежит в канале: версия приложения и прошивок (для «Обновлений» и уведомлений)."""
     import re as _re
-    out: dict = {"app": None, "fw": {}}
+    out: dict = {"app": None, "integration": None, "fw": {}}
     base = await esp_repo_base(ch)
     try:
         async with ha.session.get(base.replace("esphome/boilernaya/", "boilernaya/config.yaml"),
@@ -636,6 +636,10 @@ async def channel_info(ch: str) -> dict:
             if r.status == 200:
                 m = _re.search(r'(?m)^version:\s*"?([0-9][0-9.]*)"?', await r.text())
                 out["app"] = m.group(1) if m else None
+        async with ha.session.get(base.replace("esphome/boilernaya/", "custom_components/boilernaya/manifest.json"),
+                                  timeout=aiohttp.ClientTimeout(total=20)) as r:
+            if r.status == 200:
+                out["integration"] = json.loads(await r.text()).get("version")
         async with ha.session.get(base + "versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
             if r.status == 200:
                 v = json.loads(await r.text())
@@ -1197,13 +1201,14 @@ _changelog_cache: dict = {"t": 0, "data": None}
 async def changelog(force: bool = False) -> dict:
     """changelog.json из корня репозитория: что нового в каждой версии (для вкладки «Обновления»)."""
     import time as _t
-    if not force and _changelog_cache["data"] is not None and _t.time() - _changelog_cache["t"] < 3600:
+    ch = update_channel()
+    if not force and _changelog_cache.get("ch") == ch and _changelog_cache["data"] is not None and _t.time() - _changelog_cache["t"] < 3600:
         return _changelog_cache["data"]
     try:
-        base = (await esp_repo_base()).replace("esphome/boilernaya/", "")
+        base = (await esp_repo_base(ch)).replace("esphome/boilernaya/", "")
         async with ha.session.get(base + "changelog.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
             if r.status == 200:
-                _changelog_cache.update(t=_t.time(), data=json.loads(await r.text()))
+                _changelog_cache.update(t=_t.time(), ch=ch, data=json.loads(await r.text()))
     except Exception as err:  # noqa: BLE001
         LOG.debug("changelog: %s", err)
     return _changelog_cache["data"] or {}
@@ -2122,6 +2127,8 @@ async def api_channel(req):
     """Канал обновлений: stable / beta. Бета ставит приложение из ветки beta и перезапускается."""
     b = await req.json()
     ch = b.get("channel")
+    if ch is not None and any(not task.done() for task in _component_jobs.values()):
+        return fail("Дождитесь завершения установки прошивки")
     s = load_settings()
     if "notify_updates" in b:
         s["notify_updates"] = bool(b["notify_updates"])
@@ -2129,30 +2136,15 @@ async def api_channel(req):
         s["notify_beta"] = bool(b["notify_beta"])
     if ch not in (None, "stable", "beta", "developer"):
         return fail("Неизвестный канал")
-    restart = False
-    if ch in ("beta", "developer") and (s.get("channel") != ch or b.get("update") or not RUNNING_BETA):
-        try:
-            ver = await install_beta(ch)
-        except Exception as err:  # noqa: BLE001
-            return fail(f"Не удалось скачать бета-версию: {err}")
+    if ch is not None:
         s["channel"] = ch
-        LOG.info("Бета-версия %s скачана, перезапускаю приложение", ver)
-        restart = True
-    elif ch == "stable" and (s.get("channel") in ("beta", "developer") or RUNNING_BETA):
-        s["channel"] = "stable"
-        for marker in ("enabled", "rollback", "rollback_store_version"):
-            try:
-                os.remove(os.path.join(BETA_DIR, marker))
-            except OSError:
-                pass
-        restart = RUNNING_BETA
+    restart = False
     save_settings(s)
     _versions_cache.update(t=0, data=None)
     _changelog_cache.update(t=0, data=None)
     await sync_channel_to_integration()
-    if restart:
-        asyncio.get_running_loop().create_task(restart_self())
-    return ok({"restart": restart, "app": await app_info()})
+    await api_check_updates(req)
+    return ok({"restart": False, "app": await app_info()})
 
 
 async def _beta_outdated_check() -> None:
@@ -2279,6 +2271,63 @@ async def api_water_meters(_req):
     return ok(out)
 
 
+@routes.post("/api/app/apply-channel")
+async def api_apply_channel(req):
+    try:
+        ver = await install_beta(update_channel())
+        open(os.path.join(BETA_DIR, "rollback"), "w").close()
+        info = await app_info() or {}
+        with open(os.path.join(BETA_DIR, "rollback_store_version"), "w") as fh:
+            fh.write(info.get("version") or "")
+    except Exception as err:
+        return fail(str(err))
+    asyncio.get_running_loop().create_task(restart_self())
+    return ok({"version": ver, "restart": True})
+
+
+@routes.post("/api/integration/apply-channel")
+async def api_integration_channel(req):
+    import tarfile
+    import tempfile
+    url = f"https://codeload.github.com/{GH_REPO}/tar.gz/refs/heads/{channel_branch()}"
+    try:
+        async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
+            r.raise_for_status()
+            blob = await r.read()
+        def install():
+            with tempfile.TemporaryDirectory() as tmp:
+                with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
+                    for m in tf:
+                        rel = m.name.split("/", 1)[-1]
+                        prefix = "custom_components/boilernaya/"
+                        if not rel.startswith(prefix) or not m.isfile():
+                            continue
+                        rel = rel[len(prefix):]
+                        if not rel or any(p in ("", ".", "..") for p in rel.split("/")):
+                            raise ValueError("Некорректный путь интеграции")
+                        dst = os.path.join(tmp, rel)
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        with tf.extractfile(m) as src, open(dst, "wb") as out:
+                            shutil.copyfileobj(src, out)
+                if not os.path.isfile(os.path.join(tmp, "manifest.json")):
+                    raise ValueError("В канале нет интеграции")
+                staged = INTEG_DST + ".new"
+                shutil.rmtree(staged, ignore_errors=True)
+                shutil.copytree(tmp, staged)
+                old = INTEG_DST + ".old"
+                shutil.rmtree(old, ignore_errors=True)
+                if os.path.exists(INTEG_DST):
+                    os.replace(INTEG_DST, old)
+                os.replace(staged, INTEG_DST)
+        await asyncio.get_running_loop().run_in_executor(None, install)
+        settings = load_settings()
+        settings["restart_needed"] = True
+        save_settings(settings)
+        return ok()
+    except Exception as err:
+        return fail(str(err))
+
+
 @routes.post("/api/app")
 async def api_app(req):
     body = await req.json()
@@ -2314,6 +2363,22 @@ async def app_update_entity(slug: str) -> str | None:
     return None
 
 
+_component_jobs: dict[str, asyncio.Task] = {}
+
+
+@routes.get("/api/component-job/{job}")
+async def api_component_job(req):
+    task = _component_jobs.get(req.match_info["job"])
+    if task is None:
+        return fail("Задача не найдена")
+    if not task.done():
+        return ok({"state": "running"})
+    if task.cancelled():
+        return fail("Установка отменена")
+    err = task.exception()
+    return ok({"state": "error" if err else "done", "error": str(err) if err else None})
+
+
 @routes.post("/api/press")
 async def api_press(req):
     body = await req.json()
@@ -2324,15 +2389,19 @@ async def api_press(req):
     svc = "press" if dom == "button" else "install"
     msg = {"type": "call_service", "domain": dom, "service": svc, "target": {"entity_id": eid}}
     if dom == "update":
+        msg["service_data"] = {"force": True}
         # update.install ждёт конца установки (прошивка RP2040 - ~12 минут): не держим запрос,
         # ошибка старта видна сразу, а ход - в состоянии сущности (in_progress / update_percentage)
-        task = asyncio.get_running_loop().create_task(ha.call(msg, timeout=1800))
+        task = asyncio.get_running_loop().create_task(ha.call(msg, timeout=7200))
+        import uuid
+        job = uuid.uuid4().hex
+        _component_jobs[job] = task
         task.add_done_callback(lambda t: t.cancelled() or t.exception())   # без «Task exception was never retrieved»
         await asyncio.sleep(3)
         if task.done() and task.exception():
             err = task.exception()
             return fail(getattr(err, "message", str(err)))
-        return ok()
+        return ok({"job": job})
     try:
         await ha.call(msg, timeout=30)
     except HAError as err:
@@ -2600,7 +2669,7 @@ async def on_startup(_app) -> None:
     asyncio.get_running_loop().create_task(notify_updates_loop())
     if RUNNING_BETA:
         LOG.info("Работает бета-версия приложения")
-        asyncio.get_running_loop().create_task(_beta_outdated_check())
+        # Выбор канала не меняет запущенную версию.
     try:
         await install_cards()
     except Exception:  # noqa: BLE001
@@ -2609,18 +2678,6 @@ async def on_startup(_app) -> None:
         await install_panel_resource()
     except Exception:  # noqa: BLE001
         LOG.exception("Карточка схемы не зарегистрирована")
-    files = integration_files_state()
-    if files["installed"] and not files["up_to_date"]:
-        # уже установлена, но устарела: обновляем файлы, перезапуск - кнопкой в интерфейсе
-        try:
-            install_integration()
-            s = load_settings()
-            s["restart_needed"] = True
-            save_settings(s)
-        except OSError:
-            LOG.exception("Не удалось обновить интеграцию")
-        else:
-            await refresh_panels()
 
 
 def main() -> None:
