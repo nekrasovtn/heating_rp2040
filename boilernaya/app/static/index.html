@@ -2491,7 +2491,7 @@ async function saveAll(withDash) {
 
 function render() {
   const app = $("#app"), ha = S.ha, f = S.files;
-  $("#sub").textContent = `версия ${S.app?.version || f.bundled || "?"} · отопление и водоочистка`;
+  $("#sub").textContent = `версия ${(S.app?.running_beta ? S.app.beta_version : S.app?.version) || f.bundled || "?"} · отопление и водоочистка`;
   let h = "";
   if (S.error) h += `<div class="card banner bad"><div><b>Нет связи с Home Assistant</b><div class="hint">${esc(S.error)}</div></div><button class="secondary" id="retry">Повторить</button></div>`;
   if (!f.installed) h += `<div class="card banner info"><div><b>Шаг 0. Установить компонент «Бойлерная» в Home Assistant</b><div class="hint">Приложение скопирует его в custom_components и попросит перезапустить HA.</div></div><button id="install" ${busy ? "disabled" : ""}>Установить</button></div>`;
