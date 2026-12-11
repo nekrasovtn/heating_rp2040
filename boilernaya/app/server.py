@@ -1428,9 +1428,16 @@ async def firmware_from_backup(backup_id: str, component: str, filename: str) ->
             item = manifest.get("components", {}).get(component)
             if not item or filename not in item.get("files", {}):
                 raise HAError("backup", "В выбранной версии нет этого компонента")
+            expected_members = {"manifest.json"}
+            for component_key, component_item in manifest["components"].items():
+                for file_key, file_meta in component_item["files"].items():
+                    expected_members.add("firmware/" + component_key + "/" + file_key)
+                    info = z.getinfo("firmware/" + component_key + "/" + file_key)
+                    if info.file_size != file_meta["size"] or info.file_size > 16 * 1024 * 1024:
+                        raise HAError("backup", "Размер файла в архиве не совпадает с manifest")
+            if set(names) != expected_members:
+                raise HAError("backup", "В архиве есть лишние или отсутствующие файлы")
             member = "firmware/" + component + "/" + filename
-            if member not in names:
-                raise HAError("backup", "Файл прошивки отсутствует в архиве")
             meta = item["files"][filename]
             data = z.read(member)
             if len(data) != meta["size"] or hashlib.sha256(data).hexdigest() != meta["sha256"]:
