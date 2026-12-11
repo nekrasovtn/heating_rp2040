@@ -1310,14 +1310,14 @@ FW_RELEASES_URL = "https://api.github.com/repos/" + GH_REPO + "/releases?per_pag
 FW_BACKUP_ASSETS: dict[str, str] = {}
 FW_BACKUP_MANIFESTS: dict[str, dict] = {}
 _FW_BACKUPS_CACHE: dict = {"time": 0.0, "items": []}
-_FW_BACKUP_CACHE_SECONDS = 60
+_FW_BACKUP_CACHE_SECONDS = 3600
 _FW_BACKUP_MAX_BYTES = 64 * 1024 * 1024
 
 
-async def list_firmware_backups() -> list[dict]:
+async def list_firmware_backups(force: bool = False) -> list[dict]:
     """Список неизменяемых архивов предыдущих версий из опубликованных GitHub Releases."""
     import time as _time
-    if _time.monotonic() - _FW_BACKUPS_CACHE["time"] < _FW_BACKUP_CACHE_SECONDS:
+    if not force and _time.monotonic() - _FW_BACKUPS_CACHE["time"] < _FW_BACKUP_CACHE_SECONDS:
         return _FW_BACKUPS_CACHE["items"]
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "Boilernaya"}
     async with ha.session.get(FW_RELEASES_URL, headers=headers,
@@ -1450,9 +1450,10 @@ async def firmware_from_backup(backup_id: str, component: str, filename: str) ->
 
 
 @routes.get("/api/firmware-backups")
-async def api_firmware_backups(_req):
+async def api_firmware_backups(req):
     try:
-        return ok({"backups": await list_firmware_backups(), "components": FW_COMPONENTS})
+        force = req.query.get("refresh") == "1"
+        return ok({"backups": await list_firmware_backups(force=force), "components": FW_COMPONENTS})
     except HAError as err:
         return fail(err.message)
     except Exception as err:  # noqa: BLE001
