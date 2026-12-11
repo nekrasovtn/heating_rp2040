@@ -40,9 +40,11 @@ jobs:
           for path in Path(".github/workflows").glob("*.yml"):
               yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
           PY
-      - name: Build and verify a rollback archive
+      - name: Build and verify a rollback archive from the previous revision
         run: |
-          python tools/build_firmware_rollback.py --root . --source-ref HEAD --output-dir /tmp/rollback-test
+          mkdir -p /tmp/rollback-source
+          git archive HEAD^ | tar -x -C /tmp/rollback-source
+          python tools/build_firmware_rollback.py --root /tmp/rollback-source --source-ref HEAD^ --output-dir /tmp/rollback-test
           python - <<'PY'
           import hashlib
           import json
