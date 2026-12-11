@@ -17,7 +17,6 @@ jobs:
           fetch-depth: 0
 
       - name: Build archive from the previous version
-        id: archive
         shell: bash
         run: |
           set -euo pipefail
@@ -48,6 +47,7 @@ jobs:
           import json
           import os
           import re
+          import subprocess
           import zipfile
           from datetime import datetime, timezone
           from pathlib import Path
@@ -90,18 +90,17 @@ jobs:
                   payloads[archive_path] = data
                   file_meta[filename] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
               manifest_components[key] = {"kind": kind, "title": title, "files": file_meta}
-          source_commit = os.popen("git rev-parse HEAD").read().strip()
+          source_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           manifest = {
               "format": "boilernaya-firmware-backup",
               "version": 1,
               "id": f"rollback-{app_version}",
               "app_version": app_version,
-              "source_ref": os.environ.get("SOURCE_REF", ""),
+              "source_ref": os.environ["ROLLBACK_SOURCE_REF"],
               "source_commit": source_commit,
               "created": datetime.now(timezone.utc).isoformat(),
               "components": manifest_components,
           }
-          manifest["source_ref"] = os.environ.get("ROLLBACK_SOURCE_REF", source_commit)
           safe_version = re.sub(r"[^A-Za-z0-9._-]", "-", app_version)
           archive = Path("dist") / f"boilernaya-rollback-{safe_version}.zip"
           manifest_file = Path("dist") / f"boilernaya-rollback-{safe_version}.manifest.json"
@@ -117,4 +116,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${GITHUB_REF_NAME}" dist/*.zip dist/*.manifest.json --clobber
+          gh release upload "${GITHUB_REF_NAME}" dist/*.zip dist/*.manifest.json
