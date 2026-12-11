@@ -3,25 +3,38 @@
 set -euo pipefail
 
 CURRENT_TAG="${CURRENT_TAG:?CURRENT_TAG must be the release tag}"
-RELEASE_COMMIT="$(git rev-parse --verify "${CURRENT_TAG}^{commit}")"
-PREVIOUS_TAG="$(git tag --list --sort=-version:refname | grep -Fxv "$CURRENT_TAG" | head -n 1 || true)"
+RELEASE_COMMIT="$(git rev-parse --verify "refs/tags/${CURRENT_TAG}^{commit}")"
 
-if [[ -n "$PREVIOUS_TAG" ]]; then
-  SOURCE_REF="$PREVIOUS_TAG"
-else
-  CURRENT_VERSION="$(git show "${RELEASE_COMMIT}:boilernaya/config.yaml" | sed -n 's/^version: *"\{0,1\}\([^"]*\).*/\1/p' | head -n 1)"
-  SOURCE_REF=""
-  while IFS= read -r COMMIT; do
-    VERSION="$(git show "$COMMIT:boilernaya/config.yaml" 2>/dev/null | sed -n 's/^version: *"\{0,1\}\([^"]*\).*/\1/p' | head -n 1)"
-    if [[ -n "$VERSION" && "$VERSION" != "$CURRENT_VERSION" ]]; then
-      SOURCE_REF="$COMMIT"
-      break
-    fi
-  done < <(git rev-list --first-parent "$RELEASE_COMMIT")
-  if [[ -z "$SOURCE_REF" ]]; then
-    echo "Cannot locate the previous application version in git history" >&2
-    exit 1
+app_version() {
+  git show "$1:boilernaya/config.yaml" 2>/dev/null |
+    sed -nE "s/^version:[[:space:]]*['\"]?([0-9]+(\\.[0-9]+)*)['\"]?[[:space:]]*(#.*)?$/\\1/p"
+}
+
+CURRENT_VERSION="$(app_version "$RELEASE_COMMIT")"
+if [[ -z "$CURRENT_VERSION" ]]; then
+  echo "Cannot read the release application version" >&2
+  exit 1
+fi
+
+# Prefer the closest earlier tagged build on the release branch. For the first
+# release, remember the most recent older application build as a fallback.
+SOURCE_REF=""
+FALLBACK=""
+while IFS= read -r COMMIT; do
+  VERSION="$(app_version "$COMMIT")" || continue
+  [[ -n "$VERSION" && "$VERSION" != "$CURRENT_VERSION" ]] || continue
+  printf '%s\n' "$VERSION" "$CURRENT_VERSION" | sort -VC || continue
+  if [[ -z "$FALLBACK" ]]; then FALLBACK="$COMMIT"; fi
+  TAGS="$(git tag --points-at "$COMMIT")"
+  if [[ -n "$TAGS" ]]; then
+    SOURCE_REF="$COMMIT"
+    break
   fi
+done < <(git rev-list --first-parent --skip=1 "$RELEASE_COMMIT")
+SOURCE_REF="${SOURCE_REF:-$FALLBACK}"
+if [[ -z "$SOURCE_REF" ]]; then
+  echo "Cannot locate an older application build in the release history" >&2
+  exit 1
 fi
 
 mkdir -p previous dist
