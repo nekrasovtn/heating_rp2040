@@ -1274,7 +1274,7 @@ async function restoreFwBackup(){
   const restoreApp=!!document.querySelector("[data-fwapp]:checked");
   if(!FWB.selected||(!chosen.length&&!restoreApp))return toast("Выберите приложение или хотя бы один компонент",true);
   const componentNames=chosen.map(k=>FW_UI.find(x=>x[0]===k)?.[1]||k);
-  const names=(restoreApp?["Приложение «Бойлерная»"]:[]).concat(componentNames);
+  const names=componentNames.concat(restoreApp?["Приложение «Бойлерная»"]:[]);
   if(!confirm("Будут восстановлены:\n\n"+names.join("\n")+"\n\nНастройки плат и Wi-Fi не передаются и не меняются. Откат приложения вызовет его перезапуск. Продолжить?"))return;
   FWB.busy=true;const say=t=>{FWB.status=t;const e=$("#fwbackup-status");if(e)e.textContent=t;};render();
   try{
