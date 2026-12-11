@@ -1558,10 +1558,6 @@ async def api_app_rollback(req):
         with open(version_tmp, "w", encoding="utf-8") as fh:
             fh.write(version)
         os.replace(version_tmp, os.path.join(BETA_DIR, "version"))
-        with open(os.path.join(BETA_DIR, "enabled"), "w", encoding="utf-8"):
-            pass
-        with open(os.path.join(BETA_DIR, "rollback"), "w", encoding="utf-8"):
-            pass
         try:
             with open("/app/VERSION", encoding="utf-8") as fh:
                 store_version = fh.read().strip()
@@ -1569,6 +1565,11 @@ async def api_app_rollback(req):
             store_version = ""
         with open(os.path.join(BETA_DIR, "rollback_store_version"), "w", encoding="utf-8") as fh:
             fh.write(store_version)
+        with open(os.path.join(BETA_DIR, "rollback"), "w", encoding="utf-8"):
+            pass
+        # Включаем откат последним: run.sh не увидит частично подготовленный слот.
+        with open(os.path.join(BETA_DIR, "enabled"), "w", encoding="utf-8"):
+            pass
         try:
             os.remove(os.path.join(BETA_DIR, "failed"))
         except OSError:
