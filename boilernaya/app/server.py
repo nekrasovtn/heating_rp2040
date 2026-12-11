@@ -1372,6 +1372,20 @@ async def list_firmware_backups(force: bool = False) -> list[dict]:
                         break
                 if not valid:
                     break
+            application = manifest.get("application")
+            application_files = application.get("files") if isinstance(application, dict) else None
+            if not isinstance(application_files, dict) or not application_files or "server.py" not in application_files or len(application_files) > 200:
+                valid = False
+            if valid:
+                for relative_path, meta in application_files.items():
+                    parts = relative_path.split("/") if isinstance(relative_path, str) else []
+                    if (not parts or relative_path.startswith("/") or "\\" in relative_path
+                            or any(part in ("", ".", "..") for part in parts)
+                            or not isinstance(meta, dict) or not isinstance(meta.get("size"), int)
+                            or not 0 <= meta["size"] <= 16 * 1024 * 1024
+                            or not re.fullmatch(r"[a-f0-9]{64}", str(meta.get("sha256", "")))):
+                        valid = False
+                        break
             if not valid or not manifest["components"]:
                 continue
             assets_by_id[backup_id] = archive_url
@@ -1383,6 +1397,8 @@ async def list_firmware_backups(force: bool = False) -> list[dict]:
                 "source_commit": str(manifest.get("source_commit") or ""),
                 "created": manifest.get("created") or release.get("published_at"),
                 "components": manifest["components"],
+                "application_available": True,
+                "application_file_count": len(application_files),
                 "release_tag": release.get("tag_name"),
                 "release_url": release.get("html_url"),
             })
@@ -1397,20 +1413,18 @@ async def list_firmware_backups(force: bool = False) -> list[dict]:
     return items
 
 
-async def firmware_from_backup(backup_id: str, component: str, filename: str) -> bytes:
+async def _firmware_backup_blob(backup_id: str) -> tuple[bytes, dict]:
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", str(backup_id or "")):
         raise HAError("backup", "Некорректный идентификатор архива")
-    if component not in FW_COMPONENTS or filename not in FW_COMPONENTS[component]["files"]:
-        raise HAError("backup", "Компонент или файл отсутствует в архиве")
     if backup_id not in FW_BACKUP_ASSETS:
         await list_firmware_backups()
     url = FW_BACKUP_ASSETS.get(backup_id)
     expected_manifest = FW_BACKUP_MANIFESTS.get(backup_id)
     if not url or not expected_manifest:
         raise HAError("backup", "Архив этой версии не найден в опубликованных GitHub Releases")
-    try:
-        blob = _FW_BACKUP_BLOBS.get(backup_id)
-        if blob is None:
+    blob = _FW_BACKUP_BLOBS.get(backup_id)
+    if blob is None:
+        try:
             async with ha.session.get(url, headers={"Accept": "application/octet-stream"},
                                       timeout=aiohttp.ClientTimeout(total=120)) as r:
                 if r.status != 200:
@@ -1420,13 +1434,25 @@ async def firmware_from_backup(backup_id: str, component: str, filename: str) ->
                 blob = await r.read()
             if len(blob) > _FW_BACKUP_MAX_BYTES:
                 raise HAError("backup", "Архив отката превышает допустимый размер")
-            _FW_BACKUP_BLOBS[backup_id] = blob
-            while len(_FW_BACKUP_BLOBS) > 2:
-                _FW_BACKUP_BLOBS.pop(next(iter(_FW_BACKUP_BLOBS)))
+        except HAError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise HAError("backup", "Не удалось скачать архив отката с GitHub") from err
+        _FW_BACKUP_BLOBS[backup_id] = blob
+        while len(_FW_BACKUP_BLOBS) > 2:
+            _FW_BACKUP_BLOBS.pop(next(iter(_FW_BACKUP_BLOBS)))
+    return blob, expected_manifest
+
+
+async def firmware_from_backup(backup_id: str, component: str, filename: str) -> bytes:
+    if component not in FW_COMPONENTS or filename not in FW_COMPONENTS[component]["files"]:
+        raise HAError("backup", "Компонент или файл отсутствует в архиве")
+    blob, expected_manifest = await _firmware_backup_blob(backup_id)
+    try:
         with zipfile.ZipFile(io.BytesIO(blob), "r") as z:
             infos = z.infolist()
             names = [x.filename for x in infos]
-            if len(names) > 32 or len(names) != len(set(names)) or "manifest.json" not in names:
+            if len(names) > 256 or len(names) != len(set(names)) or "manifest.json" not in names:
                 raise HAError("backup", "Некорректная структура архива")
             manifest = json.loads(z.read("manifest.json"))
             if manifest != expected_manifest or manifest.get("id") != backup_id:
@@ -1437,10 +1463,18 @@ async def firmware_from_backup(backup_id: str, component: str, filename: str) ->
             expected_members = {"manifest.json"}
             for component_key, component_item in manifest["components"].items():
                 for file_key, file_meta in component_item["files"].items():
-                    expected_members.add("firmware/" + component_key + "/" + file_key)
-                    info = z.getinfo("firmware/" + component_key + "/" + file_key)
+                    member_name = "firmware/" + component_key + "/" + file_key
+                    expected_members.add(member_name)
+                    info = z.getinfo(member_name)
                     if info.file_size != file_meta["size"] or info.file_size > 16 * 1024 * 1024:
-                        raise HAError("backup", "Размер файла в архиве не совпадает с manifest")
+                        raise HAError("backup", "Размер файла прошивки в архиве не совпадает с manifest")
+            app_files = manifest.get("application", {}).get("files", {})
+            for relative_path, file_meta in app_files.items():
+                member_name = "application/" + relative_path
+                expected_members.add(member_name)
+                info = z.getinfo(member_name)
+                if info.file_size != file_meta["size"] or info.file_size > 16 * 1024 * 1024:
+                    raise HAError("backup", "Размер файла приложения в архиве не совпадает с manifest")
             if set(names) != expected_members:
                 raise HAError("backup", "В архиве есть лишние или отсутствующие файлы")
             member = "firmware/" + component + "/" + filename
@@ -1451,7 +1485,7 @@ async def firmware_from_backup(backup_id: str, component: str, filename: str) ->
             return data
     except HAError:
         raise
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile, aiohttp.ClientError, asyncio.TimeoutError) as err:
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as err:
         raise HAError("backup", "Не удалось проверить архив отката с GitHub") from err
 
 
