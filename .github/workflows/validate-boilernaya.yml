@@ -39,8 +39,15 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           import yaml
+          workflows = {}
           for path in Path(".github/workflows").glob("*.yml"):
-              yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+              workflows[path.name] = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+          release = workflows["firmware-rollback-archive.yml"]
+          run_script = next(step["run"] for step in release["jobs"]["archive-previous-version"]["steps"]
+                            if step.get("name") == "Build archive from the previous version")
+          run_script = run_script.replace("${{ github.event.release.tag_name }}", "0.29.3")
+          import subprocess
+          subprocess.run(["bash", "-n"], input=run_script, text=True, check=True)
           PY
       - name: Build and verify a rollback archive from the previous revision
         run: |
