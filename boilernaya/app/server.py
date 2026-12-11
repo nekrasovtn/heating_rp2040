@@ -1539,8 +1539,24 @@ async def api_app_rollback(req):
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 with open(target, "wb") as fh:
                     fh.write(data)
-        if not os.path.isfile(os.path.join(tmp, "server.py")):
+        server_path = os.path.join(tmp, "server.py")
+        if not os.path.isfile(server_path):
             raise HAError("backup", "В архиве отсутствует server.py")
+        # В старых версиях приложения проверка beta-version могла отменить откат,
+        # потому что версия из пакета новее. Добавляем совместимый guard в восстановленный код.
+        server_source = open(server_path, encoding="utf-8").read()
+        beta_check = server_source.find("async def _beta_outdated_check")
+        if beta_check >= 0:
+            check_tail = server_source[beta_check:]
+            guard = '    if os.path.exists(os.path.join(BETA_DIR, "rollback")):\n        return\n'
+            if guard not in check_tail:
+                needle = "    await asyncio.sleep(5)\n    try:"
+                if needle not in check_tail:
+                    raise HAError("backup", "Не удалось безопасно подготовить запуск старой версии приложения")
+                check_tail = check_tail.replace(needle, "    await asyncio.sleep(5)\n" + guard + "    try:", 1)
+                server_source = server_source[:beta_check] + check_tail
+                with open(server_path, "w", encoding="utf-8") as fh:
+                    fh.write(server_source)
         os.makedirs(BETA_DIR, exist_ok=True)
         shutil.rmtree(old_dir, ignore_errors=True)
         if os.path.exists(app_dir):
