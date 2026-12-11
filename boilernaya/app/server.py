@@ -183,17 +183,43 @@ def _same_tree(a: str, b: str) -> bool:
     return True
 
 
+def _replace_integration(source: str) -> None:
+    """Резервные копии находятся вне custom_components и не сканируются HA."""
+    import tempfile
+    with open(os.path.join(source, "manifest.json"), encoding="utf-8") as fh:
+        if json.load(fh).get("domain") != DOMAIN:
+            raise ValueError("Неверный domain интеграции")
+    for root, _dirs, files in os.walk(source):
+        for name in files:
+            if name.endswith(".py"):
+                path = os.path.join(root, name)
+                with open(path, encoding="utf-8") as fh:
+                    compile(fh.read(), path, "exec")
+    parent = os.path.dirname(INTEG_DST)
+    os.makedirs(parent, exist_ok=True)
+    backup_root = os.path.join(os.path.dirname(parent), ".boilernaya-installs")
+    os.makedirs(backup_root, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="install-", dir=backup_root)
+    staged = os.path.join(work, "new")
+    previous = os.path.join(work, "previous")
+    shutil.copytree(source, staged, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for suffix in (".old", ".new"):
+        legacy = INTEG_DST + suffix
+        if os.path.exists(legacy):
+            os.replace(legacy, os.path.join(work, "legacy" + suffix))
+    had_previous = os.path.exists(INTEG_DST)
+    if had_previous:
+        os.replace(INTEG_DST, previous)
+    try:
+        os.replace(staged, INTEG_DST)
+    except Exception:
+        if had_previous:
+            os.replace(previous, INTEG_DST)
+        raise
+
+
 def install_integration() -> None:
-    os.makedirs(os.path.dirname(INTEG_DST), exist_ok=True)
-    tmp = INTEG_DST + ".new"
-    shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(INTEG_SRC, tmp, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    old = INTEG_DST + ".old"
-    shutil.rmtree(old, ignore_errors=True)
-    if os.path.exists(INTEG_DST):
-        os.replace(INTEG_DST, old)
-    os.replace(tmp, INTEG_DST)
-    shutil.rmtree(old, ignore_errors=True)
+    _replace_integration(INTEG_SRC)
     LOG.info("Интеграция установлена: %s", manifest_version(INTEG_DST))
 
 
@@ -2311,14 +2337,7 @@ async def api_integration_channel(req):
                             shutil.copyfileobj(src, out)
                 if not os.path.isfile(os.path.join(tmp, "manifest.json")):
                     raise ValueError("В канале нет интеграции")
-                staged = INTEG_DST + ".new"
-                shutil.rmtree(staged, ignore_errors=True)
-                shutil.copytree(tmp, staged)
-                old = INTEG_DST + ".old"
-                shutil.rmtree(old, ignore_errors=True)
-                if os.path.exists(INTEG_DST):
-                    os.replace(INTEG_DST, old)
-                os.replace(staged, INTEG_DST)
+                _replace_integration(tmp)
         await asyncio.get_running_loop().run_in_executor(None, install)
         settings = load_settings()
         settings["restart_needed"] = True
