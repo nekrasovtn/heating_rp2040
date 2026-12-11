@@ -53,8 +53,8 @@ def build(root: Path, source_ref: str, output_dir: Path) -> tuple[Path, Path]:
             if not path.is_file():
                 raise FileNotFoundError(f"Required firmware is missing: {path}")
             data = path.read_bytes()
-            if not data:
-                raise ValueError(f"Firmware file is empty: {path}")
+            if not data or len(data) > 16 * 1024 * 1024:
+                raise ValueError(f"Firmware file is empty or too large: {path}")
             archive_path = f"firmware/{key}/{filename}"
             payloads[archive_path] = data
             file_meta[filename] = {
@@ -70,13 +70,15 @@ def build(root: Path, source_ref: str, output_dir: Path) -> tuple[Path, Path]:
             continue
         relative_path = path.relative_to(app_root).as_posix()
         data = path.read_bytes()
+        if len(data) > 16 * 1024 * 1024:
+            raise ValueError(f"Application file is too large: {path}")
         payloads["application/" + relative_path] = data
         application_files[relative_path] = {
             "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
         }
-    if "server.py" not in application_files:
-        raise ValueError("Application archive does not contain server.py")
+    if "server.py" not in application_files or len(application_files) > 200:
+        raise ValueError("Application archive is missing server.py or contains too many files")
 
     manifest = {
         "format": "boilernaya-firmware-backup",
@@ -99,6 +101,10 @@ def build(root: Path, source_ref: str, output_dir: Path) -> tuple[Path, Path]:
         z.writestr("manifest.json", manifest_json)
         for name, data in payloads.items():
             z.writestr(name, data)
+    if archive.stat().st_size > 64 * 1024 * 1024:
+        archive.unlink(missing_ok=True)
+        manifest_file.unlink(missing_ok=True)
+        raise ValueError("Rollback archive exceeds the 64 MiB limit")
     return archive, manifest_file
 
 
