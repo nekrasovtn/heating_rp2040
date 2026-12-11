@@ -5,6 +5,7 @@ on:
     paths:
       - "boilernaya/app/**"
       - "tests/**"
+      - "tools/**"
       - ".github/workflows/**"
   workflow_dispatch:
 
@@ -28,6 +29,26 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check pytest
           pytest -q tests/test_gas.py tests/test_logic.py tests/test_rpflash_guard.py
+      - name: Build and verify a rollback archive
+        run: |
+          python tools/build_firmware_rollback.py --root . --source-ref HEAD --output-dir /tmp/rollback-test
+          python - <<'PY'
+          import hashlib
+          import json
+          import zipfile
+          from pathlib import Path
+          archives = list(Path("/tmp/rollback-test").glob("*.zip"))
+          manifests = list(Path("/tmp/rollback-test").glob("*.manifest.json"))
+          assert len(archives) == 1 and len(manifests) == 1
+          manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+          with zipfile.ZipFile(archives[0]) as z:
+              assert json.loads(z.read("manifest.json")) == manifest
+              for component, item in manifest["components"].items():
+                  for filename, meta in item["files"].items():
+                      data = z.read(f"firmware/{component}/{filename}")
+                      assert len(data) == meta["size"]
+                      assert hashlib.sha256(data).hexdigest() == meta["sha256"]
+          PY
       - name: Check application JavaScript syntax
         run: |
           python - <<'PY'
