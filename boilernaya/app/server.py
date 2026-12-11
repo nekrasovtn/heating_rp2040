@@ -1558,6 +1558,7 @@ async def api_app_rollback(req):
                 server_source = server_source[:beta_check] + check_tail
                 with open(server_path, "w", encoding="utf-8") as fh:
                     fh.write(server_source)
+        compile(server_source, server_path, "exec")
         os.makedirs(BETA_DIR, exist_ok=True)
         shutil.rmtree(old_dir, ignore_errors=True)
         if os.path.exists(app_dir):
