@@ -26,7 +26,19 @@ jobs:
           if [[ -n "$PREVIOUS_TAG" ]]; then
             SOURCE_REF="$PREVIOUS_TAG"
           else
-            SOURCE_REF="$(git rev-parse "${GITHUB_SHA}^")"
+            CURRENT_VERSION="$(git show "${GITHUB_SHA}:boilernaya/config.yaml" | sed -n 's/^version: *"\{0,1\}\([^"]*\).*/\1/p' | head -n 1)"
+            SOURCE_REF=""
+            while IFS= read -r COMMIT; do
+              VERSION="$(git show "$COMMIT:boilernaya/config.yaml" 2>/dev/null | sed -n 's/^version: *"\{0,1\}\([^"]*\).*/\1/p' | head -n 1)"
+              if [[ -n "$VERSION" && "$VERSION" != "$CURRENT_VERSION" ]]; then
+                SOURCE_REF="$COMMIT"
+                break
+              fi
+            done < <(git rev-list --first-parent "${GITHUB_SHA}")
+            if [[ -z "$SOURCE_REF" ]]; then
+              echo "Cannot locate the previous application version in git history" >&2
+              exit 1
+            fi
           fi
           git checkout --detach "$SOURCE_REF"
           export ROLLBACK_SOURCE_REF="$SOURCE_REF"
