@@ -122,6 +122,10 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .devrow{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}.devrow:last-child{border-bottom:0}
 .ucard{border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 10px;background:var(--card)}
 .ucard .muted{font-size:12.5px;margin-top:2px}
+.upd-status:not(:empty){display:grid;gap:6px;margin-top:10px;font-size:13px;color:var(--muted)}
+.upd-status .ok{color:var(--ok)}.upd-status .bad{color:var(--bad);overflow-wrap:anywhere}
+.upd-progress{display:block;width:100%;height:8px;accent-color:var(--accent)}
+.upd-progress[hidden]{display:none}
 .cl{margin-top:10px;background:var(--bg);border-radius:10px;padding:8px 12px;font-size:13px}.cl.new{background:color-mix(in srgb,var(--accent) 7%,var(--bg))}
 .cl summary{font-weight:600;color:var(--muted);margin:0}.clh{font-weight:700;margin-bottom:4px}
 .clv ul{margin:4px 0 6px;padding-left:20px}.clv li{margin:2px 0}
@@ -219,7 +223,7 @@ function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.classNa
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
   const j = await r.json().catch(() => ({ok:false, error:"Нет ответа от приложения"}));
-  if (!j.ok) throw new Error(j.error || "Ошибка");
+  if (!j.ok) throw Object.assign(new Error(j.error || "Ошибка"), {status: r.status});
   return j.data;
 }
 // ---------- оформление (общее с панелями «Бойлерной») ----------
@@ -1235,8 +1239,32 @@ function whatsNew(kind, installed, latest) {
   if (!last) return "";
   return `<details class="cl"><summary>Что было в версии ${esc(last.version)}</summary>${block(last)}</details>`;
 }
-function updRow(title, sub, btn, cl) {
-  return `<div class="ucard"><div class="row spread" style="flex-wrap:nowrap"><div><b>${title}</b><div class="muted">${sub}</div></div><div>${btn}</div></div>${cl || ""}</div>`;
+const UPD_STATUS = new Map();
+let componentBatchActive = false;
+
+function progressBar(percent) {
+  const value = Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : null;
+  return `<progress class="upd-progress" max="100"${value == null ? "" : ` value="${value}"`} aria-label="Ход установки"></progress>`;
+}
+function updateStatusHtml(status) {
+  if (!status) return "";
+  const {text, kind, percent} = status;
+  const active = kind === "running";
+  const progress = Number.isFinite(percent) ? ` · ${Math.min(100, Math.max(0, Math.round(percent)))} %` : "";
+  return `<span class="${kind}">${esc(text)}${active ? progress : ""}</span>${active ? progressBar(percent) : ""}`;
+}
+function setUpdateStatus(key, text, kind = "running", percent = null) {
+  const old = UPD_STATUS.get(key);
+  if (old?.text === text && old.kind === kind && old.percent === percent) return;
+  const status = {text, kind, percent};
+  UPD_STATUS.set(key, status);
+  const el = document.getElementById("upd-status-" + key);
+  if (el) el.innerHTML = updateStatusHtml(status);
+}
+function updRow(title, sub, btn, cl, key, reported) {
+  const local = UPD_STATUS.get(key);
+  const status = reported && local?.kind !== "running" ? reported : local || reported;
+  return `<div class="ucard"><div class="row spread" style="flex-wrap:nowrap"><div><b>${title}</b><div class="muted">${sub}</div></div><div>${btn}</div></div><div id="upd-status-${esc(key)}" class="upd-status" role="status">${updateStatusHtml(status)}</div>${cl || ""}</div>`;
 }
 // Резервные копии только бинарных прошивок; данные Home Assistant не экспортируются.
 let FWB = {loaded:false, loading:false, backups:[], selected:"", status:"", busy:false};
@@ -1269,7 +1297,7 @@ function fwBackupBlock() {
     <div class="hint" style="margin-top:8px">Персональные сборки ESPHome для конкретных плат не включаются в общий архив: они могут содержать индивидуальные параметры устройств.</div></div>`;
 }
 async function restoreFwBackup(){
-  if(FWB.busy)return;const sel=$("#fwbackup-select");if(sel)FWB.selected=sel.value;
+  if (busy || FWB.busy) return;const sel=$("#fwbackup-select");if(sel)FWB.selected=sel.value;
   const chosen=Array.from(document.querySelectorAll("[data-fwcomponent]:checked")).map(x=>x.dataset.fwcomponent);
   const restoreApp=!!document.querySelector("[data-fwapp]:checked");
   if(!FWB.selected||(!chosen.length&&!restoreApp))return toast("Выберите приложение или хотя бы один компонент",true);
@@ -1313,16 +1341,17 @@ function secUpdates() {
   const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {};
     const clk = /RP2040/.test(a.title || "") ? (isModularHA() ? "rp2040-modular" : "rp2040") : CLK[a.title];
     return updRow(esc(a.title || a.friendly_name || st.name || e), `${esc(a.installed_version || "—")}${a.latest_version && a.latest_version !== a.installed_version ? " → доступна " + esc(a.latest_version) : ""}`,
-      a.in_progress ? `<span class="ro val">идёт обновление${a.update_percentage != null ? " · " + Math.round(a.update_percentage) + " %" : ""}</span>`
+      a.in_progress ? `<button disabled>Устанавливается</button>`
         : st.state === "unavailable" ? `<span class="badpill">нет на связи</span>`
         : componentButton("ha", a.installed_version, a.latest_version, `data-entity="${esc(e)}"`),
-      (a.release_summary ? `<div class="hint" style="margin-top:6px">${esc(a.release_summary)}</div>` : "") + (clk ? whatsNew(clk, a.installed_version, a.latest_version) : "")); }).join("");
+      (a.release_summary ? `<div class="hint" style="margin-top:6px">${esc(a.release_summary)}</div>` : "") + (clk ? whatsNew(clk, a.installed_version, a.latest_version) : ""), e,
+      a.in_progress ? {text:"Устанавливаю прошивку", kind:"running", percent:a.update_percentage} : null); }).join("");
   return `<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>
-  <div class="row" style="margin:8px 0 14px"><button id="chk">Проверить обновления</button></div>
+  <div class="row" style="margin:8px 0 14px"><button id="chk" ${busy || FWB.busy ? "disabled" : ""}>Проверить обновления</button></div>
   ${ups || ""}
   ${espRows()}
-  ${updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}${channelTarget("integration") ? " → в канале " + esc(channelTarget("integration")) : ""}`, componentButton("integration", f.installed, channelTarget("integration")), whatsNew("integration", f.installed, channelTarget("integration")))}
-  ${app ? updRow("Приложение «Бойлерная»", `${esc(runningAppVersion(app))} → в канале ${esc(channelTarget("app") || "—")}`, componentButton("app", runningAppVersion(app), channelTarget("app")), whatsNew("app", runningAppVersion(app), channelTarget("app"))) : ""}
+  ${updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}${channelTarget("integration") ? " → в канале " + esc(channelTarget("integration")) : ""}`, componentButton("integration", f.installed, channelTarget("integration")), whatsNew("integration", f.installed, channelTarget("integration")), "integration")}
+  ${app ? updRow("Приложение «Бойлерная»", `${esc(runningAppVersion(app))} → в канале ${esc(channelTarget("app") || "—")}`, componentButton("app", runningAppVersion(app), channelTarget("app")), whatsNew("app", runningAppVersion(app), channelTarget("app")), "app") : ""}
   ${app ? secChannel(app) : ""}
   ${fwBackupBlock()}`;
 
@@ -1347,38 +1376,108 @@ function versionAction(current, target) {
 }
 function componentButton(kind, current, target, extra="") {
   const action = versionAction(current, target);
-  return action ? `<button data-component="${kind}" data-direction="${action}" ${extra}>${action}</button>` : `<span class="okpill">${target ? "актуальна" : "нет версии в канале"}</span>`;
+  return action ? `<button data-component="${kind}" data-direction="${action}" data-target="${esc(target)}" ${extra} ${busy || FWB.busy ? "disabled" : ""}>${action}</button>` : `<span class="okpill">${target ? "актуальна" : "нет версии в канале"}</span>`;
 }
-async function applyComponent(button) {
-  const kind = button.dataset.component;
-  if (kind === "esp") {
-    if (!await flashEsp(button.dataset.role, {port:"OTA", haName:button.dataset.haname})) throw new Error("Установка прошивки не завершена");
-  } else if (kind === "ha") {
-    const result = await api("api/press", {entity_id:button.dataset.entity});
-    if (!result.job) throw new Error("Перезапустите приложение для поддержки последовательной установки");
-    for (;;) {
-      await new Promise(r=>setTimeout(r,3000));
-      const job = await api("api/component-job/" + result.job);
-      if (job.state === "error") throw new Error(job.error);
-      if (job.state === "done") break;
+
+async function waitComponentJob(start, report, restarting = false) {
+  if (!start?.job) return start;
+  let failedPolls = 0;
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    let job;
+    try {
+      job = await api("api/component-job/" + start.job);
+      failedPolls = 0;
+    } catch (e) {
+      if (restarting && e.status === 404) return null;
+      if (e.status === 404 || ++failedPolls >= 5) throw e;
+      report("Восстанавливаю связь с приложением");
+      continue;
     }
-  } else if (kind === "integration") {
-    await api("api/integration/apply-channel", {});
-    toast("Компонент установлен. Требуется перезапуск Home Assistant");
-  } else if (kind === "app") {
-    await api("api/app/apply-channel", {});
-    toast("Перезапуск приложения…"); setTimeout(()=>location.reload(),45000);
+    if (job.state === "error") throw new Error(job.error);
+    if (job.state === "done") return job.result;
+    report(job.stage || "Идёт установка", job.percent);
   }
 }
+
+async function waitForAppStart(target, previousRun, report) {
+  report("Перезапускаю приложение и проверяю версию");
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const app = (await api("api/state?light=1").catch(() => null))?.app;
+    if (!app || app.run_id === previousRun) continue;
+    if (runningAppVersion(app) === target) return;
+    if (app.beta_failed) throw new Error(`Версия ${target} не запустилась. Работает версия ${runningAppVersion(app)}`);
+  }
+  throw new Error(`Не удалось подтвердить запуск версии ${target}`);
+}
+
+async function applyComponent(component, report) {
+  const {component:kind, role, haname, entity, target} = component;
+  if (kind === "esp") {
+    const ok = await flashEsp(role, {port:"OTA", haName:haname, onProgress:report});
+    if (!ok) throw new Error("Установка ESPHome не завершена. Подробности в журнале прошивки");
+    return "Прошивка передана контроллеру";
+  }
+  if (kind === "ha") {
+    const start = await api("api/press", {entity_id:entity});
+    if (!start?.job) throw new Error("Home Assistant не вернул задачу обновления");
+    await waitComponentJob(start, report);
+    return "Установка завершена";
+  }
+  if (kind === "integration") {
+    const start = await api("api/integration/apply-channel", {background:true});
+    const result = await waitComponentJob(start, report);
+    return `Компонент ${result?.version || target} установлен. Требуется перезапуск Home Assistant`;
+  }
+
+  const previousRun = S.app?.run_id;
+  const start = await api("api/app/apply-channel", {background:true});
+  const result = await waitComponentJob(start, report, true);
+  await waitForAppStart(result?.version || target, previousRun, report);
+  return `Приложение ${result?.version || target} запущено`;
+}
+
 async function applyComponents(buttons) {
-  if (busy) return;
-  if (!buttons.length || !confirm(buttons.map(b=>b.dataset.direction).includes("Откатить") ? "Установить выбранные версии? В списке есть откат на более старую версию." : "Установить версии выбранного канала?")) return;
+  if (busy || FWB.busy || !buttons.length) return;
+  const components = buttons.map(button => ({...button.dataset}));
+  if (!confirm(components.some(c=>c.direction === "Откатить") ? "Установить выбранные версии? В списке есть откат на более старую версию." : "Установить версии выбранного канала?")) return;
+  // Приложение перезапускается последним, после прошивок и интеграции.
+  components.sort((a,b)=>(a.component === "app")-(b.component === "app"));
   busy = true;
+  componentBatchActive = true;
+  const keyOf = c => c.entity || c.role || c.component;
+  for (const component of components) setUpdateStatus(keyOf(component), "В очереди", "queued");
+  render();
+  let active;
   try {
-    // Приложение перезапускается последним, после прошивок и интеграции.
-    for (const button of buttons.sort((a,b)=>(a.dataset.component==="app")-(b.dataset.component==="app"))) await applyComponent(button);
-  } catch(e) { toast(e.message,true); }
-  finally { busy = false; ESP=null; await refresh(); }
+    for (const component of components) {
+      active = keyOf(component);
+      const key = active;
+      const report = (stage, percent) => setUpdateStatus(key, stage, "running", percent);
+      report("Запускаю установку");
+      const message = await applyComponent(component, report);
+      setUpdateStatus(active, message, "ok");
+      if (component.component === "app") {
+        toast(message);
+        setTimeout(() => location.reload(), 1600);
+        return;
+      }
+    }
+  } catch (e) {
+    setUpdateStatus(active, e.message, "bad");
+    for (const component of components) {
+      const key = keyOf(component);
+      if (UPD_STATUS.get(key)?.kind === "queued") setUpdateStatus(key, "Установка не началась", "queued");
+    }
+    toast(e.message, true);
+  } finally {
+    componentBatchActive = false;
+    busy = false;
+    ESP = null;
+    await refresh();
+  }
 }
 
 function secChannel(app) {
@@ -1409,8 +1508,8 @@ function espRows() {
     const need = latest && (!cur || vcmp(latest, cur) > 0), newer = latest && cur && vcmp(cur, latest) > 0;
     return updRow(`${esc(roleTitle(role))}${d.name && d.name !== roleTitle(role) ? ": " + esc(d.name) : ""}`,
       `${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : newer ? ` (новее, чем ${esc(latest)} в этом канале)` : ""}`,
-      `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>${cur ? componentButton("esp", cur, latest, `data-role="${role}" data-haname="${esc(d.orig || d.name || "")}"`) : latest ? `<button data-component="esp" data-direction="Обновить" data-role="${role}" data-haname="${esc(d.orig || d.name || "")}">Установить</button>` : ""}`,
-      whatsNew(role, cur, latest)); }).join("");
+      `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>${cur ? componentButton("esp", cur, latest, `data-role="${role}" data-haname="${esc(d.orig || d.name || "")}"`) : latest ? `<button data-component="esp" data-direction="Обновить" data-role="${role}" data-haname="${esc(d.orig || d.name || "")}" data-target="${esc(latest)}" ${busy || FWB.busy ? "disabled" : ""}>Установить</button>` : ""}`,
+      whatsNew(role, cur, latest), role); }).join("");
 }
 function toggleRaw(id, on, title, small) {
   return `<label class="switch"><span>${esc(title)}${small ? `<small>${esc(small)}</small>` : ""}</span><span class="toggle"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></span></label>`;
@@ -1973,14 +2072,28 @@ function wiringModal(role, board) {
 }
 let ESP = null;
 async function loadEsp() { try { ESP = await api("api/esp"); } catch (e) { ESP = {error: e.message}; } return ESP; }
-function modal(title) {
+function modal(title, onProgress) {
   const m = document.createElement("div"); m.className = "modal";
-  m.innerHTML = `<div class="box"><h2 style="margin:0">${esc(title)}</h2><div class="mstat" data-stw><span class="sp"></span><span data-st>Готовлю файлы…</span></div><div data-act></div><details data-ld><summary class="muted">Подробный журнал</summary><pre data-log></pre></details><div class="row spread"><span class="muted" data-foot>Не закрывайте окно до конца прошивки.</span><button data-close disabled>Закрыть</button></div></div>`;
+  m.innerHTML = `<div class="box"><h2 style="margin:0">${esc(title)}</h2><div class="mstat" data-stw><span class="sp"></span><span data-st>Готовлю файлы…</span></div>${onProgress ? progressBar() : ""}<div data-act></div><details data-ld><summary class="muted">Подробный журнал</summary><pre data-log></pre></details><div class="row spread"><span class="muted" data-foot>Не закрывайте окно до конца прошивки.</span><button data-close disabled>Закрыть</button></div></div>`;
   document.body.appendChild(m);
   const log = m.querySelector("[data-log]"), st = m.querySelector("[data-st]"), stw = m.querySelector("[data-stw]"), cl = m.querySelector("[data-close]");
   cl.onclick = () => m.remove();
+  const progress = m.querySelector("progress");
   return {add: t => { log.textContent = (log.textContent + t).split("\n").slice(-300).join("\n"); log.scrollTop = log.scrollHeight; },
-          status: (t, kind = "") => { st.textContent = t; stw.className = "mstat " + kind; }, log: open => { m.querySelector("[data-ld]").open = open; },
+          status: (t, kind = "") => {
+            st.textContent = t; stw.className = "mstat " + kind;
+            if (progress) {
+              progress.hidden = !!kind;
+              progress.removeAttribute("value");
+              if (!kind) onProgress(t);
+            }
+          },
+          uploadProgress: percent => {
+            if (!progress) return;
+            progress.value = percent;
+            onProgress("Записываю прошивку в контроллер", percent);
+          },
+          log: open => { m.querySelector("[data-ld]").open = open; },
           done: () => { cl.disabled = false; m.querySelector("[data-foot]").textContent = ""; },
           act: html => { const a = m.querySelector("[data-act]"); a.innerHTML = html; return a; }};
 }
@@ -1992,7 +2105,15 @@ function esphomeCmd(cmd, msg, m) {
     let done = false;
     ws.onopen = () => ws.send(JSON.stringify({type: "spawn", ...msg}));
     ws.onmessage = e => { const d = JSON.parse(e.data);
-      if (d.event === "line") { const t = d.data.replace(/\u001b\[[0-9;]*m|\\033\[[0-9;]*m/g, "").split("\r").filter(x => x.trim()).pop() || ""; m.add(t.endsWith("\n") ? t : t + "\n"); }
+      if (d.event === "line") {
+        const line = d.data.replace(/\u001b\[[0-9;]*m|\\033\[[0-9;]*m/g, "");
+        const t = line.split("\r").filter(x => x.trim()).pop() || "";
+        m.add(t.endsWith("\n") ? t : t + "\n");
+        if (cmd === "upload" && m.uploadProgress) {
+          const percent = [...line.matchAll(/Uploading:\s*(?:\[[^\]]*\]\s*)?(\d{1,3})\s*%/g)].at(-1)?.[1];
+          if (percent != null && Number(percent) <= 100) m.uploadProgress(Number(percent));
+        }
+      }
       if (d.event === "exit") { done = true; res(d.code === 0); ws.close(); } };
     ws.onerror = () => { if (!done) res(false); };
     ws.onclose = () => { if (!done) res(false); };
@@ -2071,7 +2192,7 @@ async function flashEsp(role, opts = {}) {
   if (!ESP.addon?.installed) return toast("Нужно приложение ESPHome Device Builder: Настройки → Приложения → Магазин → ESPHome", true);
   if (ESP.addon.state !== "started") return toast("Запустите приложение ESPHome Device Builder", true);
   const method = opts.method || (opts.port ? "ha" : "ha");
-  const m = modal((opts.port === "OTA" ? "Обновление: " : "Прошивка: ") + roleTitle(role));
+  const m = modal((opts.port === "OTA" ? "Обновление: " : "Прошивка: ") + roleTitle(role), opts.onProgress);
   try {
     const p = await buildEsp(role, opts, m);
     if (method === "ha") {
@@ -2520,8 +2641,8 @@ function render() {
   if (S.error) h += `<div class="card banner bad"><div><b>Нет связи с Home Assistant</b><div class="hint">${esc(S.error)}</div></div><button class="secondary" id="retry">Повторить</button></div>`;
   if (!f.installed) h += `<div class="card banner info"><div><b>Шаг 0. Установить компонент «Бойлерная» в Home Assistant</b><div class="hint">Приложение скопирует его в custom_components и попросит перезапустить HA.</div></div><button id="install" ${busy ? "disabled" : ""}>Установить</button></div>`;
   else if (S.settings.restart_needed) h += `<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Компонент «Бойлерная» установлен или обновлён до ${esc(f.installed)}.</div></div><button id="restart" ${busy ? "disabled" : ""}>Перезапустить</button></div>`;
-  if (busy) h += `<div class="spinner"></div>`;
-  else if (ha && f.installed && !S.settings.restart_needed) {
+  if (busy && !componentBatchActive) h += `<div class="spinner"></div>`;
+  else if (ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
     if (!ha.entry || rewiz) h += wizard();
     else {
       const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
@@ -2529,7 +2650,7 @@ function render() {
       const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, upd: secUpdates}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       h += dashBanner();
-      h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${t}</button>`).join("")}</div>`;
+      h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
       const noSave = tab === "ctrlH" || tab === "ctrlW" || tab === "upd" || tab === "dash" || tab === "devices";
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
@@ -2562,7 +2683,7 @@ function render() {
     const v=b.dataset.chan;
     if(v==="beta") betaClick();
     if(v===(S.app?.channel || "stable")) return;
-    if(busy) return;
+    if(busy || FWB.busy) return;
     busy=true;
     try {
       await api("api/channel", {channel:v});
@@ -2574,7 +2695,7 @@ function render() {
   document.querySelectorAll("[data-component]").forEach(b=>b.onclick=()=>applyComponents([b]));
   document.querySelectorAll("[data-all-direction]").forEach(b=>{
     const candidates=Array.from(document.querySelectorAll("[data-component]")).filter(x=>x.dataset.direction===b.dataset.allDirection);
-    b.disabled=!candidates.length;
+    b.disabled=busy || FWB.busy || !candidates.length;
     b.onclick=()=>applyComponents(candidates);
   });
   for (const [id, k] of [["notifupd", "notify_updates"], ["notifbeta", "notify_beta"]]) { const t = $("#" + id); if (t) t.onchange = async () => { try { await api("api/channel", {[k]: t.checked}); S.settings = {...(S.settings || {}), [k]: t.checked}; toast("Сохранено"); } catch (e) { toast(e.message, true); } }; }

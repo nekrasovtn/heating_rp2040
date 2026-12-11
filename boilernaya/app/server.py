@@ -17,7 +17,10 @@ import logging
 import os
 import re
 import shutil
+import uuid
 import zipfile
+from contextlib import suppress
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import aiohttp
@@ -571,6 +574,12 @@ ESP_REPO = f"https://raw.githubusercontent.com/{GH_REPO}/main/esphome/boilernaya
 # каналы обновлений: стабильный - ветка main, бета - ветка beta (прошивки, тексты изменений и само приложение)
 BETA_DIR = "/data/beta"
 RUNNING_BETA = os.path.abspath(HERE).startswith(BETA_DIR)
+APP_RUN_ID = uuid.uuid4().hex
+RUNNING_BETA_VERSION = None
+if RUNNING_BETA:
+    with suppress(OSError):
+        with open(os.path.join(BETA_DIR, "version"), encoding="utf-8") as fh:
+            RUNNING_BETA_VERSION = fh.read().strip() or None
 
 
 def update_channel() -> str:
@@ -1066,7 +1075,9 @@ async def app_info() -> dict | None:
             pass
         return {"slug": i.get("slug"), "version": i.get("version"), "latest": i.get("version_latest"),
                 "update": bool(i.get("update_available")), "auto_update": bool(i.get("auto_update")),
-                "channel": update_channel(), "running_beta": RUNNING_BETA, "beta_version": beta_ver,
+                "channel": update_channel(), "running_beta": RUNNING_BETA,
+                "beta_version": RUNNING_BETA_VERSION if RUNNING_BETA else beta_ver,
+                "run_id": APP_RUN_ID,
                 "beta_failed": os.path.exists(os.path.join(BETA_DIR, "failed")),
                 "rollback": os.path.exists(os.path.join(BETA_DIR, "rollback")),
                 "channels": _chan_cache.get("data")}
@@ -2128,12 +2139,26 @@ def _extract_beta(blob: bytes) -> str:
     return ver
 
 
-async def install_beta(ch: str = "beta") -> str:
+async def download_channel_archive(ch: str, report) -> bytes:
+    stage = "Скачиваю архив выбранного канала"
+    report(stage)
     url = f"https://codeload.github.com/{GH_REPO}/tar.gz/refs/heads/{channel_branch(ch)}"
-    async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
-        if r.status != 200:
-            raise ValueError(f"GitHub ответил {r.status}")
-        blob = await r.read()
+    async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as response:
+        response.raise_for_status()
+        size = response.content_length if not response.headers.get("Content-Encoding") else None
+        chunks = []
+        downloaded = 0
+        async for chunk in response.content.iter_chunked(256 * 1024):
+            chunks.append(chunk)
+            downloaded += len(chunk)
+            if size:
+                report(stage, min(100, downloaded * 100 // size))
+    return b"".join(chunks)
+
+
+async def install_beta(ch: str, report) -> str:
+    blob = await download_channel_archive(ch, report)
+    report("Распаковываю и устанавливаю приложение")
     ver = await asyncio.get_running_loop().run_in_executor(None, _extract_beta, blob)
     with open(os.path.join(BETA_DIR, "channel"), "w", encoding="utf-8") as fh:
         fh.write(ch)
@@ -2153,7 +2178,7 @@ async def api_channel(req):
     """Канал обновлений: stable / beta. Бета ставит приложение из ветки beta и перезапускается."""
     b = await req.json()
     ch = b.get("channel")
-    if ch is not None and any(not task.done() for task in _component_jobs.values()):
+    if ch is not None and any(not job.task.done() for job in _component_jobs.values()):
         return fail("Дождитесь завершения установки прошивки")
     s = load_settings()
     if "notify_updates" in b:
@@ -2299,28 +2324,34 @@ async def api_water_meters(_req):
 
 @routes.post("/api/app/apply-channel")
 async def api_apply_channel(req):
-    try:
-        ver = await install_beta(update_channel())
+    background = req.can_read_body and (await req.json()).get("background", False)
+    channel = update_channel()
+
+    async def install(report):
+        ver = await install_beta(channel, report)
         open(os.path.join(BETA_DIR, "rollback"), "w").close()
         info = await app_info() or {}
-        with open(os.path.join(BETA_DIR, "rollback_store_version"), "w") as fh:
+        with open(os.path.join(BETA_DIR, "rollback_store_version"), "w", encoding="utf-8") as fh:
             fh.write(info.get("version") or "")
-    except Exception as err:
-        return fail(str(err))
-    asyncio.get_running_loop().create_task(restart_self())
-    return ok({"version": ver, "restart": True})
+        asyncio.create_task(restart_self(4 if background else 1.5))
+        return {"version": ver, "restart": True}
+
+    return await start_channel_install(install, background)
 
 
 @routes.post("/api/integration/apply-channel")
 async def api_integration_channel(req):
     import tarfile
     import tempfile
-    url = f"https://codeload.github.com/{GH_REPO}/tar.gz/refs/heads/{channel_branch()}"
-    try:
-        async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
-            r.raise_for_status()
-            blob = await r.read()
-        def install():
+
+    background = req.can_read_body and (await req.json()).get("background", False)
+    channel = update_channel()
+
+    async def install(report):
+        blob = await download_channel_archive(channel, report)
+        report("Проверяю и устанавливаю компонент")
+
+        def replace_integration():
             with tempfile.TemporaryDirectory() as tmp:
                 with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
                     for m in tf:
@@ -2338,13 +2369,14 @@ async def api_integration_channel(req):
                 if not os.path.isfile(os.path.join(tmp, "manifest.json")):
                     raise ValueError("В канале нет интеграции")
                 _replace_integration(tmp)
-        await asyncio.get_running_loop().run_in_executor(None, install)
+
+        await asyncio.get_running_loop().run_in_executor(None, replace_integration)
         settings = load_settings()
         settings["restart_needed"] = True
         save_settings(settings)
-        return ok()
-    except Exception as err:
-        return fail(str(err))
+        return {"version": manifest_version(INTEG_DST)}
+
+    return await start_channel_install(install, background)
 
 
 @routes.post("/api/app")
@@ -2382,20 +2414,66 @@ async def app_update_entity(slug: str) -> str | None:
     return None
 
 
-_component_jobs: dict[str, asyncio.Task] = {}
+@dataclass
+class ComponentJob:
+    task: asyncio.Task
+    progress: dict
+    entity_id: str | None = None
+
+
+_component_jobs: dict[str, ComponentJob] = {}
+
+
+def start_component_job(operation, entity_id: str | None = None):
+    progress = {"stage": "Запускаю установку", "percent": None}
+
+    def report(stage, percent=None):
+        progress.update(stage=stage, percent=percent)
+
+    for job_id in list(_component_jobs)[:-20]:
+        if _component_jobs[job_id].task.done():
+            del _component_jobs[job_id]
+    job_id = uuid.uuid4().hex
+    task = asyncio.create_task(operation(report))
+    _component_jobs[job_id] = ComponentJob(task, progress, entity_id)
+    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    return job_id, task
+
+
+async def start_channel_install(install, background):
+    if any(not job.task.done() for job in _component_jobs.values()):
+        return fail("Дождитесь завершения текущего обновления")
+    job_id, task = start_component_job(install)
+    if background:
+        return ok({"job": job_id})
+    try:
+        return ok(await task)
+    except Exception as err:
+        return fail(str(err))
 
 
 @routes.get("/api/component-job/{job}")
 async def api_component_job(req):
-    task = _component_jobs.get(req.match_info["job"])
-    if task is None:
-        return fail("Задача не найдена")
-    if not task.done():
-        return ok({"state": "running"})
+    job = _component_jobs.get(req.match_info["job"])
+    if job is None:
+        return fail("Задача не найдена", 404)
+    task = job.task
     if task.cancelled():
-        return fail("Установка отменена")
-    err = task.exception()
-    return ok({"state": "error" if err else "done", "error": str(err) if err else None})
+        return ok({"state": "error", "error": "Установка отменена"})
+    if task.done():
+        err = task.exception()
+        if err:
+            return ok({"state": "error", "error": str(err)})
+        return ok({"state": "done", "result": task.result()})
+    progress = dict(job.progress)
+    if job.entity_id:
+        with suppress(HAError, TimeoutError, aiohttp.ClientError):
+            entity = await asyncio.wait_for(ha.rest("GET", f"/states/{job.entity_id}"), timeout=3)
+            attrs = (entity or {}).get("attributes", {})
+            progress["percent"] = attrs.get("update_percentage")
+            if attrs.get("in_progress"):
+                progress["stage"] = "Устанавливаю прошивку"
+    return ok({"state": "running", **progress})
 
 
 @routes.post("/api/press")
@@ -2409,18 +2487,15 @@ async def api_press(req):
     msg = {"type": "call_service", "domain": dom, "service": svc, "target": {"entity_id": eid}}
     if dom == "update":
         msg["service_data"] = {"force": True}
-        # update.install ждёт конца установки (прошивка RP2040 - ~12 минут): не держим запрос,
-        # ошибка старта видна сразу, а ход - в состоянии сущности (in_progress / update_percentage)
-        task = asyncio.get_running_loop().create_task(ha.call(msg, timeout=7200))
-        import uuid
-        job = uuid.uuid4().hex
-        _component_jobs[job] = task
-        task.add_done_callback(lambda t: t.cancelled() or t.exception())   # без «Task exception was never retrieved»
+        # update.install ждёт завершения прошивки, поэтому запускаем его отдельной задачей.
+        async def install(_report):
+            await ha.call(msg, timeout=7200)
+
+        job_id, task = start_component_job(install, entity_id=eid)
         await asyncio.sleep(3)
-        if task.done() and task.exception():
-            err = task.exception()
-            return fail(getattr(err, "message", str(err)))
-        return ok({"job": job})
+        if task.done() and not task.cancelled() and task.exception():
+            return fail(str(task.exception()))
+        return ok({"job": job_id})
     try:
         await ha.call(msg, timeout=30)
     except HAError as err:
