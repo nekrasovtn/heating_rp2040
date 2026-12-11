@@ -1270,7 +1270,7 @@ async function restoreFwBackup(){
   const chosen=Array.from(document.querySelectorAll("[data-fwcomponent]:checked")).map(x=>x.dataset.fwcomponent);
   if(!FWB.selected||!chosen.length)return toast("Выберите копию и хотя бы один компонент",true);
   const names=chosen.map(k=>FW_UI.find(x=>x[0]===k)?.[1]||k);
-  if(!confirm("Будут прошиты компоненты:\n\n"+names.join("\n")+"\n\nДанные Home Assistant, настройки и Wi-Fi не изменяются. Продолжить?"))return;
+  if(!confirm("Будут прошиты компоненты:\n\n"+names.join("\n")+"\n\nНастройки плат и Wi-Fi не передаются и не меняются. Продолжить?"))return;
   FWB.busy=true;const say=t=>{FWB.status=t;const e=$("#fwbackup-status");if(e)e.textContent=t;};render();
   try{
     for(let i=0;i<chosen.length;i++){
