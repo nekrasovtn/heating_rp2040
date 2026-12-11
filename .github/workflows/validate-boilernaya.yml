@@ -1,0 +1,42 @@
+name: Validate Boilernaya changes
+
+on:
+  pull_request:
+    paths:
+      - "boilernaya/app/**"
+      - "tests/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Python syntax
+        run: python -m compileall -q boilernaya/app
+      - name: Run focused unit tests
+        run: |
+          python -m pip install --disable-pip-version-check pytest
+          pytest -q tests/test_gas.py tests/test_logic.py tests/test_rpflash_guard.py
+      - name: Check application JavaScript syntax
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("boilernaya/app/static/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script\\b[^>]*>(.*?)</script\\s*>", html, flags=re.I | re.S)
+          if not scripts:
+              raise SystemExit("No inline application script found")
+          Path("/tmp/boilernaya-index.js").write_text("\\n".join(scripts), encoding="utf-8")
+          PY
+          node --check /tmp/boilernaya-index.js
