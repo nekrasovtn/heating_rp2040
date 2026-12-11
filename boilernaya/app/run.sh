@@ -4,6 +4,9 @@
 # Версия из магазина не старее беты - бета не нужна (иначе обновление из магазина «не применяется»).
 STORE_V=$(cat /app/VERSION 2>/dev/null)
 BETA_V=$(cat /data/beta/version 2>/dev/null)
+if [ ! -f /data/beta/enabled ]; then
+  rm -f /data/beta/rollback /data/beta/rollback_store_version
+fi
 # Явный откат приложения сохраняется между перезапусками, пока не обновится пакет приложения.
 if [ -f /data/beta/enabled ] && [ -f /data/beta/rollback ]; then
   ROLLBACK_STORE_V=$(cat /data/beta/rollback_store_version 2>/dev/null)
