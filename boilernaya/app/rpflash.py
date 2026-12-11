@@ -17,6 +17,7 @@ UF2_MAGIC0, UF2_MAGIC1, UF2_MAGIC_END = 0x0A324655, 0x9E5D5157, 0x0AB16F30
 UF2_FLAG_NOT_MAIN_FLASH, UF2_FLAG_FAMILY = 0x00000001, 0x00002000
 RP2040_FAMILY = 0xE48BFF56
 FLASH_START, FLASH_END = 0x10000000, 0x10000000 + 16 * 1024 * 1024
+FLASH_FS_START = FLASH_END - 512 * 1024  # последние 512 КБ зарезервированы под LittleFS
 SECTOR, PAGE = 4096, 256
 
 PICOBOOT_MAGIC = 0x431FD10B
@@ -43,8 +44,8 @@ def parse_uf2(data: bytes) -> dict[int, bytes]:
             continue
         if flags & UF2_FLAG_FAMILY and fam != RP2040_FAMILY:
             raise FlashError("Файл не для RP2040")
-        if size != PAGE or addr % PAGE or not FLASH_START <= addr < FLASH_END:
-            raise FlashError("Неожиданный блок .uf2 по адресу 0x%08X" % addr)
+        if size != PAGE or addr % PAGE or not FLASH_START <= addr or addr + size > FLASH_FS_START:
+            raise FlashError("Блок .uf2 выходит за область прошивки или затрагивает LittleFS (0x%08X)" % addr)
         pages[addr] = bytes(b[32:32 + PAGE])
     if not pages:
         raise FlashError("В .uf2 нет данных для флеша")
@@ -55,7 +56,11 @@ def sectors(pages: dict[int, bytes]) -> list[tuple[int, bytes]]:
     """Страницы -> целые 4 КБ сектора (дыры заполняются 0xFF, как после стирания)."""
     out: dict[int, bytearray] = {}
     for addr, data in pages.items():
+        if len(data) != PAGE or addr < FLASH_START or addr + PAGE > FLASH_FS_START:
+            raise FlashError("Страница прошивки затрагивает защищённую область LittleFS")
         s = addr - addr % SECTOR
+        if s + SECTOR > FLASH_FS_START:
+            raise FlashError("Сектор прошивки пересекается с защищённой областью LittleFS")
         buf = out.setdefault(s, bytearray(b"\xff" * SECTOR))
         buf[addr - s:addr - s + PAGE] = data
     return [(a, bytes(out[a])) for a in sorted(out)]
