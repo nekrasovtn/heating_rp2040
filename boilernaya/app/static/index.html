@@ -1332,7 +1332,7 @@ function secChannel(app) {
   const fw = c => Object.entries(c.fw || {}).map(([r, v]) => `${esc(roleTitle(r))} ${esc(v)}`).join(", ");
   const radio = (v, t, d) => `<div class="radio ${ch === v ? "on" : ""}" data-chan="${v}"><input type="radio" ${ch === v ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`;
   return `<div class="ucard"><b>Канал обновлений</b>
-    <div class="muted" style="margin:4px 0 8px">${app.running_beta ? `Сейчас работает бета-версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
+    <div class="muted" style="margin:4px 0 8px">${app.rollback ? `Сейчас работает восстановленная версия приложения ${esc(app.beta_version || "")}.` : app.running_beta ? `Сейчас работает бета-версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
     ${radio("stable", "Стабильный", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
     ${radio("beta", "Бета", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
     ${ch === "beta" && bt.app && vcmp(bt.app, app.running_beta ? app.beta_version : app.version) > 0 ? `<div class="row" style="margin-top:8px"><button id="betaupd">Обновить бета-версию до ${esc(bt.app)}</button></div>` : ""}
