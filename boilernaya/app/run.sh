@@ -15,7 +15,8 @@ if [ -f /data/beta/enabled ] && [ -f /data/beta/rollback ]; then
     rm -f /data/beta/enabled /data/beta/rollback /data/beta/rollback_store_version
   fi
 fi
-if [ -f /data/beta/enabled ] && [ ! -f /data/beta/rollback ] && [ -n "$STORE_V" ] && [ -n "$BETA_V" ]; then
+CHANNEL=$(cat /data/beta/channel 2>/dev/null)
+if [ "$CHANNEL" != "developer" ] && [ -f /data/beta/enabled ] && [ ! -f /data/beta/rollback ] && [ -n "$STORE_V" ] && [ -n "$BETA_V" ]; then
   if python3 -c 'import sys;t=lambda v:tuple(int(x) for x in v.split(".") if x.isdigit());sys.exit(0 if t(sys.argv[1])>=t(sys.argv[2]) else 1)' "$STORE_V" "$BETA_V"; then
     echo "Бойлерная: версия из магазина $STORE_V не старее беты $BETA_V - запускаю её"
     rm -f /data/beta/enabled
