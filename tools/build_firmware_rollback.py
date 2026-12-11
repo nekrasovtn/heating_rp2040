@@ -63,6 +63,23 @@ def build(root: Path, source_ref: str, output_dir: Path) -> tuple[Path, Path]:
             }
         manifest_components[key] = {"kind": kind, "title": title, "files": file_meta}
 
+    app_root = root / "boilernaya/app"
+    application_files: dict[str, dict] = {}
+    for path in sorted(app_root.rglob("*")):
+        if not path.is_file() or path.is_symlink() or "__pycache__" in path.parts or path.suffix == ".pyc":
+            continue
+        relative_path = path.relative_to(app_root).as_posix()
+        data = path.read_bytes()
+        if not data:
+            raise ValueError(f"Application file is empty: {path}")
+        payloads["application/" + relative_path] = data
+        application_files[relative_path] = {
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    if "server.py" not in application_files:
+        raise ValueError("Application archive does not contain server.py")
+
     manifest = {
         "format": "boilernaya-firmware-backup",
         "version": 1,
@@ -72,6 +89,7 @@ def build(root: Path, source_ref: str, output_dir: Path) -> tuple[Path, Path]:
         "source_commit": source_commit,
         "created": datetime.now(timezone.utc).isoformat(),
         "components": manifest_components,
+        "application": {"files": application_files},
     }
     safe_version = re.sub(r"[^A-Za-z0-9._-]", "-", app_version)
     output_dir.mkdir(parents=True, exist_ok=True)
