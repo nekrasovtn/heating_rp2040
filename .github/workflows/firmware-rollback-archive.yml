@@ -1,0 +1,110 @@
+name: Firmware rollback archive
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  archive-previous-firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build archive from the previous version
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          CURRENT_TAG="${GITHUB_REF_NAME}"
+          PREVIOUS_TAG="$(git tag --list --sort=-version:refname | grep -Fxv "$CURRENT_TAG" | head -n 1 || true)"
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            SOURCE_REF="$PREVIOUS_TAG"
+          else
+            SOURCE_REF="$(git rev-parse "${GITHUB_SHA}^")"
+          fi
+          git checkout --detach "$SOURCE_REF"
+          mkdir -p dist
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import zipfile
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          config = Path("boilernaya/config.yaml").read_text(encoding="utf-8")
+          match = re.search(r'(?m)^version:\s*["\']?([0-9][0-9A-Za-z.+-]*)', config)
+          if not match:
+              raise SystemExit("Cannot determine previous application version")
+          app_version = match.group(1)
+          components = {
+              "classic": ("rp", "Контроллер RP2040 (классический)", {"firmware.uf2": "ota/firmware.uf2"}),
+              "logic": ("rp", "Модуль логики RP2040", {"firmware.uf2": "ota/modular/firmware.uf2"}),
+              "temps": ("rp", "Модуль температур RP2040", {"firmware.uf2": "ota/modular/temps/firmware.uf2"}),
+              "ot": ("rp", "Модуль OpenTherm RP2040", {"firmware.uf2": "ota/modular/ot/firmware.uf2"}),
+              "screen": ("s3", "Экран схемы ESP32-S3", {
+                  "bootloader.bin": "ota/modular/screen/bootloader.bin",
+                  "partitions.bin": "ota/modular/screen/partitions.bin",
+                  "boot_app0.bin": "ota/modular/screen/boot_app0.bin",
+                  "firmware.bin.gz": "ota/modular/screen/firmware.bin.gz",
+              }),
+              "thermo": ("s3", "Комнатный термостат ESP32-S3", {
+                  "bootloader.bin": "ota/modular/thermostat/bootloader.bin",
+                  "partitions.bin": "ota/modular/thermostat/partitions.bin",
+                  "boot_app0.bin": "ota/modular/thermostat/boot_app0.bin",
+                  "firmware.bin.gz": "ota/modular/thermostat/firmware.bin.gz",
+              }),
+          }
+          payloads = {}
+          manifest_components = {}
+          for key, (kind, title, files) in components.items():
+              file_meta = {}
+              for filename, source in files.items():
+                  path = Path(source)
+                  if not path.is_file():
+                      raise SystemExit(f"Required previous-release firmware is missing: {source}")
+                  data = path.read_bytes()
+                  if not data:
+                      raise SystemExit(f"Previous-release firmware is empty: {source}")
+                  archive_path = f"firmware/{key}/{filename}"
+                  payloads[archive_path] = data
+                  file_meta[filename] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+              manifest_components[key] = {"kind": kind, "title": title, "files": file_meta}
+          source_commit = os.popen("git rev-parse HEAD").read().strip()
+          manifest = {
+              "format": "boilernaya-firmware-backup",
+              "version": 1,
+              "id": f"rollback-{app_version}",
+              "app_version": app_version,
+              "source_ref": os.environ.get("SOURCE_REF", ""),
+              "source_commit": source_commit,
+              "created": datetime.now(timezone.utc).isoformat(),
+              "components": manifest_components,
+          }
+          # SOURCE_REF is passed explicitly by the shell step below.
+          manifest["source_ref"] = os.environ.get("ROLLBACK_SOURCE_REF", source_commit)
+          safe_version = re.sub(r"[^A-Za-z0-9._-]", "-", app_version)
+          archive = Path("dist") / f"boilernaya-rollback-{safe_version}.zip"
+          manifest_file = Path("dist") / f"boilernaya-rollback-{safe_version}.manifest.json"
+          manifest_file.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+              for name, data in payloads.items():
+                  z.writestr(name, data)
+          print(f"Created {archive} for previous app version {app_version}")
+          PY
+        env:
+          ROLLBACK_SOURCE_REF: ${{ github.event.release.tag_name }}
+
+      - name: Attach immutable rollback archive to this release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" dist/*.zip dist/*.manifest.json --clobber
