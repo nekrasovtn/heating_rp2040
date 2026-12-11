@@ -29,6 +29,7 @@ jobs:
             SOURCE_REF="$(git rev-parse "${GITHUB_SHA}^")"
           fi
           git checkout --detach "$SOURCE_REF"
+          export ROLLBACK_SOURCE_REF="$SOURCE_REF"
           mkdir -p dist
           python3 - <<'PY'
           import hashlib
@@ -88,7 +89,6 @@ jobs:
               "created": datetime.now(timezone.utc).isoformat(),
               "components": manifest_components,
           }
-          # SOURCE_REF is passed explicitly by the shell step below.
           manifest["source_ref"] = os.environ.get("ROLLBACK_SOURCE_REF", source_commit)
           safe_version = re.sub(r"[^A-Za-z0-9._-]", "-", app_version)
           archive = Path("dist") / f"boilernaya-rollback-{safe_version}.zip"
@@ -100,8 +100,6 @@ jobs:
                   z.writestr(name, data)
           print(f"Created {archive} for previous app version {app_version}")
           PY
-        env:
-          ROLLBACK_SOURCE_REF: ${{ github.event.release.tag_name }}
 
       - name: Attach immutable rollback archive to this release
         env:
