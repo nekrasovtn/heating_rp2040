@@ -45,7 +45,7 @@ jobs:
           release = workflows["firmware-rollback-archive.yml"]
           run_script = next(step["run"] for step in release["jobs"]["archive-previous-version"]["steps"]
                             if step.get("name") == "Build archive from the previous version")
-          run_script = run_script.replace("${{ github.event.release.tag_name }}", "0.29.3")
+          run_script = run_script.replace("$" + "{{ github.event.release.tag_name }}", "0.29.3")
           import subprocess
           subprocess.run(["bash", "-n"], input=run_script, text=True, check=True)
           PY
