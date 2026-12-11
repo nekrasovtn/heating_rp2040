@@ -81,7 +81,7 @@ def build(root: Path, source_ref: str, output_dir: Path) -> tuple[Path, Path]:
         raise ValueError("Application archive is missing server.py or contains too many files")
 
     manifest = {
-        "format": "boilernaya-firmware-backup",
+        "format": "boilernaya-release-backup",
         "version": 1,
         "id": f"rollback-{app_version}",
         "app_version": app_version,
