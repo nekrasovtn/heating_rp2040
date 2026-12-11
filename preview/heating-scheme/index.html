@@ -67,6 +67,16 @@ h1{font-size:clamp(28px,4vw,39px);line-height:1.12;letter-spacing:-.043em;font-w
 .scenario[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 16%,var(--solid));border-color:color-mix(in srgb,var(--accent) 27%,transparent);color:var(--ink)}
 .focus{font-size:12px}
 .focus select{background:transparent;padding:5px 8px;max-width:100%}
+.mobile-metrics{display:none}
+.mobile-metrics button{
+  min-width:0;padding:6px 5px 7px;text-align:center;border:1px solid var(--line);border-radius:10px;
+  background:color-mix(in srgb,var(--solid) 55%,transparent);
+}
+.mobile-metrics span,.mobile-metrics strong{display:block;white-space:nowrap;line-height:1.28}
+.mobile-metrics span{color:var(--muted-strong);font-size:11px}
+.mobile-metrics strong{margin-top:3px;font-size:clamp(14px,4.2vw,19px);font-variant-numeric:tabular-nums}
+.mobile-metrics .metric-sup{color:var(--hot-text)}
+.mobile-metrics .metric-ret{color:var(--cold-text)}
 .canvas{
   position:relative;overflow:hidden;border:1px solid var(--line);border-radius:16px;
   background:
@@ -95,7 +105,6 @@ h1{font-size:clamp(28px,4vw,39px);line-height:1.12;letter-spacing:-.043em;font-w
 .legend .dim i{background:var(--muted);opacity:.43}
 svg text{fill:var(--ink);font-family:inherit;font-variant-numeric:tabular-nums;pointer-events:none}
 svg .region{font-size:15px;font-weight:730;letter-spacing:-.15px}
-svg .region.compact{font-size:13.5px}
 svg .label{font-size:13px;font-weight:680}
 svg .small{font-size:11.5px;fill:var(--muted-strong)}
 svg .micro{font-size:10px;font-weight:620;fill:var(--muted-strong)}
@@ -152,13 +161,41 @@ svg .fault-dot{fill:var(--bad)}
 svg .zone-bar{fill:var(--chip)}
 svg .zone-pwm{fill:var(--heat)}
 svg .tank-fluid{opacity:.78}
+svg .tank-thermal{animation:tank-rise 2.8s cubic-bezier(.16,.62,.27,1) both}
+svg .tank-surface{fill:none;stroke:var(--heat);stroke-opacity:.72;stroke-width:1.5}
+svg .tank-charging .tank-surface{animation:water-rock 3.2s ease-in-out infinite}
+svg .boiler-heated{animation:heat-pulse 2.3s ease-in-out infinite}
+svg .flame-core{transform-box:fill-box;transform-origin:center bottom;animation:flicker .94s ease-in-out infinite alternate}
+svg .flame-core:nth-child(2){animation-delay:-.48s}
+svg .flame-core:nth-child(3){animation-delay:-.72s}
+svg .spark-line,svg .spark-target{fill:none;stroke:var(--heat);stroke-linecap:round;stroke-linejoin:round}
+svg .spark-line{stroke-width:1.6}
+svg .spark-target{stroke-width:1;stroke-dasharray:3 3;opacity:.63}
+svg .spark-on{fill:var(--heat);opacity:.73}
+svg .spark-empty{stroke:var(--line)}
+.detail-chart{margin:0 0 15px}
+.chart-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:9px 0 5px}
+.chart-head strong{font-size:13px}
+.chart-head span,.chart-axis,.chart-legend{font-size:11px;color:var(--muted-strong)}
+.detail-chart svg{display:block;width:100%;height:auto;border-radius:9px;background:var(--chip)}
+.chart-axis,.chart-legend{display:flex;justify-content:space-between;gap:5px;margin-top:3px}
+.chart-legend{justify-content:flex-start;flex-wrap:wrap;gap:5px 13px;margin-top:7px}
+.chart-legend i{display:inline-block;width:11px;margin-right:4px;vertical-align:middle;border-top:2px solid var(--heat)}
+.chart-legend .target i{border-top-style:dashed}
+.chart-legend .period i{border-top-width:4px;opacity:.65}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes travel{to{stroke-dashoffset:-20}}
 @keyframes swing{50%{transform:rotate(60deg)}}
+@keyframes tank-rise{from{transform:translateY(31px)}to{transform:translateY(0)}}
+@keyframes water-rock{50%{transform:translateY(2.1px)}}
+@keyframes heat-pulse{50%{opacity:.46}}
+@keyframes flicker{50%{transform:scale(.94,.73)}to{transform:scale(1.05,1.08)}}
 :root[data-motion="soft"] .motion{animation-duration:3.3s}
 :root[data-motion="soft"] .running .rotor{animation-duration:4.8s}
+:root[data-motion="soft"] .tank-thermal{animation-duration:4s}
+:root[data-motion="soft"] .tank-surface,:root[data-motion="soft"] .flame-core,:root[data-motion="soft"] .boiler-heated{animation-duration:4.6s}
 :root[data-motion="off"] .motion{display:none}
-:root[data-motion="off"] .rotor{animation:none}
+:root[data-motion="off"] :is(.rotor,.tank-thermal,.tank-surface,.flame-core,.boiler-heated){animation:none}
 @media (prefers-reduced-motion:reduce){
   svg *,*::backdrop{animation:none!important;transition:none!important}
   svg .motion{display:none}
@@ -187,6 +224,7 @@ dd{margin:0;text-align:right;font-weight:650}
   .scenario{padding:5px 7px;font-size:12px}
   .focus{flex:1}
   .focus select{width:auto}
+  .mobile-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:0 0 8px}
   .canvas{border-radius:13px}
   .legend{gap:7px 13px;font-size:11.5px}
 }
@@ -224,6 +262,7 @@ dd{margin:0;text-align:right;font-weight:650}
         <option value="tank">Подсветить нагрев бойлера</option><option value="water">Подсветить ГВС</option>
       </select></label>
     </div>
+    <div class="mobile-metrics" id="mobile-metrics" role="group" aria-label="Температуры контура"></div>
     <div class="canvas" id="canvas"></div>
     <div class="transition-status">
       <div class="status-label" id="status" role="status"><span class="dot"></span><span id="status-text"></span></div>
@@ -237,7 +276,7 @@ dd{margin:0;text-align:right;font-weight:650}
 </main>
 <dialog id="details" class="card" aria-labelledby="detail-title">
   <div class="dialog-top"><h2 id="detail-title"></h2><button class="close" type="button" aria-label="Закрыть">×</button></div>
-  <p id="detail-text"></p><dl id="detail-list"></dl>
+  <p id="detail-text"></p><div id="detail-chart" class="detail-chart" hidden></div><dl id="detail-list"></dl>
 </dialog>
 <dialog id="settings" class="card settings" aria-labelledby="settings-title">
   <div class="dialog-top"><h2 id="settings-title">Оформление</h2><button class="close" type="button" aria-label="Закрыть">×</button></div>
@@ -253,6 +292,7 @@ const $ = id => document.getElementById(id);
 const number = new Intl.NumberFormat("ru", {minimumFractionDigits: 1, maximumFractionDigits: 1});
 const temp = value => Number.isFinite(value) ? number.format(value) + "°" : "—";
 const pct = value => Number.isFinite(value) ? value + " %" : "—";
+const clamp01 = value => Math.max(0,Math.min(1,value));
 const esc = value => String(value).replace(/[&<>"']/g, char => ({
   "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
 })[char]);
@@ -308,6 +348,8 @@ function model() {
   d.tankFlow = d.connected && d.pumpBoiler === true && !d.moving;
   d.recFlow = d.connected && d.pumpRec === true;
   d.primaryFlow = d.floorFlow || d.tankFlow;
+  // Демо имитирует подтверждение пламени отдельным сигналом котла.
+  d.flame = d.connected ? (values.flame ?? d.demand) : null;
   d.delta = Number.isFinite(d.sup) && Number.isFinite(d.ret) ? d.sup - d.ret : null;
   d.floorCount = d.zones.filter(z => zoneFlow(d, z)).length;
   return d;
@@ -334,7 +376,9 @@ function pumpState(value) {
   return value == null ? "Нет данных" : value ? "Работает" : "Остановлен";
 }
 function boilerState(d) {
-  return d.demand == null ? "Нет данных" : d.demand ? "Есть запрос тепла" : "Без запроса";
+  if (d.demand == null) return "Нет данных";
+  if (d.flame) return "Горелка работает";
+  return d.demand ? "Есть запрос тепла" : "Без запроса";
 }
 function valveState(d) {
   if (!d.connected) return "Нет данных";
@@ -373,8 +417,13 @@ function defs() {
     </linearGradient>
     <linearGradient id="liquid" x2="0" y2="1">
       <stop offset="0" stop-color="var(--heat)" stop-opacity=".59"/>
-      <stop offset=".55" stop-color="var(--heat)" stop-opacity=".18"/>
-      <stop offset="1" stop-color="var(--cold)" stop-opacity=".32"/>
+      <stop offset=".65" stop-color="var(--heat)" stop-opacity=".18"/>
+      <stop offset="1" stop-color="var(--cold)" stop-opacity=".24"/>
+    </linearGradient>
+    <clipPath id="tank-mask"><rect x="6" y="6" width="143" height="187" rx="30"/></clipPath>
+    <linearGradient id="zone-history-fill" x2="0" y2="1">
+      <stop offset="0" stop-color="var(--heat)" stop-opacity=".34"/>
+      <stop offset="1" stop-color="var(--heat)" stop-opacity=".02"/>
     </linearGradient>
     <linearGradient id="tankGlass" x2="1" y2="0">
       <stop offset="0" stop-color="var(--solid)" stop-opacity=".55"/><stop offset=".22" stop-color="var(--solid)" stop-opacity=".04"/>
@@ -396,7 +445,7 @@ function sensor(d, key, x, y, title, align="side", tiny=false) {
   const shape = `<circle r="5.6" class="inset hit"/><circle r="2.2" fill="var(--${key === "sup" ? "heat" : "cold"})"/>`;
   const position = align === "below" ? 19 : -12;
   const place = tiny ? (align === "below" ? 31 : -25) : (align === "below" ? 36 : -30);
-  const info = align === "side"
+  const info = align === "point" ? "" : align === "side"
     ? `${label(0, -34, title, "micro", "middle")}${label(0, -15, val, "temp "+tone, "middle")}`
     : `${label(0, place, title, "micro", "middle")}${label(0, position, val, (tiny ? "label " : "temp ")+tone, "middle")}`;
   return node(key, "shared", title + " " + val,
@@ -404,6 +453,12 @@ function sensor(d, key, x, y, title, align="side", tiny=false) {
 }
 function boiler(d, x,y, scale=1) {
   const wave = "M33 59 h9 q7 -11 14 0t14 0t14 0t14 0t14 0h9";
+  const exchanger = wave + " M33 80 h9 q7 -11 14 0t14 0t14 0t14 0t14 0h9";
+  const flames = d.flame ? `<g fill="var(--heat)">
+    <path class="flame-core" d="M56 100c-4-1-5-3-4-6 .4-1 1-2 2-3 0 2 2 2 2 4 2-1 3-3 2-5 5 5 3 10-2 10Z"/>
+    <path class="flame-core" d="M75 100c-5 0-7-4-5-7 1-2 4-2 4-6 4 3 6 6 5 9-.7 2-2 4-4 4Z"/>
+    <path class="flame-core" d="M94 100c-4-1-5-3-4-6 .4-1 1-2 2-3 0 2 2 2 2 4 2-1 3-3 2-5 5 5 3 10-2 10Z"/>
+  </g>` : "";
   const body = `<g transform="translate(${x} ${y}) scale(${scale})">
     ${coupling(147,33)}${coupling(75,181,90)}
     <rect x="0" y="0" width="150" height="181" rx="19" class="case hit"/>
@@ -411,9 +466,10 @@ function boiler(d, x,y, scale=1) {
     ${screw(14,14)}${screw(136,14)}${screw(14,166)}${screw(136,166)}
     ${label(75,29,"Котёл","region","middle")}
     <rect x="19" y="41" width="112" height="63" rx="12" class="inner"/>
-    <path d="${wave} M33 80 h9 q7 -11 14 0t14 0t14 0t14 0t14 0h9" fill="none"
-      stroke="var(--${d.demand ? "heat" : "muted"})" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M44 94H106M32 117H118M41 123H109" class="case-line"/>
+    <path d="${exchanger}" fill="none" stroke="var(--${d.flame ? "heat" : "muted"})" stroke-width="2.4" stroke-linecap="round"/>
+    ${d.flame ? `<path d="${exchanger}" fill="none" stroke="var(--heat)" stroke-width="5" opacity=".19" class="boiler-heated"/>` : ""}
+    <path d="M44 101H106M32 117H118M41 123H109" class="case-line"/>
+    ${flames}
     <rect x="20" y="133" width="110" height="27" rx="8" class="inset"/>
     <circle cx="31" cy="146.5" r="3" class="${d.demand ? "open-dot" : "idle-dot"}"/>
     ${label(39,150,boilerState(d),"micro")}
@@ -446,20 +502,30 @@ function pump(d, key, circuit, x,y, scale=1,labelSpec=null) {
 }
 function tank(d,x,y,scale=1) {
   const coil = "M0 58 H105 Q116 58 116 68 Q116 78 105 78 H24 Q15 78 15 88 Q15 98 24 98 H105 Q116 98 116 108 Q116 118 105 118 H24 Q15 118 15 128 Q15 137 24 137 H0";
-  const f = d.connected ? "" : ' opacity=".34"';
+  const hasTemp = Number.isFinite(d.tank) && Number.isFinite(d.tankSet) && d.tankSet > 15;
+  const warmth = hasTemp ? clamp01((d.tank-15)/(d.tankSet-15)) : 0;
+  const surfaceY = 161 - warmth*111;
+  const surface = `M4 ${surfaceY} C29 ${surfaceY-5} 52 ${surfaceY+5} 78 ${surfaceY} S126 ${surfaceY-4} 151 ${surfaceY}`;
+  const charging = d.tankFlow && d.charging;
   const body = `<g transform="translate(${x} ${y}) scale(${scale})">
-    ${coupling(117,0,90)}${coupling(0,58)}${coupling(0,137)}${coupling(155,124)}${coupling(155,172)}
+    ${coupling(117,0,90)}${coupling(0,58)}${coupling(0,137)}${coupling(155,124)}${coupling(105,199,90)}
     <rect x="0" y="0" width="155" height="199" rx="36" class="case hit"/>
-    <rect x="6" y="6" width="143" height="187" rx="30" fill="url(#liquid)"${f}/>
+    <g clip-path="url(#tank-mask)">
+      <rect x="6" y="6" width="143" height="187" fill="var(--cold)" opacity="${d.connected ? ".15" : ".07"}"/>
+      ${hasTemp ? `<g class="${charging ? "tank-thermal tank-charging" : ""}">
+        <path d="${surface} V199 H4 Z" fill="url(#liquid)"/>
+        <path d="${surface}" class="tank-surface"/>
+      </g>` : ""}
+    </g>
     <rect x="9" y="9" width="137" height="181" rx="28" fill="url(#tankGlass)" class="tank-fluid"/>
     <path d="M8 36Q77 23 147 36 M8 161Q75 177 147 161" class="case-line"/>
     <path d="${coil}" fill="none" stroke="var(--${d.tankFlow ? "heat" : "muted"})" stroke-width="3.4"
       stroke-linecap="round" opacity="${d.tankFlow ? ".94" : ".48"}"/>
     ${d.tankFlow ? '<path class="motion" style="--tone:var(--heat)" d="'+coil+'"/>' : ""}
     <path d="M130 58V143M134 62h7m-7 12h4m-4 12h7m-7 12h4m-4 12h7m-7 12h4m-4 12h7" class="case-line"/>
-    <rect x="16" y="14" width="106" height="36" rx="10" class="plate"/>
-    ${label(25,38,temp(d.tank),"temp hottext")}
-    ${label(111,36,d.tankSet == null ? "" : "из "+temp(d.tankSet).replace(",0",""),"micro","end")}
+    <rect x="19" y="12" width="107" height="41" rx="10" class="plate"/>
+    ${label(29,33,temp(d.tank),"temp hottext")}
+    ${label(29,46,d.tankSet == null ? "" : "Цель "+temp(d.tankSet).replace(",0",""),"micro")}
     <rect x="22" y="161" width="111" height="22" rx="8" class="plate"/>
     ${label(77.5,176,tankState(d),"micro","middle")}
   </g>`;
@@ -502,6 +568,66 @@ function rail(x1,y1,x2,y2,kind) {
 function railStatus(d) {
   return !d.connected ? "Нет данных о контурах" : d.floorFlow ? "Греют "+d.floorCount+" из "+d.zones.length : "Циркуляции по полу нет";
 }
+// Суточные деморяды. Последняя точка совпадает с текущей температурой зоны.
+const temperatureOffsets = [
+  [-.60,-.68,-.42,-.50,-.14,.11,-.04,.18,.34,.15,.23,-.08,0],
+  [.38,.28,.05,-.08,.04,.16,.32,.27,.12,-.14,-.27,-.11,0],
+  [-.54,-.63,-.52,-.65,-.66,-.22,.04,.12,-.06,.08,.2,.08,0],
+  [-.28,-.35,-.3,-.17,.23,.09,.04,-.2,.12,.43,.28,.32,0],
+  [-.46,-.55,-.58,-.32,-.4,-.17,.22,.33,.06,.12,.28,.08,0],
+  [.52,.43,.37,.31,.32,.23,.2,.17,.19,.09,.07,.03,0]
+];
+const heatingPeriods = [
+  [[.09,.21],[.34,.49],[.68,.78],[.92,1]], [[.14,.28],[.4,.55],[.78,.91]],
+  [[.04,.12],[.36,.54],[.74,.81],[.96,1]], [[.21,.38],[.61,.71]],
+  [[.08,.16],[.24,.41],[.62,.76],[.91,1]], [[0,.09]]
+];
+function historyCurve(points) {
+  const xy = pair => pair.map(value => value.toFixed(2)).join(" ");
+  const slopes = points.slice(1).map(([x,y],i) => (y-points[i][1])/(x-points[i][0]));
+  const tangent = [slopes[0],...slopes.slice(1).map((current,i) =>
+    current*slopes[i] > 0 ? 2*current*slopes[i]/(current+slopes[i]) : 0),slopes.at(-1)];
+  return "M"+xy(points[0])+points.slice(1).map(([x,y],i) => {
+    const [px,py]=points[i], third=(x-px)/3;
+    return "C"+xy([px+third,py+third*tangent[i]])+" "+xy([x-third,y-third*tangent[i+1]])+" "+xy([x,y]);
+  }).join("");
+}
+function zoneGraph(z,i,x,y,w,h,large=false) {
+  if (!Number.isFinite(z.cur)) {
+    return `<g transform="translate(${x} ${y})">
+      <path d="M0 ${h-1}H${w}" class="spark-empty"/>
+      ${large ? label(w/2,h/2,"Нет данных для графика","small","middle") : ""}
+    </g>`;
+  }
+  const series=temperatureOffsets[i].map(offset => z.cur+offset);
+  const low=Math.min(...series,z.set)-.12, high=Math.max(...series,z.set)+.12;
+  const Y=value => 3+(high-value)/(high-low)*(h-9);
+  const points=series.map((value,index) => [index*w/(series.length-1),Y(value)]);
+  const d=historyCurve(points);
+  const fill=large ? "zone-detail-fill" : "zone-history-fill";
+  const periods=heatingPeriods[i].map(([start,end]) =>
+    `<rect x="${start*w}" y="${h-3}" width="${(end-start)*w}" height="3" rx="1" class="spark-on"/>`).join("");
+  return `<g transform="translate(${x} ${y})" aria-hidden="true">
+    <path d="${d}L${w} ${h}H0Z" fill="url(#${fill})"/>
+    <path d="M0 ${Y(z.set)} H${w}" class="spark-target"/>
+    <path d="${d}" class="spark-line"/>
+    ${periods}
+  </g>`;
+}
+function detailedZoneGraph(z,i) {
+  const source = Number.isFinite(z.cur) ? "Сутки · демо-данные" : "Сутки";
+  return `<div class="chart-head"><strong>Температура зоны</strong><span>${source}</span></div>
+    <svg viewBox="0 0 360 105" role="img" aria-label="График температуры за сутки">
+      <defs><linearGradient id="zone-detail-fill" x2="0" y2="1">
+        <stop offset="0" stop-color="var(--heat)" stop-opacity=".34"/>
+        <stop offset="1" stop-color="var(--heat)" stop-opacity=".02"/>
+      </linearGradient></defs>
+      ${zoneGraph(z,i,10,9,340,86,true)}
+    </svg>
+    ${Number.isFinite(z.cur) ? `<div class="chart-axis"><span>−24 ч</span><span>−12 ч</span><span>Сейчас</span></div>
+      <div class="chart-legend"><span><i></i>Температура</span><span class="target"><i></i>Уставка</span><span class="period"><i></i>Нагрев</span></div>` : ""}
+  `;
+}
 function roomCard(d,z,i,x,y,w,h,wide) {
   const state = zoneState(d,z);
   const isOpen = zoneFlow(d,z);
@@ -514,50 +640,54 @@ function roomCard(d,z,i,x,y,w,h,wide) {
     ${label(wide ? w-12 : 7,wide ? 20 : 37,temp(z.cur),"zone-current",wide ? "end" : "start")}
     ${wide ? label(w-12,36,"Цель "+temp(z.set),"micro","end") : ""}
     ${label(wide ? 13 : 7,wide ? 35 : 52,state,"micro")}
-    ${wide && Number.isFinite(z.pow) ? `<rect x="13" y="46" width="${w-26}" height="2.5" rx="1.25" class="zone-bar"/>
-      <rect x="13" y="46" width="${(w-26)*z.pow/100}" height="2.5" rx="1.25" class="zone-pwm"/>` : ""}
+    ${zoneGraph(z,i,wide ? 13 : 7,wide ? 44 : 58,w-(wide ? 26 : 14),wide ? 31 : 25)}
+    ${wide && Number.isFinite(z.pow) ? `<rect x="13" y="81" width="${w-26}" height="2.5" rx="1.25" class="zone-bar"/>
+      <rect x="13" y="81" width="${(w-26)*z.pow/100}" height="2.5" rx="1.25" class="zone-pwm"/>` : ""}
   </g>`;
   return node("zone-"+i,"floor",z.name+". "+temp(z.cur)+". "+state,body);
 }
 function manifoldDesktop(d) {
   const n = Math.max(1,d.zones.length);
   const step = 647/n;
-  const casing = `<rect x="446" y="398" width="678" height="174" rx="17" class="plate hit"/>`;
-  const base = node("manifold","floor","Коллектор тёплого пола. "+railStatus(d),casing);
+  const casing = `<rect x="446" y="398" width="678" height="198" rx="17" class="plate hit"/>`;
+  const base = node("manifold","floor","Гребёнки. "+railStatus(d),casing);
   const zones = d.zones.map((zone,i) => {
     const x = 462+(i+.5)*step, w = Math.min(87,step-17);
     const offset = w/2+5, left = x-offset, right = x+offset, open = zoneFlow(d,zone);
-    return path(`M${left} 413 V510 Q${left} 520 ${left+9} 520 H${x}`,"feed","floor",open)
-      + path(`M${x} 520 H${right-9} Q${right} 520 ${right} 530 V552`,"ret","floor",open)
-      + coupling(left,413,90)+coupling(right,552,90)
-      + fitting(left,432,0,"feed",open)+fitting(right,542,180,"return",open)
-      + roomCard(d,zone,i,x-w/2,448,w,60,false);
+    return path(`M${left} 413 V539 Q${left} 549 ${left+9} 549 H${x}`,"feed","floor",open)
+      + path(`M${x} 549 H${right-9} Q${right} 549 ${right} 559 V577`,"ret","floor",open)
+      + coupling(left,413,90)+coupling(right,577,90)
+      + fitting(left,432,0,"feed",open)+fitting(right,568,180,"return",open)
+      + roomCard(d,zone,i,x-w/2,448,w,92,false);
   }).join("");
-  return base + `<g class="${d.floorFlow ? "" : "stopped"}${relevance("floor")}">${rail(453,413,1114,413,"supply")}${rail(453,552,1114,552,"return")}</g>` + zones;
+  return base + `<g class="${d.floorFlow ? "" : "stopped"}${relevance("floor")}">${rail(453,413,1114,413,"supply")}${rail(453,577,1114,577,"return")}</g>` + zones;
 }
+const mobileFloorTop = 407;
+const mobileZoneStep = 109;
+const mobileFloorBottom = d => mobileFloorTop+d.zones.length*mobileZoneStep+12;
 function manifoldMobile(d) {
-  const y0=434, y1=y0+d.zones.length*66+12;
-  const base = node("manifold","floor","Коллектор тёплого пола. "+railStatus(d),
+  const y0=mobileFloorTop, y1=mobileFloorBottom(d);
+  const base = node("manifold","floor","Гребёнки. "+railStatus(d),
     `<rect x="12" y="${y0-12}" width="376" height="${y1-y0+24}" rx="16" class="plate hit"/>`);
   const zones = d.zones.map((zone,i) => {
-    const y = y0+41+i*66, open=zoneFlow(d,zone);
-    return path(`M23 ${y} H52 Q59 ${y} 59 ${y+7} V${y+26} Q59 ${y+33} 66 ${y+33} H200`,"feed","floor",open)
-      + path(`M200 ${y+33} H334 Q341 ${y+33} 341 ${y+26} V${y+7} Q341 ${y} 348 ${y} H377`,"ret","floor",open)
+    const y = y0+46+i*mobileZoneStep, open=zoneFlow(d,zone);
+    return path(`M23 ${y} H52 Q59 ${y} 59 ${y+7} V${y+60} Q59 ${y+67} 66 ${y+67} H200`,"feed","floor",open)
+      + path(`M200 ${y+67} H334 Q341 ${y+67} 341 ${y+60} V${y+7} Q341 ${y} 348 ${y} H377`,"ret","floor",open)
       + fitting(42,y,-90,"feed",open)+fitting(359,y,90,"return",open)
-      + roomCard(d,zone,i,66,y-25,268,54,true);
+      + roomCard(d,zone,i,66,y-31,268,91,true);
   }).join("");
   return base+`<g class="${d.floorFlow ? "" : "stopped"}${relevance("floor")}">${rail(23,y0,23,y1,"supply")}${rail(377,y0,377,y1,"return")}</g>`+zones;
 }
 function desktop(d) {
   const schedule = d.recFrom ? d.recMode+" · "+d.recFrom+"–"+d.recTo : "";
-  return `<svg viewBox="0 0 1160 596" aria-label="Гидравлическая схема. Выберите узел, чтобы увидеть его состояние.">
+  return `<svg viewBox="0 0 1160 620" aria-label="Гидравлическая схема. Выберите узел, чтобы увидеть его состояние.">
     ${defs()}
     ${label(44,40,"Источник тепла","region")}
     ${label(598,40,"Бойлер косвенного нагрева","region")}
     ${outside(d,1026,24)}
     ${path("M559 296 Q559 308 547 308 H234","ret","tank",d.tankFlow,[[489,308,180]])}
     ${path("M600 203 H571 Q559 203 559 215 V296","ret","tank",d.tankFlow,[[559,247,90]])}
-    ${path("M453 552 H249 Q234 552 234 538 V308","ret","floor",d.floorFlow,[[234,479,-90]])}
+    ${path("M453 577 H249 Q234 577 234 563 V308","ret","floor",d.floorFlow,[[234,479,-90]])}
     ${path("M234 308 H132 Q118 308 118 294 V272","ret","shared",d.primaryFlow,[[152,308,180]])}
     ${path("M308 124 V294 C325 294 325 322 308 322 V357 Q308 369 320 369 H419 Q431 369 431 381 V401 Q431 413 443 413 H453",
       "feed","floor",d.floorFlow,[[308,236,90],[411,369,0]])}
@@ -565,18 +695,17 @@ function desktop(d) {
     ${path("M308 124 H600","feed","tank",d.tankFlow,[[516,124,0]])}
     ${path("M717 66 V64 Q717 56 725 56 H940 Q954 56 954 70 V102","hw","water",d.recFlow,[[857,56,0]])}
     ${path("M930 166 H902 Q890 166 890 178 Q890 190 878 190 H755","rec","water",d.recFlow,[[792,190,180]])}
-    ${path("M897 238 H755","cw","water",false,[[814,238,180]])}
+    ${path("M897 279 H719 Q705 279 705 269 V265","cw","water",false,[[815,279,180]])}
     <circle cx="234" cy="308" r="3" fill="var(--cold)" opacity="${d.primaryFlow ? .88 : .43}"/>
-    ${coupling(897,238)}
-    ${label(850,226,"Ввод ХВС","small","middle")}
+    <circle cx="897" cy="279" r="3" fill="var(--cold)"/>
+    ${label(850,267,"Ввод ХВС","small","middle")}
     ${label(892,46,"Горячая вода","small","middle")}
-    ${label(289,160,"Трёхходовой клапан","small","end")}
-    ${label(289,175,valveState(d),"micro","end")}
+    ${label(329,174,"Трёхходовой клапан","small")}
+    ${label(329,189,valveState(d),"micro")}
     ${label(181,356,d.delta == null ? "ΔT —" : "ΔT "+temp(d.delta)+"C","small","middle")}
-    ${label(453,358,"Коллектор тёплого пола","region")}
     ${label(453,382,"Подающая гребёнка","small hottext")}
-    ${label(453,587,"Обратная гребёнка","small coldtext")}
-    ${label(1115,358,railStatus(d),"small","end")}
+    ${label(453,610,"Обратная гребёнка","small coldtext")}
+    ${label(1115,382,railStatus(d),"small","end")}
     ${manifoldDesktop(d)}
     ${boiler(d,43,91)}
     ${tank(d,600,66)}
@@ -591,24 +720,24 @@ function desktop(d) {
   </svg>`;
 }
 function handheld(d) {
-  const bottom=434+d.zones.length*66+12;
+  const bottom=mobileFloorBottom(d);
   return `<svg viewBox="0 0 400 ${bottom+38}" aria-label="Гидравлическая схема. Выберите узел, чтобы увидеть его состояние.">
     ${defs()}
     ${label(19,31,"Источник тепла","region")}
     ${outside(d,274,19)}
     ${path("M253 166 H231 Q222 166 222 175 V221 Q222 232 207 232","ret","tank",d.tankFlow,[[222,199,90]])}
-    ${path("M377 434 V403 Q377 389 363 389 H223 Q207 389 207 373 V232","ret","floor",d.floorFlow,[[207,309,-90]])}
+    ${path(`M377 ${mobileFloorTop} V403 Q377 389 363 389 H223 Q207 389 207 373 V232`,"ret","floor",d.floorFlow,[[207,309,-90]])}
     ${path("M207 232 H83 Q71 232 71 220 V190","ret","shared",d.primaryFlow,[[152,232,180]])}
-    ${path("M163 90 V201 Q163 215 149 215 H36 Q23 215 23 228 V434","feed","floor",d.floorFlow,[[117,215,180],[23,364,90]])}
+    ${path(`M163 90 V201 Q163 215 149 215 H36 Q23 215 23 228 V${mobileFloorTop}`,"feed","floor",d.floorFlow,[[117,215,180],[23,364,90]])}
     ${path("M122 90 H163","feed","shared",d.primaryFlow)}
     ${path("M163 90 H237 Q243 90 243 95 Q243 111 253 111","feed","tank",d.tankFlow)}
     ${path("M335 70 V61 Q335 54 343 54 H372 Q382 54 382 64 V259 Q382 271 370 271 H254 V283","hw","water",d.recFlow,[[382,123,90]])}
     ${path("M236 327 H226 Q215 327 215 315 V252 Q215 240 227 240 H358 Q370 240 370 228 V168 Q370 157 361.5 157",
       "rec","water",d.recFlow,[[334,240,0]])}
-    ${path("M364 210 H356 Q350 210 350 202 V190 H361.5","cw","water",false)}
+    ${path("M271 223 H319 Q326.5 223 326.5 214 V209.3","cw","water",false,[[298,223,0]])}
     <circle cx="207" cy="232" r="2.8" fill="var(--cold)" opacity="${d.primaryFlow ? .88 : .43}"/>
-    ${coupling(364,210)}
-    ${label(343,219,"ХВС","micro","end")}
+    <circle cx="271" cy="223" r="2.5" fill="var(--cold)"/>
+    ${label(264,226,"ХВС","micro","end")}
     ${boiler(d,20,68,.68)}
     ${tank(d,253,70,.7)}
     ${label(252,60,"Бойлер","small")}
@@ -618,13 +747,10 @@ function handheld(d) {
     ${pump(d,"pumpFloor","floor",23,321,.78,[40,325,"Насос пола","start"])}
     ${taps(d,236,283,.70)}
     ${pump(d,"pumpRec","water",304,240,.72,[304,259])}
-    ${sensor(d,"sup",130,90,"Подача","above",true)}
-    ${sensor(d,"ret",101,232,"Обратка","below",true)}
-    ${label(99,279,d.delta == null ? "ΔT —" : "ΔT "+temp(d.delta)+"C","micro","middle")}
-    ${label(39,385,"Коллектор тёплого пола","region compact")}
-    ${label(39,408,"Подача","small hottext")}
-    ${label(200,408,d.floorFlow ? railStatus(d) : "","small","middle")}
-    ${label(362,408,"Обратка","small coldtext","end")}
+    ${sensor(d,"sup",130,90,"Подача","point")}
+    ${sensor(d,"ret",101,232,"Обратка","point")}
+    ${label(39,384,"Подача","small hottext")}
+    ${label(362,383,"Обратка","small coldtext","end")}
     ${manifoldMobile(d)}
   </svg>`;
 }
@@ -639,6 +765,8 @@ function statusFor(d) {
 function render() {
   const d = model();
   $("canvas").innerHTML=mobile.matches ? handheld(d) : desktop(d);
+  $("mobile-metrics").innerHTML=[["sup","Подача"],["ret","Обратка"],["delta","Разница"]].map(([key,title]) =>
+    `<button type="button" data-detail="${key}"><span>${title}</span><strong class="metric-${key}">${temp(d[key])}</strong></button>`).join("");
   const [tone,status] = statusFor(d);
   $("status").dataset.tone=tone;
   $("status-text").textContent=status;
@@ -653,12 +781,13 @@ function showDetails(key,trigger) {
   const bool=value => value == null ? unknown : value ? "Да" : "Нет";
   const schedule = d.recFrom ? d.recFrom+"–"+d.recTo : "—";
   const sensors = {sup:"Общая подача",ret:"Общая обратка"};
+  let chart = "";
   const entries = {
-    boiler:["Котёл","Показание запроса тепла от RP2040.",[
-      ["Запрос тепла",bool(d.demand)],["Подача",temp(d.sup)],["Обратка",temp(d.ret)]]],
+    boiler:["Котёл","Анимация теплообменника и пламени следует за сигналом работы горелки.",[
+      ["Запрос тепла",bool(d.demand)],["Горелка",bool(d.flame)],["Подача",temp(d.sup)],["Обратка",temp(d.ret)]]],
     valve:["Трёхходовой клапан","Схема определяет активный контур по сигналам насосов. Отдельная фаза движения клапана показана в демонстрации.",[
       ["Текущий контур",valveState(d)],["Приоритет бойлера",bool(d.priority)],["Насос пола",pumpState(d.pumpFloor)],["Насос бойлера",pumpState(d.pumpBoiler)]]],
-    tank:["Бойлер косвенного нагрева","Змеевик нагревает воду через отдельный первичный контур.",[
+    tank:["Бойлер косвенного нагрева","Змеевик нагревает воду через отдельный первичный контур. Заливка показывает, насколько вода прогрета до уставки.",[
       ["Температура воды",temp(d.tank)],["Уставка",temp(d.tankSet)],["Состояние",tankState(d)],["Насос бойлера",pumpState(d.pumpBoiler)]]],
     pumpFloor:["Насос тёплого пола","Поток на схеме определяется по состоянию насоса. Для каждой петли также учитывается сигнал открытия зоны.",[
       ["Состояние",pumpState(d.pumpFloor)],["Зон с циркуляцией",d.connected ? d.floorCount+" из "+d.zones.length : unknown]]],
@@ -668,16 +797,20 @@ function showDetails(key,trigger) {
       ["Состояние",pumpState(d.pumpRec)],["Режим",d.recMode || unknown],["Расписание",schedule]]],
     water:["Горячее водоснабжение","На схеме показан контур рециркуляции по сигналу насоса.",[
       ["Рециркуляция",pumpState(d.pumpRec)],["Режим",d.recMode || unknown],["Расписание",schedule],["Температура бойлера",temp(d.tank)]]],
-    manifold:["Коллектор тёплого пола","Каждая петля подключена к подающей и обратной гребёнкам. Статус петли рассчитывается по насосу пола и сигналу открытия зоны.",[
-      ["Насос пола",pumpState(d.pumpFloor)],["Контуры",railStatus(d)],["Подача",temp(d.sup)],["Обратка",temp(d.ret)]]]
+    manifold:["Гребёнки тёплого пола","Каждая петля подключена к подающей и обратной гребёнкам. Статус петли рассчитывается по насосу пола и сигналу открытия зоны.",[
+      ["Насос пола",pumpState(d.pumpFloor)],["Контуры",railStatus(d)],["Подача",temp(d.sup)],["Обратка",temp(d.ret)]]],
+    delta:["Разница температур","Расчёт по датчикам общей подачи и обратки.",[
+      ["Подача",temp(d.sup)],["Обратка",temp(d.ret)],["ΔT",temp(d.delta)]]]
   };
   if (key in sensors) {
     entries[key]=[sensors[key],"Датчик первичного контура.",
       [["Температура",temp(d[key])],["Разница подачи и обратки",temp(d.delta)]]];
   }
   if (key.startsWith("zone-")) {
-    const z=d.zones[Number(key.slice(5))];
+    const index=Number(key.slice(5));
+    const z=d.zones[index];
     if (!z) return;
+    chart=detailedZoneGraph(z,index);
     entries[key]=[z.name,"Запрос ШИМ управляет открытием зоны. Это расчётная команда контроллера.",[
       ["Состояние",zoneState(d,z)],["Температура зоны",temp(z.cur)],["Уставка",temp(z.set)],["Температура пола",temp(z.floorV)],["Запрос ШИМ",pct(z.pow)]]];
   }
@@ -685,6 +818,8 @@ function showDetails(key,trigger) {
   if (!info) return;
   $("detail-title").textContent=info[0];
   $("detail-text").textContent=info[1];
+  $("detail-chart").innerHTML=chart;
+  $("detail-chart").hidden=!chart;
   $("detail-list").innerHTML=info[2].map(([name,value]) => `<dt>${esc(name)}</dt><dd>${esc(value)}</dd>`).join("");
   $("details").showModal();
   $("details").addEventListener("close",() => trigger.focus(),{once:true});
@@ -702,10 +837,12 @@ $("next").addEventListener("click",() => {
   render();
 });
 $("focus").addEventListener("change",render);
-$("canvas").addEventListener("click",event => {
-  const target=event.target.closest("[data-detail]");
-  if (target) showDetails(target.dataset.detail,target);
-});
+for (const id of ["canvas","mobile-metrics"]) {
+  $(id).addEventListener("click",event => {
+    const target=event.target.closest("[data-detail]");
+    if (target) showDetails(target.dataset.detail,target);
+  });
+}
 $("canvas").addEventListener("keydown",event => {
   const target=event.target.closest("[data-detail]");
   if (target && (event.key === "Enter" || event.key === " ")) {
