@@ -50,6 +50,9 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
 .radio{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0;cursor:pointer}
 .radio.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
 .radio small{display:block;color:var(--muted)}
+.channel-options .radio.locked{cursor:default}
+.channel-feedback{display:grid;gap:6px;margin:10px 0;color:var(--muted);font-size:13px}
+.channel-feedback:empty{display:none}.channel-feedback.bad{color:var(--bad)}
 code{background:var(--chip);padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#17212b;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:calc(.25s * var(--motion-scale));pointer-events:none;max-width:90vw}
 .toast.show{opacity:1}.toast.bad{background:var(--bad)}
@@ -1322,11 +1325,17 @@ async function keyscanWizard(dev) {
   prep();
 }
 let CL = null;
-async function loadChangelog() { try { CL = await api("api/changelog"); } catch (e) { CL = {}; } return CL; }
+async function loadChangelog() {
+  const channel = S?.app?.channel;
+  const data = await api("api/changelog").catch(() => ({}));
+  if (!switchingChannel && channel === S?.app?.channel) CL = data;
+  return data;
+}
 function vcmp(a, b) { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
 // что нового между установленной и последней версией
 function whatsNew(kind, installed, latest) {
+  if (switchingChannel || channelLoadError) return "";
   if (!CL) { loadChangelog().then(() => tab === "upd" && render()); return ""; }
   const list = CL[kind] || []; if (!list.length) return "";
   const cur = installed && /^\d/.test(installed) ? installed : null;
@@ -1340,10 +1349,12 @@ function whatsNew(kind, installed, latest) {
 }
 const UPD_STATUS = new Map();
 let componentBatchActive = false;
+let switchingChannel = null, channelLoadError = false, channelNotice = "";
+const CHANNEL_NAMES = {stable:"Стабильный", beta:"Бета", developer:"Для разработчиков"};
 
-function progressBar(percent) {
+function progressBar(percent, label = "Ход установки") {
   const value = Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : null;
-  return `<progress class="upd-progress" max="100"${value == null ? "" : ` value="${value}"`} aria-label="Ход установки"></progress>`;
+  return `<progress class="upd-progress" max="100"${value == null ? "" : ` value="${value}"`} aria-label="${esc(label)}"></progress>`;
 }
 function updateStatusHtml(status) {
   if (!status) return "";
@@ -1438,19 +1449,20 @@ function secUpdates() {
   const ha = S.ha, app = S.app, f = S.files;
   const CLK = {"Модуль температур": "mod-temps", "Модуль OpenTherm": "mod-ot", "Экран схемы": "mod-screen", "Термостаты комнат": "mod-thermostat"};
   const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {};
+    const target = switchingChannel || channelLoadError ? null : a.latest_version;
     const clk = /RP2040/.test(a.title || "") ? (isModularHA() ? "rp2040-modular" : "rp2040") : CLK[a.title];
-    return updRow(esc(a.title || a.friendly_name || st.name || e), `${esc(a.installed_version || "—")}${a.latest_version && a.latest_version !== a.installed_version ? " → доступна " + esc(a.latest_version) : ""}`,
+    return updRow(esc(a.title || a.friendly_name || st.name || e), `${esc(a.installed_version || "—")}${target && target !== a.installed_version ? " → доступна " + esc(target) : ""}`,
       a.in_progress ? `<button disabled>Устанавливается</button>`
         : st.state === "unavailable" ? `<span class="badpill">нет на связи</span>`
-        : componentButton("ha", a.installed_version, a.latest_version, `data-entity="${esc(e)}"`),
-      (a.release_summary ? `<div class="hint" style="margin-top:6px">${esc(a.release_summary)}</div>` : "") + (clk ? whatsNew(clk, a.installed_version, a.latest_version) : ""), e,
+        : componentButton("ha", a.installed_version, target, `data-entity="${esc(e)}"`),
+      (a.release_summary && target ? `<div class="hint" style="margin-top:6px">${esc(a.release_summary)}</div>` : "") + (clk ? whatsNew(clk, a.installed_version, target) : ""), e,
       a.in_progress ? {text:"Устанавливаю прошивку", kind:"running", percent:a.update_percentage} : null); }).join("");
   return `<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>
   <div class="row" style="margin:8px 0 14px"><button id="chk" ${busy || FWB.busy ? "disabled" : ""}>Проверить обновления</button></div>
   ${ups || ""}
   ${espRows()}
   ${updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}${channelTarget("integration") ? " → в канале " + esc(channelTarget("integration")) : ""}`, componentButton("integration", f.installed, channelTarget("integration")), whatsNew("integration", f.installed, channelTarget("integration")), "integration")}
-  ${app ? updRow("Приложение «Бойлерная»", `${esc(runningAppVersion(app))} → в канале ${esc(channelTarget("app") || "—")}`, componentButton("app", runningAppVersion(app), channelTarget("app")), whatsNew("app", runningAppVersion(app), channelTarget("app")), "app") : ""}
+  ${app ? updRow("Приложение «Бойлерная»", `${esc(runningAppVersion(app))}${channelTarget("app") ? " → в канале " + esc(channelTarget("app")) : ""}`, componentButton("app", runningAppVersion(app), channelTarget("app")), whatsNew("app", runningAppVersion(app), channelTarget("app")), "app") : ""}
   ${app ? secChannel(app) : ""}
   ${fwBackupBlock()}`;
 
@@ -1468,12 +1480,15 @@ function betaClick() {
   }
 }
 function runningAppVersion(app) { return app.running_beta ? app.beta_version : app.version; }
-function channelTarget(kind) { return S.app?.channels?.[S.app.channel || "stable"]?.[kind]; }
+function channelTarget(kind) {
+  return switchingChannel || channelLoadError ? null : S.app?.channels?.[S.app.channel || "stable"]?.[kind];
+}
 function versionAction(current, target) {
   if (!target || !current || vcmp(target, current) === 0) return "";
   return vcmp(target, current) > 0 ? "Обновить" : "Откатить";
 }
 function componentButton(kind, current, target, extra="") {
+  if (switchingChannel || channelLoadError) return "";
   const action = versionAction(current, target);
   return action ? `<button data-component="${kind}" data-direction="${action}" data-target="${esc(target)}" ${extra} ${busy || FWB.busy ? "disabled" : ""}>${action}</button>` : `<span class="okpill">${target ? "актуальна" : "нет версии в канале"}</span>`;
 }
@@ -1539,7 +1554,7 @@ async function applyComponent(component, report) {
 }
 
 async function applyComponents(buttons) {
-  if (busy || FWB.busy || !buttons.length) return;
+  if (busy || FWB.busy || channelLoadError || !buttons.length) return;
   const components = buttons.map(button => ({...button.dataset}));
   if (!confirm(components.some(c=>c.direction === "Откатить") ? "Установить выбранные версии? В списке есть откат на более старую версию." : "Установить версии выбранного канала?")) return;
   // Приложение перезапускается последним, после прошивок и интеграции.
@@ -1579,15 +1594,71 @@ async function applyComponents(buttons) {
   }
 }
 
+async function selectUpdateChannel(target) {
+  if (target === "beta") betaClick();
+  const previous = S.app?.channel || "stable";
+  if (busy || FWB.busy || target === previous) return;
+
+  switchingChannel = target;
+  busy = true;
+  channelNotice = "";
+  render();
+
+  const applyState = state => {
+    if (!state?.app || state.error) return;
+    S = {...state, plan:S.plan};
+  };
+  try {
+    const result = await api("api/channel", {channel:target});
+    const selected = result.channel || result.app?.channel;
+    if (selected) S.app = {...S.app, ...result.app, channel:selected};
+    if (selected && selected !== target) throw new Error("Канал изменён в другом окне");
+    if (result.ready === false) throw new Error("Не удалось получить версии. Нажмите «Проверить обновления».");
+
+    const [state, esp, changelog] = await Promise.all([
+      api("api/state?light=1"), api("api/esp"),
+      result.changelog ?? api("api/changelog").catch(() => ({})),
+    ]);
+    applyState(state);
+    if (state.error || state.app?.channel !== target || !esp?.versions) {
+      throw new Error("Не удалось получить версии. Нажмите «Проверить обновления».");
+    }
+    ESP = esp;
+    CL = changelog;
+    channelLoadError = false;
+    channelNotice = `Канал «${CHANNEL_NAMES[target]}» выбран. Список версий обновлён.`;
+  } catch (e) {
+    if (!e.status || e.status >= 500) applyState(await api("api/state?light=1").catch(() => null));
+    const selected = S.app?.channel || "stable";
+    channelLoadError = channelLoadError || selected !== previous;
+    channelNotice = selected === target ? `Канал «${CHANNEL_NAMES[target]}» выбран. ${e.message}` : e.message;
+    toast(channelNotice, true);
+  } finally {
+    switchingChannel = null;
+    busy = false;
+    render();
+    document.querySelector('[name="update-channel"]:checked')?.focus({preventScroll:true});
+  }
+}
+
 function secChannel(app) {
-  const ch = app.channel || "stable", C = app.channels || {}, st = C.stable || {}, bt = C.beta || {}, dev = C.developer || {}, s = S.settings || {};
+  const ch = switchingChannel || app.channel || "stable", C = app.channels || {};
+  const st = C.stable || {}, bt = C.beta || {}, dev = C.developer || {}, s = S.settings || {};
+  const locked = busy || FWB.busy;
   const fw = c => Object.entries(c.fw || {}).map(([r, v]) => `${esc(roleTitle(r))} ${esc(v)}`).join(", ");
-  const radio = (v, t, d) => `<div class="radio ${ch === v ? "on" : ""}" data-chan="${v}"><input type="radio" ${ch === v ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></div>`;
+  const radio = (value, description) => `<div class="radio ${ch === value ? "on" : ""} ${locked ? "locked" : ""}" data-chan="${value}">
+    <input type="radio" name="update-channel" aria-label="${CHANNEL_NAMES[value]}" ${ch === value ? "checked" : ""} ${locked ? "disabled" : ""}>
+    <span><b>${CHANNEL_NAMES[value]}</b><small>${description}</small></span></div>`;
   return `<div class="ucard"><b>Канал обновлений</b>
     <div class="muted" style="margin:4px 0 8px">${app.rollback ? `Сейчас работает установленная версия приложения ${esc(app.beta_version || "")}.` : app.running_beta ? `Сейчас работает скачанная версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
-    ${radio("stable", "Стабильный", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
-    ${radio("beta", "Бета", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
-    ${localStorage.getItem("developerChannel") === "1" ? radio("developer", "Для разработчиков", `экспериментальные изменения${dev.app ? " · приложение " + esc(dev.app) : ""}`) : ""}
+    <div class="channel-options" role="radiogroup" aria-label="Канал обновлений">
+    ${radio("stable", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
+    ${radio("beta", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
+    ${localStorage.getItem("developerChannel") === "1" ? radio("developer", `экспериментальные изменения${dev.app ? " · приложение " + esc(dev.app) : ""}`) : ""}
+    </div>
+    <div class="channel-feedback${channelLoadError ? " bad" : ""}" role="status">${switchingChannel
+      ? `<span>Переключаюсь на «${CHANNEL_NAMES[ch]}». Загружаю список версий…</span>${progressBar(null, "Загрузка списка версий")}`
+      : esc(channelNotice)}</div>
     <div class="row" style="margin-top:8px"><button data-all-direction="Обновить">Обновить всё</button><button data-all-direction="Откатить">Откатить всё</button></div>
     <div class="hint">Выбор канала меняет доступные версии. Для установки нажмите кнопку у компонента или примените все доступные обновления либо откаты.</div>
     ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "приложение и прошивки, раз в 6 часов")}
@@ -1599,8 +1670,8 @@ function vcmp(a, b) {   // сравнение версий «1.6.10» > «1.6.9�
   return 0;
 }
 function espRows() {
-  if (!ESP) { loadEsp().then(() => tab === "upd" && render()); return ""; }
-  const V = ESP.versions || {}, E = S.ha.esp || {};
+  if (!ESP && !switchingChannel && !channelLoadError) { loadEsp().then(() => tab === "upd" && render()); return ""; }
+  const V = switchingChannel || channelLoadError ? {} : ESP?.versions || {}, E = S.ha.esp || {};
   const roleOf = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener"};
   return Object.entries(E).map(([k, d]) => { const role = roleOf[k]; if (!role) return "";
     const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
@@ -2170,7 +2241,12 @@ function wiringModal(role, board) {
   m.querySelectorAll("[data-wb]").forEach(b => b.onclick = () => { m.remove(); wiringModal(role, b.dataset.wb); });
 }
 let ESP = null;
-async function loadEsp() { try { ESP = await api("api/esp"); } catch (e) { ESP = {error: e.message}; } return ESP; }
+async function loadEsp() {
+  const channel = S?.app?.channel;
+  const data = await api("api/esp").catch(e => ({error:e.message}));
+  if (!switchingChannel && channel === S?.app?.channel) ESP = data;
+  return data;
+}
 function modal(title, onProgress) {
   const m = document.createElement("div"); m.className = "modal";
   m.innerHTML = `<div class="box"><h2 style="margin:0">${esc(title)}</h2><div class="mstat" data-stw><span class="sp"></span><span data-st>Готовлю файлы…</span></div>${onProgress ? progressBar() : ""}<div data-act></div><details data-ld><summary class="muted">Подробный журнал</summary><pre data-log></pre></details><div class="row spread"><span class="muted" data-foot>Не закрывайте окно до конца прошивки.</span><button data-close disabled>Закрыть</button></div></div>`;
@@ -2740,7 +2816,7 @@ function render() {
   if (S.error) h += `<div class="card banner bad"><div><b>Нет связи с Home Assistant</b><div class="hint">${esc(S.error)}</div></div><button class="secondary" id="retry">Повторить</button></div>`;
   if (!f.installed) h += `<div class="card banner info"><div><b>Шаг 0. Установить компонент «Бойлерная» в Home Assistant</b><div class="hint">Приложение скопирует его в custom_components и попросит перезапустить HA.</div></div><button id="install" ${busy ? "disabled" : ""}>Установить</button></div>`;
   else if (S.settings.restart_needed) h += `<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Компонент «Бойлерная» установлен или обновлён до ${esc(f.installed)}.</div></div><button id="restart" ${busy ? "disabled" : ""}>Перезапустить</button></div>`;
-  if (busy && !componentBatchActive) h += `<div class="spinner"></div>`;
+  if (busy && !componentBatchActive && !switchingChannel) h += `<div class="spinner"></div>`;
   else if (ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
     if (!ha.entry || rewiz) h += wizard();
     else {
@@ -2749,7 +2825,7 @@ function render() {
       const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, upd: secUpdates}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       h += dashBanner();
-      h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
+      h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive || switchingChannel ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
       const noSave = tab === "ctrlH" || tab === "ctrlW" || tab === "upd" || tab === "dash" || tab === "devices";
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
@@ -2776,25 +2852,26 @@ function render() {
   on("fwbackup-restore", restoreFwBackup);
   on("fwbackup-reload", () => { FWB.loaded = false; loadFwBackups(true); });
   const fbs = $("#fwbackup-select"); if(fbs) fbs.onchange = () => { FWB.selected = fbs.value; render(); };
-  on("chk", async () => { busy = true; ESP = null; CL = null; render(); try { await api("api/check_updates", {}); toast("Проверено"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
-  on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
-  document.querySelectorAll("[data-chan]").forEach(b => b.onclick = async () => {
-    const v=b.dataset.chan;
-    if(v==="beta") betaClick();
-    if(v===(S.app?.channel || "stable")) return;
-    if(busy || FWB.busy) return;
-    busy=true;
+  on("chk", async () => {
+    busy = true; ESP = null; CL = null; render();
     try {
-      await api("api/channel", {channel:v});
-      CL=null; ESP=null; await loadChangelog(); await loadEsp();
-      toast("Канал выбран");
-    } catch(e) { toast(e.message,true); }
-    finally {busy=false; await refresh();}
+      await api("api/check_updates", {});
+      channelLoadError = false; channelNotice = "";
+      toast("Проверено");
+    } catch (e) { toast(e.message, true); }
+    finally { busy = false; await refresh(); }
+  });
+  on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
+  app.querySelectorAll("[data-chan]").forEach(row => {
+    row.onclick = () => selectUpdateChannel(row.dataset.chan);
+    row.querySelector("input").onchange = () => {
+      if (!busy && row.dataset.chan !== S.app?.channel) selectUpdateChannel(row.dataset.chan);
+    };
   });
   document.querySelectorAll("[data-component]").forEach(b=>b.onclick=()=>applyComponents([b]));
   document.querySelectorAll("[data-all-direction]").forEach(b=>{
     const candidates=Array.from(document.querySelectorAll("[data-component]")).filter(x=>x.dataset.direction===b.dataset.allDirection);
-    b.disabled=busy || FWB.busy || !candidates.length;
+    b.disabled=busy || FWB.busy || channelLoadError || !candidates.length;
     b.onclick=()=>applyComponents(candidates);
   });
   for (const [id, k] of [["notifupd", "notify_updates"], ["notifbeta", "notify_beta"]]) { const t = $("#" + id); if (t) t.onchange = async () => { try { await api("api/channel", {[k]: t.checked}); S.settings = {...(S.settings || {}), [k]: t.checked}; toast("Сохранено"); } catch (e) { toast(e.message, true); } }; }
@@ -2827,7 +2904,11 @@ setInterval(() => {
   if (busy || tab !== "upd" || !S?.ha?.entry || document.hidden || document.querySelector(".modal") || rewiz) return;
   const now = Date.now(); if (now - UPD_T < (updRunning() ? 3000 : 20000)) return; UPD_T = now;
   if (document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
-  api("api/state?light=1").then(s => { if (tab !== "upd") return; s.plan = S.plan; S = s; render(); }).catch(() => {});
+  const channel = S.app?.channel;
+  api("api/state?light=1").then(s => {
+    if (busy || tab !== "upd" || channel !== S.app?.channel || channel !== s.app?.channel) return;
+    s.plan = S.plan; S = s; render();
+  }).catch(() => {});
 }, 1000);
 </script>
 </body>

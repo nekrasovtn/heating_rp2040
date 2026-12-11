@@ -587,19 +587,21 @@ def update_channel() -> str:
     return ch if ch in ("beta", "developer") else "stable"
 
 
-async def sync_channel_to_integration() -> None:
-    """Канал обновлений -> интеграции: прошивки RP и модулей в бета-канале берутся из ветки beta."""
+async def sync_channel_to_integration() -> bool:
+    """Передать выбранный канал интеграции, которая проверяет прошивки RP и модулей."""
     try:
         ch = update_channel()
         entries = await ha.call({"type": "config_entries/get", "domain": DOMAIN})
         if not entries:
-            return
+            return True
         info = await ha.call({"type": "boilernaya/info"})
         if ((info or {}).get("options") or {}).get("channel", "stable") == ch:
-            return
+            return True
         await ha.call({"type": "boilernaya/configure", "data": {}, "options": {"channel": ch}})
+        return True
     except Exception as err:  # noqa: BLE001
         LOG.debug("channel -> integration: %s", err)
+        return False
 
 
 def channel_branch(ch: str | None = None) -> str:
@@ -657,7 +659,7 @@ async def esp_versions(force: bool = False) -> dict | None:
                 _versions_cache.update(t=_t.time(), data=json.loads(await r.text()), ch=ch)
     except Exception as err:  # noqa: BLE001
         LOG.debug("versions.json: %s", err)
-    return _versions_cache["data"]
+    return _versions_cache["data"] if _versions_cache.get("ch") == ch else None
 
 
 async def channel_info(ch: str) -> dict:
@@ -1248,7 +1250,7 @@ async def changelog(force: bool = False) -> dict:
                 _changelog_cache.update(t=_t.time(), ch=ch, data=json.loads(await r.text()))
     except Exception as err:  # noqa: BLE001
         LOG.debug("changelog: %s", err)
-    return _changelog_cache["data"] or {}
+    return (_changelog_cache["data"] or {}) if _changelog_cache.get("ch") == ch else {}
 
 
 @routes.get("/api/daily")
@@ -2054,8 +2056,7 @@ async def api_set(req):
     return ok()
 
 
-@routes.post("/api/check_updates")
-async def api_check_updates(_req):
+async def refresh_ha_updates():
     info = await collect()
     for eid in info["updates"]:
         try:
@@ -2063,6 +2064,13 @@ async def api_check_updates(_req):
                            "target": {"entity_id": eid}}, timeout=60)
         except HAError:
             pass
+
+
+@routes.post("/api/check_updates")
+async def api_check_updates(_req):
+    if not await sync_channel_to_integration():
+        return fail("Не удалось передать канал обновлений в Home Assistant")
+    await refresh_ha_updates()
     await esp_versions(force=True)
     await changelog(force=True)
     try:
@@ -2173,11 +2181,24 @@ async def restart_self(delay: float = 1.5) -> None:
         LOG.warning("Перезапуск приложения: %s", err)
 
 
+async def refresh_ha_channel() -> bool:
+    if not await sync_channel_to_integration():
+        return False
+    try:
+        await refresh_ha_updates()
+        return True
+    except Exception as err:  # noqa: BLE001
+        LOG.debug("refresh channel in HA: %s", err)
+        return False
+
+
 @routes.post("/api/channel")
 async def api_channel(req):
-    """Канал обновлений: stable / beta. Бета ставит приложение из ветки beta и перезапускается."""
+    """Сохранить выбор и проверить версии выбранного канала."""
     b = await req.json()
     ch = b.get("channel")
+    if ch not in (None, "stable", "beta", "developer"):
+        return fail("Неизвестный канал")
     if ch is not None and any(not job.task.done() for job in _component_jobs.values()):
         return fail("Дождитесь завершения установки прошивки")
     s = load_settings()
@@ -2185,17 +2206,20 @@ async def api_channel(req):
         s["notify_updates"] = bool(b["notify_updates"])
     if "notify_beta" in b:
         s["notify_beta"] = bool(b["notify_beta"])
-    if ch not in (None, "stable", "beta", "developer"):
-        return fail("Неизвестный канал")
     if ch is not None:
         s["channel"] = ch
-    restart = False
     save_settings(s)
-    _versions_cache.update(t=0, data=None)
-    _changelog_cache.update(t=0, data=None)
-    await sync_channel_to_integration()
-    await api_check_updates(req)
-    return ok({"restart": False, "app": await app_info()})
+    if ch is None:
+        return ok({"restart": False, "channel": update_channel()})
+
+    info, esphome, release_notes, ha_ready = await asyncio.gather(
+        channel_info(ch), esp_versions(force=True), changelog(force=True), refresh_ha_channel()
+    )
+    _chan_cache["data"] = {**(_chan_cache["data"] or {}), ch: info}
+    ready = bool(info["app"] and info["integration"] and esphome and ha_ready)
+    return ok({"restart": False, "channel": update_channel(), "app": await app_info(),
+               "ready": ready, "changelog": release_notes})
+
 
 
 async def _beta_outdated_check() -> None:
