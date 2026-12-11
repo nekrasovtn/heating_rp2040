@@ -6,12 +6,12 @@
 <title>Бойлерная</title>
 <style>
 :root{
-  --bg:#f4f6f9;--card:#fff;--ink:#17212b;--muted:#64707d;--line:#e3e8ee;--accent:#0b7bd6;--accent-ink:#fff;
+  --bg:#f4f6f9;--solid:#fff;--card:#fff;--blur:0px;--motion-scale:1;--ch-cold:#3b82f6;--ink:#17212b;--muted:#64707d;--line:#e3e8ee;--accent:#0b7bd6;--accent-ink:#fff;
   --ok:#1f9d55;--warn:#d98a00;--bad:#d64545;--chip:#eef3f8;--radius:14px;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08)
 }
-@media (prefers-color-scheme:dark){:root{--bg:#111418;--card:#1b2026;--ink:#e8edf2;--muted:#9aa6b2;--line:#2a313a;--chip:#232a32;--shadow:none}}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--solid:#1b2026;--card:#1b2026;--ink:#e8edf2;--muted:#9aa6b2;--line:#2a313a;--chip:#232a32;--shadow:none}}
 *{box-sizing:border-box}
-body{margin:0;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+body{margin:0;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;min-height:100vh;background:var(--bgimg,var(--bg));background-attachment:fixed;color:var(--ink)}
 header{display:flex;align-items:center;gap:14px;padding:18px 24px 8px;max-width:1100px;margin:0 auto}
 header .logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#0b7bd6,#18b3a6);display:grid;place-items:center;color:#fff;font-size:22px}
 header h1{font-size:20px;margin:0}
@@ -35,7 +35,7 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
 .switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .switch:last-child{border-bottom:0}.switch small{display:block;color:var(--muted)}
 .toggle{position:relative;width:44px;height:26px;flex:none}.toggle input{opacity:0;width:0;height:0}
-.toggle i{position:absolute;inset:0;background:#c8d0d9;border-radius:999px;transition:.2s}.toggle i:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.toggle i{position:absolute;inset:0;background:#c8d0d9;border-radius:999px;transition:calc(.2s * var(--motion-scale))}.toggle i:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:calc(.2s * var(--motion-scale))}
 .toggle input:checked+i{background:var(--accent)}.toggle input:checked+i:before{transform:translateX(18px)}
 .picker{border:1px solid var(--line);border-radius:10px;overflow:hidden}.picker input[type=search]{border:0;border-bottom:1px solid var(--line);border-radius:0}
 .picker .list{max-height:220px;overflow:auto}.picker .item{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
@@ -51,7 +51,7 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
 .radio.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
 .radio small{display:block;color:var(--muted)}
 code{background:var(--chip);padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#17212b;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#17212b;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:calc(.25s * var(--motion-scale));pointer-events:none;max-width:90vw}
 .toast.show{opacity:1}.toast.bad{background:var(--bad)}
 textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:100%;min-height:62px;resize:vertical}
 .item-row{display:grid;grid-template-columns:1fr minmax(140px,260px);gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
@@ -67,10 +67,10 @@ textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid v
 details.grp{border:1px solid var(--line);border-radius:14px;margin:0 0 12px;background:var(--card)}
 details.grp>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:13px 16px;font-weight:700;font-size:15px;cursor:pointer;margin:0}
 details.grp>summary::-webkit-details-marker{display:none}
-details.grp>summary:after{content:"›";margin-left:auto;font-size:20px;color:var(--muted);transition:.2s}
+details.grp>summary:after{content:"›";margin-left:auto;font-size:20px;color:var(--muted);transition:calc(.2s * var(--motion-scale))}
 details.grp[open]>summary:after{transform:rotate(90deg)}
 details.grp[open]>summary{border-bottom:1px solid var(--line)}
-details.grp>.grpbody{padding:14px 14px 2px;background:var(--bg);border-radius:0 0 14px 14px}
+details.grp>.grpbody{padding:14px 14px 2px;border-radius:0 0 14px 14px}
 details.grp .cnt{font-weight:500;color:var(--muted);font-size:13px}
 details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:start}
@@ -102,7 +102,7 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px;margin-top:10px}
 .dch{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:6px 14px;margin-bottom:6px}
 .dstat{display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}.dstat b{color:var(--ink);font-weight:700}
-.dsvg{width:100%;display:block}.dsvg .b{fill:#3b82f6}.dsvg .bt{fill:#3b82f6;opacity:.45}.dsvg rect:hover{opacity:.75}
+.dsvg{width:100%;display:block}.dsvg .b{fill:var(--ch-cold)}.dsvg .bt{fill:var(--ch-cold);opacity:.45}.dsvg rect:hover{opacity:.75}
 .dsvg .gl{stroke:var(--line);stroke-width:1}.dsvg .ax{font-size:10px;fill:var(--muted)}
 .heroes{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:0 0 16px}
 .hero{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:14px;display:flex;gap:12px;align-items:center}
@@ -111,7 +111,7 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .hero.good .hico{background:color-mix(in srgb,var(--ok) 18%,transparent)}.hero.bad{border-color:color-mix(in srgb,var(--bad) 50%,var(--line))}.hero.bad .hico{background:color-mix(in srgb,var(--bad) 16%,transparent)}
 .hero.warm .hico{background:color-mix(in srgb,#ff8a00 22%,transparent)}
 .zgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
-.zcard{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--bg)}.zcard.heat{border-color:color-mix(in srgb,#ff8a00 55%,var(--line));background:color-mix(in srgb,#ff8a00 6%,var(--bg))}
+.zcard{border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--chip)}.zcard.heat{border-color:color-mix(in srgb,var(--heat,#ff8a00) 55%,var(--line));background:color-mix(in srgb,var(--heat,#ff8a00) 6%,var(--chip))}
 .zcard.off{opacity:.55}.zhead{display:flex;justify-content:space-between;align-items:center;font-size:14px}
 .ztemp{font-size:26px;font-weight:800;margin:4px 0 0}.ztemp span{font-size:14px;font-weight:600;color:var(--muted)}.ztemp .cold{color:#2b7de9}.ztemp .hot{color:#d9480f}.ztemp .okc{color:var(--ok)}
 .zsub{color:var(--muted);font-size:12px;margin-top:2px}
@@ -176,11 +176,11 @@ a{color:var(--accent)}
 .pmode.on{border-color:var(--accent,#c0703a);background:color-mix(in srgb,var(--accent,#c0703a) 10%,transparent)}
 .wz .wzhead{margin-bottom:14px}.wzhead h2{margin:4px 0 6px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:6px 0 16px}
-.tile{display:flex;gap:12px;align-items:center;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px;font-weight:400;transition:border-color .15s,transform .1s}
+.tile{display:flex;gap:12px;align-items:center;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px;font-weight:400;transition:border-color calc(.15s * var(--motion-scale)),transform calc(.1s * var(--motion-scale))}
 .tile:hover{border-color:var(--accent)}.tile:active{transform:scale(.98)}.tile b{display:block;font-size:15px}.tile small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.35}
 .ti{font-size:22px;width:42px;height:42px;border-radius:12px;background:var(--chip);display:grid;place-items:center;flex:none}
 .bigopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin:8px 0}
-.bigopt{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;background:var(--card);color:var(--ink);border:1.5px solid var(--line);border-radius:16px;padding:18px;font-weight:400;transition:border-color .15s,transform .1s}
+.bigopt{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;background:var(--card);color:var(--ink);border:1.5px solid var(--line);border-radius:16px;padding:18px;font-weight:400;transition:border-color calc(.15s * var(--motion-scale)),transform calc(.1s * var(--motion-scale))}
 .bigopt .bi{font-size:30px;margin-bottom:4px}.bigopt b{font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bigopt small{color:var(--muted);font-size:13px;line-height:1.4}
 .bigopt:hover,.bigopt.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--card))}.bigopt:active{transform:scale(.99)}
 .bigopt.dim{opacity:.8}.bigopt small.warn{color:var(--bad)}
@@ -199,7 +199,30 @@ a{color:var(--accent)}
 .cb{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700;flex:none;color:#fff}
 .cb.on,.chk.on .cb{background:var(--accent);border-color:var(--accent)}
 .brow{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.brow:last-child{border-bottom:0}.brow small{display:block;color:var(--muted);font-size:12.5px}.brow .ti{width:36px;height:36px;font-size:19px}
+.card,.hero,.tpl,.ccard,details.grp,.ucard,.modal .box,.tile,.bigopt,.chk{
+  -webkit-backdrop-filter:blur(var(--blur));backdrop-filter:blur(var(--blur))
+}
+.card :is(.card,.tpl,.ccard,details.grp,.ucard,.tile,.bigopt,.chk),
+.tpl :is(.card,.tpl,.ccard,details.grp),.modal .box :is(.card,.tile,.bigopt,.chk){
+  -webkit-backdrop-filter:none;backdrop-filter:none
+}
+select,input[type=text],input[type=password],input[type=number],input[type=time],input[type=search],textarea{background:var(--solid)}
+.look-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:4px 16px}
+.look-range{display:block;margin:10px 0}
+.look-range span{display:flex;justify-content:space-between;align-items:baseline;color:var(--muted);gap:10px}
+.look-range output{color:var(--ink);font-variant-numeric:tabular-nums}
+.look-range input{width:100%;margin:5px 0 0;accent-color:var(--accent)}
+:root[data-app-anim="soft"]{--motion-scale:.5}
+:root[data-app-anim="off"]{--motion-scale:0}
+:root[data-app-anim="off"] :is(.tile,.bigopt):active{transform:none}
+:root[data-app-anim="off"] :is(.spinner,.mstat .sp,.flst .sp){animation:none}
+@media(prefers-reduced-motion:reduce){
+  :root,:root[data-app-anim="soft"]{--motion-scale:0}
+  :is(.tile,.bigopt):active{transform:none}
+  :is(.spinner,.mstat .sp,.flst .sp){animation:none}
+}
 </style>
+<script src="static/appearance.js"></script>
 </head>
 <body>
 <header>
@@ -227,42 +250,118 @@ async function api(path, body) {
   return j.data;
 }
 // ---------- оформление (общее с панелями «Бойлерной») ----------
-const APP_THEMES = {
-  warm: {bg:"#f5f1eb",card:"#fffdfa",ink:"#2b2622",muted:"#857b71",line:"#ebe4da",chip:"#f1ebe3",accent:"#b9825a",g1:"#f3dcc7",g2:"#e8e2f0",g3:"#dbe8e2",dark:false},
-  nord: {bg:"#eef2f6",card:"#fbfcfe",ink:"#24303c",muted:"#6c7a88",line:"#dde4ec",chip:"#e8eef5",accent:"#5e81ac",g1:"#d7e3f0",g2:"#e4e0ef",g3:"#d9ebe8",dark:false},
-  graphite: {bg:"#14171b",card:"#1f2328",ink:"#e6e9ed",muted:"#99a3ad",line:"#2c3238",chip:"#262b31",accent:"#8fb0d6",g1:"#22303d",g2:"#2c2636",g3:"#1f3330",dark:true}};
-const APP_BGS = [["plain","Однотонный"],["mist","Туман"],["dawn","Рассвет"],["aurora","Сияние"],["dunes","Дюны"],["dusk","Сумерки"],["image","Своя картинка"]];   // рисунки (волны, рельеф...) - в панелях
-let UI = null;
-function appBg(id, img) {
-  return {plain:"var(--bg)", mist:"linear-gradient(165deg,var(--g1) 0%,var(--bg) 45%,var(--bg) 60%,var(--g2) 100%)",
-    dawn:"linear-gradient(200deg,var(--g3) 0%,var(--bg) 50%,var(--g1) 100%)",
-    aurora:"radial-gradient(42% 52% at 12% 18%,var(--g1) 0%,transparent 70%),radial-gradient(38% 46% at 88% 22%,var(--g2) 0%,transparent 72%),radial-gradient(46% 50% at 62% 96%,var(--g3) 0%,transparent 70%),var(--bg)",
-    dunes:"radial-gradient(120% 60% at 50% 115%,var(--g1) 0%,transparent 60%),radial-gradient(90% 50% at 0% 100%,var(--g2) 0%,transparent 55%),var(--bg)",
-    dusk:"radial-gradient(60% 60% at 100% 0%,var(--g2) 0%,transparent 65%),radial-gradient(55% 55% at 0% 30%,var(--g3) 0%,transparent 65%),var(--bg)",
-    image: img ? `linear-gradient(color-mix(in srgb,var(--bg) 40%,transparent),color-mix(in srgb,var(--bg) 40%,transparent)),url("${img}") center/cover` : "var(--bg)"}[id] || "var(--bg)";
+const APPEARANCE = window.BoilernayaAppearance;
+const SYSTEM_DARK = matchMedia("(prefers-color-scheme: dark)");
+let UI = null, lookLoading = false, lookPending = 0, lookRevision = 0, lookQueue = Promise.resolve();
+const LOOK_RANGES = {
+  glass: {label:"Прозрачность карточек", max:90, fallback:28, unit:" %"},
+  blur: {label:"Размытие фона", max:40, fallback:18, unit:" px"}
+};
+
+function lookAmount(value, {max, fallback}) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(max, value)) : fallback;
 }
-function applyUi() {
-  if (!UI) return;
-  let t = UI.theme || "auto";
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  if (t === "auto") t = dark ? "graphite" : "warm";
-  const T = APP_THEMES[t] || APP_THEMES.warm, r = document.documentElement.style;
-  for (const k of ["bg","card","ink","muted","line","chip","accent","g1","g2","g3"]) r.setProperty("--" + k, T[k]);
-  const ACC = {terracotta:["#b9825a","#dba57c"], sage:["#6f9a7e","#92c1a1"], ocean:["#4f86b5","#88b4dd"], lavender:["#8577b5","#b2a6df"], slate:["#5d6b79","#a9b6c3"], amber:["#b98a3e","#dcb46a"]};
-  if (ACC[UI.accent]) r.setProperty("--accent", ACC[UI.accent][T.dark ? 1 : 0]);
-  r.setProperty("--shadow", T.dark ? "none" : "0 1px 2px rgba(40,30,20,.05),0 6px 20px -14px rgba(40,30,20,.18)");
-  document.body.style.background = appBg(["mesh","ribbons","hills","orbs","contour","grain","waves","topo","rings","petals"].includes(UI.bg) ? "aurora" : (UI.bg || "mist"), UI.bg_image);
-  document.body.style.backgroundAttachment = "fixed";
+function applyUi(ui = UI) {
+  if (!ui || !APPEARANCE) return;
+  const root = document.documentElement;
+  const appearance = {...ui, blur: lookAmount(ui.blur, LOOK_RANGES.blur)};
+  if (ui.glass != null) appearance.glass = lookAmount(ui.glass, LOOK_RANGES.glass);
+  const {css, theme} = APPEARANCE.themeVars(appearance, SYSTEM_DARK.matches);
+  const vars = document.createElement("div").style;
+  vars.cssText = css;
+  for (let i = 0; i < vars.length; i++) {
+    const key = vars.item(i);
+    root.style.setProperty(key, vars.getPropertyValue(key));
+  }
+  root.style.colorScheme = theme.dark ? "dark" : "light";
+  root.style.setProperty("--accent-ink", theme.dark ? "#14171b" : "#fff");
+  root.style.setProperty("--shadow", theme.dark ? "none" : "0 1px 2px rgba(40,30,20,.05),0 6px 20px -14px rgba(40,30,20,.18)");
+  root.dataset.appAnim = ui.anim || "full";
 }
-api("api/ui").then(u => { UI = u; applyUi(); if (S) render(); }).catch(() => {});
-matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", applyUi);
+function lookEditing() {
+  return document.activeElement?.matches("[data-look-range],[data-look-choice],[data-look-image]");
+}
+async function refreshLook() {
+  if (!APPEARANCE || lookLoading || lookPending || document.querySelector("[data-look-range]:active")) return;
+  lookLoading = true;
+  const revision = lookRevision;
+  try {
+    const ui = await api("api/ui");
+    if (revision !== lookRevision || document.querySelector("[data-look-range]:active") || JSON.stringify(UI) === JSON.stringify(ui)) return;
+    const first = UI == null;
+    UI = ui;
+    applyUi();
+    if (S && !busy && !lookEditing() && (first || tab === "dash")) render();
+  } catch (e) {
+    // Оставляем последние применённые настройки, пока Home Assistant недоступен.
+  } finally { lookLoading = false; }
+}
+function saveLook(patch) {
+  lookRevision++;
+  lookPending++;
+  lookQueue = lookQueue.then(async () => {
+    try { UI = await api("api/ui", patch); }
+    catch (e) { toast(e.message, true); }
+    finally {
+      if (--lookPending === 0) {
+        applyUi();
+        if (S && !busy) render();
+      }
+    }
+  });
+  return lookQueue;
+}
+function previewLookRange(input) {
+  const name = input.dataset.lookRange;
+  const value = Number(input.value);
+  const output = document.getElementById("look-" + name);
+  if (output) output.value = value + LOOK_RANGES[name].unit;
+  applyUi({...UI, [name]:value});
+}
+async function loadLookImage(file) {
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, 2000 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    await saveLook({bg_image_data:canvas.toDataURL("image/jpeg", .82)});
+  } catch (e) { toast("Не удалось открыть выбранное изображение", true); }
+  finally { URL.revokeObjectURL(url); }
+}
+
+refreshLook();
+SYSTEM_DARK.addEventListener?.("change", () => applyUi());
+window.addEventListener("focus", refreshLook);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLook(); });
+setInterval(() => { if (!document.hidden) refreshLook(); }, 15000);
+
 function secLook() {
-  if (!UI) return "";
-  const th = UI.theme || "auto", bg = UI.bg || "mist";
-  const pill = (attr, v, t, on) => `<button class="pill ${on ? "on" : ""}" ${attr}="${v}">${t}</button>`;
-  return `<h3 style="margin-top:22px">Оформление</h3><div class="hint">Тема и фон — общие для приложения и новых панелей «Бойлерной» на всех устройствах. Цвет кнопок, фоны с рисунками, стиль и палитра графиков, анимации и своя картинка фона — в панели (кнопка ⚙).${hasH() ? ` <a target="_top" href="/boilernaya-heat">Открыть новую панель «Отопление» ↗</a>` : ""}${hasW() ? ` <a target="_top" href="/boilernaya-voda">Открыть новую панель «Водоочистка» ↗</a>` : ""}</div>
-    <div class="pills">${[["auto","Авто по системе"],["warm","Светлая тёплая"],["nord","Северная"],["graphite","Тёмная графитовая"]].map(([v, t]) => pill("data-uith", v, t, v === th)).join("")}</div>
-    <div class="pills" style="margin-top:8px">${APP_BGS.filter(([v]) => v !== "image" || UI.bg_image).map(([v, t]) => pill("data-uibg", v, t, v === bg)).join("")}</div>`;
+  if (!UI || !APPEARANCE) return "";
+  const choice = (key, label, variants, fallback) => `<label class="field"><span>${label}</span>
+    <select data-look-choice="${key}">${variants.map(([value, name]) =>
+      `<option value="${value}" ${(UI[key] || fallback) === value ? "selected" : ""} ${value === "image" && !UI.bg_image ? "disabled" : ""}>${esc(name)}</option>`).join("")}</select></label>`;
+  const ranges = Object.entries(LOOK_RANGES).map(([name, range]) => {
+    const value = lookAmount(UI[name], range);
+    return `<label class="look-range"><span>${range.label}<output id="look-${name}">${value}${range.unit}</output></span>
+      <input type="range" min="0" max="${range.max}" value="${value}" data-look-range="${name}" aria-label="${range.label}"></label>`;
+  }).join("");
+  return `<h3 style="margin-top:22px">Оформление</h3><div class="hint">Настройки общие для приложения и панелей «Бойлерной».</div>
+    <div class="look-fields">
+      ${choice("theme", "Тема", APPEARANCE.THEME_LIST, "auto")}
+      ${choice("bg", "Фон", APPEARANCE.BGS, "mist")}
+      ${choice("accent", "Акцент", APPEARANCE.ACCENTS, "theme")}
+      ${choice("palette", "Палитра графиков", APPEARANCE.PALETTES, "theme")}
+      ${choice("anim", "Анимации", APPEARANCE.ANIMS, "full")}
+      <label class="field"><span>Своя картинка фона</span><input type="file" accept="image/*" data-look-image></label>
+    </div>
+    <div class="look-fields">${ranges}</div>`;
 }
 async function refresh() {
   try { S = await api("api/state"); } catch (e) { $("#app").innerHTML = `<div class="card banner bad"><div>${esc(e.message)}</div></div>`; return; }
@@ -2699,9 +2798,16 @@ function render() {
     b.onclick=()=>applyComponents(candidates);
   });
   for (const [id, k] of [["notifupd", "notify_updates"], ["notifbeta", "notify_beta"]]) { const t = $("#" + id); if (t) t.onchange = async () => { try { await api("api/channel", {[k]: t.checked}); S.settings = {...(S.settings || {}), [k]: t.checked}; toast("Сохранено"); } catch (e) { toast(e.message, true); } }; }
-  document.querySelectorAll("[data-uith],[data-uibg]").forEach(b => b.onclick = async () => {
-    const patch = b.dataset.uith ? {theme: b.dataset.uith} : {bg: b.dataset.uibg};
-    try { UI = await api("api/ui", patch); applyUi(); render(); } catch (e) { toast(e.message, true); } });
+  app.querySelectorAll("[data-look-choice]").forEach(el => {
+    el.onchange = () => saveLook({[el.dataset.lookChoice]:el.value});
+  });
+  app.querySelectorAll("[data-look-range]").forEach(el => {
+    el.oninput = () => previewLookRange(el);
+    el.onchange = () => saveLook({[el.dataset.lookRange]:Number(el.value)});
+  });
+  app.querySelectorAll("[data-look-image]").forEach(el => {
+    el.onchange = () => loadLookImage(el.files[0]);
+  });
   const au = $("#appauto"); if (au) au.onchange = async () => { try { await api("api/app", {auto_update: au.checked}); toast(au.checked ? "Автообновление включено" : "Автообновление выключено"); } catch (e) { toast(e.message, true); } };
 
 }
