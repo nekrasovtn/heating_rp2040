@@ -548,7 +548,8 @@ RUNNING_BETA = os.path.abspath(HERE).startswith(BETA_DIR)
 
 
 def update_channel() -> str:
-    return "beta" if load_settings().get("channel") == "beta" else "stable"
+    ch = load_settings().get("channel")
+    return ch if ch in ("beta", "developer") else "stable"
 
 
 async def sync_channel_to_integration() -> None:
@@ -567,7 +568,7 @@ async def sync_channel_to_integration() -> None:
 
 
 def channel_branch(ch: str | None = None) -> str:
-    return "beta" if (ch or update_channel()) == "beta" else "main"
+    return {"beta": "beta", "developer": "developer"}.get(ch or update_channel(), "main")
 ROLE_KEYS = {"heating": "boilernaya_heating_api_key", "water-filter": "boilernaya_filter_api_key",
              "water-softener": "boilernaya_softener_api_key"}
 ROLE_DEFAULTS = {"heating": ("boilernaya-heating", "Контроллер отопления"),
@@ -2040,8 +2041,8 @@ _chan_cache: dict = {"t": 0, "data": None}
 async def channels_state(force: bool = False) -> dict:
     import time as _t
     if force or not _chan_cache["data"] or _t.time() - _chan_cache["t"] > 3600:
-        st, bt = await asyncio.gather(channel_info("stable"), channel_info("beta"))
-        _chan_cache.update(t=_t.time(), data={"stable": st, "beta": bt})
+        st, bt, dev = await asyncio.gather(channel_info("stable"), channel_info("beta"), channel_info("developer"))
+        _chan_cache.update(t=_t.time(), data={"stable": st, "beta": bt, "developer": dev})
     return _chan_cache["data"]
 
 
@@ -2096,13 +2097,16 @@ def _extract_beta(blob: bytes) -> str:
     return ver
 
 
-async def install_beta() -> str:
-    url = f"https://codeload.github.com/{GH_REPO}/tar.gz/refs/heads/beta"
+async def install_beta(ch: str = "beta") -> str:
+    url = f"https://codeload.github.com/{GH_REPO}/tar.gz/refs/heads/{channel_branch(ch)}"
     async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
         if r.status != 200:
             raise ValueError(f"GitHub ответил {r.status}")
         blob = await r.read()
-    return await asyncio.get_running_loop().run_in_executor(None, _extract_beta, blob)
+    ver = await asyncio.get_running_loop().run_in_executor(None, _extract_beta, blob)
+    with open(os.path.join(BETA_DIR, "channel"), "w", encoding="utf-8") as fh:
+        fh.write(ch)
+    return ver
 
 
 async def restart_self(delay: float = 1.5) -> None:
@@ -2123,18 +2127,18 @@ async def api_channel(req):
         s["notify_updates"] = bool(b["notify_updates"])
     if "notify_beta" in b:
         s["notify_beta"] = bool(b["notify_beta"])
-    if ch not in (None, "stable", "beta"):
+    if ch not in (None, "stable", "beta", "developer"):
         return fail("Неизвестный канал")
     restart = False
-    if ch == "beta" and (s.get("channel") != "beta" or b.get("update") or not RUNNING_BETA):
+    if ch in ("beta", "developer") and (s.get("channel") != ch or b.get("update") or not RUNNING_BETA):
         try:
-            ver = await install_beta()
+            ver = await install_beta(ch)
         except Exception as err:  # noqa: BLE001
             return fail(f"Не удалось скачать бета-версию: {err}")
-        s["channel"] = "beta"
+        s["channel"] = ch
         LOG.info("Бета-версия %s скачана, перезапускаю приложение", ver)
         restart = True
-    elif ch == "stable" and (s.get("channel") == "beta" or RUNNING_BETA):
+    elif ch == "stable" and (s.get("channel") in ("beta", "developer") or RUNNING_BETA):
         s["channel"] = "stable"
         for marker in ("enabled", "rollback", "rollback_store_version"):
             try:
@@ -2154,7 +2158,7 @@ async def api_channel(req):
 async def _beta_outdated_check() -> None:
     """Бета уступает версии магазина; явный откат приложения не отменяется этой проверкой."""
     await asyncio.sleep(5)
-    if os.path.exists(os.path.join(BETA_DIR, "rollback")):
+    if update_channel() == "developer" or os.path.exists(os.path.join(BETA_DIR, "rollback")):
         return
     try:
         info = await app_info() or {}
