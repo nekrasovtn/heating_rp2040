@@ -1037,6 +1037,7 @@ async def app_info() -> dict | None:
                 "update": bool(i.get("update_available")), "auto_update": bool(i.get("auto_update")),
                 "channel": update_channel(), "running_beta": RUNNING_BETA, "beta_version": beta_ver,
                 "beta_failed": os.path.exists(os.path.join(BETA_DIR, "failed")),
+                "rollback": os.path.exists(os.path.join(BETA_DIR, "rollback")),
                 "channels": _chan_cache.get("data")}
     except Exception as err:  # noqa: BLE001
         LOG.debug("supervisor info: %s", err)
