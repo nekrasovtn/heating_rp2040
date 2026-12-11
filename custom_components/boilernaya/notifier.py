@@ -8,6 +8,7 @@ from typing import Any
 
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -22,6 +23,7 @@ from .const import (
     CONF_NOTIFY_PERSISTENT,
     CONF_NOTIFY_TARGETS,
     CONF_NOTIFY_WATER,
+    DOMAIN,
 )
 from .hub import Hub
 from .logic import in_window
@@ -34,14 +36,19 @@ OFFLINE_DELAY = 600        # контроллер (ESP) недоступен
 LOAD_REPEAT = 12 * 3600    # уведомление о загрузке не чаще
 
 
+def _water_event_parts(value: str) -> list[str] | None:
+    parts = value.split("|", 2)
+    return parts if len(parts) == 3 and parts[0] and parts[1] else None
+
+
 class Notifier:
     def __init__(self, hub: Hub) -> None:
         self.hub = hub
         self.hass: HomeAssistant = hub.hass
         self._timers: dict[str, Any] = {}
         self._last_load_note = 0.0
-        self._last_water_seq: str | None = None
-        self._last_soft_seq: str | None = None
+        self._last_water_events: dict[str, str] = {}
+        self._water_store = Store(self.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.water_titles", atomic_writes=True)
 
     # ---------------- отправка ----------------
     async def send(self, title: str, message: str, speak: bool = True) -> None:
@@ -81,47 +88,81 @@ class Notifier:
             link = hub.h("link_rp")
             if link:   # недоступность ESP видна по любой её сущности
                 hub.unsubs.append(async_track_state_change_event(self.hass, [link], self._on_avail))
-        if hub.has_water and (alert := hub.w("alert")):
-            st = self.hass.states.get(alert)
-            self._last_water_seq = (st.state.split("|", 1)[0] if st else None)
-            hub.unsubs.append(async_track_state_change_event(self.hass, [alert], self._on_water))
+        alerts = self._water_alert_ids()
+        if alerts:
+            # ESPHome публикует в Alert последнее сообщение при подключении.
+            changed = False
+            for eid in alerts:
+                state = self.hass.states.get(eid)
+                if state and _water_event_parts(state.state) and self._last_water_events.get(eid) != state.state:
+                    self._last_water_events[eid] = state.state
+                    changed = True
+            if changed:
+                self.hass.async_create_task(self._save_water_data())
+            hub.unsubs.append(async_track_state_change_event(self.hass, alerts, self._on_water_alert))
+
         # «Соль засыпана» на плате водоочистки -> умягчителю: засыпана сухая соль (следующий набор с добавкой воды)
         if hub.soft and (sf := hub.w("salt_filled")) and hub.ws("salt_added"):
             hub.unsubs.append(async_track_state_change_event(self.hass, [sf], self._on_salt_filled))
-        if hub.soft and (alert_s := hub.ws("alert")):   # сообщения платы умягчителя (солевой бак)
-            st = self.hass.states.get(alert_s)
-            self._last_soft_seq = (st.state.split("|", 1)[0] if st else None)
-            hub.unsubs.append(async_track_state_change_event(self.hass, [alert_s], self._on_soft))
 
-    async def _save_titles(self) -> None:
-        from homeassistant.helpers.storage import Store
-        from .const import DOMAIN
-        await Store(self.hass, 1, f"{DOMAIN}.{self.hub.entry.entry_id}.water_titles").async_save(
-            {"titles": self.hub.services.get("_water_titles", [])})
+    def _water_alert_ids(self) -> list[str]:
+        hub = self.hub
+        return list(dict.fromkeys(eid for eid in (
+            hub.w("alert") if hub.has_water else None,
+            hub.ws("alert") if hub.soft else None,
+        ) if eid))
 
-    async def async_load_titles(self) -> None:
-        from homeassistant.helpers.storage import Store
-        from .const import DOMAIN
-        data = await Store(self.hass, 1, f"{DOMAIN}.{self.hub.entry.entry_id}.water_titles").async_load()
-        self.hub.services["_water_titles"] = list((data or {}).get("titles", []))
-        eid = self.hub.w("alert") if self.hub.has_water else None
-        if data is None and eid:   # первый запуск: заголовки из истории за 30 дней
+    async def _save_water_data(self) -> None:
+        try:
+            await self._water_store.async_save({
+                "titles": list(self.hub.services.get("_water_titles", [])),
+                "last_events": dict(self._last_water_events),
+            })
+        except Exception as err:  # noqa: BLE001 - уведомление должно прийти и при ошибке записи
+            _LOGGER.warning("Не удалось сохранить события водоочистки: %s", err)
+
+    async def async_load_water_data(self) -> None:
+        try:
+            data = await self._water_store.async_load()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Не удалось прочитать события водоочистки: %s", err)
+            data = None
+        stored = data or {}
+        titles = self.hub.services["_water_titles"] = list(stored.get("titles", []))
+        self._last_water_events = dict(stored.get("last_events", {}))
+        primary = self.hub.w("alert") if self.hub.has_water else None
+        changed = False
+        for eid in self._water_alert_ids():
+            restore_titles = data is None and eid == primary
+            needs_baseline = eid not in self._last_water_events
+            state = self.hass.states.get(eid)
+            if needs_baseline and state and _water_event_parts(state.state):
+                self._last_water_events[eid] = state.state
+                changed = True
+                needs_baseline = False
+            if not (restore_titles or needs_baseline):
+                continue
             try:
-                from datetime import timedelta as _td
                 from homeassistant.components.recorder import get_instance, history
+
                 end = dt_util.utcnow()
                 states = await get_instance(self.hass).async_add_executor_job(
-                    lambda: history.state_changes_during_period(
-                        self.hass, end - _td(days=30), end, eid, True, False, 5000, False))
-                seen = self.hub.services["_water_titles"]
-                for st in states.get(eid, []):
-                    v = st.state if hasattr(st, "state") else st.get("state", "")
-                    parts = str(v).split("|", 2)
-                    if len(parts) == 3 and parts[1] not in seen:
-                        seen.append(parts[1])
-                await self._save_titles()
+                    history.state_changes_during_period,
+                    self.hass, end - timedelta(days=30), end, eid, True, False, 5000, False,
+                )
+                for item in states.get(eid, []):
+                    value = item.state if hasattr(item, "state") else item.get("state", "")
+                    if not (parts := _water_event_parts(value)):
+                        continue
+                    if needs_baseline:
+                        self._last_water_events[eid] = value
+                    if restore_titles and parts[1] not in titles:
+                        titles.append(parts[1])
+                    changed = True
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("История сообщений водоочистки недоступна: %s", err)
+        if changed:
+            await self._save_water_data()
 
     def stop(self) -> None:
         for t in self._timers.values():
@@ -186,21 +227,28 @@ class Notifier:
             self.hass.async_create_task(self.send(*hub.text("house_cold", avg=r1(hub.num(hub.h("house_avg"))))))
 
     @callback
-    def _on_water(self, ev: Event) -> None:
+    def _on_water_alert(self, ev: Event) -> None:
         new = ev.data.get("new_state")
-        if not new or new.state in ("unknown", "unavailable", ""):
+        if not new or not (parts := _water_event_parts(new.state)):
             return
-        parts = new.state.split("|", 2)
-        if len(parts) < 3 or parts[0] == self._last_water_seq:
+        eid = ev.data["entity_id"]
+        if self._last_water_events.get(eid) == new.state:
             return
-        self._last_water_seq = parts[0]
-        seen = self.hub.services.setdefault("_water_titles", [])
-        if parts[1] not in seen:
-            seen.append(parts[1])
-            del seen[:-40]
-            self.hass.async_create_task(self._save_titles())
-        if self.hub.opts.get(CONF_NOTIFY_WATER):
-            self.hass.async_create_task(self.send(*self.hub.water_text(parts[1], parts[2])))
+        self._last_water_events[eid] = new.state
+        _, title, message = parts
+        if eid == self.hub.w("alert"):
+            seen = self.hub.services.setdefault("_water_titles", [])
+            if title not in seen:
+                seen.append(title)
+                del seen[:-40]
+
+        notify = bool(self.hub.opts.get(CONF_NOTIFY_WATER))
+        self.hass.async_create_task(self._finish_water_event(title, message, notify))
+
+    async def _finish_water_event(self, title: str, message: str, notify: bool) -> None:
+        await self._save_water_data()
+        if notify:
+            await self.send(*self.hub.water_text(title, message))
 
     @callback
     def _on_salt_filled(self, ev: Event) -> None:
@@ -210,18 +258,6 @@ class Notifier:
             return   # нажатие кнопки меняет её состояние на время нажатия; переподключение платы не считаем
         if (btn := self.hub.ws("salt_added")):
             self.hass.async_create_task(self.hass.services.async_call("button", "press", {"entity_id": btn}))
-
-    @callback
-    def _on_soft(self, ev: Event) -> None:
-        new = ev.data.get("new_state")
-        if not new or new.state in ("unknown", "unavailable", ""):
-            return
-        parts = new.state.split("|", 2)
-        if len(parts) < 3 or parts[0] == self._last_soft_seq:
-            return
-        self._last_soft_seq = parts[0]
-        if self.hub.opts.get(CONF_NOTIFY_WATER):
-            self.hass.async_create_task(self.send(*self.hub.water_text(parts[1], parts[2])))
 
     async def check_load(self, load_pct: float | None) -> None:
         """Вызывается датчиком загрузки котла при каждом пересчёте."""

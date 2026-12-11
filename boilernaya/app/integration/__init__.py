@@ -89,7 +89,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await hub.services[key].async_start()
         except Exception:  # noqa: BLE001 - одна подсистема не должна ронять остальные
             _LOGGER.exception("Подсистема %s не запустилась", key)
-    await notifier.async_load_titles()
+    await notifier.async_load_water_data()
     notifier.start()
     AliceScenarios(hub).start()
 
