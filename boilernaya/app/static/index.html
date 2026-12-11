@@ -1252,11 +1252,11 @@ function fwBackupBlock() {
   if(!FWB.loaded&&!FWB.loading)loadFwBackups();
   const selected=FWB.backups.find(b=>b.id===FWB.selected);
   const options=FWB.backups.map(b=>`<option value="${esc(b.id)}" ${b.id===FWB.selected?"selected":""}>${esc(b.app_version||b.id)} · ${esc(new Date(b.created||"").toLocaleString())}</option>`).join("");
-  return `<div class="ucard" style="margin-top:14px"><b>Архивы предыдущих прошивок</b>
+  return `<div class="ucard" style="margin-top:14px"><b>Архивы предыдущих версий приложения</b>
     <div class="hint" style="margin:5px 0 10px">Архивы хранятся в GitHub Releases и привязаны к конкретной версии и commit. При публикации нового релиза GitHub автоматически прикладывает прошивки компонентов и исходники приложения предыдущей версии. Это архив опубликованного commit, а не снимок установленных плат.</div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="secondary" id="fwbackup-reload" ${FWB.busy?"disabled":""}>Обновить список</button></div>
     <div class="lbl2" style="margin-top:14px">Восстановить из версии</div>
-    ${FWB.backups.length?`<label class="field"><span>Версия прошивок</span><select id="fwbackup-select">${options}</select></label>
+    ${FWB.backups.length?`<label class="field"><span>Версия приложения и прошивок</span><select id="fwbackup-select">${options}</select></label>
     ${selected?.source_ref?`<div class="hint">Источник: ${esc(selected.source_ref)} · commit ${esc((selected.source_commit||"").slice(0,12))}</div>`:""}
     <div class="hint" style="margin:8px 0">Отметьте компоненты, которые нужно вернуть к выбранной версии:</div>
     <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
