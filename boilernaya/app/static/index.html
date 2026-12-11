@@ -1259,7 +1259,10 @@ function fwBackupBlock() {
     ${FWB.backups.length?`<label class="field"><span>Версия прошивок</span><select id="fwbackup-select">${options}</select></label>
     ${selected?.source_ref?`<div class="hint">Источник: ${esc(selected.source_ref)} · commit ${esc((selected.source_commit||"").slice(0,12))}</div>`:""}
     <div class="hint" style="margin:8px 0">Отметьте компоненты, которые нужно вернуть к выбранной версии:</div>
-    <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">${FW_UI.map(([id,title])=>{const exists=!!selected?.components?.[id];return `<label class="radio ${exists?"":"dis"}"><input type="checkbox" data-fwcomponent="${id}" ${exists?"":"disabled"}><span><b>${title}</b><small>${exists?"есть в архиве":"нет в этой версии"}</small></span></label>`;}).join("")}</div>
+    <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
+      <label class="radio ${selected?.application_available?"":"dis"}"><input type="checkbox" data-fwapp ${selected?.application_available?"":"disabled"}><span><b>Само приложение «Бойлерная»</b><small>${selected?.application_available?"исходники и интерфейс из выбранной версии":"нет исходников приложения"}</small></span></label>
+      ${FW_UI.map(([id,title])=>{const exists=!!selected?.components?.[id];return `<label class="radio ${exists?"":"dis"}"><input type="checkbox" data-fwcomponent="${id}" ${exists?"":"disabled"}><span><b>${title}</b><small>${exists?"есть в архиве":"нет в этой версии"}</small></span></label>`;}).join("")}
+    </div>
     <div class="hint" style="margin-top:8px">Прошивка выполняется по USB. Для RP2040 потребуется режим BOOT, для ESP32-S3 — USB-порт. Перед записью каждого компонента приложение попросит подтверждение.</div>
     <div class="row" style="margin-top:10px"><button type="button" id="fwbackup-restore" ${FWB.busy?"disabled":""}>Восстановить выбранные компоненты</button></div>`:`<div class="hint" style="margin-top:8px">${FWB.loading?"Загружаю список архивов…":"В опубликованных GitHub Releases пока нет архивов отката. Первый появится вместе с выпуском версии, для которой уже будет сохранена предыдущая версия."}</div>`}
     <div class="hint" id="fwbackup-status" style="margin-top:10px">${esc(FWB.status)}</div>
@@ -1268,18 +1271,20 @@ function fwBackupBlock() {
 async function restoreFwBackup(){
   if(FWB.busy)return;const sel=$("#fwbackup-select");if(sel)FWB.selected=sel.value;
   const chosen=Array.from(document.querySelectorAll("[data-fwcomponent]:checked")).map(x=>x.dataset.fwcomponent);
-  if(!FWB.selected||!chosen.length)return toast("Выберите копию и хотя бы один компонент",true);
-  const names=chosen.map(k=>FW_UI.find(x=>x[0]===k)?.[1]||k);
-  if(!confirm("Будут прошиты компоненты:\n\n"+names.join("\n")+"\n\nНастройки плат и Wi-Fi не передаются и не меняются. Продолжить?"))return;
+  const restoreApp=!!document.querySelector("[data-fwapp]:checked");
+  if(!FWB.selected||(!chosen.length&&!restoreApp))return toast("Выберите приложение или хотя бы один компонент",true);
+  const componentNames=chosen.map(k=>FW_UI.find(x=>x[0]===k)?.[1]||k);
+  const names=(restoreApp?["Приложение «Бойлерная»"]:[]).concat(componentNames);
+  if(!confirm("Будут восстановлены:\n\n"+names.join("\n")+"\n\nНастройки плат и Wi-Fi не передаются и не меняются. Откат приложения вызовет его перезапуск. Продолжить?"))return;
   FWB.busy=true;const say=t=>{FWB.status=t;const e=$("#fwbackup-status");if(e)e.textContent=t;};render();
   try{
     for(let i=0;i<chosen.length;i++){
-      const m=chosen[i],title=names[i];
+      const m=chosen[i],title=componentNames[i];
       if(!confirm(`Шаг ${i+1}/${chosen.length}. Подключите «${title}» к USB компьютера с Home Assistant. Для RP2040 зажмите BOOT при подключении. Нажмите OK, когда плата готова.`))throw new Error("Восстановление остановлено пользователем");
       if(["classic","logic","temps","ot"].includes(m)){
         say(title+": поиск платы в режиме BOOT…");const scan=await api("api/rp/scan",{});
         if(!scan.boards?.length)throw new Error(title+": плата не найдена. Проверьте кабель и режим BOOT.");
-        say(title+": запись прошивки из копии…");const result=await api("api/rp/flash",{module:m,backup_id:FWB.selected});
+        say(title+": запись прошивки из архива…");const result=await api("api/rp/flash",{module:m,backup_id:FWB.selected});
         say(title+": готово за "+(result.seconds??"?")+" с.");
       }else{
         say(title+": поиск USB-порта…");const scan=await api("api/esp32/ports",{});
@@ -1290,7 +1295,15 @@ async function restoreFwBackup(){
         for(;;){await new Promise(r=>setTimeout(r,1000));const st=await api("api/esp32/flash_status");say(title+": "+(st.text||"прошивка…")+(st.pct?" · "+st.pct+"%":""));if(st.state==="error")throw new Error(st.text||"Ошибка прошивки");if(st.state!=="run")break;}
       }
     }
-    say("Все выбранные компоненты восстановлены. Проверьте работу плат.");toast("Восстановление прошивок завершено");
+    if(restoreApp){
+      say("Проверяю и восстанавливаю исходники приложения…");
+      const result=await api("api/app/rollback",{backup_id:FWB.selected});
+      say("Приложение "+result.version+" восстановлено. Перезапускаю…");
+      toast("Приложение откатится на версию "+result.version);
+      setTimeout(()=>location.reload(),45000);
+    }else{
+      say("Все выбранные компоненты восстановлены. Проверьте работу плат.");toast("Восстановление прошивок завершено");
+    }
   }catch(e){say(e.message);toast(e.message,true);}
   FWB.busy=false;render();
 }
