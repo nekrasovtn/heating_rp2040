@@ -1309,6 +1309,7 @@ FW_COMPONENTS = {
 FW_RELEASES_URL = "https://api.github.com/repos/" + GH_REPO + "/releases?per_page=100"
 FW_BACKUP_ASSETS: dict[str, str] = {}
 FW_BACKUP_MANIFESTS: dict[str, dict] = {}
+_FW_BACKUP_BLOBS: dict[str, bytes] = {}
 _FW_BACKUPS_CACHE: dict = {"time": 0.0, "items": []}
 _FW_BACKUP_CACHE_SECONDS = 3600
 _FW_BACKUP_MAX_BYTES = 64 * 1024 * 1024
@@ -1408,15 +1409,20 @@ async def firmware_from_backup(backup_id: str, component: str, filename: str) ->
     if not url or not expected_manifest:
         raise HAError("backup", "Архив этой версии не найден в опубликованных GitHub Releases")
     try:
-        async with ha.session.get(url, headers={"Accept": "application/octet-stream"},
-                                  timeout=aiohttp.ClientTimeout(total=120)) as r:
-            if r.status != 200:
-                raise HAError("backup", f"Не удалось скачать архив с GitHub (HTTP {r.status})")
-            if r.content_length and r.content_length > _FW_BACKUP_MAX_BYTES:
+        blob = _FW_BACKUP_BLOBS.get(backup_id)
+        if blob is None:
+            async with ha.session.get(url, headers={"Accept": "application/octet-stream"},
+                                      timeout=aiohttp.ClientTimeout(total=120)) as r:
+                if r.status != 200:
+                    raise HAError("backup", f"Не удалось скачать архив с GitHub (HTTP {r.status})")
+                if r.content_length and r.content_length > _FW_BACKUP_MAX_BYTES:
+                    raise HAError("backup", "Архив отката превышает допустимый размер")
+                blob = await r.read()
+            if len(blob) > _FW_BACKUP_MAX_BYTES:
                 raise HAError("backup", "Архив отката превышает допустимый размер")
-            blob = await r.read()
-        if len(blob) > _FW_BACKUP_MAX_BYTES:
-            raise HAError("backup", "Архив отката превышает допустимый размер")
+            _FW_BACKUP_BLOBS[backup_id] = blob
+            while len(_FW_BACKUP_BLOBS) > 2:
+                _FW_BACKUP_BLOBS.pop(next(iter(_FW_BACKUP_BLOBS)))
         with zipfile.ZipFile(io.BytesIO(blob), "r") as z:
             infos = z.infolist()
             names = [x.filename for x in infos]
