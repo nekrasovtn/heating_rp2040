@@ -1250,24 +1250,20 @@ async function loadFwBackups() {
 }
 function fwBackupBlock() {
   if(!FWB.loaded&&!FWB.loading)loadFwBackups();
-  const selected=FWB.backups.find(b=>b.id===FWB.selected), options=FWB.backups.map(b=>`<option value="${esc(b.id)}" ${b.id===FWB.selected?"selected":""}>${esc(new Date(b.created).toLocaleString())} · ${Object.keys(b.components||{}).length} компонентов</option>`).join("");
-  return `<div class="ucard" style="margin-top:14px"><b>Резервные копии прошивок</b>
-    <div class="hint" style="margin:5px 0 10px">Сохраняются только бинарные образы RP2040 и ESP32-S3. Настройки, Wi-Fi, конфигурация и данные Home Assistant не копируются и при восстановлении не изменяются.</div>
-    <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" id="fwbackup-create" ${FWB.busy?"disabled":""}>Создать резервную копию</button><button type="button" class="secondary" id="fwbackup-reload" ${FWB.busy?"disabled":""}>Обновить список</button></div>
-    <div class="lbl2" style="margin-top:14px">Восстановить из копии</div>
-    ${FWB.backups.length?`<label class="field"><span>Резервная копия</span><select id="fwbackup-select">${options}</select></label>
-    <div class="hint" style="margin:8px 0">Выберите компоненты для прошивки:</div>
-    <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">${FW_UI.map(([id,title])=>{const exists=!!selected?.components?.[id];return `<label class="radio ${exists?"":"dis"}"><input type="checkbox" data-fwcomponent="${id}" ${exists?"":"disabled"}><span><b>${title}</b><small>${exists?"есть в выбранной копии":"нет в этой копии"}</small></span></label>`;}).join("")}</div>
-    <div class="hint" style="margin-top:8px">Прошивка выполняется по USB на компьютере с Home Assistant. Для RP2040 потребуется режим BOOT, для ESP32-S3 — USB-порт. Выбранные компоненты прошиваются по очереди, с подтверждением перед каждым.</div>
-    <div class="row" style="margin-top:10px"><button type="button" id="fwbackup-restore" ${FWB.busy?"disabled":""}>Восстановить выбранные компоненты</button></div>`:`<div class="hint" style="margin-top:8px">${FWB.loading?"Загружаю список копий…":"Резервных копий пока нет. Создайте первую копию."}</div>`}
+  const selected=FWB.backups.find(b=>b.id===FWB.selected);
+  const options=FWB.backups.map(b=>`<option value="${esc(b.id)}" ${b.id===FWB.selected?"selected":""}>${esc(b.app_version||b.id)} · ${esc(new Date(b.created||"").toLocaleString())}</option>`).join("");
+  return `<div class="ucard" style="margin-top:14px"><b>Архивы предыдущих прошивок</b>
+    <div class="hint" style="margin:5px 0 10px">Архивы хранятся в GitHub Releases и привязаны к конкретной версии и commit. При публикации нового релиза GitHub автоматически прикладывает полный комплект прошивок предыдущей версии. Это не снимок установленных плат.</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="secondary" id="fwbackup-reload" ${FWB.busy?"disabled":""}>Обновить список</button></div>
+    <div class="lbl2" style="margin-top:14px">Восстановить из версии</div>
+    ${FWB.backups.length?`<label class="field"><span>Версия прошивок</span><select id="fwbackup-select">${options}</select></label>
+    ${selected?.source_ref?`<div class="hint">Источник: ${esc(selected.source_ref)} · commit ${esc((selected.source_commit||"").slice(0,12))}</div>`:""}
+    <div class="hint" style="margin:8px 0">Отметьте компоненты, которые нужно вернуть к выбранной версии:</div>
+    <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">${FW_UI.map(([id,title])=>{const exists=!!selected?.components?.[id];return `<label class="radio ${exists?"":"dis"}"><input type="checkbox" data-fwcomponent="${id}" ${exists?"":"disabled"}><span><b>${title}</b><small>${exists?"есть в архиве":"нет в этой версии"}</small></span></label>`;}).join("")}</div>
+    <div class="hint" style="margin-top:8px">Прошивка выполняется по USB. Для RP2040 потребуется режим BOOT, для ESP32-S3 — USB-порт. Перед записью каждого компонента приложение попросит подтверждение.</div>
+    <div class="row" style="margin-top:10px"><button type="button" id="fwbackup-restore" ${FWB.busy?"disabled":""}>Восстановить выбранные компоненты</button></div>`:`<div class="hint" style="margin-top:8px">${FWB.loading?"Загружаю список архивов…":"В опубликованных GitHub Releases пока нет архивов отката. Первый появится вместе с выпуском версии, для которой уже будет сохранена предыдущая версия."}</div>`}
     <div class="hint" id="fwbackup-status" style="margin-top:10px">${esc(FWB.status)}</div>
-    <div class="hint" style="margin-top:8px">Персональные сборки ESPHome (контроллеры отопления и водоочистки) сюда не входят: они создаются отдельно для конкретной платы и могут содержать сетевые параметры.</div></div>`;
-}
-async function createFwBackup(){
-  if(FWB.busy)return;FWB.busy=true;FWB.status="Скачиваю бинарные файлы и проверяю контрольные суммы…";render();
-  try{const r=await api("api/firmware-backups",{});FWB.status=`Копия создана: ${r.id} · ${Math.round(r.size/1024)} КБ`;FWB.loaded=false;await loadFwBackups();}
-  catch(e){FWB.status="Ошибка создания копии: "+e.message;}
-  FWB.busy=false;render();
+    <div class="hint" style="margin-top:8px">Персональные сборки ESPHome для конкретных плат не включаются в общий архив: они могут содержать индивидуальные параметры устройств.</div></div>`;
 }
 async function restoreFwBackup(){
   if(FWB.busy)return;const sel=$("#fwbackup-select");if(sel)FWB.selected=sel.value;
@@ -2489,7 +2485,6 @@ function render() {
   on("finish", () => saveAll(true));
   on("cancelwiz", () => { rewiz = false; WZ.mode = ""; flReset(); draft = null; initDraft(); tab = "devices"; render(); });
   on("save", () => { if (tab === "energy" && energyBad()) return toast(energyBad(), true); saveAll(false); });
-  on("fwbackup-create", createFwBackup);
   on("fwbackup-restore", restoreFwBackup);
   on("fwbackup-reload", () => { FWB.loaded = false; loadFwBackups(); });
   const fbs = $("#fwbackup-select"); if(fbs) fbs.onchange = () => { FWB.selected = fbs.value; render(); };
