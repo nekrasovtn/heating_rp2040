@@ -1501,6 +1501,90 @@ async def api_firmware_backups(req):
         return fail(f"Не удалось получить архивы отката: {err}")
 
 
+@routes.post("/api/app/rollback")
+async def api_app_rollback(req):
+    """Восстановить исходники приложения из GitHub-архива и запустить их через защищённый beta-slot."""
+    body = await req.json()
+    backup_id = body.get("backup_id", "")
+    tmp = os.path.join(BETA_DIR, "app.rollback.new")
+    app_dir = os.path.join(BETA_DIR, "app")
+    old_dir = os.path.join(BETA_DIR, "app.rollback.old")
+    moved_old = False
+    try:
+        # Общая проверка ZIP, manifest, точного состава и размеров всех файлов.
+        await firmware_from_backup(backup_id, "classic", "firmware.uf2")
+        blob, expected_manifest = await _firmware_backup_blob(backup_id)
+        app_files = expected_manifest.get("application", {}).get("files", {})
+        if not app_files or "server.py" not in app_files:
+            raise HAError("backup", "В архиве нет исходников приложения")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(blob), "r") as z:
+            manifest = json.loads(z.read("manifest.json"))
+            if manifest != expected_manifest:
+                raise HAError("backup", "Manifest приложения не совпадает с GitHub")
+            for relative_path, meta in app_files.items():
+                parts = relative_path.split("/") if isinstance(relative_path, str) else []
+                if (not parts or relative_path.startswith("/") or "\\" in relative_path
+                        or any(part in ("", ".", "..") for part in parts)):
+                    raise HAError("backup", "В manifest найден небезопасный путь приложения")
+                member = "application/" + relative_path
+                info = z.getinfo(member)
+                if info.file_size != meta["size"] or info.file_size > 16 * 1024 * 1024:
+                    raise HAError("backup", "Размер файла приложения не совпадает с manifest")
+                data = z.read(member)
+                if len(data) != meta["size"] or hashlib.sha256(data).hexdigest() != meta["sha256"]:
+                    raise HAError("backup", "Контрольная сумма файла приложения не совпадает")
+                target = os.path.join(tmp, *parts)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, "wb") as fh:
+                    fh.write(data)
+        if not os.path.isfile(os.path.join(tmp, "server.py")):
+            raise HAError("backup", "В архиве отсутствует server.py")
+        os.makedirs(BETA_DIR, exist_ok=True)
+        shutil.rmtree(old_dir, ignore_errors=True)
+        if os.path.exists(app_dir):
+            os.replace(app_dir, old_dir)
+            moved_old = True
+        try:
+            os.replace(tmp, app_dir)
+        except Exception:
+            if moved_old and not os.path.exists(app_dir):
+                os.replace(old_dir, app_dir)
+            raise
+        shutil.rmtree(old_dir, ignore_errors=True)
+        version = str(expected_manifest.get("app_version") or "unknown")
+        version_tmp = os.path.join(BETA_DIR, "version.tmp")
+        with open(version_tmp, "w", encoding="utf-8") as fh:
+            fh.write(version)
+        os.replace(version_tmp, os.path.join(BETA_DIR, "version"))
+        with open(os.path.join(BETA_DIR, "enabled"), "w", encoding="utf-8"):
+            pass
+        with open(os.path.join(BETA_DIR, "rollback"), "w", encoding="utf-8"):
+            pass
+        try:
+            with open("/app/VERSION", encoding="utf-8") as fh:
+                store_version = fh.read().strip()
+        except OSError:
+            store_version = ""
+        with open(os.path.join(BETA_DIR, "rollback_store_version"), "w", encoding="utf-8") as fh:
+            fh.write(store_version)
+        try:
+            os.remove(os.path.join(BETA_DIR, "failed"))
+        except OSError:
+            pass
+        LOG.warning("Подготовлен откат приложения «Бойлерная» на версию %s из %s", version, backup_id)
+        asyncio.get_running_loop().create_task(restart_self())
+        return ok({"version": version, "restart": True})
+    except HAError as err:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return fail(err.message)
+    except Exception as err:  # noqa: BLE001
+        shutil.rmtree(tmp, ignore_errors=True)
+        LOG.exception("Откат приложения «Бойлерная»")
+        return fail(f"Не удалось восстановить приложение: {err}")
+
+
 @routes.get("/api/esp32/{module}/{name}")
 async def api_esp32_part(req):
     """Части прошивки модуля ESP32-S3 (экран, термостат) для записи из браузера или скачивания."""
