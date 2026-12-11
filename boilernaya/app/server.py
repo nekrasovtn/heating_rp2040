@@ -1350,7 +1350,7 @@ async def list_firmware_backups(force: bool = False) -> list[dict]:
                     continue
                 manifest = await mr.json()
             backup_id = manifest.get("id", "")
-            if (manifest.get("format") != "boilernaya-firmware-backup"
+            if (manifest.get("format") != "boilernaya-release-backup"
                     or manifest.get("version") != 1
                     or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", backup_id)
                     or not isinstance(manifest.get("components"), dict)):
