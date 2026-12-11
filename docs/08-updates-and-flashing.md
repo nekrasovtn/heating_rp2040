@@ -30,7 +30,7 @@
 3. Новый файл — добавить его в список `files` в `versions.json`.
 
 **Компонент и приложение:**
-1. `VERSION` в `custom_components/boilernaya/const.py` и `manifest.json`; `version` в `boilernaya/config.yaml`.
+1. `version` в `custom_components/boilernaya/manifest.json` для компонента; `version` в `boilernaya/config.yaml` для приложения.
 2. `tools/sync_app.sh` — копирует компонент в приложение.
 3. `python3 -m pytest tests/` и `python3 tools/gen_docs.py`.
 4. Коммит и push в `main` — HA увидит обновление после «Проверить обновления».

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 DOMAIN = "boilernaya"
 PLATFORMS = ["sensor", "binary_sensor", "update", "switch", "number", "time", "button"]
-VERSION = "0.7.0"
 
 # --- данные записи (мастер) ---
 CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство контроллера отопления (termo2)

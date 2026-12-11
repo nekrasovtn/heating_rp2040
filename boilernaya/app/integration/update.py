@@ -82,9 +82,10 @@ class RpFirmwareUpdate(UpdateEntity):
     def _base(self) -> str:
         b = (self.hub.opts.get(CONF_FW_URL) or DEFAULT_FW_URL).strip()
         b = b if b.endswith("/") else b + "/"
-        # бета-канал приложения: прошивки из ветки beta (если адрес не менялся вручную)
-        if self.hub.opts.get("channel") == "beta" and "/heating_rp2040/main/" in b:
-            b = b.replace("/heating_rp2040/main/", "/heating_rp2040/beta/")
+        # Каналы бета и для разработчиков меняют ветку штатного источника прошивок.
+        channel = self.hub.opts.get("channel")
+        if channel in ("beta", "developer") and "/heating_rp2040/main/" in b:
+            b = b.replace("/heating_rp2040/main/", f"/heating_rp2040/{channel}/")
         # модульная система: прошивка модуля логики лежит в ota/modular/ (классическую ставить нельзя)
         if self.hub.opts.get("system") == "modular" and not b.endswith("/modular/"):
             b += "modular/"

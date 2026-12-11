@@ -25,7 +25,27 @@ class BoilernayaPanel extends HTMLElement {
   set panel(p) { this._panel = p; }
   get kind() { return (this._panel && this._panel.config && this._panel.config.kind) || "heating"; }
   set narrow(v) { if (this._narrow !== v) { this._narrow = v; this._queue(true); } }
-  set hass(h) { this._hass = h; if (!this._cfg && !this._loading) this._load(); this._queue(); }
+  set hass(h) {
+    this._hass = h;
+    this._fresh(h);
+    if (!this._cfg && !this._loading) this._load();
+    this._queue();
+  }
+  /** Перезагружает открытую вкладку после обновления скрипта панели. */
+  _fresh(h) {
+    const now = Date.now();
+    if (now - (this._freshT || 0) < 60000) return;
+    const moduleUrl = h.panels?.[this._panel?.url_path]?.config?._panel_custom?.module_url;
+    if (!moduleUrl) return;
+    this._freshT = now;
+    try {
+      const want = new URL(moduleUrl, import.meta.url).searchParams.get("v");
+      const mine = new URL(import.meta.url).searchParams.get("v");
+      if (!want || !mine || want === mine || sessionStorage.getItem("bn_reload") === want) return;
+      sessionStorage.setItem("bn_reload", want);
+      location.reload();
+    } catch (e) { /* Хранилище вкладки может быть недоступно. */ }
+  }
   connectedCallback() {
     this._ro = new ResizeObserver(() => { if (this._calcCompact()) this._queue(true); });
     this._ro.observe(this);

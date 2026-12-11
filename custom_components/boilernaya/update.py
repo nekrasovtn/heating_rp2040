@@ -82,7 +82,7 @@ class RpFirmwareUpdate(UpdateEntity):
     def _base(self) -> str:
         b = (self.hub.opts.get(CONF_FW_URL) or DEFAULT_FW_URL).strip()
         b = b if b.endswith("/") else b + "/"
-        # бета-канал приложения: прошивки из ветки beta (если адрес не менялся вручную)
+        # Каналы бета и для разработчиков меняют ветку штатного источника прошивок.
         channel = self.hub.opts.get("channel")
         if channel in ("beta", "developer") and "/heating_rp2040/main/" in b:
             b = b.replace("/heating_rp2040/main/", f"/heating_rp2040/{channel}/")

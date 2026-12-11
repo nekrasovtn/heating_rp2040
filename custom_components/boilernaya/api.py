@@ -5,13 +5,14 @@ from typing import Any
 
 import voluptuous as vol
 
+from homeassistant import loader
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
     ALICE_INTENTS, ALICE_VAR_LIST, ALICE_VARS, NOTIFY_VARS, WATER_ITEM_VARS, CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE, CONF_WATER_DEVICE,
-    DEFAULT_OPTIONS, DOMAIN, NOTIFY_TEXTS, VERSION, ZONES,
+    DEFAULT_OPTIONS, DOMAIN, NOTIFY_TEXTS, ZONES,
 )
 from .hub import device_entity_map, device_name, find_device_with
 from .logic import ALICE_DEFAULTS
@@ -82,8 +83,9 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
                 own[ent.unique_id[len(prefix):]] = ent.entity_id
     opts = {**DEFAULT_OPTIONS, **(entry.options if entry else {})}
     inactive = {str(z) for z in opts.get("inactive_zones") or []}
+    integration = await loader.async_get_integration(hass, DOMAIN)
     connection.send_result(msg["id"], {
-        "version": VERSION,
+        "version": integration.manifest.get("version"),
         "configured": entry is not None,
         "entry_id": entry.entry_id if entry else None,
         "state": entry.state.value if entry else None,
