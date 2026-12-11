@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import filecmp
+import hashlib
+import io
 import json
 import logging
 import os
 import re
 import shutil
+import zipfile
+from datetime import datetime, timezone
 
 import aiohttp
 from aiohttp import web
@@ -1256,8 +1260,10 @@ ESP_PARTS = {"bootloader.bin": 0x0, "partitions.bin": 0x8000, "boot_app0.bin": 0
 _uf2_cache: dict[str, tuple[float, bytes]] = {}
 
 
-async def rp_uf2(module: str) -> bytes:
+async def rp_uf2(module: str, backup_id: str | None = None) -> bytes:
     import time as _t
+    if backup_id:
+        return firmware_from_backup(backup_id, module, "firmware.uf2")
     if module not in RP_MODULES:
         raise HAError("bad_module", "Неизвестный модуль")
     hit = _uf2_cache.get(module)
@@ -1272,8 +1278,10 @@ async def rp_uf2(module: str) -> bytes:
     return data
 
 
-async def esp_part(module: str, name: str) -> bytes:
+async def esp_part(module: str, name: str, backup_id: str | None = None) -> bytes:
     import time as _t
+    if backup_id:
+        return firmware_from_backup(backup_id, module, name)
     if module not in ESP_MODULES or name not in ESP_PARTS:
         raise HAError("bad_module", "Неизвестный файл")
     key = f"{module}/{name}"
@@ -1289,12 +1297,110 @@ async def esp_part(module: str, name: str) -> bytes:
     return data
 
 
+# ---------------------------------------------------------------- резервные копии только бинарных прошивок (никаких файлов HA/config)
+FW_BACKUP_DIR = "/data/firmware_backups"
+FW_COMPONENTS = {
+    "classic": {"kind": "rp", "title": "Контроллер RP2040 (классический)", "files": ["firmware.uf2"]},
+    "logic": {"kind": "rp", "title": "Модуль логики RP2040", "files": ["firmware.uf2"]},
+    "temps": {"kind": "rp", "title": "Модуль температур RP2040", "files": ["firmware.uf2"]},
+    "ot": {"kind": "rp", "title": "Модуль OpenTherm RP2040", "files": ["firmware.uf2"]},
+    "screen": {"kind": "s3", "title": "Экран схемы ESP32-S3", "files": list(ESP_PARTS)},
+    "thermo": {"kind": "s3", "title": "Комнатный термостат ESP32-S3", "files": list(ESP_PARTS)},
+}
+
+
+def _backup_path(backup_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(backup_id or "")):
+        raise HAError("backup", "Некорректный идентификатор резервной копии")
+    return os.path.join(FW_BACKUP_DIR, backup_id + ".zip")
+
+
+def firmware_from_backup(backup_id: str, component: str, filename: str) -> bytes:
+    if component not in FW_COMPONENTS or filename not in FW_COMPONENTS[component]["files"]:
+        raise HAError("backup", "Компонент или файл отсутствует в резервной копии")
+    try:
+        with zipfile.ZipFile(_backup_path(backup_id), "r") as z:
+            manifest = json.loads(z.read("manifest.json"))
+            item = manifest.get("components", {}).get(component)
+            if manifest.get("format") != "boilernaya-firmware-backup" or manifest.get("version") != 1 or not item or filename not in item.get("files", {}):
+                raise HAError("backup", "В этой копии нет выбранного компонента")
+            data = z.read(f"firmware/{component}/{filename}")
+            if hashlib.sha256(data).hexdigest() != item["files"][filename].get("sha256"):
+                raise HAError("backup", "Контрольная сумма прошивки не совпадает")
+            return data
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as err:
+        raise HAError("backup", "Не удалось прочитать резервную копию") from err
+
+
+async def create_firmware_backup() -> dict:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    components, payloads = {}, {}
+    for component, spec in FW_COMPONENTS.items():
+        files = {}
+        if spec["kind"] == "rp":
+            data = await rp_uf2(component)
+            payloads[f"firmware/{component}/firmware.uf2"] = data
+            files["firmware.uf2"] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        else:
+            for filename in spec["files"]:
+                data = await esp_part(component, filename)
+                payloads[f"firmware/{component}/{filename}"] = data
+                files[filename] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        components[component] = {"title": spec["title"], "kind": spec["kind"], "files": files}
+    manifest = {"format": "boilernaya-firmware-backup", "version": 1, "id": stamp,
+                "created": datetime.now(timezone.utc).isoformat(), "components": components}
+    os.makedirs(FW_BACKUP_DIR, exist_ok=True)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        for name, data in payloads.items():
+            z.writestr(name, data)
+    tmp = _backup_path(stamp) + ".tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(buf.getvalue())
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, _backup_path(stamp))
+    return {"id": stamp, "created": manifest["created"], "components": components, "size": len(buf.getvalue())}
+
+
+def list_firmware_backups() -> list[dict]:
+    out = []
+    try:
+        names = sorted((n for n in os.listdir(FW_BACKUP_DIR) if n.endswith(".zip")), reverse=True)
+    except OSError:
+        return out
+    for name in names:
+        try:
+            with zipfile.ZipFile(os.path.join(FW_BACKUP_DIR, name), "r") as z:
+                m = json.loads(z.read("manifest.json"))
+            if m.get("format") == "boilernaya-firmware-backup" and m.get("version") == 1:
+                out.append({"id": m["id"], "created": m["created"], "components": m["components"]})
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            LOG.warning("Пропускаю повреждённую резервную копию %s", name)
+    return out
+
+
+@routes.get("/api/firmware-backups")
+async def api_firmware_backups(_req):
+    return ok({"backups": list_firmware_backups(), "components": FW_COMPONENTS})
+
+
+@routes.post("/api/firmware-backups")
+async def api_firmware_backup_create(_req):
+    try:
+        return ok(await create_firmware_backup())
+    except (HAError, OSError) as err:
+        LOG.exception("Создание резервной копии прошивок")
+        return fail(getattr(err, "message", str(err)))
+
+
 @routes.get("/api/esp32/{module}/{name}")
 async def api_esp32_part(req):
     """Части прошивки модуля ESP32-S3 (экран, термостат) для записи из браузера или скачивания."""
     m, n = req.match_info["module"], req.match_info["name"]
     try:
-        data = await esp_part(m, n)
+        data = await esp_part(m, n, req.query.get("backup"))
     except HAError as err:
         return fail(err.message)
     fname = f"{m}_app_0x10000.bin" if n == "firmware.bin.gz" else f"{m}_{n.replace('.bin', '')}_0x{ESP_PARTS[n]:X}.bin"
@@ -1305,7 +1411,7 @@ async def api_esp32_part(req):
 @routes.get("/api/rp/uf2/{module}")
 async def api_rp_uf2(req):
     try:
-        data = await rp_uf2(req.match_info["module"])
+        data = await rp_uf2(req.match_info["module"], req.query.get("backup"))
     except HAError as err:
         return fail(err.message)
     return web.Response(body=data, content_type="application/octet-stream",
@@ -1326,7 +1432,7 @@ async def api_esp32_ports(_req):
     return ok({"ports": ports})
 
 
-async def _espjob(module: str, port: str, net: dict) -> None:
+async def _espjob(module: str, port: str, net: dict, backup_id: str | None = None) -> None:
     import espflash
     loop = asyncio.get_running_loop()
 
@@ -1334,7 +1440,7 @@ async def _espjob(module: str, port: str, net: dict) -> None:
         ESPJOB.update(text=text, pct=pct)
     try:
         ESPJOB.update(state="run", text="скачиваю прошивку…", pct=0)
-        parts = [(addr, await esp_part(module, name)) for name, addr in ESP_PARTS.items()]
+        parts = [(addr, await esp_part(module, name, backup_id)) for name, addr in ESP_PARTS.items()]
         await loop.run_in_executor(None, espflash.flash, parts, port, progress)
         if net.get("ssid"):
             ESPJOB.update(text="передаю WiFi на плату…", pct=100)
@@ -1364,7 +1470,7 @@ async def api_esp32_flash(req):
     if net.get("host") is not None:
         s = load_settings(); s["screen_host"] = net.get("host") or ""; save_settings(s)
     ESPJOB.update(state="run", text="начинаю…", pct=0, module=b["module"])
-    asyncio.get_running_loop().create_task(_espjob(b["module"], b["port"], net))
+    asyncio.get_running_loop().create_task(_espjob(b["module"], b["port"], net, b.get("backup_id")))
     return ok({})
 
 
@@ -1398,7 +1504,7 @@ async def api_rp_flash(req):
     import rpflash
     b = await req.json()
     try:
-        data = await rp_uf2(b.get("module", ""))
+        data = await rp_uf2(b.get("module", ""), b.get("backup_id"))
         res = await asyncio.get_running_loop().run_in_executor(None, rpflash.flash_uf2, data, b.get("board") or None)
     except HAError as err:
         return fail(err.message)
