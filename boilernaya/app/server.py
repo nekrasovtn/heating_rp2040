@@ -1981,6 +1981,11 @@ def _extract_beta(blob: bytes) -> str:
     with open(os.path.join(BETA_DIR, "version"), "w", encoding="utf-8") as fh:
         fh.write(ver)
     open(os.path.join(BETA_DIR, "enabled"), "w").close()
+    for marker in ("rollback", "rollback_store_version"):
+        try:
+            os.remove(os.path.join(BETA_DIR, marker))
+        except OSError:
+            pass
     try:
         os.remove(os.path.join(BETA_DIR, "failed"))
     except OSError:
@@ -2028,10 +2033,11 @@ async def api_channel(req):
         restart = True
     elif ch == "stable" and (s.get("channel") == "beta" or RUNNING_BETA):
         s["channel"] = "stable"
-        try:
-            os.remove(os.path.join(BETA_DIR, "enabled"))
-        except OSError:
-            pass
+        for marker in ("enabled", "rollback", "rollback_store_version"):
+            try:
+                os.remove(os.path.join(BETA_DIR, marker))
+            except OSError:
+                pass
         restart = RUNNING_BETA
     save_settings(s)
     _versions_cache.update(t=0, data=None)
@@ -2043,10 +2049,10 @@ async def api_channel(req):
 
 
 async def _beta_outdated_check() -> None:
-    """Из магазина поставили версию не старее беты - бета больше не нужна: работаем на версии из магазина.
-
-    Раньше в бета-канале обновление из магазина «не применялось» - продолжала работать старая бета."""
+    """Бета уступает версии магазина; явный откат приложения не отменяется этой проверкой."""
     await asyncio.sleep(5)
+    if os.path.exists(os.path.join(BETA_DIR, "rollback")):
+        return
     try:
         info = await app_info() or {}
         beta, store = info.get("beta_version"), info.get("version")
