@@ -247,7 +247,7 @@ class Valve3Way {
 public:
   void begin();
   // Учитываем состояние выходов реле и время хода клапана.
-  void update(SystemState& state, IoBoard& io, bool boilerPriority, unsigned long nowMs);
+  void update(SystemState& state, IoBoard& io, bool boilerPriority, unsigned long nowMs, bool boilerOff = true);
   bool isIdle() const { return _phase == IDLE; }
 private:
   enum Phase { IDLE, MOVING_TO_DHW, MOVING_TO_HEATING };
@@ -257,7 +257,8 @@ private:
   int8_t _knownPosition = -1;
 };
 
-void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs);
+class OtLink;
+void applyHeatingOutputs(SystemState& state, IoBoard& io, OtLink* ot = nullptr);
 
 class PumpController {
 public:

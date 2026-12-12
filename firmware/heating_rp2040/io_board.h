@@ -21,7 +21,7 @@ public:
     // платы берётся из карты выходов (out_map.h); функция без выхода - ничего не шлём.
     bool setOutput(uint8_t func, bool on);
     bool outputApplied(uint8_t func, bool on) const;
-    void pollOutputs(unsigned long nowMs);
+    void pollOutputs();
     void allOff();                                        // v7.1: выключить всё (смена карты выходов)
     // v7.1: входы платы (запросы комнатных термостатов). pollInputs - раз в ~1 с, если есть зоны со входами.
     void pollInputs();

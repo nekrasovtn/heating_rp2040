@@ -1,11 +1,13 @@
 #include "ot_link.h"
 #include "config.h"
 
-void OtLink::update(const SystemState& st, unsigned long nowMs) {
-  bool want = st.boilerDemandOn;
+bool OtLink::update(bool want, unsigned long nowMs) {
   if (!_sent || want != _sentVal || nowMs - _lastSendMs >= 10000UL) {
     if (_mb.writeSingleCoil(OPENTHERM_ADDR, 0, want) == 0) { _sent = true; _sentVal = want; _fails = 0; _ok = true; }
-    else if (++_fails >= 3) { _ok = false; _fails = 3; }
+    else {
+      _sent = false;  // A lost reply leaves the permission at the module unknown.
+      if (++_fails >= 3) { _ok = false; _fails = 3; }
+    }
     _lastSendMs = nowMs;
   }
   if (nowMs - _lastReadMs >= 5000UL) {
@@ -16,4 +18,5 @@ void OtLink::update(const SystemState& st, unsigned long nowMs) {
     if (_mb.readDiscreteInputs(OPENTHERM_ADDR, 0, di, 1) == 0) _flame = di[0];
     if (_mb.readHoldingRegisters(OPENTHERM_ADDR, 0, &sp, 1) == 0) _set = (int16_t)sp;
   }
+  return _sent && _sentVal == want;
 }

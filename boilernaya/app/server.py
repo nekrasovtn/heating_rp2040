@@ -2511,8 +2511,32 @@ async def api_press(req):
     msg = {"type": "call_service", "domain": dom, "service": svc, "target": {"entity_id": eid}}
     if dom == "update":
         # update.install ждёт завершения прошивки, поэтому запускаем его отдельной задачей.
-        async def install(_report):
+        async def install(report):
+            path = f"/states/{eid}"
+            before = await ha.rest("GET", path)
+            target = (before.get("attributes") or {}).get("latest_version")
+            if not target or before.get("state") in ("unknown", "unavailable"):
+                raise ValueError("Home Assistant не сообщил доступную версию прошивки")
             await ha.call(msg, timeout=7200)
+            report(f"Ожидаю подтверждения версии {target} от контроллера")
+            clock = asyncio.get_running_loop().time
+            deadline = clock() + 7200
+            last_active = clock()
+            while clock() < deadline:
+                try:
+                    state = await asyncio.wait_for(ha.rest("GET", path), timeout=10)
+                except (HAError, TimeoutError, aiohttp.ClientError):
+                    state = {}
+                attrs = state.get("attributes") or {}
+                online = state.get("state") in ("on", "off")
+                if online and attrs.get("installed_version") == target:
+                    return {"version": target}
+                if online and attrs.get("in_progress"):
+                    last_active = clock()
+                elif clock() - last_active >= 180:
+                    break
+                await asyncio.sleep(3)
+            raise ValueError(f"Контроллер не подтвердил установку версии {target}")
 
         job_id, task = start_component_job(install, entity_id=eid)
         await asyncio.sleep(3)

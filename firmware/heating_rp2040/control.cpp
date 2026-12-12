@@ -419,6 +419,9 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
 
   state.valve3wPosition = 2;
   const bool toDhw = _phase == MOVING_TO_DHW;
+  const bool driveStillApplied = io.outputApplied(CH_VALVE3W_OPEN, toDhw) &&
+                                 io.outputApplied(CH_VALVE3W_CLOSE, !single && !toDhw);
+  if (!driveStillApplied) _driveAccepted = false;
   const bool elapsed = _driveAccepted &&
     nowMs - _moveStartMs >= VALVE3W_TRAVEL_TIME_MS + VALVE3W_OVERRUN_MS;
   if (!elapsed) {
@@ -436,10 +439,7 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
     return;
   }
 
-  // Verify that the drive command was still in effect before completing the move.
-  const bool driveStillApplied = io.outputApplied(CH_VALVE3W_OPEN, toDhw) &&
-                                 io.outputApplied(CH_VALVE3W_CLOSE, !single && !toDhw);
-  if (!driveStillApplied || !io.setOutput(CH_VALVE3W_OPEN, single && toDhw) ||
+  if (!io.setOutput(CH_VALVE3W_OPEN, single && toDhw) ||
       !io.setOutput(CH_VALVE3W_CLOSE, false)) {
     _driveAccepted = false;
     return;
@@ -449,7 +449,7 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
   _phase = IDLE;
 }
 
-void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs) {
+void applyHeatingOutputs(SystemState& state, IoBoard& io) {
   const bool onFloor = state.valve3wPosition == 0;
   const bool onTank = state.valve3wPosition == 1;
   const bool floorPump = onFloor && state.pumpFloorOn;
@@ -472,7 +472,7 @@ void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs) {
     if (ok && demandReady()) ok = io.setOutput(CH_BOILER_DEMAND, true);
   }
   ok &= io.setOutput(CH_PUMP_RECIRC, state.pumpRecircOn);
-  io.pollOutputs(nowMs);
+  io.pollOutputs();
 
   if (!ok || !io.isLinkHealthy()) state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
   else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;

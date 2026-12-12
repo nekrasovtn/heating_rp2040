@@ -255,7 +255,7 @@ private:
   int8_t _knownPosition = -1;
 };
 
-void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs);
+void applyHeatingOutputs(SystemState& state, IoBoard& io);
 
 class PumpController {
 public:

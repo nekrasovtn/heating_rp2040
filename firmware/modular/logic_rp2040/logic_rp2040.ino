@@ -363,9 +363,8 @@ void loop() {
 
   // 4. Физические выходы
   if (now - lastIoApply >= IO_POLL_PERIOD_MS) {
-    valve3w.update(state, ioBoard, state.boilerPriority, now);
-    applyHeatingOutputs(state, ioBoard, millis());
-    if (BOILER.otEnabled()) otLink.update(state, millis());
+    valve3w.update(state, ioBoard, state.boilerPriority, now, !BOILER.otEnabled() || otLink.offConfirmed());
+    applyHeatingOutputs(state, ioBoard, BOILER.otEnabled() ? &otLink : nullptr);
     lastIoApply = now;
   }
 

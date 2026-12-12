@@ -19,7 +19,8 @@ public:
   explicit OtLink(HeatingBus& m) : _mb(m) {}
   // Каждый шаг управления: отправить разрешение при изменении (и повторять раз в 10 с),
   // раз в 5 с прочитать состояние котла.
-  void update(const SystemState& st, unsigned long nowMs);
+  bool update(bool permitHeat, unsigned long nowMs);
+  bool offConfirmed() const { return _sent && !_sentVal; }
   bool  linkOk() const { return _ok; }
   void  disable() { _ok = false; _sent = false; _flame = false; _temp = _set = NAN; }   // v7.2: котёл без модуля OpenTherm
   bool  flame() const { return _flame; }

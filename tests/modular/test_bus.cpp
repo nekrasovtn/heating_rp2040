@@ -257,12 +257,12 @@ int main() {
 
   printf("5. Котёл через модуль OpenTherm\n");
   { OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true;
-    ot.update(st, millis());
+    ot.update(st.boilerDemandOn, millis());
     CHECK(otRegs.permit && ot.linkOk(), "запрос тепла -> разрешение котлу (катушка 0 модуля 56)");
     CHECK(ot.flame() && fabs(ot.boilerTemp() - 61) < 0.1 && fabs(ot.boilerSetpoint() - 65) < 0.1, "читаются пламя, температура и уставка котла");
-    st.boilerDemandOn = false; g_nowUs += 100000; ot.update(st, millis());
+    st.boilerDemandOn = false; g_nowUs += 100000; ot.update(st.boilerDemandOn, millis());
     CHECK(!otRegs.permit, "запрос снят - котлу запрещено");
-    otRegs.permit = true; g_nowUs += 11000000; ot.update(st, millis());
+    otRegs.permit = true; g_nowUs += 11000000; ot.update(st.boilerDemandOn, millis());
     CHECK(!otRegs.permit, "если модуль OpenTherm перезагрузился - команда повторяется (раз в 10 с)"); }
 
   printf("6. Переход с примера: модуль температур прежней прошивки\n");
@@ -319,14 +319,14 @@ int main() {
   { g_fs.files.erase("/boiler.dat"); BoilerCfg b; b.begin();
     CHECK(b.otEnabled() && b.s().fuel == 1 && b.s().pmin10 == 68 && b.s().pmax10 == 200, "по умолчанию: газ, модуль OpenTherm, 6,8–20 кВт");
     OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true; st.valve3wPosition = 0;
-    otRegs.temp = 61; otRegs.set = 65; otRegs.flame = true; g_nowUs += 6000000; ot.update(st, millis());
+    otRegs.temp = 61; otRegs.set = 65; otRegs.flame = true; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis());
     float kw = b.update(st, ot, 3.0f, millis());
     CHECK(b.heating() && fabs(kw - (6.8f + 13.2f * 0.4f)) < 0.01, "пламя, вода 61° при уставке 65° -> модуляция 40 %, 12,1 кВт");
-    otRegs.temp = 40; g_nowUs += 6000000; ot.update(st, millis());
+    otRegs.temp = 40; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis());
     CHECK(fabs(b.update(st, ot, 3.0f, millis()) - 20.0f) < 0.01, "вода далеко ниже уставки - полная мощность 20 кВт");
-    otRegs.flame = false; g_nowUs += 6000000; ot.update(st, millis());
+    otRegs.flame = false; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis());
     CHECK(b.update(st, ot, 3.0f, millis()) == 0.0f && !b.heating(), "запрос есть, но пламени нет (котёл добрал до уставки) - газ не идёт");
-    otRegs.flame = true; st.valve3wPosition = 1; g_nowUs += 6000000; ot.update(st, millis()); b.update(st, ot, 3, millis());
+    otRegs.flame = true; st.valve3wPosition = 1; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis()); b.update(st, ot, 3, millis());
     g_nowUs += 30000000; b.update(st, ot, 3, millis());
     b.poll(mb, 16, ot);
     uint32_t dhw = espRegs.h[0x0618 + 17] | (uint32_t)espRegs.h[0x0618 + 18] << 16;
@@ -427,7 +427,7 @@ int main() {
   { static newot::OtRegs nr; other.~BnSlave(); new (&other) BnSlave(); otherPort.rx.clear();
     other.begin(otherPort, 9600, 56, &nr, BnModuleInfo{BN_TYPE_OPENTHERM, 100, 1});
     newot::g_water10 = 587; newot::g_set10 = 650; newot::g_flame = true; newot::g_link = true;
-    OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true; g_nowUs += 6000000; ot.update(st, millis());
+    OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis());
     CHECK(newot::g_permit && ot.linkOk(), "запрос тепла -> разрешение (катушка 0), как с прежней прошивкой");
     CHECK(ot.flame() && fabs(ot.boilerTemp() - 58) < 0.1 && fabs(ot.boilerSetpoint() - 65) < 0.1, "пламя, вода 58° (целое, как в примере), уставка 65°");
     uint16_t p[8]; CHECK(mb.readInputRegisters(56, 0xFF00, p, 8) == 0 && p[1] == BN_TYPE_OPENTHERM, "есть паспорт - модуль обновляется по шине");
@@ -463,7 +463,7 @@ int main() {
   { thermoRegs.n = 32; Thermostats th(mb); OtLink ot(mb); SystemState st{};
     st.zoneAirSensorOk[0] = true; st.zoneAirTemp[0] = 21.0f; st.zoneSetpoint[0] = 22.0f; st.zoneDutyPct[0] = 37.4f;
     st.supplyTemp = 38.2f; st.boilerTemp = 51.0f; st.haOutdoorDelta = -2.5f; st.pumpFloorOn = true; st.boilerDemandOn = true; st.totalDutyPct = 30;
-    otRegs.flame = true; otRegs.temp = 61; g_nowUs += 6000000; ot.update(st, millis());
+    otRegs.flame = true; otRegs.temp = 61; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis());
     for (int i = 0; i < 40; i++) { g_nowUs += 400000; th.update(st, ot, millis()); }
     CHECK(th.present(0) && (thermoRegs.hr[24] & 1) && (thermoRegs.hr[24] & 2) && (thermoRegs.hr[24] & 4), "флаги: пламя, запрос тепла, насос пола");
     CHECK(thermoRegs.hr[25] == 382 && thermoRegs.hr[26] == 510 && thermoRegs.hr[27] == (uint16_t)lroundf(ot.boilerTemp() * 10) && thermoRegs.hr[28] == 37 && (int16_t)thermoRegs.hr[29] == -25 && thermoRegs.hr[31] == 30,
@@ -502,7 +502,7 @@ int main() {
     };
     auto pass = [&](Valve3Way& valve, SystemState& state, bool dhw, int ms) {
       g_nowUs += 1000UL * ms;
-      io.pollOutputs(millis());
+      io.pollOutputs();
       valve.update(state, io, dhw, millis());
     };
     SystemState st{};
@@ -535,23 +535,64 @@ int main() {
     CHECK(st.valve3wPosition == 0 && !relayRegs.c[11] && !relayRegs.c[12], "переход с бойлера на пол завершён");
 
     st.boilerDemandOn = st.pumpFloorOn = st.zoneValveOn[0] = true;
-    applyHeatingOutputs(st, io, millis());
+    applyHeatingOutputs(st, io);
     CHECK(relayRegs.c[0] && relayRegs.c[7] && !relayRegs.c[8] && relayRegs.c[10], "зона и насос пола подтверждены до запроса котлу");
 
     st.boilerDemandOn = st.pumpFloorOn = st.zoneValveOn[0] = false;
     relayPort.peers.clear();
-    applyHeatingOutputs(st, io, millis());
+    applyHeatingOutputs(st, io);
     CHECK(!relayRegs.c[10] && relayRegs.c[0] && relayRegs.c[7], "при потере ответа об отключении котла зона и насос ещё открыты");
     relayPort.peers = {&masterPort};
-    applyHeatingOutputs(st, io, millis());
+    applyHeatingOutputs(st, io);
     CHECK(!relayRegs.c[10] && !relayRegs.c[0] && !relayRegs.c[7], "после подтверждения отключения котла зона и насос выключены");
 
     st.valve3wPosition = 2;
     st.boilerDemandOn = st.pumpFloorOn = st.pumpBoilerOn = true;
-    applyHeatingOutputs(st, io, millis());
+    applyHeatingOutputs(st, io);
     CHECK(!relayRegs.c[10] && !relayRegs.c[7] && !relayRegs.c[8], "при неизвестной позиции клапана запрос и оба насоса выключены");
   }
 
+  {
+    IoBoard cold(mb);
+    Valve3Way valve;
+    valve.begin();
+    SystemState st{};
+    st.valve3wPosition = 2;
+    for (int i=0; i<180; ++i) {
+      g_nowUs += 50000;
+      valve.update(st, cold, false, millis());
+      applyHeatingOutputs(st, cold);
+    }
+    CHECK(st.valve3wPosition == 0, "COLD BOOT: floor position after 180 valve + outputs cycles");
+    CHECK(cold.outputApplied(CH_BOILER_DEMAND, false), "COLD BOOT: fresh OFF acknowledgement retained");
+  }
+  {
+    IoBoard clean(mb);
+    Valve3Way valve;
+    valve.begin();
+    SystemState st{};
+    st.valve3wPosition = 2;
+    clean.setOutput(CH_BOILER_DEMAND, false);
+    clean.setOutput(CH_PUMP_FLOOR, false);
+    clean.setOutput(CH_PUMP_BOILER, false);
+    valve.update(st, clean, true, millis());
+    const unsigned long start = millis();
+    g_nowUs += 2500000;
+    relayRegs.c[11] = false;
+    for (int i=0; i<5; ++i) {
+      g_nowUs+=350000; clean.pollOutputs();
+    }
+    CHECK(!clean.outputApplied(CH_VALVE3W_OPEN, true), "drive interruption detected");
+    valve.update(st, clean, true, millis());
+    const unsigned long restart = millis();
+    while (millis()-start < VALVE3W_TRAVEL_TIME_MS+VALVE3W_OVERRUN_MS+300) {
+      g_nowUs+=50000;
+      clean.pollOutputs();
+      valve.update(st, clean, true, millis());
+    }
+    CHECK(millis()-restart < VALVE3W_TRAVEL_TIME_MS+VALVE3W_OVERRUN_MS && st.valve3wPosition == 2,
+      "interrupted drive must receive a full new travel interval");
+  }
   printf("20. Регистры платы гальванической развязки\n");
   {
     espRegs.h[REG_OUTCMD_BASE] = 3;
@@ -561,7 +602,23 @@ int main() {
     relayRegs.holdingOutputChanges = false;
     CHECK(!io.setOutput(CH_PUMP_FLOOR, false) && !io.outputApplied(CH_PUMP_FLOOR, false),
           "ответ записи не подтверждает выключение, если чтение показывает включённое реле");
+    other.begin(otherPort, 9600, 56, &otRegs, BnModuleInfo{BN_TYPE_OPENTHERM, 100, 0});
+    OtLink guardedOt(mb);
+    SystemState requested{};
+    requested.valve3wPosition = 1;
+    requested.boilerDemandOn = requested.pumpBoilerOn = true;
+    applyHeatingOutputs(requested, io, &guardedOt);
+    CHECK(!otRegs.permit, "OpenTherm stays off when pump readback disagrees");
     relayRegs.holdingOutputChanges = true;
+    applyHeatingOutputs(requested, io, &guardedOt);
+    CHECK(otRegs.permit && relayRegs.c[8] && !relayRegs.c[7], "OpenTherm enabled with confirmed DHW circulation");
+    requested.boilerDemandOn = requested.pumpBoilerOn = false;
+    otherPort.peers.clear();
+    applyHeatingOutputs(requested, io, &guardedOt);
+    CHECK(relayRegs.c[8] && !guardedOt.offConfirmed(), "pump held on lost OpenTherm disable acknowledgement");
+    otherPort.peers = {&masterPort};
+    applyHeatingOutputs(requested, io, &guardedOt);
+    CHECK(!otRegs.permit && !relayRegs.c[8], "OpenTherm off before circulation stops");
     CHECK(io.setOutput(CH_PUMP_FLOOR, false) && !relayRegs.c[7], "повторное выключение подтверждено чтением");
     relayRegs.holdingReadSupported = false;
     CHECK(io.setOutput(CH_PUMP_FLOOR, true) && relayRegs.c[7], "плата с явным отказом чтения допускает подтверждение записи");

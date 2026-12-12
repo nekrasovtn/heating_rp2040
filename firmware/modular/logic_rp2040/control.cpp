@@ -1,4 +1,5 @@
 #include "out_map.h"
+#include "ot_link.h"
 #include "control.h"
 #include "climate.h"
 
@@ -387,7 +388,7 @@ void Valve3Way::begin() {
   _driveAccepted = false;
 }
 
-void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, unsigned long nowMs) {
+void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, unsigned long nowMs, bool boilerOff) {
   const int8_t target = boilerPriority ? 1 : 0;
   const bool single = OUT.valveMode() == OUT_VALVE_SINGLE;
   if (!io.isLinkHealthy()) {
@@ -408,7 +409,7 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
 
     state.valve3wPosition = _knownPosition < 0 ? 2 : _knownPosition;
     // Keep the old flow path during pump overrun and wait for the output commands.
-    if (state.boilerDemandOn || !io.outputApplied(CH_BOILER_DEMAND, false) ||
+    if (!boilerOff || state.boilerDemandOn || !io.outputApplied(CH_BOILER_DEMAND, false) ||
         state.pumpFloorOn || state.pumpBoilerOn ||
         !io.outputApplied(CH_PUMP_FLOOR, false) || !io.outputApplied(CH_PUMP_BOILER, false))
       return;
@@ -419,6 +420,9 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
 
   state.valve3wPosition = 2;
   const bool toDhw = _phase == MOVING_TO_DHW;
+  const bool driveStillApplied = io.outputApplied(CH_VALVE3W_OPEN, toDhw) &&
+                                 io.outputApplied(CH_VALVE3W_CLOSE, !single && !toDhw);
+  if (!driveStillApplied) _driveAccepted = false;
   const bool elapsed = _driveAccepted &&
     nowMs - _moveStartMs >= VALVE3W_TRAVEL_TIME_MS + VALVE3W_OVERRUN_MS;
   if (!elapsed) {
@@ -436,10 +440,7 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
     return;
   }
 
-  // Verify that the drive command was still in effect before completing the move.
-  const bool driveStillApplied = io.outputApplied(CH_VALVE3W_OPEN, toDhw) &&
-                                 io.outputApplied(CH_VALVE3W_CLOSE, !single && !toDhw);
-  if (!driveStillApplied || !io.setOutput(CH_VALVE3W_OPEN, single && toDhw) ||
+  if (!io.setOutput(CH_VALVE3W_OPEN, single && toDhw) ||
       !io.setOutput(CH_VALVE3W_CLOSE, false)) {
     _driveAccepted = false;
     return;
@@ -449,13 +450,13 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
   _phase = IDLE;
 }
 
-void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs) {
+void applyHeatingOutputs(SystemState& state, IoBoard& io, OtLink* ot) {
   const bool onFloor = state.valve3wPosition == 0;
   const bool onTank = state.valve3wPosition == 1;
   const bool floorPump = onFloor && state.pumpFloorOn;
   const bool tankPump = onTank && state.pumpBoilerOn;
   const auto demandReady = [&]() {
-    return state.boilerDemandOn &&
+    return state.boilerDemandOn && (!ot || OUT.ch(onTank ? CH_PUMP_BOILER : CH_PUMP_FLOOR)) &&
       ((floorPump && io.outputApplied(CH_PUMP_FLOOR, true) &&
         io.outputApplied(CH_PUMP_BOILER, false)) ||
        (tankPump && io.outputApplied(CH_PUMP_BOILER, true) &&
@@ -463,7 +464,9 @@ void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs) {
   };
 
   // Keep the existing flow path if we cannot confirm that heat was disabled.
-  bool ok = demandReady() || io.setOutput(CH_BOILER_DEMAND, false);
+  const bool flowReady = demandReady();
+  bool ok = flowReady || io.setOutput(CH_BOILER_DEMAND, false);
+  if (ot && !flowReady) ok &= ot->update(false, millis());
   if (ok) {
     for (uint8_t i = 0; i < ZONE_COUNT; i++)
       ok &= io.setOutput(ZONES[i].relayChannel, state.zoneValveOn[i]);
@@ -472,7 +475,9 @@ void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs) {
     if (ok && demandReady()) ok = io.setOutput(CH_BOILER_DEMAND, true);
   }
   ok &= io.setOutput(CH_PUMP_RECIRC, state.pumpRecircOn);
-  io.pollOutputs(nowMs);
+  io.pollOutputs();
+  if (ot && (flowReady || (ok && demandReady())))
+    ok &= ot->update(ok && demandReady(), millis());
 
   if (!ok || !io.isLinkHealthy()) state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
   else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;

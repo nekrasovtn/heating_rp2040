@@ -79,7 +79,8 @@ bool IoBoard::setOutput(uint8_t func, bool on) {
   return true;
 }
 
-void IoBoard::pollOutputs(unsigned long nowMs) {
+void IoBoard::pollOutputs() {
+  const unsigned long nowMs = millis();
   if (_haveResponse && nowMs - _lastOkMs > MODBUS_COMM_FAULT_TIMEOUT_MS) _knownValid = 0;
   if (nowMs - _lastOutputPollMs < 350UL) return;
   _lastOutputPollMs = nowMs;

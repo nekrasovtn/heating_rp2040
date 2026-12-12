@@ -306,7 +306,7 @@ void loop() {
   // 4. Физические выходы
   if (now - lastIoApply >= IO_POLL_PERIOD_MS) {
     valve3w.update(state, ioBoard, state.boilerPriority, now);
-    applyHeatingOutputs(state, ioBoard, millis());
+    applyHeatingOutputs(state, ioBoard);
     lastIoApply = now;
   }
 
