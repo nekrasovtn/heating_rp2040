@@ -2510,7 +2510,6 @@ async def api_press(req):
     svc = "press" if dom == "button" else "install"
     msg = {"type": "call_service", "domain": dom, "service": svc, "target": {"entity_id": eid}}
     if dom == "update":
-        msg["service_data"] = {"force": True}
         # update.install ждёт завершения прошивки, поэтому запускаем его отдельной задачей.
         async def install(_report):
             await ha.call(msg, timeout=7200)
