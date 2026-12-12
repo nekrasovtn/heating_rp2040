@@ -40,6 +40,15 @@ function fl(d, cls, on, {fast = false, dash = false, small = false} = {}) {
 function pp(d, cls, on, {fast = false} = {}) {
   return `<path class="pf ${cls} ${on ? "" : "off"}" d="${d}"/>${on ? `<path class="dt s ${cls} ${fast ? "f" : ""}" d="${d}"/>` : ""}`;
 }
+/** Легенда цветных труб на схеме. */
+function planLegend(x, y, items) {
+  let cx = x;
+  return items.map(([cls, label, dash]) => {
+    const item = `<g transform="translate(${cx},${y})"><path d="M0 0 H22" class="pf ${cls}" ${dash ? `stroke-dasharray="4 4"` : ""}/><text x="28" y="4" class="l">${label}</text></g>`;
+    cx += 40 + label.length * 6.6;
+    return item;
+  }).join("");
+}
 /** Кольцо прогресса (0..100). */
 function ringS(r, pct, color, w = 6) {
   const p = clamp(pct ?? 0, 0, 100);
