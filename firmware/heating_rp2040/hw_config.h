@@ -20,7 +20,7 @@
 //       питание), при следующей загрузке проба тоже отменяется.
 // =======================================================================
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 
 #define HW_TRIAL_MS        120000UL   // сколько ждать связи с новыми значениями
 #define REG_HWCMD_BASE     0x05A0     // ESP -> RP: 0 счётчик команды, 1 адрес реле, 2 TX, 3 RX, 4 вывод 1-Wire
@@ -55,7 +55,7 @@ public:
   const HwValues& v() const { return _v; }
   uint8_t espAddr() const;
   // Раз в несколько секунд: команда из HA, подтверждение/откат пробы, статус в ESP.
-  void poll(ModbusRTUMaster& mb, bool ioOk, bool espOk, unsigned long nowMs);
+  void poll(HeatingBus& mb, bool ioOk, bool espOk, unsigned long nowMs);
   static bool valid(const HwValues& h);
   bool trial() const { return _trial; }
 private:

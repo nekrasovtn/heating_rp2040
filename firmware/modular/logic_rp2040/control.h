@@ -246,17 +246,18 @@ private:
 class Valve3Way {
 public:
   void begin();
-  // ИЗМЕНЕНО: клапан теперь ждёт РЕАЛЬНОГО выключения нужного насоса
-  // (pumpFloorOn/pumpBoilerOn в state), а не фиксированный таймер -
-  // см. .cpp. Параметр остался тот же (boilerPriority).
+  // Учитываем состояние выходов реле и время хода клапана.
   void update(SystemState& state, IoBoard& io, bool boilerPriority, unsigned long nowMs);
   bool isIdle() const { return _phase == IDLE; }
 private:
   enum Phase { IDLE, MOVING_TO_DHW, MOVING_TO_HEATING };
   Phase _phase = IDLE;
   unsigned long _moveStartMs = 0;
+  bool _driveAccepted = false;
   int8_t _knownPosition = -1;
 };
+
+void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs);
 
 class PumpController {
 public:

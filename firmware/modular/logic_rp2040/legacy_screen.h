@@ -26,14 +26,14 @@
 //       экрана: уставки всех зон, бойлер, рециркуляция, зима/лето.
 // =======================================================================
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "control.h"
 
 class OtLink;
 
 class LegacyScreen {
 public:
-  explicit LegacyScreen(ModbusRTUMaster& m) : _mb(m) {}
+  explicit LegacyScreen(HeatingBus& m) : _mb(m) {}
   // Раз в ~2 с. Возвращает true, если с экрана пришло изменение настроек.
   bool update(SystemState& st, const OtLink& ot, unsigned long nowMs);
   bool linkOk() const { return _ok; }
@@ -47,7 +47,7 @@ public:
 private:
   bool updateLegacy(SystemState& st, const OtLink& ot, unsigned long nowMs);
   bool updateExt(SystemState& st, const OtLink& ot, unsigned long nowMs, bool readMailbox);
-  ModbusRTUMaster& _mb;
+  HeatingBus& _mb;
   bool _extOk = false, _extHaveSeq = false;
   unsigned long _extRetryAt = 0, _extNamesAt = 0;
   uint16_t _extAlive = 0, _extSeq = 0;

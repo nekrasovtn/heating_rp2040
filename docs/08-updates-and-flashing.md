@@ -22,7 +22,7 @@
 1. Правки в `firmware/heating_rp2040/`, увеличить `FW_VERSION_CODE` в `config.h` (681 = 6.8.1).
 2. Arduino IDE → «Экспорт бинарного файла»: получить `.bin` и `.uf2`.
 3. `gzip -9 -n heating_rp2040.ino.bin` → `ota/firmware.bin.gz`; `.uf2` → `ota/firmware.uf2`.
-4. `ota/manifest.txt` (одна строка): `<размер .bin> <md5 .bin> <FW_VERSION_CODE>`.
+4. `ota/manifest.txt` (одна строка): `<размер firmware.bin.gz> <md5 firmware.bin.gz> <FW_VERSION_CODE>`.
 
 **ESP:**
 1. Правки в `esphome/boilernaya/…`.

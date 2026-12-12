@@ -1,6 +1,6 @@
 #include "ha_link.h"
 
-HaLink::HaLink(ModbusRTUMaster& modbus) : _modbus(modbus) {}
+HaLink::HaLink(HeatingBus& modbus) : _modbus(modbus) {}
 
 int16_t HaLink::tempToReg(float t) {
   if (isnan(t)) return TEMP_NAN_CODE;

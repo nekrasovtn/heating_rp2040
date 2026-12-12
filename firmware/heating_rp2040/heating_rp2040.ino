@@ -1,5 +1,5 @@
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "fw_update.h"
 #include "config.h"
 #include "control.h"
@@ -14,7 +14,8 @@
 #include "small_display.h"      // v7.2/7.4: маленький экран на плате (OLED 128×32), как в модулях примера          // v6.9: адреса и выводы, меняемые из HA
 #include "out_map.h"            // v7.1: карта выходов платы реле
 
-ModbusRTUMaster modbus(Serial2);
+heating::PicoUart rs485;
+HeatingBus modbus(rs485);
 FwUpdate fwUpdate(modbus);   // v6.6: обновление по воздуху
 IoBoard   ioBoard(modbus);
 HaLink    haLink(modbus);
@@ -106,27 +107,11 @@ void mirrorSensorInfo() {
   state.sensCmdResult  = sensors.lastCmdResult();
 }
 
-void applyOutputs() {
-  bool ok = true;
-  for (uint8_t i = 0; i < ZONE_COUNT; i++)
-    ok &= ioBoard.setOutput(ZONES[i].relayChannel, state.zoneValveOn[i]);
-  ok &= ioBoard.setOutput(CH_PUMP_FLOOR,    state.pumpFloorOn);
-  ok &= ioBoard.setOutput(CH_PUMP_BOILER,   state.pumpBoilerOn);
-  ok &= ioBoard.setOutput(CH_PUMP_RECIRC,   state.pumpRecircOn);
-  ok &= ioBoard.setOutput(CH_BOILER_DEMAND, state.boilerDemandOn);
-
-  if (!ok || !ioBoard.isLinkHealthy())
-       state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
-  else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;
-}
-
 void setup() {
   Serial.begin(115200);
   HW.begin();                  // v6.9: адреса/выводы из /hw.dat (или заводские из config.h)
-  Serial2.setTX(HW.v().txPin);
-  Serial2.setRX(HW.v().rxPin);
-  Serial2.begin(MODBUS_BAUD);
-  modbus.begin(MODBUS_BAUD);
+  rs485.begin(HW.v().txPin, HW.v().rxPin, MODBUS_BAUD);
+  modbus.begin(MODBUS_BAUD, HW.espAddr(), HW.v().ioAddr);
 
   // Значения по умолчанию для режима зон (используются, если в EEPROM ещё
   // ничего не сохранено - первая прошивка/чистая память). Далее могут
@@ -177,6 +162,77 @@ void setup() {
   lastSensorReq = bootMs;
 }
 
+// Local controls and relay commands run before each background exchange.
+void syncGateway(unsigned long now) {
+  static uint8_t slowStep = 0;
+  static bool lastWasFast = false;
+  const bool fastDue = now - lastHaSync >= HA_LINK_PERIOD_MS;
+  const bool sensorsDue = state.sensForcePush || now - lastSensPush >= SENSOR_PUSH_PERIOD_MS;
+  const bool slowDue = slowStep != 0 || now - lastClimSync >= CLIMATE_SYNC_PERIOD_MS;
+
+  if (fastDue && (!lastWasFast || (!sensorsDue && !slowDue))) {
+    bool okPull = haLink.pullSetpoints(state);
+    bool okPush = haLink.pushStatus(state);
+    if (!okPull || !okPush || !haLink.isLinkHealthy())
+         state.faultBits |= FAULT_BIT_ESP_COMM;
+    else state.faultBits &= ~FAULT_BIT_ESP_COMM;
+    // НОВОЕ: команда назначения/освобождения датчика из HA (кнопки на ESP)
+    if (state.sensCmdFresh) {
+      state.sensCmdFresh = false;
+      uint8_t r = sensors.handleCommand(state.sensCmdSeq, state.sensCmdAction,
+                                        state.sensCmdSlot, state.sensCmdAddr, now);
+      if (r != 0) {
+        mirrorSensorInfo();
+        state.sensForcePush = true;   // ответ в HA - сразу, не ждать таймера
+      }
+    }
+    lastHaSync = millis();
+    lastWasFast = true;
+    return;
+  }
+
+  lastWasFast = false;
+  if (sensorsDue) {
+    haLink.pushSensors(state);
+    lastSensPush = millis();
+    state.sensForcePush = false;
+    return;
+  }
+  if (!slowDue) return;
+
+  switch (slowStep) {
+    case 0:
+      haLink.pullClimate(state);
+      haLink.pushClimate(state);
+      break;
+    case 1:
+      haLink.pullClimate2(state);
+      haLink.pushClimate2(state);
+      break;
+    case 2:
+      haLink.pullSterilize(state);
+      haLink.pushSterilize(state);
+      break;
+    case 3:
+      fwUpdate.poll(state, now);
+      break;
+    case 4: {
+      const bool ioOk = HW.trial() ? ioBoard.probe() : true;
+      const uint32_t lastOk = haLink.lastOkMs();
+      const bool espOk = lastOk && now - lastOk < 10000UL;
+      HW.poll(modbus, ioOk, espOk, now);
+      break;
+    }
+    case 5:
+      OUT.poll(modbus, HW.espAddr(), ioBoard);
+      break;
+  }
+  if (++slowStep == 6) {
+    slowStep = 0;
+    lastClimSync = millis();
+  }
+}
+
 void loop() {
   unsigned long now = millis();
   state.uptimeSec = (now - bootMs) / 1000UL;
@@ -198,58 +254,9 @@ void loop() {
     mirrorSensorInfo();
   }
 
-  // 2. Обмен с ESP
-  if (now - lastHaSync >= HA_LINK_PERIOD_MS) {
-    bool okPull = haLink.pullSetpoints(state);
-    bool okPush = haLink.pushStatus(state);
-    if (!okPull || !okPush || !haLink.isLinkHealthy())
-         state.faultBits |= FAULT_BIT_ESP_COMM;
-    else state.faultBits &= ~FAULT_BIT_ESP_COMM;
-    // НОВОЕ: команда назначения/освобождения датчика из HA (кнопки на ESP)
-    if (state.sensCmdFresh) {
-      state.sensCmdFresh = false;
-      uint8_t r = sensors.handleCommand(state.sensCmdSeq, state.sensCmdAction,
-                                        state.sensCmdSlot, state.sensCmdAddr, now);
-      if (r != 0) {
-        mirrorSensorInfo();
-        state.sensForcePush = true;   // ответ в HA - сразу, не ждать таймера
-      }
-    }
-    // НОВОЕ: редкий блок про датчики (список новых + таблица слотов).
-    // Его сбой не влияет на флаг связи с ESP.
-    if (state.sensForcePush || now - lastSensPush >= SENSOR_PUSH_PERIOD_MS) {
-      haLink.pushSensors(state);
-      lastSensPush = now;
-      state.sensForcePush = false;
-    }
-    lastHaSync = now;
-  }
-
-  // 2b. v6: климатический блок (настройки/входы из HA, статус в HA). Редко,
-  // отдельной транзакцией; сбой НЕ влияет на флаг связи с ESP.
-  if (now - lastClimSync >= CLIMATE_SYNC_PERIOD_MS) {
-    haLink.pullClimate(state);
-    haLink.pushClimate(state);
-    haLink.pullClimate2(state);
-    haLink.pushClimate2(state);
-    haLink.pullSterilize(state);
-    haLink.pushSterilize(state);
-    fwUpdate.poll(state, now);   // v6.6: команда обновления / статус и версия в HA
-    {   // v6.9: адреса и выводы из HA, подтверждение/откат пробы
-      bool ioOk = HW.trial() ? ioBoard.probe() : true;   // проверяем плату только во время пробы
-      bool espOk = haLink.lastOkMs() && (long)(now - haLink.lastOkMs()) < 10000L;   // v7.0.1: отметка может быть позже now
-      HW.poll(modbus, ioOk, espOk, now);
-    }
-    OUT.poll(modbus, HW.espAddr(), ioBoard);   // v7.1: карта выходов из HA
-    lastClimSync = now;
-  }
-
   // 2b2. v6.7: часы RP и устаревание данных из HA (до логики управления)
   haLink.tick(state, now);
   smallDisplay.update(state, now);   // маленький экран (если есть)
-
-  // 2c. v6.6: шаг передачи прошивки (только во время обновления)
-  fwUpdate.step(now);
 
   // 3. Логика управления
   float dtSec = (now - lastControlMs) / 1000.0f;
@@ -299,9 +306,12 @@ void loop() {
   // 4. Физические выходы
   if (now - lastIoApply >= IO_POLL_PERIOD_MS) {
     valve3w.update(state, ioBoard, state.boilerPriority, now);
-    applyOutputs();
+    applyHeatingOutputs(state, ioBoard, millis());
     lastIoApply = now;
   }
+
+  syncGateway(millis());
+  fwUpdate.step(millis());
 
   // 5. НОВОЕ: настройки - не таймер "раз в 10с", а дебаунс внутри
   // SettingsStore (пишет во флеш только если что-то реально изменилось

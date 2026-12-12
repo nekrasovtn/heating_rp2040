@@ -6,7 +6,7 @@
 // флеша) переписывает программу. Обрыв/битый файл - RP остаётся на старой
 // прошивке. Никаких delay(): за один шаг - максимум одна запись и одно чтение.
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "config.h"
 #include "control.h"
 
@@ -36,7 +36,7 @@ enum FwState : uint8_t { FW_IDLE = 0, FW_RECV = 1, FW_VERIFY = 2, FW_REBOOT = 3,
 
 class FwUpdate {
 public:
-  explicit FwUpdate(ModbusRTUMaster& m) : _mb(m) {}
+  explicit FwUpdate(HeatingBus& m) : _mb(m) {}
   void begin();                                  // после монтирования LittleFS
   // Редкая проверка команды + публикация статуса (вызывать вместе с климатическим блоком)
   void poll(const SystemState& st, unsigned long nowMs);
@@ -49,7 +49,7 @@ private:
   bool readEspChunk(uint8_t* buf, uint16_t& len, unsigned long nowMs);
   void pushStatus();
   void fail(uint8_t err);
-  ModbusRTUMaster& _mb;
+  HeatingBus& _mb;
   uint8_t  _state = FW_IDLE, _err = 0;
   uint16_t _session = 0, _lastSeenSession = 0;
   bool     _haveSeen = false;

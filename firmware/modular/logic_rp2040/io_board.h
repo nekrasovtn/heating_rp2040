@@ -1,6 +1,6 @@
 #pragma once
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "config.h"
 
 // Интерфейс к плате гальванической развязки (16 DO / 16 DI) по RS485/Modbus RTU.
@@ -15,11 +15,13 @@
 
 class IoBoard {
 public:
-    explicit IoBoard(ModbusRTUMaster& modbus);
+    explicit IoBoard(HeatingBus& modbus);
 
     // Установить состояние ФУНКЦИИ (CH_ZONE_1..CH_VALVE3W_CLOSE). v7.1: номер выхода
     // платы берётся из карты выходов (out_map.h); функция без выхода - ничего не шлём.
     bool setOutput(uint8_t func, bool on);
+    bool outputApplied(uint8_t func, bool on) const;
+    void pollOutputs(unsigned long nowMs);
     void allOff();                                        // v7.1: выключить всё (смена карты выходов)
     // v7.1: входы платы (запросы комнатных термостатов). pollInputs - раз в ~1 с, если есть зоны со входами.
     void pollInputs();
@@ -31,20 +33,30 @@ public:
 
     // Счётчик подряд идущих неудачных обменов с платой (для FAULT_BIT_IO_BOARD_COMM).
     uint16_t consecutiveFailures() const { return _failCount; }
-    bool isLinkHealthy() const { return _failCount < MODBUS_RETRY_COUNT; }
+    bool isLinkHealthy() const {
+      return _haveResponse && _failCount < MODBUS_RETRY_COUNT &&
+             millis() - _lastOkMs <= MODBUS_COMM_FAULT_TIMEOUT_MS;
+    }
     bool probe();                                         // v6.9: проверить связь с платой
     unsigned long lastOkMs() const { return _lastOkMs; }  // когда последний раз плата ответила
 
 private:
-    ModbusRTUMaster& _modbus;
+    HeatingBus& _modbus;
     unsigned long _lastOkMs = 0;
     uint32_t _knownMask = 0;      // бит = 1, если выход включен (по нашим данным)
     uint32_t _knownValid = 0;
+    uint32_t _withoutReadback = 0;
+    unsigned long _lastOutputPollMs = 0;
+    bool _haveResponse = false;
+    uint8_t _polledOutput = 0;
     uint16_t _inMask = 0;
     bool     _inOk = false;
     uint8_t  _inFails = 0;     // бит = 1, если состояние выхода известно (после allOff - нет)
     uint16_t _failCount = 0;
 
     bool writeChannelRaw(uint8_t channel, bool on);
-    bool readChannelRaw(uint8_t channel, bool& outOn);
+    uint8_t readChannelRaw(uint8_t channel, bool& outOn);
+    bool readbackUnsupported(uint8_t error) const;
+    void markResponse();
+    void markFailure(uint32_t mask);
 };

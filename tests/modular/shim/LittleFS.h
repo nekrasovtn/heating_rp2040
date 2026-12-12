@@ -16,6 +16,7 @@ private:
 };
 struct LittleFSClass {
   bool begin() { return true; }
+  bool format() { g_fs.files.clear(); return true; }
   bool exists(const char* p) { return g_fs.files.count(p) > 0; }
   bool remove(const char* p) { return g_fs.files.erase(p) > 0; }
   bool rename(const char* a, const char* b) { if (!exists(a)) return false; g_fs.files[b] = g_fs.files[a]; g_fs.files.erase(a); return true; }

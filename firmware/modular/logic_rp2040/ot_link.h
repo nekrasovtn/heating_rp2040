@@ -11,12 +11,12 @@
 //  одновременно, если подключено в карте выходов).
 // =======================================================================
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "control.h"
 
 class OtLink {
 public:
-  explicit OtLink(ModbusRTUMaster& m) : _mb(m) {}
+  explicit OtLink(HeatingBus& m) : _mb(m) {}
   // Каждый шаг управления: отправить разрешение при изменении (и повторять раз в 10 с),
   // раз в 5 с прочитать состояние котла.
   void update(const SystemState& st, unsigned long nowMs);
@@ -26,7 +26,7 @@ public:
   float boilerTemp() const { return _temp; }
   float boilerSetpoint() const { return _set; }
 private:
-  ModbusRTUMaster& _mb;
+  HeatingBus& _mb;
   bool _sent = false, _sentVal = false, _ok = false, _flame = false;
   uint8_t _fails = 0;
   float _temp = NAN, _set = NAN;

@@ -382,61 +382,100 @@ void BoilerController::update(SystemState& state, const SensorHub& sensors, floa
 
 // ===== Valve3Way =====
 void Valve3Way::begin() {
-  _phase = IDLE; _knownPosition = -1;
+  _phase = IDLE;
+  _knownPosition = -1;
+  _driveAccepted = false;
 }
 
 void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, unsigned long nowMs) {
-  // ИЗМЕНЕНО: клапан переключается не по таймеру, а по факту остановки
-  // нужного насоса - см. пояснение пользователя:
-  //  - на ГВС едем только после того, как pumpFloorOn стал false
-  //  - на отопление едем только после того, как pumpBoilerOn стал false
-  // BoilerDemandController уже снимает "запрос тепла" ДО того, как
-  // соответствующий насос успевает остановиться - так что к моменту,
-  // когда насос действительно встал, система уже готова к переключению.
-  bool targetDhw = boilerPriority;
-  int8_t target = targetDhw ? 1 : 0;
+  const int8_t target = boilerPriority ? 1 : 0;
+  const bool single = OUT.valveMode() == OUT_VALVE_SINGLE;
+  if (!io.isLinkHealthy()) {
+    begin();
+    state.valve3wPosition = 2;
+    return;
+  }
 
   if (_phase == IDLE) {
     if (_knownPosition == target) {
-      state.valve3wPosition = target;
-      // v7.1: однопроводной клапан держим включённым, пока он на бойлере
-      io.setOutput(CH_VALVE3W_OPEN,  OUT.valveMode() == OUT_VALVE_SINGLE && target == 1);
-      io.setOutput(CH_VALVE3W_CLOSE, false);
-      return;
+      const bool idleOpen = single && target == 1;
+      if (io.outputApplied(CH_VALVE3W_OPEN, idleOpen) && io.outputApplied(CH_VALVE3W_CLOSE, false)) {
+        state.valve3wPosition = target;
+        return;
+      }
+      _knownPosition = -1;
     }
 
-    // Первое включение (позиция ещё не известна) - едем сразу, ждать
-    // нечего. Иначе - ждём, пока насос, который обслуживал СТАРУЮ
-    // позицию, реально остановится.
-    bool firstMove = (_knownPosition < 0);
-    bool pumpClear = firstMove ||
-        (targetDhw ? !state.pumpFloorOn : !state.pumpBoilerOn);
-    if (!pumpClear) {
-      // Насос ещё крутится - остаёмся на месте и ждём.
-      state.valve3wPosition = (_knownPosition < 0) ? 0 : _knownPosition;
-      io.setOutput(CH_VALVE3W_OPEN,  OUT.valveMode() == OUT_VALVE_SINGLE && _knownPosition == 1);
-      io.setOutput(CH_VALVE3W_CLOSE, false);
+    state.valve3wPosition = _knownPosition < 0 ? 2 : _knownPosition;
+    // Keep the old flow path during pump overrun and wait for the output commands.
+    if (state.boilerDemandOn || !io.outputApplied(CH_BOILER_DEMAND, false) ||
+        state.pumpFloorOn || state.pumpBoilerOn ||
+        !io.outputApplied(CH_PUMP_FLOOR, false) || !io.outputApplied(CH_PUMP_BOILER, false))
+      return;
+
+    _phase = target == 1 ? MOVING_TO_DHW : MOVING_TO_HEATING;
+    _driveAccepted = false;
+  }
+
+  state.valve3wPosition = 2;
+  const bool toDhw = _phase == MOVING_TO_DHW;
+  const bool elapsed = _driveAccepted &&
+    nowMs - _moveStartMs >= VALVE3W_TRAVEL_TIME_MS + VALVE3W_OVERRUN_MS;
+  if (!elapsed) {
+    const bool applied = single || toDhw
+      ? io.setOutput(CH_VALVE3W_CLOSE, false) && io.setOutput(CH_VALVE3W_OPEN, toDhw)
+      : io.setOutput(CH_VALVE3W_OPEN, false) && io.setOutput(CH_VALVE3W_CLOSE, true);
+    if (!applied) {
+      _driveAccepted = false;
       return;
     }
-
-    _phase = targetDhw ? MOVING_TO_DHW : MOVING_TO_HEATING;
-    _moveStartMs = nowMs;
-    state.valve3wPosition = 2;
+    if (!_driveAccepted) {
+      _moveStartMs = millis();
+      _driveAccepted = true;
+    }
+    return;
   }
 
-  unsigned long moveTime = VALVE3W_TRAVEL_TIME_MS + VALVE3W_OVERRUN_MS;
-  bool toDhw = (_phase == MOVING_TO_DHW);
-  const bool single = OUT.valveMode() == OUT_VALVE_SINGLE;
-  io.setOutput(CH_VALVE3W_OPEN,  toDhw);
-  io.setOutput(CH_VALVE3W_CLOSE, !toDhw && !single);
-
-  if (nowMs - _moveStartMs >= moveTime) {
-    io.setOutput(CH_VALVE3W_OPEN,  single && toDhw);
-    io.setOutput(CH_VALVE3W_CLOSE, false);
-    _knownPosition = toDhw ? 1 : 0;
-    state.valve3wPosition = _knownPosition;
-    _phase = IDLE;
+  // Verify that the drive command was still in effect before completing the move.
+  const bool driveStillApplied = io.outputApplied(CH_VALVE3W_OPEN, toDhw) &&
+                                 io.outputApplied(CH_VALVE3W_CLOSE, !single && !toDhw);
+  if (!driveStillApplied || !io.setOutput(CH_VALVE3W_OPEN, single && toDhw) ||
+      !io.setOutput(CH_VALVE3W_CLOSE, false)) {
+    _driveAccepted = false;
+    return;
   }
+  _knownPosition = toDhw ? 1 : 0;
+  state.valve3wPosition = _knownPosition;
+  _phase = IDLE;
+}
+
+void applyHeatingOutputs(SystemState& state, IoBoard& io, unsigned long nowMs) {
+  const bool onFloor = state.valve3wPosition == 0;
+  const bool onTank = state.valve3wPosition == 1;
+  const bool floorPump = onFloor && state.pumpFloorOn;
+  const bool tankPump = onTank && state.pumpBoilerOn;
+  const auto demandReady = [&]() {
+    return state.boilerDemandOn &&
+      ((floorPump && io.outputApplied(CH_PUMP_FLOOR, true) &&
+        io.outputApplied(CH_PUMP_BOILER, false)) ||
+       (tankPump && io.outputApplied(CH_PUMP_BOILER, true) &&
+        io.outputApplied(CH_PUMP_FLOOR, false)));
+  };
+
+  // Keep the existing flow path if we cannot confirm that heat was disabled.
+  bool ok = demandReady() || io.setOutput(CH_BOILER_DEMAND, false);
+  if (ok) {
+    for (uint8_t i = 0; i < ZONE_COUNT; i++)
+      ok &= io.setOutput(ZONES[i].relayChannel, state.zoneValveOn[i]);
+    ok &= io.setOutput(CH_PUMP_FLOOR, floorPump);
+    ok &= io.setOutput(CH_PUMP_BOILER, tankPump);
+    if (ok && demandReady()) ok = io.setOutput(CH_BOILER_DEMAND, true);
+  }
+  ok &= io.setOutput(CH_PUMP_RECIRC, state.pumpRecircOn);
+  io.pollOutputs(nowMs);
+
+  if (!ok || !io.isLinkHealthy()) state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
+  else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;
 }
 
 // ===== PumpController =====

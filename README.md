@@ -46,7 +46,7 @@
 
 - Плата: **Waveshare RP2040 Zero** (arduino-pico 6.x).
 - Flash Size: **Sketch 1536KB, FS 512KB** — не менять, иначе сотрутся настройки и обученные таблицы.
-- Библиотеки: ModbusRTUMaster 2.0.2 (+ ModbusRTUComm 1.3.2, ModbusADU 1.0.2), OneWire 2.3.8, DallasTemperature 4.0.6.
+- Библиотеки: OneWire 2.3.8, DallasTemperature 4.0.6 и `BoilernayaRs485` из `firmware/libraries`. Для Arduino IDE добавьте `firmware/libraries/BoilernayaRs485` в папку библиотек. Для Arduino CLI передайте `--libraries firmware/libraries` дополнительно к параметрам сборки скетча.
 
 ## Обновление по воздуху (с v6.6)
 

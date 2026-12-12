@@ -25,7 +25,7 @@
 //                          17..23 входы термостатов зон
 // =======================================================================
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 
 #define OUT_FUNC_COUNT      13
 #define OUT_MAX_CHANNEL     16
@@ -57,7 +57,7 @@ public:
   uint8_t valveMode() const { return _valve; }
   uint8_t zoneInput(uint8_t zone) const { return zone < ZONE_INPUTS ? _in[zone] : 0; }   // 0 = зона регулируется логикой
   // Раз в несколько секунд: команда из HA и статус в ESP. io - чтобы выключить старые выходы.
-  void poll(ModbusRTUMaster& mb, uint8_t espAddr, IoBoard& io);
+  void poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io);
 private:
   uint8_t _ch[OUT_FUNC_COUNT];
   uint8_t _in[ZONE_INPUTS] = {0};

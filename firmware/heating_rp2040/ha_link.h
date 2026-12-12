@@ -1,6 +1,6 @@
 #pragma once
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "config.h"
 #include "control.h"
 
@@ -219,7 +219,7 @@
 
 class HaLink {
 public:
-  explicit HaLink(ModbusRTUMaster& modbus);
+  explicit HaLink(HeatingBus& modbus);
   bool pullSetpoints(SystemState& state);
   bool pushStatus(const SystemState& state);
   // НОВОЕ: редкий блок про датчики. Его сбой НЕ влияет на _failCount /
@@ -237,7 +237,7 @@ public:
   bool isLinkHealthy() const { return _failCount < MODBUS_RETRY_COUNT; }
   unsigned long lastOkMs() const { return _lastOkMs; }   // v6.9: когда ESP последний раз ответил
 private:
-  ModbusRTUMaster& _modbus;
+  HeatingBus& _modbus;
   unsigned long _lastOkMs = 0;
   uint16_t _failCount = 0;
   static int16_t tempToReg(float t);

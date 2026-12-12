@@ -14,7 +14,7 @@
 //  Термостат 1.0 этих регистров не знает - ошибка записи второго блока не учитывается.
 // =======================================================================
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "control.h"
 
 class OtLink;
@@ -27,7 +27,7 @@ class OtLink;
 
 class Thermostats {
 public:
-  explicit Thermostats(ModbusRTUMaster& m) : _mb(m) {}
+  explicit Thermostats(HeatingBus& m) : _mb(m) {}
   // Один шаг (не чаще THERMO_PERIOD_MS на термостат). true - на термостате изменили уставку
   // (уже применена в state), pendingId/pendingVal - для передачи в HA.
   bool update(SystemState& st, const OtLink& ot, unsigned long nowMs);
@@ -35,7 +35,7 @@ public:
   uint8_t  pendingId = 0;
   int16_t  pendingVal = 0;
 private:
-  ModbusRTUMaster& _mb;
+  HeatingBus& _mb;
   bool     _present[ZONE_COUNT] = {};
   uint8_t  _fails[ZONE_COUNT] = {};
   uint16_t _seq[ZONE_COUNT] = {};

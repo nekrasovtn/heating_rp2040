@@ -1,6 +1,6 @@
 #pragma once
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "config.h"
 
 // МОДУЛЬНАЯ СИСТЕМА: датчики DS18B20 физически подключены к модулю(ям)
@@ -50,7 +50,7 @@ extern const DeviceAddress SENSOR_ADDRESSES[SENSOR_COUNT];
 
 class SensorHub {
 public:
-    void attach(ModbusRTUMaster* mb) { _mb = mb; }
+    void attach(HeatingBus* mb) { _mb = mb; }
     // Адреса модулей температур (0 = нет). Первый - из «Адресов и выводов».
     void setModules(const uint8_t* addrs, uint8_t n);
     uint8_t moduleCount() const { return _modCount; }
@@ -103,7 +103,7 @@ private:
         uint8_t  line[TEMPS_MODULE_DEV_MAX];   // линия 1-Wire датчика (новая прошивка модуля)
         int16_t  temp[TEMPS_MODULE_DEV_MAX];   // x100, 0x7FFF = нет
     };
-    ModbusRTUMaster* _mb = nullptr;
+    HeatingBus* _mb = nullptr;
     Mod     _mod[TEMPS_MODULES_MAX];
     uint8_t _modCount = 0;
     unsigned long _lastRomCheckMs = 0;

@@ -27,7 +27,7 @@
 //          19-20 пусков горелки (lo,hi)
 // =======================================================================
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 #include "control.h"
 
 #define REG_BOILCMD_BASE   0x0610
@@ -63,7 +63,7 @@ public:
   float update(const SystemState& st, const OtLink& ot, float electricKw, unsigned long nowMs);
   bool heating() const { return _on; }            // котёл сейчас греет (для счётчика энергии)
   // Раз в несколько секунд: команда из HA, статус в ESP.
-  void poll(ModbusRTUMaster& mb, uint8_t espAddr, const OtLink& ot);
+  void poll(HeatingBus& mb, uint8_t espAddr, const OtLink& ot);
   static bool valid(const BoilerSettings& b);
 private:
   BoilerSettings _s{};

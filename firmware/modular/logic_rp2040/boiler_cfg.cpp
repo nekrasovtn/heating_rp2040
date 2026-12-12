@@ -95,7 +95,7 @@ float BoilerCfg::update(const SystemState& st, const OtLink& ot, float electricK
   return _kw;
 }
 
-void BoilerCfg::poll(ModbusRTUMaster& mb, uint8_t espAddr, const OtLink& ot) {
+void BoilerCfg::poll(HeatingBus& mb, uint8_t espAddr, const OtLink& ot) {
   uint16_t c[REG_BOILCMD_COUNT];
   if (mb.readHoldingRegisters(espAddr, REG_BOILCMD_BASE, c, REG_BOILCMD_COUNT) == 0) {
     if (_lastSeq == 0xFFFF || c[0] == 0) {

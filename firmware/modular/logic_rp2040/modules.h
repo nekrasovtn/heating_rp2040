@@ -9,7 +9,7 @@
 //    0 - нет ответа), 2 версия (701 = 7.0.1), 3 флаги: бит0 на связи, бит1 мала область FS
 // =======================================================================
 #include <Arduino.h>
-#include <ModbusRTUMaster.h>
+#include "heating_bus.h"
 
 #define REG_MODTAB_BASE   0x0640
 #define MODTAB_ROWS       16
@@ -20,7 +20,7 @@ public:
   // addrs - кого опрашивать (без логики), n - сколько.
   void setAddrs(const uint8_t* addrs, uint8_t n);
   // Один шаг (вызывать раз в несколько секунд): один паспорт и таблица в ESP.
-  void poll(ModbusRTUMaster& mb, uint8_t espAddr, bool fwBusy);
+  void poll(HeatingBus& mb, uint8_t espAddr, bool fwBusy);
 private:
   uint8_t  _addr[MODTAB_ROWS - 1] = {0};
   uint8_t  _n = 0, _next = 0;

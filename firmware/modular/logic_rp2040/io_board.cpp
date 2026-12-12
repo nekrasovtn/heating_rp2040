@@ -2,7 +2,7 @@
 #include "hw_config.h"
 #include "out_map.h"
 
-IoBoard::IoBoard(ModbusRTUMaster& modbus) : _modbus(modbus) {}
+IoBoard::IoBoard(HeatingBus& modbus) : _modbus(modbus) {}
 
 bool IoBoard::writeChannelRaw(uint8_t channel, bool on) {
   if (OUT.proto() == OUT_PROTO_COILS)                          // плата реле с катушками: coil = выход - 1
@@ -13,58 +13,109 @@ bool IoBoard::writeChannelRaw(uint8_t channel, bool on) {
   return (err == 0);
 }
 
-bool IoBoard::readChannelRaw(uint8_t channel, bool& outOn) {
-#if IO_BOARD_SUPPORTS_READBACK
-  if (OUT.proto() == OUT_PROTO_COILS) {
-    bool v = false;
-    if (_modbus.readCoils(HW.v().ioAddr, channel - 1, &v, 1) != 0) return false;
-    outOn = v; return true;
-  }
-  uint16_t reg = channel;
+uint8_t IoBoard::readChannelRaw(uint8_t channel, bool& outOn) {
+  if (OUT.proto() == OUT_PROTO_COILS)
+    return _modbus.readCoils(HW.v().ioAddr, channel - 1, &outOn, 1);
   uint16_t value = 0;
-  uint8_t err = _modbus.readHoldingRegisters(HW.v().ioAddr, reg, &value, 1);
-  if (err != 0) return false;
-  outOn = (value == 0x0100) || (value == 1);
-  return true;
-#else
-  (void)channel; (void)outOn;
-  return false;
-#endif
+  const uint8_t error = _modbus.readHoldingRegisters(HW.v().ioAddr, channel, &value, 1);
+  if (!error) outOn = value == 0x0100 || value == 1;
+  return error;
+}
+
+bool IoBoard::readbackUnsupported(uint8_t error) const {
+  if (error != 9) return false;
+  const uint8_t exception = _modbus.getExceptionResponse();
+  return exception == 1 || exception == 2;
+}
+
+void IoBoard::markResponse() {
+  _failCount = 0;
+  _haveResponse = true;
+  _lastOkMs = millis();
+}
+
+void IoBoard::markFailure(uint32_t mask) {
+  _knownValid &= ~mask;
+  if (_failCount < MODBUS_RETRY_COUNT) ++_failCount;
+  if (!isLinkHealthy()) _knownValid = 0;
+}
+
+bool IoBoard::outputApplied(uint8_t func, bool on) const {
+  const uint8_t channel = OUT.ch(func);
+  if (!channel || channel > OUT_MAX_CHANNEL) return true;
+  return isLinkHealthy() && (_knownValid & (1ul << (channel - 1))) && getKnownState(channel) == on;
 }
 
 bool IoBoard::setOutput(uint8_t func, bool on) {
-  uint8_t channel = OUT.ch(func);
-  if (channel == 0 || channel > OUT_MAX_CHANNEL) return true;   // функция не подключена
-  // ОПТИМИЗАЦИЯ: не шлём команду, если состояние не изменилось.
-  // Убирает 90%+ транзакций Modbus в установившемся режиме.
-  if ((_knownValid & (1ul << (channel - 1))) && getKnownState(channel) == on) return true;
+  const uint8_t channel = OUT.ch(func);
+  if (channel == 0 || channel > OUT_MAX_CHANNEL) return true;
+  if (outputApplied(func, on)) return true;
 
+  const uint32_t mask = 1ul << (channel - 1);
   bool ok = false;
-  for (uint8_t attempt = 0; attempt < MODBUS_RETRY_COUNT && !ok; attempt++) {
+  for (uint8_t attempt = 0; attempt < MODBUS_RETRY_COUNT && !ok; ++attempt)
     ok = writeChannelRaw(channel, on);
-    // delay(20) УБРАН
-  }
-  if (!ok) { _failCount++; return false; }
-
-#if IO_BOARD_SUPPORTS_READBACK
-  bool readBack = on;
-  bool haveReadback = false;
-  for (uint8_t attempt = 0; attempt < MODBUS_RETRY_COUNT; attempt++) {
-    if (readChannelRaw(channel, readBack)) { haveReadback = true; break; }
-    // delay(20) УБРАН
-  }
-  if (haveReadback && readBack != on) {
-    _failCount++;
+  if (!ok) {
+    markFailure(mask);
     return false;
   }
-#endif
 
-  _failCount = 0;
-  _lastOkMs = millis();
-  if (on) _knownMask |=  (1ul << (channel - 1));
-  else    _knownMask &= ~(1ul << (channel - 1));
-  _knownValid |= (1ul << (channel - 1));
+  if (IO_BOARD_SUPPORTS_READBACK && !(_withoutReadback & mask)) {
+    bool observed = false;
+    const uint8_t error = readChannelRaw(channel, observed);
+    if (readbackUnsupported(error)) {
+      _withoutReadback |= mask;
+    } else if (error != 0 || observed != on) {
+      // A write may have reached the board even if the response was lost.
+      markFailure(mask);
+      return false;
+    }
+  }
+
+  markResponse();
+  if (on) _knownMask |= mask;
+  else _knownMask &= ~mask;
+  _knownValid |= mask;
   return true;
+}
+
+void IoBoard::pollOutputs(unsigned long nowMs) {
+  if (_haveResponse && nowMs - _lastOkMs > MODBUS_COMM_FAULT_TIMEOUT_MS) _knownValid = 0;
+  if (nowMs - _lastOutputPollMs < 350UL) return;
+  _lastOutputPollMs = nowMs;
+
+  constexpr uint8_t outputs[] = {CH_BOILER_DEMAND, CH_PUMP_FLOOR, CH_PUMP_BOILER,
+                                 CH_VALVE3W_OPEN, CH_VALVE3W_CLOSE};
+  for (uint8_t i = 0; i < sizeof(outputs); ++i) {
+    const uint8_t channel = OUT.ch(outputs[_polledOutput]);
+    _polledOutput = (_polledOutput + 1) % sizeof(outputs);
+    if (!channel || channel > OUT_MAX_CHANNEL) continue;
+
+    const uint32_t mask = 1ul << (channel - 1);
+    if ((_withoutReadback & mask) || !IO_BOARD_SUPPORTS_READBACK) {
+      if (_knownValid & mask) {
+        if (writeChannelRaw(channel, getKnownState(channel))) markResponse();
+        else markFailure(mask);
+      }
+      return;
+    }
+    bool observed = false;
+    const uint8_t error = readChannelRaw(channel, observed);
+    if (error == 0) {
+      markResponse();
+      if (getKnownState(channel) != observed) {
+        // A board restart or changed valve relay invalidates the previous output.
+        _knownValid &= ~mask;
+      }
+    } else if (readbackUnsupported(error)) {
+      markResponse();
+      _withoutReadback |= mask;
+      _knownValid &= ~mask;
+    } else {
+      markFailure(mask);
+    }
+    return;
+  }
 }
 
 void IoBoard::allOff() {
@@ -74,14 +125,14 @@ void IoBoard::allOff() {
     for (uint8_t f = 1; f <= OUT_FUNC_COUNT; f++) if (OUT.ch(f) == c) mapped = true;
     if (mapped || getKnownState(c)) writeChannelRaw(c, false);
   }
-  _knownMask = 0; _knownValid = 0;                          // дальше всё отправится заново
+  _knownMask = 0; _knownValid = 0; _withoutReadback = 0;                          // дальше всё отправится заново
 }
 
 // v6.9: проверка связи (повторяет известное состояние первого подключённого выхода - на реле не влияет)
 bool IoBoard::probe() {
   uint8_t c = OUT.ch(CH_ZONE_1); if (!c) c = 1;
   bool ok = writeChannelRaw(c, getKnownState(c));
-  if (ok) _lastOkMs = millis();
+  if (ok) markResponse();
   return ok;
 }
 

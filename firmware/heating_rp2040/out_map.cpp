@@ -54,11 +54,11 @@ void OutMap::begin() {
   if (load()) Serial.println(F("[OUT] карта выходов загружена"));
 }
 
-void OutMap::poll(ModbusRTUMaster& mb, uint8_t espAddr, IoBoard& io) {
+void OutMap::poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io) {
   uint16_t c[REG_OUTCMD_COUNT], zi[ZONE_INPUTS] = {0};
   if (mb.readHoldingRegisters(espAddr, REG_OUTCMD_BASE, c, REG_OUTCMD_COUNT) == 0 &&
       mb.readHoldingRegisters(espAddr, REG_ZONEIN_BASE, zi, ZONE_INPUTS) == 0) {
-    if (_lastSeq == 0xFFFF) _lastSeq = c[0];                  // после загрузки старую команду не выполняем
+    if (_lastSeq == 0xFFFF || c[0] == 0) _lastSeq = c[0];    // первое чтение или ESP только загрузился
     else if (c[0] != _lastSeq) {
       _lastSeq = c[0];
       uint8_t nc[OUT_FUNC_COUNT]; bool ok = c[14] <= 1 && c[15] <= 1;

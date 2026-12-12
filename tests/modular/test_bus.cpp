@@ -48,9 +48,23 @@ static TempRegs tempRegs;
 static bool tempsOnline = true;
 // плата реле с катушками (адрес 1) и ESP-шлюз (адрес 16) с регистрами-«почтовым ящиком»
 struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
+  bool holdingReadSupported = true;
+  bool holdingOutputChanges = true;
   bool readDiscrete(uint16_t a, bool& v) override { if (a >= 16) return false; v = di[a]; return true; }
   bool readCoil(uint16_t a, bool& v) override { if (a >= 16) return false; v = c[a]; return true; }
-  bool writeCoil(uint16_t a, bool v) override { if (a >= 16) return false; c[a] = v; writes++; return true; } };
+  bool writeCoil(uint16_t a, bool v) override { if (a >= 16) return false; c[a] = v; writes++; return true; }
+  bool readHolding(uint16_t a, uint16_t& v) override {
+    if (!holdingReadSupported || a < 1 || a > 16) return false;
+    v = c[a - 1] ? 1 : 0;
+    return true;
+  }
+  bool writeHolding(uint16_t a, uint16_t v) override {
+    if (a < 1 || a > 16 || (v != 0x0100 && v != 0x0200)) return false;
+    if (holdingOutputChanges) c[a - 1] = v == 0x0100;
+    ++writes;
+    return true;
+  }
+};
 struct EspRegs : BnRegs { std::map<uint16_t, uint16_t> h;
   bool readHolding(uint16_t a, uint16_t& v) override { v = h.count(a) ? h[a] : 0; return true; }
   bool writeHolding(uint16_t a, uint16_t v) override { h[a] = v; return true; } };
@@ -223,6 +237,23 @@ int main() {
   CHECK(espRegs.h[0x05D1] == OUT_RES_INVALID && OUT.ch(CH_ZONE_2) == 2, "один выход на две функции - отклонено, карта прежняя");
   OutMap fresh; fresh.begin();
   CHECK(fresh.ch(CH_ZONE_1) == 12, "карта выходов сохранилась во flash");
+  w = relayRegs.writes;
+  for (uint16_t i = 0; i < REG_OUTCMD_COUNT; i++) espRegs.h[REG_OUTCMD_BASE + i] = 0;
+  OUT.poll(mb, 16, io);
+  CHECK(OUT.ch(CH_ZONE_1) == 12 && relayRegs.c[11] && relayRegs.writes == w,
+        "перезапуск ESP после изменения карты не выключает реле");
+  OutMap afterEspReset; afterEspReset.begin();
+  CHECK(afterEspReset.ch(CH_ZONE_1) == 12, "перезапуск ESP не перезаписывает карту во flash");
+  cmd[0] = 1;                                                // первая настоящая команда после старта ESP
+  for (uint16_t i = 0; i < REG_OUTCMD_COUNT; i++) espRegs.h[REG_OUTCMD_BASE + i] = cmd[i];
+  OUT.poll(mb, 16, io);
+  CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_SAME, "первая команда после перезапуска ESP обработана");
+  relayPort.peers.clear();  // устройство применяет записи, но RP не получает ответы
+  CHECK(!io.setOutput(CH_ZONE_1, false) && !relayRegs.c[11] && !io.outputApplied(CH_ZONE_1, true),
+        "при потерянном ответе прежнее состояние выхода считается неизвестным");
+  relayPort.peers = {&masterPort};
+  CHECK(io.setOutput(CH_ZONE_1, true) && relayRegs.c[11] && io.outputApplied(CH_ZONE_1, true),
+        "после восстановления связь с реле проверяется повторной записью и чтением");
 
   printf("5. Котёл через модуль OpenTherm\n");
   { OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true;
@@ -459,6 +490,83 @@ int main() {
     screenRegs.mseq = 3; screenRegs.mid = SUG_SYSTEM_MODE; screenRegs.mval = 3; g_nowUs += 3000000; ch = scr.update(st, ot, millis());
     CHECK(ch && st.systemMode == SYS_MODE_SUMMER, "«лето» с нового вида экрана");
     screenRegs.ext = false; }
+
+  printf("19. Клапан, насосы и пропущенные ответы платы реле\n");
+  {
+    const uint16_t relayMap[] = {2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, OUT_PROTO_COILS, OUT_VALVE_TWO_WIRE};
+    for (uint16_t i = 0; i < REG_OUTCMD_COUNT; i++) espRegs.h[REG_OUTCMD_BASE + i] = relayMap[i];
+    OUT.poll(mb, 16, io);
+    auto verifyOff = [&]() {
+      return io.setOutput(CH_BOILER_DEMAND, false) && io.setOutput(CH_PUMP_FLOOR, false) &&
+             io.setOutput(CH_PUMP_BOILER, false);
+    };
+    auto pass = [&](Valve3Way& valve, SystemState& state, bool dhw, int ms) {
+      g_nowUs += 1000UL * ms;
+      io.pollOutputs(millis());
+      valve.update(state, io, dhw, millis());
+    };
+    SystemState st{};
+    st.valve3wPosition = 2;
+    Valve3Way valve;
+    valve.begin();
+    CHECK(verifyOff(), "запрос котла и оба насоса подтверждены как выключенные");
+
+    relayPort.peers.clear();
+    valve.update(st, io, true, millis());
+    CHECK(st.valve3wPosition == 2, "при потере ответа позиция клапана неопределённа");
+    pass(valve, st, true, VALVE3W_TRAVEL_TIME_MS + VALVE3W_OVERRUN_MS + 200);
+    CHECK(st.valve3wPosition == 2, "само истечение таймера не подтверждает переключение");
+
+    relayPort.peers = {&masterPort};
+    CHECK(verifyOff(), "после восстановления подтверждена безопасная последовательность выхода");
+    pass(valve, st, true, 10);
+    CHECK(st.valve3wPosition == 2 && relayRegs.c[11] && !relayRegs.c[12], "начался ход на бойлер с выключенным обратным направлением");
+    for (int i = 0; i < 13; ++i) pass(valve, st, true, 500);
+    CHECK(st.valve3wPosition == 1 && !relayRegs.c[11] && !relayRegs.c[12], "после подтверждённого хода оба выхода привода выключены");
+
+    CHECK(io.setOutput(CH_PUMP_BOILER, true), "выход насоса бойлера включён");
+    st.pumpBoilerOn = false;  // вычисленное состояние ещё не применено платой
+    pass(valve, st, false, 500);
+    CHECK(st.valve3wPosition == 1 && !relayRegs.c[12], "до выключения реле насоса клапан остаётся на бойлере");
+    CHECK(io.setOutput(CH_PUMP_BOILER, false), "выход насоса бойлера выключен");
+    pass(valve, st, false, 10);
+    CHECK(st.valve3wPosition == 2 && !relayRegs.c[11] && relayRegs.c[12], "переход на пол начался после выключения насоса");
+    for (int i = 0; i < 13; ++i) pass(valve, st, false, 500);
+    CHECK(st.valve3wPosition == 0 && !relayRegs.c[11] && !relayRegs.c[12], "переход с бойлера на пол завершён");
+
+    st.boilerDemandOn = st.pumpFloorOn = st.zoneValveOn[0] = true;
+    applyHeatingOutputs(st, io, millis());
+    CHECK(relayRegs.c[0] && relayRegs.c[7] && !relayRegs.c[8] && relayRegs.c[10], "зона и насос пола подтверждены до запроса котлу");
+
+    st.boilerDemandOn = st.pumpFloorOn = st.zoneValveOn[0] = false;
+    relayPort.peers.clear();
+    applyHeatingOutputs(st, io, millis());
+    CHECK(!relayRegs.c[10] && relayRegs.c[0] && relayRegs.c[7], "при потере ответа об отключении котла зона и насос ещё открыты");
+    relayPort.peers = {&masterPort};
+    applyHeatingOutputs(st, io, millis());
+    CHECK(!relayRegs.c[10] && !relayRegs.c[0] && !relayRegs.c[7], "после подтверждения отключения котла зона и насос выключены");
+
+    st.valve3wPosition = 2;
+    st.boilerDemandOn = st.pumpFloorOn = st.pumpBoilerOn = true;
+    applyHeatingOutputs(st, io, millis());
+    CHECK(!relayRegs.c[10] && !relayRegs.c[7] && !relayRegs.c[8], "при неизвестной позиции клапана запрос и оба насоса выключены");
+  }
+
+  printf("20. Регистры платы гальванической развязки\n");
+  {
+    espRegs.h[REG_OUTCMD_BASE] = 3;
+    espRegs.h[REG_OUTCMD_BASE + 14] = OUT_PROTO_GALVANIC;
+    OUT.poll(mb, 16, io);
+    CHECK(io.setOutput(CH_PUMP_FLOOR, true) && relayRegs.c[7], "запись 0x0100 и чтение состояния реле насоса");
+    relayRegs.holdingOutputChanges = false;
+    CHECK(!io.setOutput(CH_PUMP_FLOOR, false) && !io.outputApplied(CH_PUMP_FLOOR, false),
+          "ответ записи не подтверждает выключение, если чтение показывает включённое реле");
+    relayRegs.holdingOutputChanges = true;
+    CHECK(io.setOutput(CH_PUMP_FLOOR, false) && !relayRegs.c[7], "повторное выключение подтверждено чтением");
+    relayRegs.holdingReadSupported = false;
+    CHECK(io.setOutput(CH_PUMP_FLOOR, true) && relayRegs.c[7], "плата с явным отказом чтения допускает подтверждение записи");
+    CHECK(io.setOutput(CH_PUMP_FLOOR, false) && !relayRegs.c[7], "выключение на плате без чтения подтверждено записью");
+  }
 
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;

@@ -21,7 +21,7 @@ void ModuleTable::setAddrs(const uint8_t* addrs, uint8_t n) {
   if (_next >= _n) _next = 0;
 }
 
-void ModuleTable::poll(ModbusRTUMaster& mb, uint8_t espAddr, bool fwBusy) {
+void ModuleTable::poll(HeatingBus& mb, uint8_t espAddr, bool fwBusy) {
   if (_n && !fwBusy) {                               // во время прошивки шину не нагружаем
     uint8_t i = _next; _next = (_next + 1) % _n;
     uint16_t p[8];

@@ -74,7 +74,7 @@ void HwConfig::begin() {
   }
 }
 
-void HwConfig::poll(ModbusRTUMaster& mb, bool ioOk, bool espOk, unsigned long now) {
+void HwConfig::poll(HeatingBus& mb, bool ioOk, bool espOk, unsigned long now) {
   if (_rebootAtMs && (long)(now - _rebootAtMs) >= 0) rp2040.reboot();
 
   if (_trial) {
