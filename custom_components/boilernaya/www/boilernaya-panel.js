@@ -2103,7 +2103,8 @@ const SETTINGS_HEAT = [
   ["ПИД зон", ["number/ПИД зон: Kp", "number/ПИД зон: Ki", "number/ПИД зон: Kd", "number/ПИД зон: мин. скважность"]],
   ["Энергия", ["number/Счётчик энергии: цена за кВт·ч", "button/Счётчик энергии: сбросить"]],
 ];
-const FAULTS = [["binary_sensor/Связь: RP2040 8", "Связь с RP2040"], ["binary_sensor/Связь: плата гальваноразвязки 7", "Связь с платой гальваноразвязки"],
+const RP_LINK_FAULT = "binary_sensor/Связь: RP2040 8";
+const FAULTS = [[RP_LINK_FAULT, "Связь с RP2040"], ["binary_sensor/Связь: плата гальваноразвязки 7", "Связь с платой гальваноразвязки"],
   ["binary_sensor/Бойлер: датчик неисправен 9", "Датчик бойлера"], ["binary_sensor/Датчики подача-обратка 10", "Датчики подачи/обратки"],
   ["binary_sensor/Насос пола: неисправность 11", "Насос тёплого пола"], ["binary_sensor/Насос бойлера: неисправность 12", "Насос бойлера"]];
 
@@ -2139,12 +2140,13 @@ function boilerCardHtml(ctx, hist, pend) {
 Object.assign(BoilernayaPanel.prototype, {
   _chips(ctx) {
     const H = k => ctx.H(k);
-    const link = ctx.st(H("binary_sensor/Связь: RP2040 8")), linkBad = link && link.state === "on";
-    const demand = ctx.on(H("binary_sensor/Котёл: запрос тепла 6"));
+    const link = ctx.txt(H(RP_LINK_FAULT));
+    const linkText = link === "off" ? "на связи" : link === "on" ? "нет связи с RP2040" : "связь: нет данных";
+    const demand = link === "off" ? ctx.txt(H("binary_sensor/Котёл: запрос тепла 6")) : null;
     const out = ctx.num(H("sensor/K1 Улица: температура"));
     const al = this._alarms(ctx);
-    return `<span class="chip ${linkBad ? "bad" : "ok"}"><i class="d"></i>${linkBad ? "нет связи с RP2040" : "на связи"}</span>
-      <span class="chip ${demand ? "heat" : ""}"><i class="d"></i>котёл ${demand ? "<b>греет</b>" : "ожидает"}</span>
+    return `<span class="chip ${link === "off" ? "ok" : "bad"}"><i class="d"></i>${linkText}</span>
+      <span class="chip ${demand === "on" ? "heat" : ""}"><i class="d"></i>котёл ${demand === "on" ? "<b>запрос тепла</b>" : demand === "off" ? "ожидает" : "· нет данных"}</span>
       ${out != null ? `<span class="chip">улица <b>${fmt(out, 1)}°</b></span>` : ""}
       ${al.length ? `<span class="chip bad"><i class="d"></i>${al.length} ${al.length === 1 ? "проблема" : "проблемы"}</span>` : ""}`;
   },
@@ -2301,8 +2303,14 @@ Object.assign(BoilernayaPanel.prototype, {
   },
   _p_diag(ctx) {
     const H = k => ctx.H(k);
-    const rows = FAULTS.map(([k, t]) => { const bad = ctx.on(H(k)); return `<div class="r"><div class="k">${esc(t)}</div><span class="badge ${bad ? "bad" : "ok"}">${bad ? "проблема" : "в порядке"}</span></div>`; }).join("");
-    const zrows = ctx.zones().map(z => { const bad = ctx.on(H(`binary_sensor/Зона ${z.n}: неисправность ${12 + z.n}`)); return `<div class="r"><div class="k">${esc(z.name)}</div><span class="badge ${bad ? "bad" : "ok"}">${bad ? "неисправность" : "в порядке"}</span></div>`; }).join("");
+    const faultRow = (key, label, problem) => {
+      const state = ctx.txt(H(key));
+      const badge = state === "on" ? "bad" : state === "off" ? "ok" : "";
+      const text = state === "on" ? problem : state === "off" ? "в порядке" : "нет данных";
+      return `<div class="r"><div class="k">${esc(label)}</div><span class="badge ${badge}">${text}</span></div>`;
+    };
+    const rows = FAULTS.map(([key, label]) => faultRow(key, label, "проблема")).join("");
+    const zrows = ctx.zones().map(z => faultRow(`binary_sensor/Зона ${z.n}: неисправность ${12 + z.n}`, z.name, "неисправность")).join("");
     return `<div class="grid g-2">
       <div class="card"><h3>${ico("alert")} Неисправности</h3><div class="rows">${rows}
         ${this._row(ctx, H("binary_sensor/Тревога 1: нет горячей воды"), "Нет горячей воды", "alarm")}
@@ -2312,6 +2320,7 @@ Object.assign(BoilernayaPanel.prototype, {
         ${this._row(ctx, H("text_sensor/RP прошивка: версия"), "Прошивка RP2040")}
         ${this._row(ctx, H("sensor/ESP: уровень сигнала Wi-Fi"), "Wi-Fi ESP")}
         ${this._row(ctx, H("sensor/ESP: аптайм"), "Аптайм ESP")}
+        ${this._row(ctx, H("text_sensor/ESP reset reason"), "Причина перезапуска ESP")}
         ${this._row(ctx, H("sensor/Аптайм контроллера"), "Аптайм RP2040")}
         ${this._row(ctx, H("binary_sensor/Настройки: эхо от RP2040 получено 34"), "Настройки дошли до RP2040")}
       </div></div>
