@@ -39,9 +39,13 @@ function thin(pts, max) {
 }
 
 /** Мини-график плитки. */
-function spark(pts, {w = 160, h = 40, color = "acc", ref = null, spans = null, min = null, max = null, pad = 5, hours = 24} = {}) {
+function spark(pts, {w = 160, h = 40, color = "acc", ref = null, spans = null, min = null, max = null, pad = 5, hours = 24, embedded = null} = {}) {
   const c = col(color), t1 = Date.now(), t0 = t1 - hours * 3600e3;
-  if (!pts || pts.length < 2) return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="height:${h}px"><path d="M0 ${h - 1}H${w}" stroke="var(--line)" stroke-width="1" fill="none"/></svg>`;
+  const placement = embedded
+    ? `x="${embedded.x}" y="${embedded.y}" width="${w}" height="${h}" aria-hidden="true"`
+    : `class="spark" style="height:${h}px"`;
+  const svg = `<svg ${placement} viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`;
+  if (!pts || pts.length < 2) return `${svg}<path d="M0 ${h - 1}H${w}" stroke="var(--line)" stroke-width="1" fill="none"/></svg>`;
   const smooth = CHART_STYLE === "smooth";
   const P0 = smooth ? thin(pts.filter(p => p[0] >= t0 - 3600e3), 48) : pts;
   let lo = min ?? Math.min(...P0.map(p => p[1])), hi = max ?? Math.max(...P0.map(p => p[1]));
@@ -51,10 +55,10 @@ function spark(pts, {w = 160, h = 40, color = "acc", ref = null, spans = null, m
   const P = P0.map(([t, v]) => [X(t), Y(v)]);
   if (!smooth) P.push([w, P[P.length - 1][1]]);
   const d = linePath(P, smooth);
-  const id = `g${++GID}`;
+  const id = embedded?.id || `g${++GID}`;
   const sp = (spans || []).map(([a, b]) => `<rect x="${X(a).toFixed(1)}" y="${h - 3}" width="${Math.max(1.2, X(b) - X(a)).toFixed(1)}" height="3" rx="1" fill="var(--ch-heat)" opacity=".75"/>`).join("");
   const rl = ref != null ? `<path d="M0 ${Y(ref).toFixed(1)}H${w}" stroke="${c}" stroke-dasharray="3 3" stroke-width="1" opacity=".55" fill="none" vector-effect="non-scaling-stroke"/>` : "";
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="height:${h}px">
+  return `${svg}
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>
     <path d="${d}L${P[P.length - 1][0].toFixed(1)} ${h}L${P[0][0].toFixed(1)} ${h}Z" fill="url(#${id})"/>${sp}
     <path d="${d}" stroke="${c}" stroke-width="1.7" fill="none" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>${rl}</svg>`;

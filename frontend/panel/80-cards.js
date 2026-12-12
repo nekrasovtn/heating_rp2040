@@ -26,7 +26,13 @@ class BnCardBase extends HTMLElement {
 }
 class BoilernayaHeatingSchemeCard extends BnCardBase {
   static getStubConfig() { return {}; }
-  _body(ctx) { return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${heatingScheme(ctx, {compact: (this.clientWidth || 600) < 560 || this._c.compact, kind: this._c.kind || (this._cfg.ui || {}).scheme_heat || "flow"})}</div>`; }
+  _body(ctx) {
+    const kind = this._c.kind || (this._cfg.ui || {}).scheme_heat || "flow";
+    const hist = kind === "plan" ? (this._planHist ??= new History()) : null;
+    const scheme = heatingScheme(ctx, {compact: (this.clientWidth || 600) < (kind === "plan" ? 740 : 560) || this._c.compact, kind, hist});
+    if (hist) queueMicrotask(async () => { if (await hist.refresh(this._h)) this._r(); });
+    return `<div class="card schcard">${this._c.title ? `<h3>${esc(this._c.title)}</h3>` : ""}${scheme}</div>`;
+  }
 }
 class BoilernayaWaterSchemeCard extends BnCardBase {
   static getStubConfig() { return {}; }

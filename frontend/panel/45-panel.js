@@ -16,6 +16,13 @@ class BoilernayaPanel extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="root"></div>`;
     this._root = this.shadowRoot.querySelector(".root");
     this.shadowRoot.addEventListener("click", e => this._click(e));
+    this.shadowRoot.addEventListener("keydown", e => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const el = e.composedPath()[0];
+      if (!el.matches?.(".heat-plan [role=button]")) return;
+      e.preventDefault();
+      this._click(e);
+    });
     this.shadowRoot.addEventListener("change", e => this._change(e));
     this.shadowRoot.addEventListener("input", e => { const el = e.composedPath()[0], a = el.dataset && el.dataset.act; if (a === "blur" || a === "glass") this._liveGlass(a, el.value); });
     this.shadowRoot.addEventListener("pointermove", e => this._hover(e));
@@ -73,7 +80,6 @@ class BoilernayaPanel extends HTMLElement {
   /** ширина панели: компактные схемы до 820 px (ширину берём при каждой отрисовке - наблюдатель мог сработать до раскладки) */
   _calcCompact() { const w = this.getBoundingClientRect().width; if (!w) return false; const c = w < 820; if (c === this._compact) return false; this._compact = c; return true; }
   _sigOf() {
-    this._calcCompact();
     const s = this._hass.states;
     let g = [this._page, this._drawer, this._unlocked, this._compact, this._narrow, this._chart && this._chart.stamp].join("|");
     for (const e of this._used) {
@@ -86,12 +92,14 @@ class BoilernayaPanel extends HTMLElement {
   }
   _maybeRender() {
     if (!this._hass) return;
+    this._calcCompact();
     if (this._sig && this._sigOf() === this._sig) return;
     if (this._editing && Date.now() - this._editing < 4000) { this._queue(); return; }
     this._render();
   }
   get _ui() { return (this._cfg && this._cfg.ui) || {}; }
   _render() {
+    this._calcCompact();
     this._used = new Set();
     const h = this._hass;
     if (this._err || !this._cfg) {
