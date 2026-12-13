@@ -623,9 +623,14 @@ void BoilerDemandController::update(SystemState& state, bool anyTrustedZoneOpen,
     // снимаем запрос немедленно, даже если зона ещё открыта - это сигнал
     // системе начинать переход на ГВС (см. Valve3Way/PumpController).
     want = anyTrustedZoneOpen && !state.boilerHeating;
+    // Запреты отопления («Отопление выкл.», «Лето») действуют только на
+    // ветку отопления пола.
+    want = want && state.heatingEnabled && !state.floorHeatingBlocked;
   } else if (state.valve3wPosition == 1) {
     // Клапан на ГВС: тепло нужно ровно пока бойлер активно просит
-    // зарядку. Пропал запрос - снимаем немедленно.
+    // зарядку. Пропал запрос - снимаем немедленно. Запрет отопления пола
+    // («Лето») зарядку бака не останавливает - иначе летом не греется
+    // ни бойлер, ни стерилизация.
     want = state.boilerHeating;
   } else {
     // Клапан в движении (2) - позиция не подтверждена. Запроса нет: к
@@ -634,7 +639,6 @@ void BoilerDemandController::update(SystemState& state, bool anyTrustedZoneOpen,
     // останавливается уже после того, как want стал false).
     want = false;
   }
-  want = want && state.heatingEnabled && !state.floorHeatingBlocked;
 
   if (want != _lastState) {
     if (!_everChanged ||

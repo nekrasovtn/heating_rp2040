@@ -590,6 +590,25 @@ int main() {
   }
 
   {
+    // «Лето» (запрет отопления пола) не должен гасить запрос котлу на ГВС:
+    // иначе бак и стерилизация не греются никогда
+    BoilerDemandController dem; dem.begin();
+    SystemState st{};
+    st.floorHeatingBlocked = true;                    // режим «Лето»
+    st.valve3wPosition = 1; st.boilerHeating = true;  // клапан на ГВС, бак просит зарядку
+    dem.update(st, false, millis());
+    CHECK(st.boilerDemandOn, "лето: запрос котлу на ГВС сохраняется");
+    st.valve3wPosition = 0; st.boilerHeating = false;
+    g_nowUs += 2000000UL;                             // минимальный цикл переключения запроса
+    dem.update(st, true, millis());
+    CHECK(!st.boilerDemandOn, "лето: запрос на отопление пола по-прежнему подавлен");
+    st.valve3wPosition = 1; st.boilerHeating = true;
+    g_nowUs += 2000000UL;
+    dem.update(st, false, millis());
+    CHECK(st.boilerDemandOn, "лето: после возврата клапана на ГВС зарядка бака возобновляется");
+  }
+
+  {
     IoBoard cold(mb);
     Valve3Way valve;
     valve.begin();
