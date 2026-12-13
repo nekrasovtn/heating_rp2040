@@ -141,7 +141,8 @@ private:
     const uint16_t checksum = crc(frame.bytes, length);
     frame.bytes[length++] = uint8_t(checksum);
     frame.bytes[length++] = uint8_t(checksum >> 8);
-    const uint8_t error = transmit(frame.bytes, length) ? receive(frame, expected, byteCount) : Timeout;
+    // uint8_t(Timeout): gcc 13 с -Wextra не допускает смешения enum и int в тернарнике
+    const uint8_t error = transmit(frame.bytes, length) ? receive(frame, expected, byteCount) : uint8_t(Timeout);
     if (peer) {
       // An exception is a valid reply. Unsupported optional registers do not take a device offline.
       peer->waiting = error != Ok && error != Exception;
