@@ -83,20 +83,31 @@ void OutMap::poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io) {
       if (!ok) _result = OUT_RES_INVALID;
       else if (!mapChanged && mirrors == _mirrors) _result = OUT_RES_SAME;
       else {
-        // Всё, что было включено по старой карте, выключаем; новая карта
-        // применится на следующем шаге управления (IoBoard не помнит новые выходы включёнными).
+        // Всё, что было включено по старой карте, выключаем ПОДТВЕРЖДЁННО
+        // (запись + сверка): потерянная запись шины не должна оставить старое
+        // реле включённым после перехода на новую карту. Новая карта
+        // применяется только если все отключения подтвердились.
         bool released = true;
         for (uint8_t c = 14; c <= 16; ++c)
           if (mirrorInput(c) && (((mirrors ^ _mirrors) >> (2 * (c - 14))) & 3))
             released &= io.writeVerifiedChannel(c, false);
-        if (!released) { _result = OUT_RES_INVALID; return; }
-        if (mapChanged) io.allOff();
-        const OutMap previous = *this;
-        _mirrors = mirrors;
-        memcpy(_ch, nc, OUT_FUNC_COUNT); _proto = proto; _valve = (uint8_t)c[15]; memcpy(_in, ni, ZONE_INPUTS);
-        if (save()) _result = OUT_RES_APPLIED;
-        else { *this = previous; _result = OUT_RES_SAVE_FAIL; }
-        Serial.println(F("[OUT] новая карта выходов"));
+        if (mapChanged) {
+          for (uint8_t f = 0; f < OUT_FUNC_COUNT; ++f)
+            if (_ch[f] && _ch[f] != nc[f]) released &= io.writeVerifiedChannel(_ch[f], false);
+        }
+        if (!released) {
+          // Статус с OUT_RES_INVALID уйдёт в ESP ниже (без раннего return) -
+          // команду можно повторить с новым счётчиком.
+          _result = OUT_RES_INVALID;
+        } else {
+          if (mapChanged) io.allOff();
+          const OutMap previous = *this;
+          _mirrors = mirrors;
+          memcpy(_ch, nc, OUT_FUNC_COUNT); _proto = proto; _valve = (uint8_t)c[15]; memcpy(_in, ni, ZONE_INPUTS);
+          if (save()) _result = OUT_RES_APPLIED;
+          else { *this = previous; _result = OUT_RES_SAVE_FAIL; }
+          Serial.println(F("[OUT] новая карта выходов"));
+        }
       }
     }
   }

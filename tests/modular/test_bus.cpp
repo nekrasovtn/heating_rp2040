@@ -254,6 +254,24 @@ int main() {
   relayPort.peers = {&masterPort};
   CHECK(io.setOutput(CH_ZONE_1, true) && relayRegs.c[11] && io.outputApplied(CH_ZONE_1, true),
         "после восстановления связь с реле проверяется повторной записью и чтением");
+  // смена карты при молчании платы реле: пока старые выходы не подтверждённо
+  // выключены, новая карта не применяется (иначе старое реле осталось бы включённым)
+  {
+    std::vector<HardwareSerial*> noRelay;
+    for (auto* p : masterPort.peers) if (p != &relayPort) noRelay.push_back(p);
+    masterPort.peers = noRelay;
+    cmd[0] = 7; cmd[1] = 13;                                   // зону 1 -> выход 13, плата реле не отвечает
+    for (int i = 0; i < 16; i++) espRegs.h[REG_OUTCMD_BASE + i] = cmd[i];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_INVALID && OUT.ch(CH_ZONE_1) == 12 && relayRegs.c[11],
+          "при молчании платы реле смена карты отклонена, старое реле в прежнем состоянии");
+    masterPort.peers = {&tempsPort, &otherPort, &relayPort, &espPort, &screenPort, &thermoPort};
+    cmd[0] = 8;                                                // та же команда после восстановления связи
+    for (int i = 0; i < 16; i++) espRegs.h[REG_OUTCMD_BASE + i] = cmd[i];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.ch(CH_ZONE_1) == 13 && !relayRegs.c[11],
+          "после восстановления связи карта применена, старый выход подтверждённо выключен");
+  }
 
   printf("5. Котёл через модуль OpenTherm\n");
   { OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true;
