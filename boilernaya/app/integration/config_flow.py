@@ -119,7 +119,7 @@ class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
         data = {k: v for k, v in (import_data.get("data") or {}).items() if v}
-        if not data.get(CONF_HEATING_DEVICE) and not data.get(CONF_WATER_DEVICE):
+        if not any(data.get(k) for k in (CONF_HEATING_DEVICE, CONF_WATER_DEVICE, "ventilation_device")):
             return self.async_abort(reason="nothing_selected")
         data[CONF_ALICE_SECRET] = secrets.token_urlsafe(16)
         return self.async_create_entry(title="Бойлерная", data=data,
@@ -130,7 +130,7 @@ class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         errors: dict[str, str] = {}
         if user_input is not None:
-            if not user_input.get(CONF_HEATING_DEVICE) and not user_input.get(CONF_WATER_DEVICE):
+            if not any(user_input.get(k) for k in (CONF_HEATING_DEVICE, CONF_WATER_DEVICE, "ventilation_device")):
                 errors["base"] = "nothing_selected"
             else:
                 self._data = {k: v for k, v in user_input.items() if v}
@@ -141,7 +141,8 @@ class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         soft = find_device_with(self.hass, "binary_sensor/Oxidizer board link")
         dev = lambda: sel.DeviceSelector(sel.DeviceSelectorConfig(integration="esphome"))  # noqa: E731
         sch = {}
-        for key, found in ((CONF_HEATING_DEVICE, heat), (CONF_WATER_DEVICE, water), (CONF_SOFTENER_DEVICE, soft)):
+        for key, found in ((CONF_HEATING_DEVICE, heat), (CONF_WATER_DEVICE, water), (CONF_SOFTENER_DEVICE, soft),
+                           ("ventilation_device", find_device_with(self.hass, "binary_sensor/V11 Запрос вентиляции"))):
             sch[vol.Optional(key, description={"suggested_value": found}) if found else vol.Optional(key)] = dev()
         return self.async_show_form(step_id="user", data_schema=vol.Schema(sch), errors=errors)
 

@@ -51,10 +51,11 @@ INTEG_DST = "/homeassistant/custom_components/boilernaya"
 DATA = "/data/settings.json"
 DOMAIN = "boilernaya"
 DASHBOARDS = {
+    "ventilation": {"url_path": "boilernaya-ventilation", "title": "Вентиляция", "icon": "mdi:fan"},
     "heating": {"url_path": "boilernaya-heating", "title": "Отопление", "icon": "mdi:radiator"},
     "water": {"url_path": "boilernaya-water", "title": "Вода", "icon": "mdi:water"},
 }
-MARKERS = {"heating_device": "climate/Boiler Бойлер", "water_device": "sensor/Salt level",
+MARKERS = {"ventilation_device": "binary_sensor/V11 Запрос вентиляции", "heating_device": "climate/Boiler Бойлер", "water_device": "sensor/Salt level",
            "softener_device": "binary_sensor/Oxidizer board link"}
 
 
@@ -277,7 +278,8 @@ async def collect() -> dict:
                 own[e["unique_id"][len(pre):]] = e["entity_id"]
     st = {s["entity_id"]: s for s in states}
     scheme = load_settings().get("water_scheme", "two")
-    maps = {"H": by_dev.get(devices.get("heating_device") or "", {}),
+    maps = {"V": by_dev.get(devices.get("ventilation_device") or "", {}),
+            "H": by_dev.get(devices.get("heating_device") or "", {}),
             "W": by_dev.get(devices.get("water_device") or "", {}),
             "S": by_dev.get(devices.get("softener_device") or "", {}), "B": own,
             "O": {"forecast_hours": str(opts.get("forecast_hours") or 3)}}   # настройки - для подписей на панелях
@@ -305,7 +307,7 @@ async def collect() -> dict:
     import re as _re
     want |= {e for k, e in maps["H"].items() if _re.search(r"/(K\d+ |Ветер|Прогноз|HA \d|HW\d+ |OUT\d+ |SN|SL\d+ |BOIL\d+ |MOD |FW\d+ )", k)}
     want |= {s["entity_id"] for s in states if s["entity_id"].startswith("weather.") or s["entity_id"] == "sun.sun"}
-    for mk in ("H", "W", "S"):   # для «Обзора»: все показания контроллеров
+    for mk in ("H", "W", "S", "V"):   # для «Обзора»: все показания контроллеров
         want |= {e for k, e in maps[mk].items() if k.split("/", 1)[0] in ("sensor", "binary_sensor", "text_sensor", "climate")}
     ATTRS = ("friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
              "installed_version", "latest_version", "in_progress", "update_percentage", "title", "release_summary",
@@ -313,12 +315,19 @@ async def collect() -> dict:
              "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution",
              "current_temperature", "hvac_action", "target_temp_low")
     cand = {"energy": [], "power": [], "media_player": [], "weather": [],
-            "temperature": [], "illuminance": [], "wind": [], "percent": [], "voltage": [], "current": []}
+            "temperature": [], "illuminance": [], "wind": [], "percent": [], "voltage": [], "current": [],
+            "vent_presence": [], "vent_activity": [], "vent_flow": []}
     for s in states:
         a = s.get("attributes", {})
         dom = s["entity_id"].split(".")[0]
         row = {"entity_id": s["entity_id"], "name": a.get("friendly_name", s["entity_id"]),
                "state": s.get("state"), "unit": a.get("unit_of_measurement")}
+        if dom in ("person", "device_tracker", "group"):
+            cand["vent_presence"].append(row)
+        if dom in ("binary_sensor", "input_boolean", "group"):
+            cand["vent_activity"].append(row)
+        if dom == "sensor" and row["unit"] in ("m³/h", "m³/ч", "m3/h"):
+            cand["vent_flow"].append(row)
         if dom == "sensor" and a.get("device_class") in ("energy", "power", "temperature", "illuminance", "voltage", "current"):
             cand[a["device_class"]].append(row)
         elif dom == "sensor" and (a.get("device_class") == "wind_speed"
@@ -350,7 +359,7 @@ async def collect() -> dict:
 
 
 # ------------------------------------------------------------------ setup / options
-FLOW_DEVICE_KEYS = ("heating_device", "water_device", "softener_device")
+FLOW_DEVICE_KEYS = ("ventilation_device", "heating_device", "water_device", "softener_device")
 
 
 async def create_entry(devices: dict) -> str:
@@ -463,6 +472,16 @@ async def generate_all(info: dict | None = None) -> dict[str, dict]:
               if str(k).isdigit() and v}
     out = {}
     for name in DASHBOARDS:
+        if name == "ventilation":
+            entities = sorted(set(maps.get("V", {}).values()))
+            if entities:
+                groups = [("Работа вытяжки", ("sensor", "binary_sensor")), ("Управление", ("number", "select"))]
+                cards = [{"type": "entities", "title": title, "show_header_toggle": False,
+                          "entities": [e for e in entities if e.partition(".")[0] in domains]}
+                         for title, domains in groups]
+                out[name] = {"views": [{"title": "Вентиляция", "path": "overview",
+                                       "cards": [card for card in cards if card["entities"]]}]}
+            continue
         if (name == "heating" and not maps["H"]) or (name == "water" and not maps["W"]):
             continue
         out[name] = generator.build(name, maps, inactive, znames)[0]
@@ -606,14 +625,14 @@ async def sync_channel_to_integration() -> bool:
 
 def channel_branch(ch: str | None = None) -> str:
     return {"beta": "beta", "developer": "developer"}.get(ch or update_channel(), "main")
-ROLE_KEYS = {"heating": "boilernaya_heating_api_key", "water-filter": "boilernaya_filter_api_key",
+ROLE_KEYS = {"ventilation": "boilernaya_ventilation_api_key", "heating": "boilernaya_heating_api_key", "water-filter": "boilernaya_filter_api_key",
              "water-softener": "boilernaya_softener_api_key"}
-ROLE_DEFAULTS = {"heating": ("boilernaya-heating", "Контроллер отопления"),
+ROLE_DEFAULTS = {"ventilation": ("boilernaya-vent", "Вентиляция"), "heating": ("boilernaya-heating", "Контроллер отопления"),
                  "water-filter": ("water-filter", "Обезжелезивание (Оксидайзер)"),
                  "water-softener": ("water-softener", "Умягчитель")}
 # плата по умолчанию, если в versions.json нет раздела boards (старые версии)
-ROLE_BOARD = {"heating": "esp32s3_supermini", "water-filter": "esp32dev", "water-softener": "d1_mini"}
-DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener"}
+ROLE_BOARD = {"ventilation": "esp32s3_n16r8", "heating": "esp32s3_supermini", "water-filter": "esp32dev", "water-softener": "d1_mini"}
+DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener", "ventilation_device": "ventilation"}
 _versions_cache: dict = {"t": 0, "data": None}
 
 
@@ -680,7 +699,7 @@ async def channel_info(ch: str) -> dict:
         async with ha.session.get(base + "versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
             if r.status == 200:
                 v = json.loads(await r.text())
-                out["fw"] = {k: v[k].get("version") for k in ("heating", "water-filter", "water-softener") if isinstance(v.get(k), dict)}
+                out["fw"] = {k: v[k].get("version") for k in ("heating", "water-filter", "water-softener", "ventilation") if isinstance(v.get(k), dict)}
     except Exception as err:  # noqa: BLE001
         LOG.debug("channel %s: %s", ch, err)
     return out
@@ -762,7 +781,12 @@ BRINE_PKG = {"hcsr04": ("hcsr04.yaml", ("trig", "echo"), {}), "a02yyuw": ("a02yy
              "sharp_a21": ("sharp.yaml", (), {"model": "a21"}), "sharp_a02": ("sharp.yaml", (), {"model": "a02"}),
              "sharp_a710": ("sharp.yaml", (), {"model": "a710"})}
 BRINE_TYPES = {"brine_salt": ("none",) + tuple(BRINE_PKG), "brine_flow": ("none", "pulse"), "brine_inlet": ("none", "pulse", "reed", "ha")}
-PIN_KEYS = ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
+VENT_SOURCES = {"vent_presence": ("person", "device_tracker", "group", "binary_sensor"),
+                "vent_activity": ("binary_sensor", "input_boolean", "group"),
+                "vent_inside": ("sensor",), "vent_outside": ("sensor",),
+                "vent_speed": ("sensor",), "vent_measured": ("sensor",)}
+VENT_KEYS = ("vent_pin", "vent_inverted", *VENT_SOURCES)
+PIN_KEYS = VENT_KEYS + ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
 D1_PINS = {"D0": 16, "D1": 5, "D2": 4, "D3": 0, "D4": 2, "D5": 14, "D6": 12, "D7": 13, "D8": 15, "RX": 3, "TX": 1}
 
 
@@ -878,6 +902,24 @@ def esp_wrappers(ver: dict | None) -> list[dict]:
     return res
 
 
+def vent_inputs(pins: dict) -> str:
+    lines = []
+    for group in ("sensor", "text_sensor"):
+        inputs = []
+        for key in VENT_SOURCES:
+            eid = pins.get(key)
+            binary = key in ("vent_presence", "vent_activity")
+            if not eid or binary != (group == "text_sensor"):
+                continue
+            value = '(x == "home" || x == "on")' if binary else "x"
+            inputs.extend(["  - platform: homeassistant", f"    entity_id: {eid}",
+                           f"    id: source_{key}", "    internal: true",
+                           "    on_value:", f"      - lambda: id({key}) = {value};"])
+        if inputs:
+            lines.extend([group + ":", *inputs])
+    return "\n".join(lines) + "\n" if lines else ""
+
+
 def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, board: str,
                  rp_url: str | None, pins: dict | None = None) -> str:
     return ("# Файл устройства создан приложением «Бойлерная». Сама прошивка - в папке boilernaya/\n"
@@ -892,7 +934,8 @@ def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, boa
             + "packages:\n"
             f"  board: !include boilernaya/boards/{board}.yaml\n"
             f"  boilernaya: !include boilernaya/{ver[role]['file']}\n"
-            + ("".join(brine_packages(pins or {})) if role == "water-softener" else ""))
+            + ("".join(brine_packages(pins or {})) if role == "water-softener" else "")
+            + (vent_inputs(pins or {}) if role == "ventilation" else ""))
 
 
 def upgrade_wrappers(ver: dict) -> list[str]:
@@ -923,7 +966,7 @@ def upgrade_wrappers(ver: dict) -> list[str]:
 
 async def esp_prepare(role: str, config: str | None, device_name: str | None,
                       friendly_name: str | None, wifi: dict | None, board: str | None = None,
-                      valve_model: str | None = None) -> dict:
+                      valve_model: str | None = None, ventilation: dict | None = None) -> dict:
     """Скачать пакет с GitHub, подготовить секреты и файл устройства. Компиляцию запускает интерфейс."""
     import re
     import time as _t
@@ -932,6 +975,8 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
     ver = await esp_versions(force=True)
     if not ver:
         raise HAError("github", "Не удалось скачать описание прошивок с GitHub")
+    if role not in ver:
+        raise HAError("role", "В выбранном канале нет прошивки этого контроллера")
     files = {}
     base = await esp_repo_base()
     for rel in ver.get("files", []):
@@ -988,7 +1033,7 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         device_name = _old_value(old, r"device_name:\s*\"?([a-z0-9-]+)") or device_name
         friendly_name = _old_value(old, r"friendly_name:\s*\"?([^\"\n]+)") or friendly_name
         rp_url = _old_value(old, r"rp_fw_url:\s*\"([^\"]+)\"")
-    if role != "heating" and "boilernaya_udp_key" not in read_secrets():
+    if role in ("water-filter", "water-softener") and "boilernaya_udp_key" not in read_secrets():
         # ключ обмена оксидайзер <-> умягчитель: одинаковый на обеих платах
         udp = None
         for f in ("voda/oksidaizer.yaml", "voda/umiagchitel.yaml"):
@@ -1013,7 +1058,24 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
     pins = parse_wrapper(old)["pins"] if is_wrapper else {}
     if board != (_old_value(old, r"boilernaya/boards/([\w-]+)\.yaml") or board):
         pins = {k: v for k, v in pins.items() if k == "valve_model" or k in BRINE_TYPE_KEYS}   # другая плата - свои выводы старой платы не подходят
-    if valve_model and role != "heating":
+    if role == "ventilation" and ventilation is not None:
+        if not isinstance(ventilation, dict):
+            raise HAError("config", "Некорректные настройки вентиляции")
+        for key, value in ventilation.items():
+            if key not in VENT_KEYS or not isinstance(value, str):
+                raise HAError("config", "Неизвестный параметр вентиляции")
+            if key == "vent_pin" and value not in ("GPIO4", "GPIO5", "GPIO6", "GPIO7", "GPIO15", "GPIO16"):
+                raise HAError("config", "Выберите свободный вывод ESP32")
+            if key == "vent_inverted" and value not in ("true", "false"):
+                raise HAError("config", "Выберите уровень управления реле")
+            if key in VENT_SOURCES and value and (not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value)
+                                                  or value.partition(".")[0] not in VENT_SOURCES[key]):
+                raise HAError("config", "Проверьте идентификатор сущности Home Assistant")
+            if value:
+                pins[key] = value
+            else:
+                pins.pop(key, None)
+    if valve_model and role in ("water-filter", "water-softener"):
         if valve_model not in [x.get("id") for x in ver.get("valves", [])]:
             raise HAError("valve", "Неизвестная модель клапана")
         pins["valve_model"] = valve_model
@@ -1793,7 +1855,7 @@ async def api_keyscan_start(req):
     if not ents["status"]:
         return fail("Нужна прошивка водоочистки со сканером кнопок (оксидайзер 1.3.0 / умягчитель 1.2.0) — обновите на вкладке «Обновления»")
     ver = await esp_versions()
-    role = {"water_device": "water-filter", "softener_device": "water-softener"}[dev]
+    role = {"water_device": "water-filter", "softener_device": "water-softener", "ventilation_device": "ventilation"}[dev]
     names = [w.get("device_name") for w in esp_wrappers(ver) if w.get("role") == role and w.get("device_name")]
     try:
         svcs = (await ha.call({"type": "get_services"})).get("esphome", {})
@@ -1910,7 +1972,7 @@ async def api_esp_connect(req):
 
 
 TEST_PREFIX = "zz-bn-test-"
-_SHORT = {"heating": "h", "water-filter": "wf", "water-softener": "ws", "esp32dev": "dev",
+_SHORT = {"ventilation": "vent", "esp32s3_n16r8": "s3n16", "heating": "h", "water-filter": "wf", "water-softener": "ws", "esp32dev": "dev",
           "esp32s3_supermini": "s3", "esp32c3_supermini": "c3", "d1_mini": "d1"}
 
 
@@ -1948,13 +2010,15 @@ async def api_esp_pins(req):
     w = next((x for x in esp_wrappers(ver) if x["file"] == f), None)
     if not w:
         return fail("Файл устройства не найден")
+    if w["role"] == "ventilation":
+        return fail("Вывод реле и датчики вентиляции настраиваются в мастере прошивки вентиляции")
     board = b.get("board") or w["board"]
     if board not in role_boards(ver, w["role"])[0]:
         return fail("Эта плата не подходит для контроллера")
     pins = {}
     for k, v in (b.get("pins") or {}).items():
         v = str(v or "").strip()
-        if k not in PIN_KEYS or not v:
+        if k not in PIN_KEYS or k in VENT_KEYS or not v:
             continue
         if k in BRINE_TYPE_KEYS or k in BRINE_VAL_KEYS or k == "valve_model":
             if v != "none":
@@ -1996,7 +2060,7 @@ async def api_esp_prepare(req):
     b = await req.json()
     try:
         return ok(await esp_prepare(b.get("role"), b.get("config"), b.get("device_name"),
-                                    b.get("friendly_name"), b.get("wifi"), b.get("board"), b.get("valve_model")))
+                                    b.get("friendly_name"), b.get("wifi"), b.get("board"), b.get("valve_model"), b.get("ventilation")))
     except HAError as err:
         return fail(err.message)
     except OSError as err:
@@ -2295,8 +2359,8 @@ async def check_and_notify_updates() -> None:
         esp = (await collect()).get("esp") or {}
     except Exception:  # noqa: BLE001
         pass
-    role_of = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener"}
-    names = {"heating": "отопление", "water-filter": "оксидайзер", "water-softener": "умягчитель"}
+    role_of = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener", "ventilation_device": "ventilation"}
+    names = {"ventilation": "вентиляция", "heating": "отопление", "water-filter": "оксидайзер", "water-softener": "умягчитель"}
     cur_fw = {}
     for k, d in esp.items():
         m = re.match(r"^([0-9][0-9.]*) \(ESPHome", str((d or {}).get("sw") or ""))

@@ -204,7 +204,7 @@ class Ctx {
   W(key) { return this.eid("W", key); }
   S(key) { return this.eid("S", key); }
   B(key) { return this.eid("B", key); }
-  any(key) { return key.startsWith("B:") ? this.B(key.slice(2)) : key.startsWith("W:") ? this.W(key.slice(2)) : key.startsWith("S:") ? this.S(key.slice(2)) : key.startsWith("H:") ? this.H(key.slice(2)) : this.H(key); }
+  any(key) { return key.startsWith("V:") ? this.eid("V", key.slice(2)) : key.startsWith("B:") ? this.B(key.slice(2)) : key.startsWith("W:") ? this.W(key.slice(2)) : key.startsWith("S:") ? this.S(key.slice(2)) : key.startsWith("H:") ? this.H(key.slice(2)) : this.H(key); }
   st(eid) { if (!eid) return null; this.used.add(eid); return this.hass.states[eid] || null; }
   num(eid) { const s = this.st(eid); if (!s || BAD.has(s.state)) return null; const v = parseFloat(s.state); return Number.isFinite(v) ? v : null; }
   on(eid) { const s = this.st(eid); return !!s && s.state === "on"; }
@@ -1714,6 +1714,7 @@ function ringSvg(pct, color, label) {
 }
 /* ================================================================== панель */
 const PAGES = {
+  ventilation: [["v_overview", "Обзор"], ["v_controls", "Настройки"]],
   heating: [["overview", "Обзор"], ["scheme", "Схема"], ["zones", "Зоны"], ["climate", "Климат"], ["boiler", "Бойлер"],
     ["energy", "Энергия"], ["diag", "Диагностика"], ["settings", "Настройки"]],
   water: [["w_overview", "Обзор"], ["w_scheme", "Схема"], ["w_regen", "Регенерации"], ["w_salt", "Соль"], ["w_use", "Потребление"],
@@ -1833,8 +1834,8 @@ class BoilernayaPanel extends HTMLElement {
     const html = `<div class="wrap anim-${anim}" style="${tv.css}">
         <div class="top">
           ${this._narrow ? `<button class="ib" data-act="menu" title="Меню">${ico("menu")}</button>` : ""}
-          <h1>${this.kind === "water" ? "Водоочистка" : "Отопление"}</h1>
-          <div class="chipsT">${this.kind === "water" ? this._chipsW(ctx) : this._chips(ctx)}</div><div class="sp"></div>
+          <h1>${this.kind === "ventilation" ? "Вентиляция" : this.kind === "water" ? "Водоочистка" : "Отопление"}</h1>
+          <div class="chipsT">${this.kind === "ventilation" ? "" : this.kind === "water" ? this._chipsW(ctx) : this._chips(ctx)}</div><div class="sp"></div>
           <button class="ib" data-act="drawer" title="Оформление">${ico("gear")}</button>
         </div>
         <div class="tabs">${pages.map(([id, t]) => `<button class="tab ${id === this._page ? "on" : ""}" data-page="${id}">${t}</button>`).join("")}</div>
@@ -2041,6 +2042,17 @@ class BoilernayaPanel extends HTMLElement {
   }
 
   /* --- общие элементы страниц */
+  _p_v_overview(ctx) {
+    const rows = Object.entries(ctx.cfg.maps.V || {}).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k));
+    return `<div class="card"><h3>Вытяжной вентилятор</h3>${rows.map(([key, eid]) =>
+      this._row(ctx, eid, key.split("/")[1].replace(/^V\d+ /, ""))).join("") || "Ожидаю данные ESP"}</div>`;
+  }
+  _p_v_controls(ctx) {
+    const lock = this._lockbar(ctx);
+    const keys = Object.keys(ctx.cfg.maps.V || {}).filter(k => /^(select|number)\/V\d+ /.test(k));
+    return lock.html + `<div class="card"><h3>Работа вытяжки</h3>${keys.sort().map(k =>
+      this._ctl(ctx, "V:" + k, lock.locked, k.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>`;
+  }
   _tile(ctx, o) { return tileHtml(ctx, this._hist, o); }
   _row(ctx, eid, label, kind = "") {
     const s = ctx.st(eid);

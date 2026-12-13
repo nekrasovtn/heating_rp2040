@@ -87,7 +87,7 @@ class Ctx {
   W(key) { return this.eid("W", key); }
   S(key) { return this.eid("S", key); }
   B(key) { return this.eid("B", key); }
-  any(key) { return key.startsWith("B:") ? this.B(key.slice(2)) : key.startsWith("W:") ? this.W(key.slice(2)) : key.startsWith("S:") ? this.S(key.slice(2)) : key.startsWith("H:") ? this.H(key.slice(2)) : this.H(key); }
+  any(key) { return key.startsWith("V:") ? this.eid("V", key.slice(2)) : key.startsWith("B:") ? this.B(key.slice(2)) : key.startsWith("W:") ? this.W(key.slice(2)) : key.startsWith("S:") ? this.S(key.slice(2)) : key.startsWith("H:") ? this.H(key.slice(2)) : this.H(key); }
   st(eid) { if (!eid) return null; this.used.add(eid); return this.hass.states[eid] || null; }
   num(eid) { const s = this.st(eid); if (!s || BAD.has(s.state)) return null; const v = parseFloat(s.state); return Number.isFinite(v) ? v : null; }
   on(eid) { const s = this.st(eid); return !!s && s.state === "on"; }

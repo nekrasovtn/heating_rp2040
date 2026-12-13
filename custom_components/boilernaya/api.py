@@ -70,6 +70,7 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
     found = {
         CONF_HEATING_DEVICE: find_device_with(hass, "climate/Boiler Бойлер"),
         CONF_WATER_DEVICE: find_device_with(hass, "sensor/Salt level"),
+        "ventilation_device": find_device_with(hass, "binary_sensor/V11 Запрос вентиляции"),
         CONF_SOFTENER_DEVICE: find_device_with(hass, "binary_sensor/Oxidizer board link"),
     }
     data = dict(entry.data) if entry else {}
@@ -94,7 +95,7 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
         "external_url": hass.config.external_url,
         "options": opts,
         "devices": {k: {"id": v, "name": device_name(hass, v)} for k, v in devs.items()},
-        "maps": {"H": maps[CONF_HEATING_DEVICE], "W": maps[CONF_WATER_DEVICE], "S": maps[CONF_SOFTENER_DEVICE],
+        "maps": {"V": maps["ventilation_device"], "H": maps[CONF_HEATING_DEVICE], "W": maps[CONF_WATER_DEVICE], "S": maps[CONF_SOFTENER_DEVICE],
                  "B": own},
         "zones": [{"n": i + 1, "code": c, "name": n,
                    "title": ((opts.get("zone_names") or {}).get(str(i + 1)) or n),

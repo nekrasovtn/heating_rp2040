@@ -103,7 +103,10 @@
     "brine/tfluna.yaml",
     "brine/sharp.yaml",
     "brine/inlet.yaml",
-    "brine/inlet_ha.yaml"
+    "brine/inlet_ha.yaml",
+    "ventilation.yaml",
+    "ventilation.h",
+    "boards/esp32s3_n16r8.yaml"
   ],
   "valves": [
     {
@@ -111,5 +114,18 @@
       "title": "Runxin F63P3 / F63P30",
       "tested": true
     }
-  ]
+  ],
+  "ventilation": {
+    "version": "0.1.0",
+    "file": "ventilation.yaml",
+    "title": "Вентиляция",
+    "board_default": "esp32s3_n16r8",
+    "boards": [
+      {
+        "id": "esp32s3_n16r8",
+        "title": "ESP32-S3 N16R8 · два USB-C",
+        "tested": false
+      }
+    ]
+  }
 }

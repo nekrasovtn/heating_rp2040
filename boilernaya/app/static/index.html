@@ -377,7 +377,7 @@ function initDraft() {
   if (!o.boiler_meters.length && o.energy_entity) o.boiler_meters = [o.energy_entity];
   for (const k of ["zone_names","texts","water_texts","alice_phrases","alice_answers"]) o[k] = JSON.parse(JSON.stringify(o[k] || {}));
   const dev = {};
-  for (const k of ["heating_device","water_device","softener_device"]) dev[k] = ha.devices?.[k]?.id || "";
+  for (const k of ["heating_device","water_device","softener_device","ventilation_device"]) dev[k] = ha.devices?.[k]?.id || "";
   if (!o.weather_entity && ha.candidates?.weather?.length) o.weather_entity = ha.candidates.weather[0].entity_id;
   const old = (S.dashboards || []).filter(d => !d.url_path.startsWith("boilernaya-") && d.show_in_sidebar && /^(Отопление|Вода)$/i.test(d.title || "")).map(d => d.url_path);
   draft = {devices: dev, options: o, hide_old: S.settings?.hide_old ?? old, make_dashboards: true};
@@ -558,6 +558,9 @@ function bindInputs(root) {
   root.querySelectorAll("[data-flhow]").forEach(b => b.onclick = () => { Object.assign(FL, {how: b.dataset.flhow, st: "", kind: "", done: false, ports: null, port: ""}); window.scrollTo(0, 0); render(); });
   root.querySelectorAll("[data-flgo]").forEach(b => b.onclick = () => flGo());
   root.querySelectorAll("[data-flport]").forEach(el => el.onchange = () => { FL.port = el.value; });
+  root.querySelectorAll("[data-vent-field]").forEach(el => el.oninput = () => {
+    (FL.ventilation ||= {})[el.dataset.ventField] = el.value.trim();
+  });
   root.querySelectorAll("[data-flsalt]").forEach(b => b.onclick = () => { FL.salt = b.dataset.flsalt; render(); });
   root.querySelectorAll("[data-flrecheck]").forEach(b => b.onclick = () => { ESP = null; loadEsp().then(render); render(); });
   root.querySelectorAll("[data-flback]").forEach(b => b.onclick = () => {
@@ -626,6 +629,7 @@ function bindInputs(root) {
 // ---------- разделы настроек ----------
 const C = () => S.ha?.candidates || {energy:[],power:[],notify:[],media_player:[],weather:[],gas:[]};
 const ROLES3 = [["heating_device", "🔥", "Отопление", "контроллер котельной (RP2040 + ESP32)"],
+  ["ventilation_device", "🌀", "Вентиляция", "Вытяжной вентилятор с одним реле на ESP32-S3 N16R8"],
   ["water_device", "💧", "Обезжелезивание (оксидайзер)", "клапан без соли"],
   ["softener_device", "🧂", "Умягчитель или комбинированный фильтр", "клапан с солью"]];
 // схема водоочистки по отмеченным клапанам. Один клапан с солью работает на «полной» прошивке
@@ -692,7 +696,7 @@ function sysPick() {
     <div class="hint" style="margin-top:6px">${m ? "Отдельные платы на шине RS-485: модуль логики (RP2040), модуль температур (RP2040, датчики DS18B20), плата реле и ESP-шлюз в Home Assistant. Функции те же, что у классической." : "RP2040 с датчиками DS18B20 + ESP32 + плата гальваноразвязки (реле)."}</div>` + (m ? modulesPick() : "");
 }
 // ---------- мастер, «Настроить систему», шаг 1: что есть в доме ----------
-const FKEY_OF = k => k === "heating_device" ? "esp" : k === "water_device" && !soloSoft() ? "wfilter" : "wsoft";
+const FKEY_OF = k => k === "ventilation_device" ? "vent" : k === "heating_device" ? "esp" : k === "water_device" && !soloSoft() ? "wfilter" : "wsoft";
 function useInit() {
   if (draft.use) return;
   draft.use = Object.fromEntries(ROLES3.map(([k]) => [k, !!draft.devices[k]]));
@@ -712,12 +716,12 @@ function secHave() {
   useInit();
   const card = ([k, ico, title, sub]) => { const on = draft.use[k];
     return `<div class="role ${on ? "on" : ""}"><div class="rh" data-use="${k}"><span class="ri">${ico}</span><div style="flex:1"><b>${title}</b><small>${sub}</small></div><span class="cb ${on ? "on" : ""}">${on ? "✓" : ""}</span></div>
-      ${on && k === "heating_device" ? `<div class="rb"><div class="lbl2" style="margin-top:0">Какая система</div>
+      ${on && k === "ventilation_device" ? `<div class="rb"><b>Вытяжной вентилятор</b><div class="hint">Одно реле на ESP32. Рекуператор и система с тепловым насосом пока недоступны.</div></div>` : on && k === "heating_device" ? `<div class="rb"><div class="lbl2" style="margin-top:0">Какая система</div>
         <div class="bigopts two">${[["classic", "Один контроллер", "классическая система: плата RP2040 с датчиками, ESP32 для связи с HA и плата реле"], ["modular", "Модули на шине", "модульная система: модуль логики, температур, OpenTherm, реле, экран и термостаты на проводе RS-485"]].map(([v, t, d]) =>
           `<button type="button" class="bigopt ${(draft.options.system || "classic") === v ? "on" : ""}" data-sys="${v}"><b>${t}</b><small>${d}</small></button>`).join("")}</div>
         ${isModular() && (S.ha?.options?.system || "classic") === "classic" && S.ha?.entry ? `<div class="help" style="margin-top:10px"><b>Переходите с одного контроллера на модули?</b><div class="hint" style="margin-top:4px">Контроллер и модуль логики — разные платы, хоть на обеих стоит RP2040: у контроллера шина RS-485 на выводах GP8/GP9 и датчики прямо на плате, у модуля логики — шина на GP4/GP5, а датчики на модуле температур. Поэтому по воздуху контроллер в модуль логики не превратить: после такой прошивки он потеряет связь с ESP. Модуль логики, экран и термостаты один раз прошейте по USB: «Устройства» → «Прошить плату». Плата ESP32 остаётся та же — её прошивка общая для обеих систем.</div></div>` : ""}
         ${isModular() ? modularPresence() : ""}</div>` : ""}</div>`; };
-  return `<div class="wzhead"><h2>Что есть в доме?</h2><div class="hint">Нажмите на всё, что у вас установлено. Можно только отопление, только водоочистку или всё вместе.</div>
+  return `<div class="wzhead"><h2>Что есть в доме?</h2><div class="hint">Нажмите на всё, что у вас установлено. Выберите установленные системы.</div>
     ${!S.ha?.entry ? `<div class="row" style="gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><span class="muted">Платы ещё не прошиты?</span><button type="button" class="secondary" data-flashonly>⚡ Прошить плату</button></div>` : ""}</div>
     ${ROLES3.map(card).join("")}
     <div class="hint">Водоочистка: два клапана — отметьте оба; комбинированный фильтр или один умягчитель — только «Умягчитель»; один клапан без соли — только «Обезжелезивание».</div>`;
@@ -748,6 +752,7 @@ function secLink() {
   if (miss.length) h += `<div class="help"><b>Не нашлась плата: ${miss.map(m => m[0] === "softener_device" && soloSoft() ? "Умягчитель" : m[2]).join(", ")}</b>
     <div class="hint" style="margin:6px 0 10px">Проверьте, что плата прошита прошивкой «Бойлерной», включена и видит Wi-Fi. Новая плата в сети появляется в списке ниже — нажмите «Добавить». Если платы ещё нет, можно продолжить: найдётся потом.</div>
     <button type="button" class="secondary" data-research>Искать снова</button></div>`;
+  if (miss.some(([k]) => k === "ventilation_device")) h += `<button type="button" class="secondary" data-flsetup="vent">Прошить ESP вентиляции</button>`;
   h += discBlock();
   if (draft.use.heating_device) {
     const M = isModular() ? modsCfg() : null;
@@ -1672,7 +1677,7 @@ function vcmp(a, b) {   // сравнение версий «1.6.10» > «1.6.9�
 function espRows() {
   if (!ESP && !switchingChannel && !channelLoadError) { loadEsp().then(() => tab === "upd" && render()); return ""; }
   const V = switchingChannel || channelLoadError ? {} : ESP?.versions || {}, E = S.ha.esp || {};
-  const roleOf = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener"};
+  const roleOf = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener", ventilation_device: "ventilation"};
   return Object.entries(E).map(([k, d]) => { const role = roleOf[k]; if (!role) return "";
     const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
     const need = latest && (!cur || vcmp(latest, cur) > 0), newer = latest && cur && vcmp(cur, latest) > 0;
@@ -1899,7 +1904,7 @@ function panelMode(kind) {
   return own && ha ? "both" : ha ? "ha" : "own";
 }
 function secPanelsChoice() {
-  const kinds = [...(hasH() ? [["heating", "Отопление", "/boilernaya-heat"]] : []), ...(hasW() ? [["water", "Водоочистка", "/boilernaya-voda"]] : [])];
+  const kinds = [...(S.ha?.devices?.ventilation_device?.id ? [["ventilation","Вентиляция","/boilernaya-vent"]] : []), ...(hasH() ? [["heating", "Отопление", "/boilernaya-heat"]] : []), ...(hasW() ? [["water", "Водоочистка", "/boilernaya-voda"]] : [])];
   if (!kinds.length) return "";
   const M = [["own", "Панель Бойлерной", "своя панель приложения: схемы, графики, темы"], ["ha", "Штатная HA", "обычная панель Home Assistant из карточек"], ["both", "Обе", "в боковом меню будут две панели"]];
   return `<h2 style="margin-top:22px">Какие панели показывать</h2><div class="hint">Для каждого раздела выберите, какая панель будет в боковом меню Home Assistant. Скрытая панель не удаляется — её можно вернуть здесь же.</div>
@@ -2017,7 +2022,7 @@ function overview() {
     return `<div class="devrow"><span class="dot ${ok ? "ok" : "bad"}"></span><b>${esc(t)}</b><span class="muted">${esc(d.name)}</span><span class="muted" style="margin-left:auto">${esc(String(ha.esp?.[k]?.sw || "").replace(/ \(.*/, ""))}</span></div>`; };
   h += `<div class="cgrid"><div class="ccard"><h4><span class="ico">📡</span>Контроллеры</h4><div class="rows" style="padding:6px 16px 12px">
       ${dev("heating_device", "Отопление (ESP)", null)}${hasH() ? `<div class="devrow"><span class="dot ${on(E("H", "binary_sensor/Связь: RP2040 8")) ? "bad" : "ok"}"></span><b>RP2040</b><span class="muted">${on(E("H", "binary_sensor/Связь: RP2040 8")) ? "нет связи" : "на связи"}</span><span class="muted" style="margin-left:auto">${esc(raw(E("H", "text_sensor/RP прошивка: версия")) || "")}</span></div>` : ""}
-      ${dev("water_device", wLbl("Оксидайзер"), null)}${dev("softener_device", "Умягчитель", null)}</div></div>
+      ${dev("ventilation_device", "Вентиляция", null)}${dev("water_device", wLbl("Оксидайзер"), null)}${dev("softener_device", "Умягчитель", null)}</div></div>
     <div class="ccard"><h4><span class="ico">🧭</span>Быстрые действия</h4><div class="rows" style="padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px">
       ${(S.dashboards || []).filter(d => d.url_path.startsWith("boilernaya-")).map(d => `<a class="pill" style="text-decoration:none" target="_top" href="/${esc(d.url_path)}">${esc(d.title)} ↗</a>`).join("")}
       ${B.test_notify ? `<button class="pill" data-press="${B.test_notify}">🔔 Проверить уведомления</button>` : ""}
@@ -2064,8 +2069,8 @@ function dailyCharts(list) {
   return `<div class="card"><h2>Расход воды по дням</h2><div class="dgrid">${list.map(one).join("")}</div></div>`;
 }
 // ---------- прошивка ESP через ESPHome Device Builder ----------
-const ROLE_OF = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener"};
-const ROLE_TITLE = {"heating": "Контроллер отопления", "water-filter": "Обезжелезивание (Оксидайзер)", "water-softener": "Умягчитель"};
+const ROLE_OF = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener", ventilation_device: "ventilation"};
+const ROLE_TITLE = {"ventilation": "Вентиляция", "heating": "Контроллер отопления", "water-filter": "Обезжелезивание (Оксидайзер)", "water-softener": "Умягчитель"};
 // выводы плат - те же, что в esphome/boilernaya/boards/*.yaml; silk - как подписано на самой плате
 const BOARD_PINS = {
   esp32s3_supermini: {rs485_tx: "GPIO4", rs485_rx: "GPIO5", runxin_pin: "GPIO6", key_out: "GPIO11", v5: "5V", gnd: "GND", v33: "3V3"},
@@ -2121,6 +2126,7 @@ function svgRes(x, y, label, bands, vertical) {
 const wire = (pts, c, w = 3) => `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`;
 const dot = (x, y, c) => `<circle cx="${x}" cy="${y}" r="5" fill="${c}"/>`;
 function wiringSVG(role, board) {
+  if (role === "ventilation") return "";
   const P = wirePins(role, board), bt = (boardsOf(role).list.find(b => b.id === board) || {}).title || board;
   const C = {data: "#0b7bd6", v5: "#d64545", gnd: "#2b2f33", tx: "#0b7bd6", rx: "#18a058", a: "#d98a00", b: "#7b5cd6", v33: "#e0702a"};
   let g = "", H = 330;
@@ -2165,6 +2171,7 @@ function wiringSVG(role, board) {
   return `<svg viewBox="0 0 780 ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;font-family:inherit;color:#17212b;background:#fff;border-radius:12px;border:1px solid #e3e8ee">${g}</svg>`;
 }
 function wiringSteps(role, board) {
+  if (role === "ventilation") return ["Вход управления реле подключается к GPIO, выбранному в мастере прошивки. Проверьте активный уровень вашего реле."];
   const P = wirePins(role, board);
   if (role === "heating") return [
     `ESP <b>${esc(silk(board, P.rs485_tx))}</b> → <b>TXD</b> (или DI) модуля RS-485.`,
@@ -2310,7 +2317,7 @@ async function buildEsp(role, opts, m) {
     opts.config = hit.configuration;
   }
   const names = opts.names || (!opts.config && role === "water-filter" && isSalt() ? {device_name: "water-softener", friendly_name: "Умягчитель"} : {});
-  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board, ...names, ...(opts.valve_model ? {valve_model: opts.valve_model} : {})});
+  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board, ...(opts.ventilation ? {ventilation: opts.ventilation} : {}), ...names, ...(opts.valve_model ? {valve_model: opts.valve_model} : {})});
   m.status(`Собираю прошивку ${p.version} в ESPHome Device Builder — это 3–10 минут…`);
   if (!await esphomeCmd("compile", {configuration: p.config}, m)) throw new Error("сборка не удалась, посмотрите журнал выше");
   return p;
@@ -2560,6 +2567,7 @@ let FL = {};
 function flReset(dev, from) { FL = {dev: dev || "", how: "", st: "", kind: "", busy: false, done: false, port: "", ports: null, salt: "", from: from || ""}; }
 flReset();
 const FDEV = {
+  vent: {k: "esphome", role: "ventilation", t: "Контроллер вентиляции", d: "ESP32-S3 N16R8 · два USB-C", ic: "🌀"},
   classic: {k: "rp", t: "Контроллер отопления", d: "плата RP2040 «один контроллер»: датчики, насосы, котёл", ic: "🔥"},
   esp: {k: "esphome", role: "heating", t: "Связь с Home Assistant", d: "плата ESP32 котельной — общая для обеих систем", ic: "📡"},
   logic: {k: "rp", t: "Модуль логики", d: "плата RP2040 — управляет всей котельной", ic: "🧠"},
@@ -2569,7 +2577,7 @@ const FDEV = {
   thermo: {k: "s3", t: "Термостат комнаты", d: "экран 4 дюйма в комнате (ESP32-S3)", ic: "🎛️"},
   wfilter: {k: "esphome", role: "water-filter", t: "Обезжелезивание", d: "плата ESP32 у клапана без соли", ic: "💧"},
   wsoft: {k: "esphome", role: "water-softener", t: "Умягчитель", d: "плата ESP32 у клапана с солью", ic: "🧂"}};
-const FGROUPS = [["Отопление: один контроллер", ["classic", "esp"]], ["Отопление: модули на шине", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]]];
+const FGROUPS = [["Отопление: один контроллер", ["classic", "esp"]], ["Отопление: модули на шине", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]], ["Вентиляция", ["vent"]]];
 const FHOW = {ha: ["🏠", "К компьютеру с Home Assistant", "мини-ПК или Raspberry Pi, где работает HA. Подходит любой браузер, даже телефон"],
   browser: ["💻", "К этому компьютеру", "прошьёт браузер Chrome, Edge, Opera или Яндекс"]};
 function flRole() { const d = FDEV[FL.dev] || {}; return d.role === "water-softener" && FL.salt === "one" ? "water-filter" : d.role; }
@@ -2658,6 +2666,26 @@ function flPage() {
     if (!ad.installed || ad.state !== "started") return h + `<div class="help"><b>${!ad.installed ? "Нужно приложение ESPHome Device Builder" : "Запустите приложение ESPHome Device Builder"}</b>
       <div class="hint" style="margin:6px 0 10px">Эта плата прошивается через него. ${!ad.installed ? "В Home Assistant: Настройки → Приложения → Магазин приложений → найдите ESPHome Device Builder → Установить → Запустить." : "В Home Assistant: Настройки → Приложения → ESPHome Device Builder → Запустить."}</div>
       <button type="button" class="secondary" data-flrecheck>Проверить снова</button></div>`;
+    if (FL.dev === "vent" && !ESP?.versions?.ventilation) return h + `<div class="help">В выбранном канале нет прошивки вентиляции.</div>`;
+    if (FL.dev === "vent") {
+      if (!FL.ventilation) {
+        const saved = ESP?.wrappers?.find(w => w.role === "ventilation")?.pins || {};
+        FL.ventilation = Object.fromEntries(Object.entries(saved).filter(([k]) => k.startsWith("vent_")));
+      }
+      const current = FL.ventilation;
+      const choice = (key, title, opts) => `<label class="field"><span>${title}</span><select data-vent-field="${key}">${opts.map(([v,t]) => `<option value="${v}" ${current[key] === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+      h += `<div class="crow"><b>Вытяжной вентилятор · одно реле</b><div class="hint">Рекуператор и вытяжка с тепловым насосом пока недоступны.</div></div>`;
+      h += choice("vent_pin", "Выход реле (по умолчанию GPIO4)", [4,5,6,7,15,16].map(n => ["GPIO"+n,"GPIO"+n]));
+      h += choice("vent_inverted", "Активный уровень реле", [["false","Высокий"],["true","Низкий"]]);
+      h += `<details><summary>Датчики и телефоны Home Assistant</summary><div class="hint">Для работы по таймеру датчики не нужны. Для нескольких телефонов можно выбрать группу HA. При потере связи режимы по телефону выключают вентилятор.</div>`;
+      for (const [k,t] of [["vent_presence","Присутствие дома · person или device_tracker"],["vent_activity","Активность · binary_sensor или input_boolean"],["vent_inside","Температура в доме · °C"],["vent_outside","Уличная температура · °C"],["vent_speed","Средняя скорость в воздуховоде · м/с"],["vent_measured","Измеренный расход · м³/ч"]]) {
+        const source = {vent_inside:"temperature", vent_outside:"temperature", vent_speed:"wind", vent_measured:"vent_flow"}[k] || k;
+        const choices = (S.ha?.candidates?.[source] || []).filter(e => source === "temperature" ? ["°C", "℃"].includes(e.unit) : source !== "wind" || ["m/s", "м/с"].includes(e.unit));
+        h += `<label class="field"><span>${t}</span><input data-vent-field="${k}" list="choices-${k}" value="${esc(current[k] || "")}" placeholder="Выберите сущность или введите ID"><datalist id="choices-${k}">${choices.map(e => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`).join("")}</datalist></label>`;
+
+      }
+      h += "</details>";
+    }
     const role = d.role;
     if (role === "water-softener") h += `<div class="lbl2">Сколько клапанов водоочистки</div><div class="bigopts two">
       <button type="button" class="bigopt ${FL.salt === "one" ? "on" : ""}" data-flsalt="one"><b>Один</b><small>только умягчитель или комбинированный фильтр</small></button>
@@ -2666,8 +2694,8 @@ function flPage() {
     const r = flRole(), B = boardsOf(r); boardSel[r] = boardSel[r] || B.def;
     h += wifiBlock();
     if (B.list.length > 1) h += `<div class="lbl2">Какая у вас плата</div><div class="boards">${B.list.map(b => `<label class="radio ${boardSel[r] === b.id ? "on" : ""}" data-board="${r}" data-id="${b.id}"><input type="radio" ${boardSel[r] === b.id ? "checked" : ""}><span><b>${esc(b.title)}</b><small>${esc(BOARD_PIC[b.id] || "")}</small></span></label>`).join("")}</div>`;
-    h += `<div style="margin:6px 0"><button type="button" class="ghost" data-wiring="${r}">ⓘ Как подключить плату к клапану или котельной</button></div>`;
-    if (r !== "heating") h += `<div class="lbl2">Модель клапана</div><div class="opts">${VALVES().map(v => `<div class="radio ${(valveSel[r] || "f63p3") === v.id ? "on" : ""}" data-vm="${r}" data-id="${esc(v.id)}"><input type="radio" ${(valveSel[r] || "f63p3") === v.id ? "checked" : ""}><span><b>${esc(v.title)}</b></span></div>`).join("")}</div>`;
+    if (r !== "ventilation") h += `<div style="margin:6px 0"><button type="button" class="ghost" data-wiring="${r}">ⓘ Как подключить плату к клапану или котельной</button></div>`;
+    if (r === "water-filter" || r === "water-softener") h += `<div class="lbl2">Модель клапана</div><div class="opts">${VALVES().map(v => `<div class="radio ${(valveSel[r] || "f63p3") === v.id ? "on" : ""}" data-vm="${r}" data-id="${esc(v.id)}"><input type="radio" ${(valveSel[r] || "f63p3") === v.id ? "checked" : ""}><span><b>${esc(v.title)}</b></span></div>`).join("")}</div>`;
     h += FL.how === "ha" ? flSteps(["Подключите плату USB-кабелем к компьютеру с Home Assistant.", "Нажмите «Прошить». Сборка прошивки займёт 3–10 минут, потом плата сама появится в Home Assistant."])
       : FL.how === "browser" ? flSteps(["Подключите плату USB-кабелем к этому компьютеру.", "Нажмите «Прошить». Когда прошивка соберётся (3–10 минут), выберите порт платы — и плата сама появится в Home Assistant."])
       : flSteps(["Нажмите «Собрать прошивку» и скачайте файл.", "Запишите его через web.esphome.io — подробная подсказка появится в окне."]);
@@ -2756,7 +2784,7 @@ async function flGo() {
       flSay("Идёт прошивка — ход виден в окне", "", true);
       const vm = valveSel[r] && valveSel[r] !== "other" ? valveSel[r] : null;
       const names = r === "water-filter" && FL.dev === "wsoft" ? {device_name: "water-softener", friendly_name: "Умягчитель"} : null;
-      const okk = await flashEsp(r, {port, board: boardSel[r], method: FL.how, ...(vm ? {valve_model: vm} : {}), ...(names ? {names} : {})});
+      const okk = await flashEsp(r, {port, board: boardSel[r], method: FL.how, ...(r === "ventilation" ? {ventilation: FL.ventilation || {}} : {}), ...(vm ? {valve_model: vm} : {}), ...(names ? {names} : {})});
       if (!okk) return flSay("Не получилось — подробности в окне прошивки. Можно попробовать ещё раз.", "bad");
       ESP = null; FL.done = true;
       if (FL.from === "setup") { await new Promise(z => setTimeout(z, 3000)); const prev = {...draft.devices}; await refresh();

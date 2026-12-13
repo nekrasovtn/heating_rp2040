@@ -1,0 +1,37 @@
+#pragma once
+
+#include <cmath>
+
+namespace ventilation {
+
+// Flow through the free duct area, using mean velocity across that area.
+inline float airflow(float velocity_m_s, float area_m2) {
+  if (!std::isfinite(velocity_m_s) || velocity_m_s < 0 ||
+      !std::isfinite(area_m2) || area_m2 <= 0) return NAN;
+  return velocity_m_s * area_m2 * 3600.0f;
+}
+
+inline float changes_per_hour(float flow_m3_h, float volume_m3) {
+  if (!std::isfinite(flow_m3_h) || flow_m3_h < 0 ||
+      !std::isfinite(volume_m3) || volume_m3 <= 0) return NAN;
+  return flow_m3_h / volume_m3;
+}
+
+// Sensible heating load of outdoor replacement air at standard air density.
+inline float heating_loss_w(float flow_m3_h, float indoor_c, float supply_c) {
+  if (!std::isfinite(flow_m3_h) || flow_m3_h < 0 ||
+      !std::isfinite(indoor_c) || !std::isfinite(supply_c)) return NAN;
+  return 0.335f * flow_m3_h * std::fmax(0.0f, indoor_c - supply_c);
+}
+
+inline bool in_schedule(unsigned minute, unsigned start, unsigned end) {
+  if (minute >= 1440 || start >= 1440 || end >= 1440 || start == end) return false;
+  return start < end ? minute >= start && minute < end : minute >= start || minute < end;
+}
+
+inline bool pulse(unsigned elapsed_minutes, unsigned run_minutes, unsigned idle_minutes) {
+  if (!run_minutes || run_minutes > 1440 || idle_minutes > 1440) return false;
+  return elapsed_minutes % (run_minutes + idle_minutes) < run_minutes;
+}
+
+}  // namespace ventilation

@@ -20,12 +20,14 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, ZONES
+from .hub import device_entity_map
 
 _LOGGER = logging.getLogger(__name__)
 URL_BASE = "/boilernaya_ui"
 WWW = os.path.join(os.path.dirname(__file__), "www")
 PANEL_JS = "boilernaya-panel.js"
-PANELS = {"heating": ("boilernaya-heat", "Отопление", "mdi:radiator"),
+PANELS = {"ventilation": ("boilernaya-vent", "Вентиляция", "mdi:fan"),
+          "heating": ("boilernaya-heat", "Отопление", "mdi:radiator"),
           "water": ("boilernaya-voda", "Водоочистка", "mdi:water-check")}
 _KEY = f"{DOMAIN}_panels"
 _STORE: Store | None = None
@@ -67,7 +69,7 @@ async def async_setup_panels(hass: HomeAssistant, hub) -> None:
             hass.http.register_static_path(URL_BASE, WWW, cache_headers=False)
         st["static"] = True
     ui = await load_ui(hass)
-    want = {"heating": hub.has_heating, "water": hub.has_water}
+    want = {"ventilation": bool(hub.entry.data.get("ventilation_device")), "heating": hub.has_heating, "water": hub.has_water}
     ver = _js_version()
     for kind, (path, title, icon) in PANELS.items():
         if path in st["panels"]:
@@ -116,7 +118,7 @@ async def ws_ui(hass: HomeAssistant, connection, msg) -> None:
     zones = [{"n": i + 1, "code": code, "base": base, "name": names.get(str(i + 1)) or base,
               "inactive": str(i + 1) in inactive} for i, (code, base) in enumerate(ZONES)]
     connection.send_result(msg["id"], {
-        "maps": {"H": hub.heat, "W": hub.water, "S": hub.soft, "B": _own_map(hass, entry)},
+        "maps": {"V": device_entity_map(hass, entry.data.get("ventilation_device")), "H": hub.heat, "W": hub.water, "S": hub.soft, "B": _own_map(hass, entry)},
         "zones": zones, "ui": await load_ui(hass), "admin": connection.user.is_admin,
         "forecast_hours": opts.get("forecast_hours") or 3,
         "weather": opts.get("weather_entity"),
