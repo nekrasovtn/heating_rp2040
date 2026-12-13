@@ -634,16 +634,17 @@ _versions_cache: dict = {"t": 0, "data": None}
 _SHA_CACHE: dict = {}
 
 
-async def esp_repo_base(ch: str | None = None) -> str:
-    """Адрес файлов на GitHub по последнему коммиту ветки канала (raw-кеш GitHub по ветке живёт ~5 минут).
+async def repo_rev(ch: str | None = None) -> str:
+    """SHA последнего коммита ветки канала для raw-ссылок на файлы репозитория
+    (или имя ветки, если SHA получить не удалось).
 
-    SHA кешируется на 2 минуты: без ключа GitHub даёт 60 запросов в час, а одна проверка обновлений
-    делает их несколько - раньше лимит кончался, и подтягивались устаревшие версии («не с первого раза»)."""
+    SHA кешируется на 2 минуты: без ключа GitHub даёт 60 запросов в час, а одна проверка
+    обновлений делает их несколько - раньше лимит кончался, и подтягивались устаревшие версии."""
     import time as _t
     br = channel_branch(ch)
     c = _SHA_CACHE.get(br)
     if c and _t.time() - c[0] < 120:
-        return ESP_REPO.replace("/main/", f"/{c[1]}/")
+        return c[1]
     try:
         async with ha.session.get(f"https://api.github.com/repos/{GH_REPO}/commits/{br}",
                                   headers={"Accept": "application/vnd.github.sha"},
@@ -652,14 +653,24 @@ async def esp_repo_base(ch: str | None = None) -> str:
                 sha = (await r.text()).strip()
                 if len(sha) == 40:
                     _SHA_CACHE[br] = (_t.time(), sha)
-                    return ESP_REPO.replace("/main/", f"/{sha}/")
+                    return sha
             else:
                 LOG.info("GitHub не отдал последний коммит ветки %s: HTTP %s", br, r.status)
     except Exception:  # noqa: BLE001
         pass
     if c and _t.time() - c[0] < 3600:      # лимит GitHub: берём последний известный коммит
-        return ESP_REPO.replace("/main/", f"/{c[1]}/")
-    return ESP_REPO.replace("/main/", f"/{br}/")
+        return c[1]
+    return br
+
+
+async def esp_repo_base(ch: str | None = None) -> str:
+    """Адрес файлов на GitHub по последнему коммиту ветки канала (raw-кеш GitHub по ветке живёт ~5 минут).
+
+    SHA кешируется на 2 минуты: без ключа GitHub даёт 60 запросов в час, а одна проверка обновлений
+    делает их несколько - раньше лимит кончался, и подтягивались устаревшие версии («не с первого раза»)."""
+    br = channel_branch(ch)
+    rev = await repo_rev(ch)
+    return ESP_REPO.replace("/main/", f"/{rev}/")
 
 
 async def esp_versions(force: bool = False) -> dict | None:
@@ -1369,15 +1380,19 @@ async def rp_uf2(module: str, backup_id: str | None = None) -> bytes:
         return await firmware_from_backup(backup_id, module, "firmware.uf2")
     if module not in RP_MODULES:
         raise HAError("bad_module", "Неизвестный модуль")
-    hit = _uf2_cache.get(module)
+    # Ревизия (SHA ветки канала) - часть ключа и URL: после смены канала или
+    # нового коммита кеш не отдаёт прошивку прежней ветки/ревизии.
+    rev = await repo_rev()
+    key = f"{rev}/{module}"
+    hit = _uf2_cache.get(key)
     if hit and _t.time() - hit[0] < 600:
         return hit[1]
-    url = f"https://raw.githubusercontent.com/{GH_REPO}/{channel_branch()}/{RP_MODULES[module][0]}?t={int(_t.time() // 60)}"
+    url = f"https://raw.githubusercontent.com/{GH_REPO}/{rev}/{RP_MODULES[module][0]}"
     async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=60)) as r:
         if r.status != 200:
             raise HAError(str(r.status), f"Файл прошивки недоступен (HTTP {r.status})")
         data = await r.read()
-    _uf2_cache[module] = (_t.time(), data)
+    _uf2_cache[key] = (_t.time(), data)
     return data
 
 
@@ -1387,11 +1402,12 @@ async def esp_part(module: str, name: str, backup_id: str | None = None) -> byte
         return await firmware_from_backup(backup_id, module, name)
     if module not in ESP_MODULES or name not in ESP_PARTS:
         raise HAError("bad_module", "Неизвестный файл")
-    key = f"{module}/{name}"
+    rev = await repo_rev()
+    key = f"{rev}/{module}/{name}"
     hit = _uf2_cache.get(key)
     if hit and _t.time() - hit[0] < 600:
         return hit[1]
-    url = f"https://raw.githubusercontent.com/{GH_REPO}/{channel_branch()}/{ESP_MODULES[module]}{name}?t={int(_t.time() // 60)}"
+    url = f"https://raw.githubusercontent.com/{GH_REPO}/{rev}/{ESP_MODULES[module]}{name}"
     async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
         if r.status != 200:
             raise HAError(str(r.status), f"Файл прошивки недоступен (HTTP {r.status})")
