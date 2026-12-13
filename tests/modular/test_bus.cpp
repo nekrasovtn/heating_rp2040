@@ -568,6 +568,25 @@ int main() {
     st.boilerDemandOn = st.pumpFloorOn = st.pumpBoilerOn = true;
     applyHeatingOutputs(st, io);
     CHECK(!relayRegs.c[10] && !relayRegs.c[7] && !relayRegs.c[8], "при неизвестной позиции клапана запрос и оба насоса выключены");
+
+    // канал насоса пола не назначен (0): котёл не включается даже при
+    // взведённом запросе - и на релейном котле тоже
+    const uint16_t oldPump = espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR];
+    espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR] = 0;
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.ch(CH_PUMP_FLOOR) == 0,
+          "насос пола снят с назначения (0 = не подключён)");
+    st.valve3wPosition = 0;
+    st.boilerDemandOn = st.pumpFloorOn = st.zoneValveOn[0] = true;
+    applyHeatingOutputs(st, io);
+    CHECK(!relayRegs.c[10] && !relayRegs.c[7], "канал насоса 0 - запрос котлу не выдаётся");
+    st.boilerDemandOn = st.pumpFloorOn = st.zoneValveOn[0] = false;
+    espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR] = oldPump;
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.ch(CH_PUMP_FLOOR) == oldPump,
+          "карта насосов восстановлена");
   }
 
   {

@@ -456,7 +456,10 @@ void applyHeatingOutputs(SystemState& state, IoBoard& io, OtLink* ot) {
   const bool floorPump = onFloor && state.pumpFloorOn;
   const bool tankPump = onTank && state.pumpBoilerOn;
   const auto demandReady = [&]() {
-    return state.boilerDemandOn && (!ot || OUT.ch(onTank ? CH_PUMP_BOILER : CH_PUMP_FLOOR)) &&
+    // Насос, через который идёт нагрев, должен быть назначен на выход платы
+    // (0 = не подключён) и подтверждён платой - при любом способе связи с
+    // котлом, иначе котёл греет «в никуда».
+    return state.boilerDemandOn && OUT.ch(onTank ? CH_PUMP_BOILER : CH_PUMP_FLOOR) &&
       ((floorPump && io.outputApplied(CH_PUMP_FLOOR, true) &&
         io.outputApplied(CH_PUMP_BOILER, false)) ||
        (tankPump && io.outputApplied(CH_PUMP_BOILER, true) &&
