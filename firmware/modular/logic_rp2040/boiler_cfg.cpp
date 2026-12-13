@@ -61,7 +61,9 @@ float BoilerCfg::update(const SystemState& st, const OtLink& ot, float electricK
   const bool flame = otData && ot.flame();
   _mod = NAN;
   if (_s.fuel == 0) {                              // электрокотёл - как раньше
-    _on = st.boilerDemandOn;
+    // По применённому запросу (boilerDemandApplied): если блокировка
+    // удержала реле выключенным, энергия не начисляется.
+    _on = st.boilerDemandApplied;
     _kw = _on ? electricKw : 0.0f;
   } else if (_s.method == 1 && otData) {           // газ по OpenTherm: только пока горит пламя
     _on = flame;
@@ -73,7 +75,7 @@ float BoilerCfg::update(const SystemState& st, const OtLink& ot, float electricK
       _kw = (pmin + (pmax - pmin) * _mod) * k;
     } else _kw = 0.0f;
   } else {                                         // газ косвенно (или нет связи с OpenTherm)
-    _on = st.boilerDemandOn;
+    _on = st.boilerDemandApplied;
     _kw = _on ? pmax * (_s.load / 100.0f) * k : 0.0f;
   }
 

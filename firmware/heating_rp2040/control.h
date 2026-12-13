@@ -114,6 +114,9 @@ struct SystemState {
   bool     pumpBoilerOn     = false;
   bool     pumpRecircOn     = false;
   bool     boilerDemandOn   = false;
+  // Запрос котла, реально применённый к выходам (насос подтверждён, команда
+  // ушла) - по нему начисляется энергия, чтобы блокировки не завышали кВт·ч.
+  bool     boilerDemandApplied = false;
   uint8_t  valve3wPosition  = 0;
   // v6.1: доля времени (сглаженная), когда контур отопления не отдан бойлеру
   bool     dhwBlocked       = false;

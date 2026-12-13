@@ -487,6 +487,10 @@ void applyHeatingOutputs(SystemState& state, IoBoard& io, OtLink* ot) {
   if (ot && (flowReady || (ok && demandReady())))
     ok &= ot->update(ok && demandReady(), millis());
 
+  // Факт применения запроса к выходам (насос подтверждён, команда ушла) -
+  // по нему считается энергия, блокировки не должны начислять кВт·ч.
+  state.boilerDemandApplied = ok && demandReady();
+
   if (!ok || !io.isLinkHealthy()) state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
   else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;
 }

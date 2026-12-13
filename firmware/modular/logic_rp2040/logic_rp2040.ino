@@ -341,11 +341,13 @@ void loop() {
     bool anyTrustedZoneOpen = computeAnyTrustedZoneOpen();
     pumpCtrl.update(state, anyTrustedZoneOpen, now);
     boilerDemandCtrl.update(state, anyTrustedZoneOpen, now);
-    // НОВОЕ: косвенный счётчик энергии - считает по факту boilerDemandOn
-    // (уже посчитан строкой выше) и текущей позиции клапана (из
-    // ПРЕДЫДУЩЕГО тика раздела 4 - лаг в пределах десятков мс, не
-    // критично при таких масштабах времени). Мощность берётся по
-    // выбранному в HA уровню (0=3кВт,1=6кВт,2=9кВт).
+    // НОВОЕ: косвенный счётчик энергии - BOILER.heating() для электро и
+    // «газа косвенно» возвращает boilerDemandApplied (запрос, реально
+    // применённый к выходам в ПРЕДЫДУЩЕМ тике раздела 4 - лаг в пределах
+    // десятков мс, не критично; блокировки, удержавшие реле выключенным,
+    // энергию не начисляют), для газа по OpenTherm - фактическое пламя.
+    // Позиция клапана - текущая. Мощность берётся по выбранному в HA
+    // уровню (0=3кВт,1=6кВт,2=9кВт).
     {   // v7.2: мощность по типу котла и способу учёта (электро - ступень, газ - OpenTherm/косвенно)
       float kw = BOILER.update(state, otLink, BOILER_POWER_LEVELS_KW[state.boilerPowerLevel], now);
       energyMeter.update(BOILER.heating(), state.valve3wPosition, kw, now);
