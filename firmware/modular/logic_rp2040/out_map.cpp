@@ -93,7 +93,7 @@ void OutMap::poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io) {
         bool released = true;
         for (uint8_t c = 14; c <= 16; ++c)
           if (mirrorInput(c) && (((mirrors ^ _mirrors) >> (2 * (c - 14))) & 3))
-            released &= io.releaseChannel(c);
+            released &= io.writeMirror(c, false);
         if (mapChanged) {
           for (uint8_t f = 0; f < OUT_FUNC_COUNT; ++f)
             if (_ch[f] && _ch[f] != nc[f]) released &= io.releaseChannel(_ch[f]);

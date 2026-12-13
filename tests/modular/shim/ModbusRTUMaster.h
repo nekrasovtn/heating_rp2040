@@ -21,6 +21,12 @@ public:
     for (uint16_t i = 0; i < q; i++) { f.push_back(b[i] >> 8); f.push_back(b[i] & 0xFF); }
     return tx(f.data(), f.size(), 6, nullptr);
   }
+  uint8_t readAuxHolding(uint8_t id, uint16_t address, uint16_t& value) {
+    return readHoldingRegisters(id, address, &value, 1);
+  }
+  uint8_t writeAuxHolding(uint8_t id, uint16_t address, uint16_t value) {
+    return writeSingleHoldingRegister(id, address, value);
+  }
   uint8_t getExceptionResponse() { return _exc; }
   int transactions = 0, failures = 0;
 private:

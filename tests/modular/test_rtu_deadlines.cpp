@@ -31,6 +31,7 @@ struct FakeUart {
   uint32_t nextNoise = 0;
   int gatewayRequests = 0;
   int relayRequests = 0;
+  bool relaySilent = false;
   bool gatewaySilent = false;
   bool noise = false;
   bool noiseAfterRequest = false;
@@ -75,7 +76,7 @@ struct FakeUart {
       nextNoise = busyUntil + 3800;
       return;
     }
-    if (id == 16 && gatewaySilent) return;
+    if ((id == 16 && gatewaySilent) || (id == 1 && relaySilent)) return;
 
     const uint8_t fn = request[1];
     std::vector<uint8_t> frame;
@@ -162,6 +163,29 @@ int main() {
   assert(bus.readHoldingRegisters(1, 0, data, 1) == 6);
   assert(data[0] == 1234);
 
+  // Auxiliary failures on the SAME slave must leave its critical FC06 usable.
+  FakeUart relay;
+  heating::RtuMaster<FakeUart> isolated(relay);
+  isolated.begin(9600, 16, 1);
+  uint16_t bits = 0xA55A;
+  for (int fault = 0; fault < 3; ++fault) {
+    relay.relaySilent = fault == 0;
+    relay.exception = fault == 1;
+    relay.corrupt = fault == 2;
+    const int expected = fault == 0 ? 4 : fault == 1 ? 9 : 6;
+    start = relay.time;
+    assert(isolated.readAuxHolding(1, 0x00C0, bits) == expected && bits == 0xA55A);
+    assert(relay.time - start < 75000);
+    assert(isolated.writeAuxHolding(1, 14, 0x0100) == expected);
+    relay.relaySilent = relay.exception = relay.corrupt = false;
+    assert(isolated.writeSingleHoldingRegister(1, 12, 0x0200) == 0);
+    assert(isolated.relayFailures() == 0);
+  }
+  relay.relaySilent = true;
+  assert(isolated.writeSingleHoldingRegister(1, 12, 0x0200) == 4);
+  relay.relaySilent = false;
+  assert(isolated.readAuxHolding(1, 0x00C0, bits) == 16);
+  assert(isolated.relayFailures() == 1);
   FakeUart wrap;
   wrap.time = wrap.busyUntil = UINT32_MAX - 1000;
   heating::RtuMaster<FakeUart> wrapBus(wrap);

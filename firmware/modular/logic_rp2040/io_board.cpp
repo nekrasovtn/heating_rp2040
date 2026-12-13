@@ -65,7 +65,7 @@ bool IoBoard::setOutput(uint8_t func, bool on) {
   return writeVerifiedChannel(channel, on);
 }
 
-bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on, bool critical) {
+bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on) {
   if (!channel || channel > OUT_MAX_CHANNEL) return false;
 
   const uint32_t mask = 1ul << (channel - 1);
@@ -73,7 +73,7 @@ bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on, bool critical) {
   for (uint8_t attempt = 0; attempt < MODBUS_RETRY_COUNT && !ok; ++attempt)
     ok = writeChannelRaw(channel, on);
   if (!ok) {
-    if (critical) markFailure(mask);
+    markFailure(mask);
     ioLog("канал: запись не прошла", channel);
     return false;
   }
@@ -92,7 +92,7 @@ bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on, bool critical) {
         _readFails[channel - 1] = 0;
         ioLog("канал: сверка не подтверждается - отключена", channel, error);
       }
-      if (critical) markFailure(mask);
+      markFailure(mask);
       return false;
     }
   }
@@ -190,31 +190,72 @@ bool IoBoard::getKnownState(uint8_t channel) const {
   return _knownMask & (1ul << (channel - 1));
 }
 void IoBoard::pollInputs() {
-  bool b[16] = {false};
-  // обе платы (гальваноразвязки и реле Modbus) отдают входы как discrete inputs, вход N = DI N-1
-  if (_modbus.readDiscreteInputs(HW.v().ioAddr, 0, b, 16) == 0) {
-    uint16_t m = 0; for (uint8_t i = 0; i < 16; i++) if (b[i]) m |= 1u << i;
-    _inMask = m; _inOk = true; _inFails = 0;
-  } else if (++_inFails >= 3) { _inOk = false; _inFails = 3; }   // нет ответа - запросов нет (клапаны закрыты)
-  // v7.3.6: зеркала 14-16 - необязательная функция. Не перезаписываем без нужды,
-  // переподтверждаем раз в 30 с (самовосстановление после рестарта платы), после
-  // 3 неудач подряд - пауза; отказ зеркал не роняет здоровье связи (critical=false).
-  for (uint8_t channel = 14; channel <= 16; ++channel) {
+  _nextMirror = OUT.hasMirrors() ? 14 : 17;
+  uint16_t bits = 0;
+  uint8_t error;
+  if (OUT.proto() == OUT_PROTO_GALVANIC) {
+    error = _modbus.readAuxHolding(HW.v().ioAddr, 0x00C0, bits);
+  } else {
+    bool inputs[16] = {};
+    error = _modbus.readDiscreteInputs(HW.v().ioAddr, 0, inputs, 16);
+    if (!error)
+      for (uint8_t i = 0; i < 16; ++i) if (inputs[i]) bits |= uint16_t(1u << i);
+  }
+  if (!error) {
+    _inMask = bits;
+    _inOk = true;
+    _inFails = 0;
+  } else {
+    ioLog("inputs: read failed", 0, error);
+    if (_inFails < 3) ++_inFails;
+    if (_inFails >= 3) _inOk = false;
+  }
+}
+
+bool IoBoard::writeMirror(uint8_t channel, bool on) {
+  if (channel < 14 || channel > 16 || OUT.proto() != OUT_PROTO_GALVANIC) return false;
+  const uint32_t mask = 1ul << (channel - 1);
+  const uint8_t error = _modbus.writeAuxHolding(HW.v().ioAddr, channel, on ? 0x0100 : 0x0200);
+  if (error) {
+    _knownValid &= ~mask;
+    ioLog("mirror: write failed", channel, error);
+    return false;
+  }
+  if (IO_BOARD_SUPPORTS_READBACK && !(_withoutReadback & mask)) {
+    uint16_t state = 0;
+    const uint8_t status = _modbus.readAuxHolding(HW.v().ioAddr, channel, state);
+    if (readbackUnsupported(status)) {
+      _withoutReadback |= mask;
+    } else if (status || (state == 1 || state == 0x0100) != on) {
+      _knownValid &= ~mask;
+      ioLog("mirror: readback failed", channel, status);
+      return false;
+    }
+  }
+  if (on) _knownMask |= mask;
+  else _knownMask &= ~mask;
+  _knownValid |= mask;
+  _mirrorFails[channel - 14] = 0;
+  _mirrorLastTryMs[channel - 14] = millis();
+  return true;
+}
+
+void IoBoard::serviceMirror() {
+  if (!_inOk && _inFails < 3) return;
+  while (_nextMirror <= 16) {
+    const uint8_t channel = _nextMirror++;
     const uint8_t source = OUT.mirrorInput(channel);
     if (!source) continue;
     const bool want = _inOk && input(source);
-    const uint8_t mi = channel - 14;
-    const uint32_t mask = 1ul << (channel - 1);
-    const bool knownOk = (_knownValid & mask) && getKnownState(channel) == want && isLinkHealthy();
-    const bool reassert = millis() - _mirrorLastTryMs[mi] >= 30000UL;
-    if (knownOk && !reassert) continue;
-    if (writeVerifiedChannel(channel, want, false)) {
-      _mirrorLastTryMs[mi] = millis();
-      _mirrorFails[mi] = 0;
-    } else if (++_mirrorFails[mi] >= 3) {
-      ioLog("зеркало: запись не проходит - пауза 30 с", channel);
-      _mirrorLastTryMs[mi] = millis();
-      _mirrorFails[mi] = 0;
+    const uint8_t i = channel - 14;
+    const uint32_t elapsed = millis() - _mirrorLastTryMs[i];
+    if (_mirrorFails[i] >= 3 && elapsed < 30000UL) continue;
+    const bool known = (_knownValid & (1ul << (channel - 1))) && getKnownState(channel) == want;
+    if (known && elapsed < 30000UL) continue;
+    if (!writeMirror(channel, want)) {
+      _mirrorLastTryMs[i] = millis();
+      if (_mirrorFails[i] < 3) ++_mirrorFails[i];
     }
+    return;  // Service heating again before trying the next mirror.
   }
 }

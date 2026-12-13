@@ -259,6 +259,7 @@ void loop() {
   smallDisplay.update(state, now);   // маленький экран (если есть)
 
   // 3. Логика управления
+  bool pollMirrorInputs = false;
   float dtSec = (now - lastControlMs) / 1000.0f;
   if (dtSec > 0) {
     sysModeCtrl.update(state, now);
@@ -277,7 +278,11 @@ void loop() {
       bool any = false;
       for (uint8_t i = 0; i < ZONE_INPUTS; i++) if (OUT.zoneInput(i)) any = true;
       static unsigned long lastIn = 0;
-      if ((any || OUT.hasMirrors()) && now - lastIn >= 1000UL) { ioBoard.pollInputs(); lastIn = now; }
+      if ((any || OUT.hasMirrors()) && now - lastIn >= 1000UL) {
+        if (any) ioBoard.pollInputs();  // thermostats need this sample for control
+        else pollMirrorInputs = true;
+        lastIn = now;
+      }
       if (any) applyZoneInputs(state, ioBoard);
     }
     boilerCtrl.update(state, sensors, dtSec);
@@ -310,6 +315,10 @@ void loop() {
     applyHeatingOutputs(state, ioBoard);
     lastIoApply = now;
   }
+  if (pollMirrorInputs) ioBoard.pollInputs();
+  else ioBoard.serviceMirror();
+
+
 
   syncGateway(millis());
   fwUpdate.step(millis());

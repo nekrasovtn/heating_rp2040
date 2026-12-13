@@ -50,17 +50,28 @@ static bool tempsOnline = true;
 struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
   bool holdingReadSupported = true;
   bool holdingOutputChanges = true;
+  int mirrorWrites = 0;
+  int inputMaskReads = 0;
+  bool inputMaskSupported = true;
   bool mirrorOutputsSupported = true;   // false: плата не принимает выходы 14-16
   bool readDiscrete(uint16_t a, bool& v) override { if (a >= 16) return false; v = di[a]; return true; }
   bool readCoil(uint16_t a, bool& v) override { if (a >= 16) return false; v = c[a]; return true; }
   bool writeCoil(uint16_t a, bool v) override { if (a >= 16) return false; c[a] = v; writes++; return true; }
   bool readHolding(uint16_t a, uint16_t& v) override {
+    if (a == 0x00C0) {
+      ++inputMaskReads;
+      if (!inputMaskSupported) return false;
+      v = 0;
+      for (uint8_t i = 0; i < 16; ++i) if (di[i]) v |= uint16_t(1u << i);
+      return true;
+    }
     if (!holdingReadSupported || a < 1 || a > 16) return false;
     if (!mirrorOutputsSupported && a >= 14) return false;
     v = c[a - 1] ? 1 : 0;
     return true;
   }
   bool writeHolding(uint16_t a, uint16_t v) override {
+    if (a >= 14 && a <= 16) ++mirrorWrites;
     if (a < 1 || a > 16 || (v != 0x0100 && v != 0x0200)) return false;
     if (!mirrorOutputsSupported && a >= 14) return false;
     if (holdingOutputChanges) c[a - 1] = v == 0x0100;
@@ -702,12 +713,26 @@ int main() {
     OutMap rebooted;
     rebooted.begin();
     CHECK(rebooted.mirrorInput(16) == 16, "mirror configuration survives reboot");
+    const int readsBefore = relayRegs.inputMaskReads;
     for (unsigned bits = 0; bits < 8; ++bits) {
       for (unsigned i = 0; i < 3; ++i) relayRegs.di[13+i] = bits & (1u << i);
       io.pollInputs();
+      for (int tick = 0; tick < 3; ++tick) io.serviceMirror();
       CHECK(relayRegs.c[13] == relayRegs.di[13] && relayRegs.c[14] == relayRegs.di[14] &&
             relayRegs.c[15] == relayRegs.di[15], "input combination reproduced on outputs 14-16");
     }
+    CHECK(relayRegs.inputMaskReads == readsBefore + 8, "one FC03 input-mask read per sample");
+    relayRegs.inputMaskSupported = false;
+    for (int tick = 0; tick < 3; ++tick) {
+      io.pollInputs();
+      for (int channel = 0; channel < 3; ++channel) io.serviceMirror();
+    }
+    CHECK(!io.inputKnown(14) && !relayRegs.c[13] && !relayRegs.c[14] && !relayRegs.c[15],
+          "three failed input reads release the mirrors");
+    relayRegs.inputMaskSupported = true;
+    io.pollInputs();
+    for (int channel = 0; channel < 3; ++channel) io.serviceMirror();
+    CHECK(io.inputKnown(14) && relayRegs.c[13], "valid sample restores mirror after input loss");
     const uint16_t oldPump = espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR];
     espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR] = 14;
     ++espRegs.h[REG_OUTCMD_BASE];
@@ -732,7 +757,14 @@ int main() {
     OUT.poll(mb, 16, io);
     CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.mirrorInput(14) == 14,
           "конфиг зеркал применяется, даже если плату не удалось подтвердить");
-    io.pollInputs(); io.pollInputs(); io.pollInputs(); io.pollInputs();
+    const int before = relayRegs.mirrorWrites;
+    for (int tick = 0; tick < 8; ++tick) {
+      g_nowUs += 1000000;
+      io.pollOutputs();   // real heating heartbeat
+      io.pollInputs();
+      io.serviceMirror();
+    }
+    CHECK(relayRegs.mirrorWrites == before + 3, "three failures start a real per-output pause");
     CHECK(io.isLinkHealthy(), "неудачи зеркал не роняют связь с платой");
     SystemState st{};
     st.valve3wPosition = 0;
@@ -741,7 +773,11 @@ int main() {
     CHECK(relayRegs.c[10] && relayRegs.c[7] && !(st.faultBits & FAULT_BIT_IO_BOARD_COMM),
           "при отказе зеркал насос и котёл работают, флаг связи не встаёт");
     relayRegs.mirrorOutputsSupported = true;
+    g_nowUs += 30000000;
+    io.pollOutputs();
     io.pollInputs();
+    io.serviceMirror();
+    CHECK(relayRegs.c[13], "mirror recovers after retry delay");
   }
 
   {

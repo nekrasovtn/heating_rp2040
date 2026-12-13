@@ -44,6 +44,17 @@ public:
     for (uint16_t i = 0; i < count; ++i) putWord(frame.bytes + 7 + 2 * i, values[i]);
     return exchange(frame, uint16_t(7 + 2 * count), 8, 0);
   }
+  // Auxiliary N4D3E16 commands respect heating backoff but never set or clear it.
+  uint8_t readAuxHolding(uint8_t id, uint16_t address, uint16_t& value) {
+    Frame frame(id, 3, address, 1);
+    const uint8_t error = exchange(frame, 6, 7, 2, true);
+    if (!error) value = word(frame.bytes + 3);
+    return error;
+  }
+  uint8_t writeAuxHolding(uint8_t id, uint16_t address, uint16_t value) {
+    Frame frame(id, 6, address, value);
+    return exchange(frame, 6, 8, 0, true);
+  }
   uint8_t getExceptionResponse() const { return _exception; }
   uint32_t gatewayFailures() const { return _gateway.failures; }
   uint32_t relayFailures() const { return _relay.failures; }
@@ -132,7 +143,7 @@ private:
     return exchange(frame, 6, 8, 0);
   }
 
-  uint8_t exchange(Frame& frame, uint16_t length, uint16_t expected, uint8_t byteCount) {
+  uint8_t exchange(Frame& frame, uint16_t length, uint16_t expected, uint8_t byteCount, bool auxiliary = false) {
     _exception = 0;
     if (frame.address == 0 || frame.address > 247) return InvalidAddress;
     Peer* peer = frame.address == _gateway.address ? &_gateway :
@@ -142,8 +153,8 @@ private:
     frame.bytes[length++] = uint8_t(checksum);
     frame.bytes[length++] = uint8_t(checksum >> 8);
     // uint8_t(Timeout): gcc 13 с -Wextra не допускает смешения enum и int в тернарнике
-    const uint8_t error = transmit(frame.bytes, length) ? receive(frame, expected, byteCount) : uint8_t(Timeout);
-    if (peer) {
+    const uint8_t error = transmit(frame.bytes, length) ? receive(frame, expected, byteCount, auxiliary ? 50000u : FIRST_BYTE_LIMIT_US) : uint8_t(Timeout);
+    if (peer && !auxiliary) {
       // An exception is a valid reply. Unsupported optional registers do not take a device offline.
       peer->waiting = error != Ok && error != Exception;
       if (peer->waiting) {
@@ -177,9 +188,9 @@ private:
     return true;
   }
 
-  uint8_t receive(Frame& frame, uint16_t expected, uint8_t byteCount) {
+  uint8_t receive(Frame& frame, uint16_t expected, uint8_t byteCount, uint32_t firstByteLimit) {
     uint32_t lastByte = _port.nowUs();
-    uint32_t deadline = lastByte + FIRST_BYTE_LIMIT_US;
+    uint32_t deadline = lastByte + firstByteLimit;
     uint16_t length = 0;
     while (true) {
       const uint32_t now = _port.nowUs();
