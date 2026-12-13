@@ -25,7 +25,7 @@
 #include "ot_regs.h"
 #include "ot_bitmaps.h"
 
-#define FW_VERSION_CODE   100        // 1.0.0
+#define FW_VERSION_CODE   101        // 1.0.1: разрешение нагрева снимается при молчании мастера
 #define RS485_TX          8
 #define RS485_RX          9
 #define MODBUS_BAUD       9600
@@ -33,6 +33,11 @@
 #define OT_RX_PIN         12
 #define OT_TX_PIN         13
 #define OT_PERIOD_MS      700
+// Команда «разрешить нагрев» (coil 0) живёт ограниченное время: мастер
+// повторяет её как минимум раз в 10 с (ot_link.cpp), при молчании мастера
+// дольше OT_PERMIT_TIMEOUT_MS модуль снимает разрешение сам - иначе
+// потеря мастера RS-485 оставляла бы котлу вечное PRIMARY_CH_ENABLE.
+#define OT_PERMIT_TIMEOUT_MS 30000
 #define LED_PIN           29
 #define TFT_CS            -1
 #define TFT_RST           1
@@ -148,6 +153,10 @@ void loop() {
   bus.svcStat[5] = g_link;
   static unsigned long lastDraw = 0;
   if (!bus.fwBusy() && now - lastDraw >= 300) { lastDraw = now; drawDisplay(); }
+  // Срок действия команды: мастер молчит дольше OT_PERMIT_TIMEOUT_MS -
+  // снимаем разрешение нагрева (после восстановления мастер перепишет coil).
+  if (g_permit && bus.lastRequestMs() && now - bus.lastRequestMs() >= OT_PERMIT_TIMEOUT_MS)
+    g_permit = false;
   bool talk = bus.lastRequestMs() && now - bus.lastRequestMs() < 3000;
   digitalWrite(LED_PIN, ((now / (talk ? 150 : 1000)) & 1));
   if (rebootAt && (long)(now - rebootAt) >= 0) rp2040.reboot();
