@@ -747,6 +747,11 @@ int main() {
   {
     // v7.3.6: плата принимает запись, но не подтверждает сверку - карта всё равно
     // применяется и связь здорова (в 7.3.5 смена карты отклонялась навсегда)
+    espRegs.h[REG_OUTCMD_BASE + 14] = 128;                     // выключить зеркала (выход 14 свободен)
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && !OUT.hasMirrors(),
+          "зеркала выключены перед сменой карты");
     relayRegs.holdingOutputChanges = false;                    // запись проходит, состояние не меняется
     relayRegs.c[0] = true;                                     // старый выход включён - сверка «не сойдётся»
     espRegs.h[REG_OUTCMD_BASE + 1] = 14;                       // зону 1 -> выход 14
