@@ -4,7 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,3 +59,25 @@ class VentilationTests(TestCase):
         result = asyncio.run(self.helpers["generate_all"]({"options": {}, "maps": maps}))
         self.assertEqual(set(result), {"heating"})
         generator.build.assert_called_once_with("heating", maps, set(), {})
+
+    def test_sidebar_registers_late_discovered_device_once(self):
+        path = ROOT / "custom_components/boilernaya/panel.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names = {"ventilation_device", "ensure_ventilation_panel", "_register_panel"}
+        tree.body = [node for node in tree.body if getattr(node, "name", "") in names]
+        register = AsyncMock()
+        ns = dict(asyncio=asyncio, _KEY="panels", PANELS={"ventilation": ("boilernaya-vent", "Вентиляция", "mdi:fan")},
+                  URL_BASE="/boilernaya_ui", PANEL_JS="panel.js", _js_version=lambda: "v1",
+                  load_ui=AsyncMock(return_value={}), panel_custom=Mock(async_register_panel=register),
+                  find_device_with=Mock(return_value="found-vent"))
+        exec(compile(tree, str(path), "exec"), ns)
+        hass = Mock(data={"panels": {"static": True, "panels": set()}})
+        device = ns["ventilation_device"](hass, Mock(data={}))
+        self.assertEqual(device, "found-vent")
+        self.assertEqual(ns["ventilation_device"](hass, Mock(data={"ventilation_device": "selected"})), "selected")
+        async def open_twice():
+            await asyncio.gather(*(ns["ensure_ventilation_panel"](hass, device) for _ in range(2)))
+        asyncio.run(open_twice())
+        register.assert_awaited_once()
+        self.assertEqual(register.await_args.kwargs["frontend_url_path"], "boilernaya-vent")
+        self.assertEqual(register.await_args.kwargs["sidebar_title"], "Вентиляция")

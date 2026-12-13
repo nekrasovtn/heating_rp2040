@@ -75,6 +75,8 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
     }
     data = dict(entry.data) if entry else {}
     devs = {k: data.get(k) or v for k, v in found.items()}
+    from .panel import ensure_ventilation_panel
+    await ensure_ventilation_panel(hass, devs["ventilation_device"])
     maps = {k: device_entity_map(hass, v) for k, v in devs.items()}
     own: dict[str, str] = {}
     if entry:

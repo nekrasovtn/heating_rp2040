@@ -6,6 +6,7 @@ JS лежит в папке компонента (www/), отдаётся по /
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import logging
@@ -20,7 +21,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, ZONES
-from .hub import device_entity_map
+from .hub import device_entity_map, find_device_with
 
 _LOGGER = logging.getLogger(__name__)
 URL_BASE = "/boilernaya_ui"
@@ -57,6 +58,31 @@ async def load_ui(hass: HomeAssistant) -> dict:
     return {**UI_DEFAULTS, **data}
 
 
+def ventilation_device(hass, entry):
+    return entry.data.get("ventilation_device") or find_device_with(hass, "binary_sensor/V11 Запрос вентиляции")
+
+
+async def ensure_ventilation_panel(hass, device_id):
+    """ESP can first appear after the Boilernaya config entry has already loaded."""
+    st = hass.data.get(_KEY)
+    if not device_id or not st or not st["static"]:
+        return
+    async with st.setdefault("vent_lock", asyncio.Lock()):
+        if PANELS["ventilation"][0] not in st["panels"]:
+            await _register_panel(hass, st, "ventilation", await load_ui(hass), _js_version())
+
+
+async def _register_panel(hass, st, kind, ui, ver):
+    path, title, icon = PANELS[kind]
+    side = ui.get(f"side_{kind}", True) is not False
+    await panel_custom.async_register_panel(
+        hass, frontend_url_path=path, webcomponent_name="boilernaya-panel",
+        module_url=f"{URL_BASE}/{PANEL_JS}?v={ver}",
+        sidebar_title=((ui.get("titles") or {}).get(kind) or title) if side else None,
+        sidebar_icon=icon if side else None, require_admin=False, config={"kind": kind}, embed_iframe=False)
+    st["panels"].add(path)
+
+
 async def async_setup_panels(hass: HomeAssistant, hub) -> None:
     """Зарегистрировать статику и панели (вызывается при настройке записи)."""
     st = hass.data.setdefault(_KEY, {"static": False, "panels": set()})
@@ -69,7 +95,7 @@ async def async_setup_panels(hass: HomeAssistant, hub) -> None:
             hass.http.register_static_path(URL_BASE, WWW, cache_headers=False)
         st["static"] = True
     ui = await load_ui(hass)
-    want = {"ventilation": bool(hub.entry.data.get("ventilation_device")), "heating": hub.has_heating, "water": hub.has_water}
+    want = {"ventilation": bool(ventilation_device(hass, hub.entry)), "heating": hub.has_heating, "water": hub.has_water}
     ver = _js_version()
     for kind, (path, title, icon) in PANELS.items():
         if path in st["panels"]:
@@ -77,14 +103,10 @@ async def async_setup_panels(hass: HomeAssistant, hub) -> None:
             st["panels"].discard(path)
         if not want.get(kind):
             continue
-        # side_heating / side_water = False - панель есть (по ссылке), но не показывается в боковом меню
-        side = ui.get(f"side_{kind}", True) is not False
-        await panel_custom.async_register_panel(
-            hass, frontend_url_path=path, webcomponent_name="boilernaya-panel",
-            module_url=f"{URL_BASE}/{PANEL_JS}?v={ver}",
-            sidebar_title=((ui.get("titles") or {}).get(kind) or title) if side else None,
-            sidebar_icon=icon if side else None, require_admin=False, config={"kind": kind}, embed_iframe=False)
-        st["panels"].add(path)
+        if kind == "ventilation":
+            await ensure_ventilation_panel(hass, True)
+        else:
+            await _register_panel(hass, st, kind, ui, ver)
 
 
 @callback
@@ -118,7 +140,7 @@ async def ws_ui(hass: HomeAssistant, connection, msg) -> None:
     zones = [{"n": i + 1, "code": code, "base": base, "name": names.get(str(i + 1)) or base,
               "inactive": str(i + 1) in inactive} for i, (code, base) in enumerate(ZONES)]
     connection.send_result(msg["id"], {
-        "maps": {"V": device_entity_map(hass, entry.data.get("ventilation_device")), "H": hub.heat, "W": hub.water, "S": hub.soft, "B": _own_map(hass, entry)},
+        "maps": {"V": device_entity_map(hass, ventilation_device(hass, entry)), "H": hub.heat, "W": hub.water, "S": hub.soft, "B": _own_map(hass, entry)},
         "zones": zones, "ui": await load_ui(hass), "admin": connection.user.is_admin,
         "forecast_hours": opts.get("forecast_hours") or 3,
         "weather": opts.get("weather_entity"),
