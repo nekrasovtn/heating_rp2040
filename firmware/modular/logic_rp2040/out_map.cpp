@@ -125,7 +125,10 @@ void applyZoneInputs(SystemState& st, IoBoard& io) {
   for (uint8_t z = 0; z < ZONE_INPUTS && z < ZONE_COUNT; z++) {
     uint8_t in = OUT.zoneInput(z);
     if (!in) continue;
-    bool allowed = st.heatingEnabled && !st.floorHeatingBlocked && !(st.zoneModeRequested[z] & ZONE_INACTIVE_BIT);
+      // Предел температуры пола (zoneFloorLimited - от ZoneController) важнее
+      // запроса термостата: перегретый пол не открываем даже «по термостату».
+      bool allowed = st.heatingEnabled && !st.floorHeatingBlocked &&
+                     !(st.zoneModeRequested[z] & ZONE_INACTIVE_BIT) && !st.zoneFloorLimited[z];
     bool req = io.inputKnown(in) && io.input(in);
     bool on = allowed && req;
     st.zoneValveOn[z] = on;

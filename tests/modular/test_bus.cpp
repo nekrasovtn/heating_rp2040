@@ -310,7 +310,12 @@ int main() {
     st.floorHeatingBlocked = true; applyZoneInputs(st, io2);
     CHECK(!st.zoneValveOn[0], "летом (отопление пола заблокировано) запросы термостатов не открывают клапаны");
     st.floorHeatingBlocked = false; st.zoneModeRequested[0] |= ZONE_INACTIVE_BIT; applyZoneInputs(st, io2);
-    CHECK(!st.zoneValveOn[0] && st.zoneValveOn[5], "выключенная в приложении зона не греет"); }
+    CHECK(!st.zoneValveOn[0] && st.zoneValveOn[5], "выключенная в приложении зона не греет");
+    st.zoneModeRequested[0] &= ~ZONE_INACTIVE_BIT;    // предел пола против запроса термостата
+    st.zoneFloorLimited[0] = true; applyZoneInputs(st, io2);
+    CHECK(!st.zoneValveOn[0] && st.zoneValveOn[5], "предел температуры пола важнее термостата: клапан закрыт, остальные зоны работают");
+    st.zoneFloorLimited[0] = false; applyZoneInputs(st, io2);
+    CHECK(st.zoneValveOn[0], "пол остыл (предел снят) - термостат снова открывает клапан"); }
 
   printf("8. Экран схемы прежней прошивки (адрес 66)\n");
   { SystemState st{}; OtLink ot(mb); st.boilerTemp = 52.4f; st.outdoorTemp = -7.2f; st.supplyTemp = 38.0f; st.zoneFloorTemp[4] = 27.1f;

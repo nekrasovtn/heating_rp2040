@@ -144,6 +144,7 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
 
   // v6.8: неактивная зона - клапан закрыт, в расчётах (тревоги, средние, ГВС) не участвует
   if (state.zoneModeRequested[zoneIdx] & ZONE_INACTIVE_BIT) {
+    state.zoneFloorLimited[zoneIdx] = false;
     state.zoneControlTemp[zoneIdx] = NAN;
     state.zoneDutyRawPct[zoneIdx] = 0;
     state.zoneDutyPct[zoneIdx] = 0;
@@ -155,6 +156,7 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
   }
 
   if (!state.heatingEnabled || state.floorHeatingBlocked) {
+    state.zoneFloorLimited[zoneIdx] = false;
     state.zoneDutyPct[zoneIdx] = 0;
     state.zoneValveOn[zoneIdx] = false;
     _valve = false; _tFilt = NAN;
@@ -189,6 +191,9 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
       break;
   }
   state.zoneControlTemp[zoneIdx] = controlTemp;
+  // Публикуем срабатывание предела пола: applyZoneInputs (термостаты на
+  // входах платы) не должен переоткрыть закрытый по limit клапан.
+  state.zoneFloorLimited[zoneIdx] = floorLimitHit;
 
   // v6: упреждение. predTemp - температура, "какой она станет через
   // lookahead минут" (по измеренной скорости роста и по обученной модели
