@@ -80,25 +80,29 @@ void OutMap::poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io) {
         if (nc[i] >= 14 && ((mirrors >> (2 * (nc[i] - 14))) & 3)) ok = false;
       const bool mapChanged = ok && (memcmp(nc, _ch, OUT_FUNC_COUNT) != 0 ||
           proto != _proto || c[15] != _valve || memcmp(ni, _in, ZONE_INPUTS) != 0);
-      if (!ok) _result = OUT_RES_INVALID;
+      if (!ok) {
+        _result = OUT_RES_INVALID;
+        Serial.println(F("[OUT] карта отклонена: недопустимая конфигурация"));
+      }
       else if (!mapChanged && mirrors == _mirrors) _result = OUT_RES_SAME;
       else {
         // Всё, что было включено по старой карте, выключаем ПОДТВЕРЖДЁННО
-        // (запись + сверка): потерянная запись шины не должна оставить старое
-        // реле включённым после перехода на новую карту. Новая карта
-        // применяется только если все отключения подтвердились.
+        // (запись + сверка, при отказе сверки - сырая доводка): потерянная запись
+        // шины не должна оставить старое реле включённым после перехода на новую
+        // карту. Новая карта не применяется только если шина совсем не отвечает.
         bool released = true;
         for (uint8_t c = 14; c <= 16; ++c)
           if (mirrorInput(c) && (((mirrors ^ _mirrors) >> (2 * (c - 14))) & 3))
-            released &= io.writeVerifiedChannel(c, false);
+            released &= io.releaseChannel(c);
         if (mapChanged) {
           for (uint8_t f = 0; f < OUT_FUNC_COUNT; ++f)
-            if (_ch[f] && _ch[f] != nc[f]) released &= io.writeVerifiedChannel(_ch[f], false);
+            if (_ch[f] && _ch[f] != nc[f]) released &= io.releaseChannel(_ch[f]);
         }
         if (!released) {
           // Статус с OUT_RES_INVALID уйдёт в ESP ниже (без раннего return) -
           // команду можно повторить с новым счётчиком.
           _result = OUT_RES_INVALID;
+          Serial.println(F("[OUT] карта отклонена: шина не подтверждает выключение старых выходов"));
         } else {
           if (mapChanged) io.allOff();
           const OutMap previous = *this;

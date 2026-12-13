@@ -25,7 +25,12 @@ public:
     void allOff();                                        // v7.1: выключить всё (смена карты выходов)
     // v7.1: входы платы (запросы комнатных термостатов). pollInputs - раз в ~1 с, если есть зоны со входами.
     void pollInputs();
-    bool writeVerifiedChannel(uint8_t channel, bool on);
+    // critical=false (зеркала 14-16): неудача не роняет здоровье связи - необязательная
+    // функция не должна флагать «Связь с платой» и блокировать отопление.
+    bool writeVerifiedChannel(uint8_t channel, bool on, bool critical = true);
+    // v7.3.6: подтверждённая сдача выхода перед сменой карты. Верифицированная запись,
+    // при отказе сверки/ответа - сырая доводка; false только когда шина не отвечает.
+    bool releaseChannel(uint8_t channel);
     bool input(uint8_t ch) const { return ch >= 1 && ch <= 16 && (_inMask & (1u << (ch - 1))); }
     bool inputKnown(uint8_t ch) const { (void)ch; return _inOk; }
 
@@ -54,6 +59,12 @@ private:
     bool     _inOk = false;
     uint8_t  _inFails = 0;     // бит = 1, если состояние выхода известно (после allOff - нет)
     uint16_t _failCount = 0;
+    // v7.3.6: зеркала 14-16 и обучение «канал нельзя читать назад»
+    unsigned long _mirrorLastTryMs[3] = {0, 0, 0};
+    uint8_t  _mirrorFails[3] = {0, 0, 0};
+    uint8_t  _readFails[16] = {0};   // подряд неудач сверки при прошедшей записи (выходы 1..16)
+    unsigned long _ioLastLogMs = 0;
+    void ioLog(const char* msg, uint8_t channel = 0, uint8_t err = 0);   // редкий лог проблем io
 
     bool writeChannelRaw(uint8_t channel, bool on);
     uint8_t readChannelRaw(uint8_t channel, bool& outOn);

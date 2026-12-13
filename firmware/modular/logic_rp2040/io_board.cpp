@@ -28,6 +28,18 @@ bool IoBoard::readbackUnsupported(uint8_t error) const {
   return exception == 1 || exception == 2;
 }
 
+// v7.3.6: редкий лог проблем io (не чаще раза в 2 с), чтобы не забить сериал-порт
+void IoBoard::ioLog(const char* msg, uint8_t channel, uint8_t err) {
+  const unsigned long now = millis();
+  if (now - _ioLastLogMs < 2000UL) return;
+  _ioLastLogMs = now;
+  Serial.print(F("[IO] "));
+  Serial.print(msg);
+  if (channel) { Serial.print(F(" ch=")); Serial.print(channel); }
+  if (err) { Serial.print(F(" err=")); Serial.print(err); }
+  Serial.println();
+}
+
 void IoBoard::markResponse() {
   _failCount = 0;
   _haveResponse = true;
@@ -53,7 +65,7 @@ bool IoBoard::setOutput(uint8_t func, bool on) {
   return writeVerifiedChannel(channel, on);
 }
 
-bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on) {
+bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on, bool critical) {
   if (!channel || channel > OUT_MAX_CHANNEL) return false;
 
   const uint32_t mask = 1ul << (channel - 1);
@@ -61,7 +73,8 @@ bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on) {
   for (uint8_t attempt = 0; attempt < MODBUS_RETRY_COUNT && !ok; ++attempt)
     ok = writeChannelRaw(channel, on);
   if (!ok) {
-    markFailure(mask);
+    if (critical) markFailure(mask);
+    ioLog("канал: запись не прошла", channel);
     return false;
   }
 
@@ -72,16 +85,40 @@ bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on) {
       _withoutReadback |= mask;
     } else if (error != 0 || observed != on) {
       // A write may have reached the board even if the response was lost.
-      markFailure(mask);
+      // v7.3.6: если плата стабильно не подтверждает сверку при прошедшей записи -
+      // после 3 попыток отключаем сверку для канала, чтобы она не роняла связь.
+      if (++_readFails[channel - 1] >= 3) {
+        _withoutReadback |= mask;
+        _readFails[channel - 1] = 0;
+        ioLog("канал: сверка не подтверждается - отключена", channel, error);
+      }
+      if (critical) markFailure(mask);
       return false;
     }
   }
 
   markResponse();
+  _readFails[channel - 1] = 0;
   if (on) _knownMask |= mask;
   else _knownMask &= ~mask;
   _knownValid |= mask;
   return true;
+}
+
+// v7.3.6: подтверждённая сдача выхода перед сменой карты. Верифицированная запись,
+// при отказе сверки/ответа - одна сырая доводка; false только когда шина не отвечает.
+bool IoBoard::releaseChannel(uint8_t channel) {
+  if (!channel || channel > OUT_MAX_CHANNEL) return true;
+  if (writeVerifiedChannel(channel, false)) return true;
+  const bool ok = writeChannelRaw(channel, false);
+  if (ok) {
+    markResponse();
+    _knownMask &= ~(1ul << (channel - 1));
+    _knownValid |= (1ul << (channel - 1));    // состояние известно: выключен
+  } else {
+    ioLog("канал: не подтвердить выключение", channel);
+  }
+  return ok;
 }
 
 void IoBoard::pollOutputs() {
@@ -109,6 +146,7 @@ void IoBoard::pollOutputs() {
     const uint8_t error = readChannelRaw(channel, observed);
     if (error == 0) {
       markResponse();
+      _readFails[channel - 1] = 0;
       if (getKnownState(channel) != observed) {
         // A board restart or changed valve relay invalidates the previous output.
         _knownValid &= ~mask;
@@ -118,6 +156,12 @@ void IoBoard::pollOutputs() {
       _withoutReadback |= mask;
       _knownValid &= ~mask;
     } else {
+      // v7.3.6: стабильно нечитаемый канал (при живых записях) - отключаем сверку
+      if (++_readFails[channel - 1] >= 3) {
+        _withoutReadback |= mask;
+        _readFails[channel - 1] = 0;
+        ioLog("канал: чтение состояния не проходит - сверка отключена", channel, error);
+      }
       markFailure(mask);
     }
     return;
@@ -152,8 +196,25 @@ void IoBoard::pollInputs() {
     uint16_t m = 0; for (uint8_t i = 0; i < 16; i++) if (b[i]) m |= 1u << i;
     _inMask = m; _inOk = true; _inFails = 0;
   } else if (++_inFails >= 3) { _inOk = false; _inFails = 3; }   // нет ответа - запросов нет (клапаны закрыты)
+  // v7.3.6: зеркала 14-16 - необязательная функция. Не перезаписываем без нужды,
+  // переподтверждаем раз в 30 с (самовосстановление после рестарта платы), после
+  // 3 неудач подряд - пауза; отказ зеркал не роняет здоровье связи (critical=false).
   for (uint8_t channel = 14; channel <= 16; ++channel) {
     const uint8_t source = OUT.mirrorInput(channel);
-    if (source) writeVerifiedChannel(channel, _inOk && input(source));
+    if (!source) continue;
+    const bool want = _inOk && input(source);
+    const uint8_t mi = channel - 14;
+    const uint32_t mask = 1ul << (channel - 1);
+    const bool knownOk = (_knownValid & mask) && getKnownState(channel) == want && isLinkHealthy();
+    const bool reassert = millis() - _mirrorLastTryMs[mi] >= 30000UL;
+    if (knownOk && !reassert) continue;
+    if (writeVerifiedChannel(channel, want, false)) {
+      _mirrorLastTryMs[mi] = millis();
+      _mirrorFails[mi] = 0;
+    } else if (++_mirrorFails[mi] >= 3) {
+      ioLog("зеркало: запись не проходит - пауза 30 с", channel);
+      _mirrorLastTryMs[mi] = millis();
+      _mirrorFails[mi] = 0;
+    }
   }
 }

@@ -50,16 +50,19 @@ static bool tempsOnline = true;
 struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
   bool holdingReadSupported = true;
   bool holdingOutputChanges = true;
+  bool mirrorOutputsSupported = true;   // false: плата не принимает выходы 14-16
   bool readDiscrete(uint16_t a, bool& v) override { if (a >= 16) return false; v = di[a]; return true; }
   bool readCoil(uint16_t a, bool& v) override { if (a >= 16) return false; v = c[a]; return true; }
   bool writeCoil(uint16_t a, bool v) override { if (a >= 16) return false; c[a] = v; writes++; return true; }
   bool readHolding(uint16_t a, uint16_t& v) override {
     if (!holdingReadSupported || a < 1 || a > 16) return false;
+    if (!mirrorOutputsSupported && a >= 14) return false;
     v = c[a - 1] ? 1 : 0;
     return true;
   }
   bool writeHolding(uint16_t a, uint16_t v) override {
     if (a < 1 || a > 16 || (v != 0x0100 && v != 0x0200)) return false;
+    if (!mirrorOutputsSupported && a >= 14) return false;
     if (holdingOutputChanges) c[a - 1] = v == 0x0100;
     ++writes;
     return true;
@@ -717,6 +720,47 @@ int main() {
     OUT.poll(mb, 16, io);
     CHECK(!OUT.hasMirrors() && !relayRegs.c[13] && !relayRegs.c[14] && !relayRegs.c[15],
           "disabled mirrors release their outputs");
+  }
+
+  {
+    // v7.3.6: плата не принимает выходы 14-16 - конфиг зеркал применяется, записи
+    // зеркал не проходят, но связь здорова и отопление не блокируется
+    // (регрессия 7.3.5 на реальной системе)
+    relayRegs.mirrorOutputsSupported = false;
+    espRegs.h[REG_OUTCMD_BASE + 14] = 128 | (1 << 1);          // выход 14 <- DI 14
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.mirrorInput(14) == 14,
+          "конфиг зеркал применяется, даже если плату не удалось подтвердить");
+    io.pollInputs(); io.pollInputs(); io.pollInputs(); io.pollInputs();
+    CHECK(io.isLinkHealthy(), "неудачи зеркал не роняют связь с платой");
+    SystemState st{};
+    st.valve3wPosition = 0;
+    st.boilerDemandOn = st.pumpFloorOn = st.zoneValveOn[0] = true;
+    applyHeatingOutputs(st, io);
+    CHECK(relayRegs.c[10] && relayRegs.c[7] && !(st.faultBits & FAULT_BIT_IO_BOARD_COMM),
+          "при отказе зеркал насос и котёл работают, флаг связи не встаёт");
+    relayRegs.mirrorOutputsSupported = true;
+    io.pollInputs();
+  }
+
+  {
+    // v7.3.6: плата принимает запись, но не подтверждает сверку - карта всё равно
+    // применяется и связь здорова (в 7.3.5 смена карты отклонялась навсегда)
+    relayRegs.holdingOutputChanges = false;                    // запись проходит, состояние не меняется
+    relayRegs.c[0] = true;                                     // старый выход включён - сверка «не сойдётся»
+    espRegs.h[REG_OUTCMD_BASE + 1] = 14;                       // зону 1 -> выход 14
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.ch(CH_ZONE_1) == 14,
+          "смена карты применяется, когда плата не подтверждает сверку");
+    CHECK(io.isLinkHealthy(), "связь здорова после смены карты без сверки");
+    relayRegs.holdingOutputChanges = true;
+    espRegs.h[REG_OUTCMD_BASE + 1] = 1;                        // вернуть зону 1 на выход 1
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.ch(CH_ZONE_1) == 1,
+          "карта выходов восстановлена");
   }
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;
