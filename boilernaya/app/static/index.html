@@ -490,9 +490,18 @@ function bindInputs(root) {
   on2("outapply", async () => { const H = S.ha.maps?.H || {}, hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
     const ch = [...document.querySelectorAll("[data-outfn]")].sort((a, b) => a.dataset.outfn - b.dataset.outfn).map(e => +e.value);
     const used = ch.filter(Boolean); if (new Set(used).size !== used.length) return toast("Один выход выбран для двух функций", true);
-    if (!confirm("Все выходы платы на мгновение выключатся, дальше система включит нужные по новой карте. Применить?")) return;
+    let protocol = +$("#out_proto").value;
+    const mirrors = [...document.querySelectorAll("[data-mirror]")];
+    let packed = 0;
+    for (const el of mirrors) {
+      const relay = +el.dataset.mirror;
+      if (+el.value && (protocol || used.includes(relay))) return toast("Для трансляции нужен свободный выход платы гальваноразвязки", true);
+      packed |= +el.value << ((relay - 14) * 2);
+    }
+    if (mirrors.length) protocol |= 128 | (packed << 1);
+    if (!confirm("Применить назначения входов и выходов платы?")) return;
     const ins = [...document.querySelectorAll("[data-outin]")].sort((a, b) => a.dataset.outin - b.dataset.outin).map(e => +e.value);
-    try { await api("api/set", {entity_id: hk(/OUT1 RP: новая карта выходов/), value: ch.concat([+$("#out_proto").value, +$("#out_valve").value], ins).join(",")});
+    try { await api("api/set", {entity_id: hk(/OUT1 RP: новая карта выходов/), value: ch.concat([protocol, +$("#out_valve").value], ins).join(",")});
       await new Promise(r => setTimeout(r, 1200)); await api("api/press", {entity_id: hk(/OUT2 RP: применить выходы/)}); toast("Отправлено — RP применит за несколько секунд"); setTimeout(refresh, 8000); }
     catch (e) { toast(e.message, true); } });
   root.querySelectorAll("[data-espboard]").forEach(b => b.onclick = () => { const w = (ESP.wrappers || []).find(x => x.file === b.dataset.espboard);
@@ -1063,12 +1072,23 @@ function outCard() {
   const v = String(st[cur]?.state || "").split(",").map(x => parseInt(x, 10));
   if ((v.length !== 15 && v.length !== 22) || v.some(isNaN)) return h + `<div class="crow"><div class="t">RP2040 ещё не прислал карту выходов</div><div class="d">${esc(st[res]?.state || "")}</div></div></div></div>`;
   while (v.length < 22) v.push(0);
+  const mirrorBits = v[13] >> 1;
+  v[13] &= 1;
+  const fw = String(st[hk(/RP прошивка: версия/)]?.state || "").match(/(\d+)\.(\d+)\.(\d+)/);
+  const mirrorSupported = mirrorBits || (fw && (+fw[1] > 7 || (+fw[1] === 7 &&
+    ((+fw[2] === 3 && +fw[3] >= 4) || (+fw[2] === 7 && +fw[3] >= 3) || +fw[2] > 7))));
+  const mirrorRows = [14,15,16].map(relay => {
+    const source = (mirrorBits >> ((relay - 14) * 2)) & 3;
+    return `<div class="crow"><div class="top"><div class="t">Выход ${relay}</div><select data-mirror="${relay}">${["Отключено","Вход 14","Вход 15","Вход 16"].map((t,i) => `<option value="${i}" ${source === i ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>`;
+  }).join("");
   const zn = S.ha.options?.zone_names || {};
   const opts = (sel, word, none) => [`<option value="0" ${sel === 0 ? "selected" : ""}>${none}</option>`].concat([...Array(16)].map((_, i) => `<option value="${i + 1}" ${sel === i + 1 ? "selected" : ""}>${word} ${i + 1}</option>`)).join("");
   const zt = i => zn[i + 1] ? ` — ${zn[i + 1]}` : "";
   h += OUT_FN.map((f, i) => `<div class="crow"><div class="top"><div><div class="t">${esc(f + (i < 7 ? zt(i) : ""))}</div></div><select data-outfn="${i}" style="width:160px">${opts(v[i], "выход", "не подключено")}</select></div></div>`).join("");
   h += `<div class="crow"><div class="top"><div><div class="t">Тип платы</div><div class="d">Как плата принимает команды по Modbus.</div></div><select id="out_proto" style="width:230px"><option value="0" ${v[13] === 0 ? "selected" : ""}>гальваноразвязки (регистры)</option><option value="1" ${v[13] === 1 ? "selected" : ""}>реле Modbus (катушки)</option></select></div></div>
     <div class="crow"><div class="top"><div><div class="t">3-ходовой клапан</div><div class="d">С приводом — два выхода «на бойлер» и «на отопление». Однопроводной — выход «на бойлер» включён, пока клапан на бойлере.</div></div><select id="out_valve" style="width:230px"><option value="0" ${v[14] === 0 ? "selected" : ""}>с приводом (два выхода)</option><option value="1" ${v[14] === 1 ? "selected" : ""}>однопроводной</option></select></div></div>
+    <div class="crow"><div class="t">Трансляция входов N4D3E16</div><div class="d">${mirrorSupported ? "Выбранный вход управляет свободным выходом напрямую через RP2040." : "Требуется контроллер 7.3.4 или модуль логики 7.7.3."}</div></div>
+    ${mirrorSupported ? mirrorRows : ""}
     <div class="crow"><div class="t" style="margin-top:6px">Комнатные термостаты</div><div class="d">Если зона управляется настенным термостатом, подключённым ко входу платы, выберите этот вход: клапан зоны будет открыт, пока термостат просит тепла. «По датчику» — зону регулирует сама система по своим датчикам.</div></div>
     ${[...Array(7)].map((_, i) => `<div class="crow"><div class="top"><div><div class="t">Зона ${i + 1}${esc(zt(i))}</div></div><select data-outin="${i}" style="width:160px">${opts(v[15 + i], "вход", "по датчику")}</select></div></div>`).join("")}
     <div class="crow"><div class="top"><div class="d">Состояние: <b>${esc(st[res]?.state || "—")}</b></div><button type="button" id="outapply">Применить</button></div></div></div></div>`;

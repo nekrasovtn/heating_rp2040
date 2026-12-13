@@ -34,18 +34,18 @@ bool OutMap::load() {
   if (!fh) return false;
   OutFile f{}; size_t n = fh.read((uint8_t*)&f, sizeof(f)); fh.close();
   if (n != sizeof(f) || f.magic != 0x4F555432UL || f.sum != outSum(f)) return false;
+  _mirrors = f.pad & 63;  // zero in existing OUT2 files
   memcpy(_ch, f.ch, OUT_FUNC_COUNT); _proto = f.proto; _valve = f.valve; memcpy(_in, f.in, ZONE_INPUTS);
   return true;
 }
 
 bool OutMap::save() {
   OutFile f{}; f.magic = 0x4F555432UL;   // "OUT2"
-  memcpy(f.ch, _ch, OUT_FUNC_COUNT); f.proto = _proto; f.valve = _valve; memcpy(f.in, _in, ZONE_INPUTS); f.sum = outSum(f);
+  memcpy(f.ch, _ch, OUT_FUNC_COUNT); f.pad = _mirrors; f.proto = _proto; f.valve = _valve; memcpy(f.in, _in, ZONE_INPUTS); f.sum = outSum(f);
   File fh = LittleFS.open("/outputs.tmp", "w");
   if (!fh) return false;
   bool ok = fh.write((const uint8_t*)&f, sizeof(f)) == sizeof(f); fh.close();
   if (!ok) return false;
-  LittleFS.remove(OUT_FILE);
   return LittleFS.rename("/outputs.tmp", OUT_FILE);
 }
 
@@ -61,7 +61,13 @@ void OutMap::poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io) {
     if (_lastSeq == 0xFFFF || c[0] == 0) _lastSeq = c[0];    // первое чтение или ESP только загрузился
     else if (c[0] != _lastSeq) {
       _lastSeq = c[0];
-      uint8_t nc[OUT_FUNC_COUNT]; bool ok = c[14] <= 1 && c[15] <= 1;
+      // Extended protocol byte: bit 7 marks an explicit mirror configuration.
+      // Legacy commands keep the current mirror assignments.
+      const uint8_t proto = c[14] & 1;
+      const uint8_t mirrors = (c[14] & 128) ? ((c[14] >> 1) & 63) : _mirrors;
+      uint8_t nc[OUT_FUNC_COUNT];
+      bool ok = (c[14] <= 1 || (c[14] >= 128 && c[14] <= 255)) &&
+                c[15] <= 1 && (!mirrors || proto == OUT_PROTO_GALVANIC);
       for (uint8_t i = 0; i < OUT_FUNC_COUNT && ok; i++) {
         if (c[1 + i] > OUT_MAX_CHANNEL) ok = false; else nc[i] = (uint8_t)c[1 + i];
       }
@@ -70,14 +76,26 @@ void OutMap::poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io) {
           if (nc[i] && nc[i] == nc[j]) ok = false;           // один выход - на две функции
       uint8_t ni[ZONE_INPUTS];
       for (uint8_t i = 0; i < ZONE_INPUTS && ok; i++) { if (zi[i] > OUT_MAX_CHANNEL) ok = false; else ni[i] = (uint8_t)zi[i]; }
+      for (uint8_t i = 0; i < OUT_FUNC_COUNT && ok; ++i)
+        if (nc[i] >= 14 && ((mirrors >> (2 * (nc[i] - 14))) & 3)) ok = false;
+      const bool mapChanged = ok && (memcmp(nc, _ch, OUT_FUNC_COUNT) != 0 ||
+          proto != _proto || c[15] != _valve || memcmp(ni, _in, ZONE_INPUTS) != 0);
       if (!ok) _result = OUT_RES_INVALID;
-      else if (memcmp(nc, _ch, OUT_FUNC_COUNT) == 0 && c[14] == _proto && c[15] == _valve && memcmp(ni, _in, ZONE_INPUTS) == 0) _result = OUT_RES_SAME;
+      else if (!mapChanged && mirrors == _mirrors) _result = OUT_RES_SAME;
       else {
         // Всё, что было включено по старой карте, выключаем; новая карта
         // применится на следующем шаге управления (IoBoard не помнит новые выходы включёнными).
-        io.allOff();
-        memcpy(_ch, nc, OUT_FUNC_COUNT); _proto = (uint8_t)c[14]; _valve = (uint8_t)c[15]; memcpy(_in, ni, ZONE_INPUTS);
-        _result = save() ? OUT_RES_APPLIED : OUT_RES_SAVE_FAIL;
+        bool released = true;
+        for (uint8_t c = 14; c <= 16; ++c)
+          if (mirrorInput(c) && (((mirrors ^ _mirrors) >> (2 * (c - 14))) & 3))
+            released &= io.writeVerifiedChannel(c, false);
+        if (!released) { _result = OUT_RES_INVALID; return; }
+        if (mapChanged) io.allOff();
+        const OutMap previous = *this;
+        _mirrors = mirrors;
+        memcpy(_ch, nc, OUT_FUNC_COUNT); _proto = proto; _valve = (uint8_t)c[15]; memcpy(_in, ni, ZONE_INPUTS);
+        if (save()) _result = OUT_RES_APPLIED;
+        else { *this = previous; _result = OUT_RES_SAVE_FAIL; }
         Serial.println(F("[OUT] новая карта выходов"));
       }
     }
@@ -85,7 +103,7 @@ void OutMap::poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io) {
   uint16_t s[REG_OUTSTAT_COUNT];
   s[0] = OUT_MAGIC; s[1] = _result;
   for (uint8_t i = 0; i < OUT_FUNC_COUNT; i++) s[2 + i] = _ch[i];
-  s[15] = _proto; s[16] = _valve;
+  s[15] = _proto | (uint16_t(_mirrors) << 1); s[16] = _valve;
   for (uint8_t i = 0; i < ZONE_INPUTS; i++) s[17 + i] = _in[i];
   mb.writeMultipleHoldingRegisters(espAddr, REG_OUTSTAT_BASE, s, REG_OUTSTAT_COUNT);
 }

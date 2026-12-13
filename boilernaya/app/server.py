@@ -473,14 +473,9 @@ async def generate_all(info: dict | None = None) -> dict[str, dict]:
     out = {}
     for name in DASHBOARDS:
         if name == "ventilation":
-            entities = sorted(set(maps.get("V", {}).values()))
-            if entities:
-                groups = [("Работа вытяжки", ("sensor", "binary_sensor")), ("Управление", ("number", "select"))]
-                cards = [{"type": "entities", "title": title, "show_header_toggle": False,
-                          "entities": [e for e in entities if e.partition(".")[0] in domains]}
-                         for title, domains in groups]
-                out[name] = {"views": [{"title": "Вентиляция", "path": "overview",
-                                       "cards": [card for card in cards if card["entities"]]}]}
+            if maps.get("V"):
+                out[name] = {"views": [{"title": "Вентиляция", "path": "overview", "type": "panel",
+                                       "cards": [{"type": "custom:boilernaya-ventilation-panel"}]}]}
             continue
         if (name == "heating" and not maps["H"]) or (name == "water" and not maps["W"]):
             continue

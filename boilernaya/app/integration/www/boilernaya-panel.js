@@ -2600,6 +2600,16 @@ Object.assign(BoilernayaPanel.prototype, {
 });
 if (!customElements.get("boilernaya-panel")) customElements.define("boilernaya-panel", BoilernayaPanel);
 
+// The generated HA dashboard hosts the same themed panel as the sidebar.
+if (!customElements.get("boilernaya-ventilation-panel")) {
+  class VentilationDashboard extends BoilernayaPanel {
+    get kind() { return "ventilation"; }
+    setConfig() {}
+    getCardSize() { return 12; }
+  }
+  customElements.define("boilernaya-ventilation-panel", VentilationDashboard);
+}
+
 /* ================================================================== карточки для обычных панелей HA */
 class BnCardBase extends HTMLElement {
   setConfig(c) { this._c = c || {}; if (!this.shadowRoot) { this.attachShadow({mode: "open"}); this.shadowRoot.innerHTML = `<style>${STYLE}:host{min-height:0}.wrap{min-height:0;background:none}</style><div class="root"></div>`; this._root = this.shadowRoot.querySelector(".root"); } }

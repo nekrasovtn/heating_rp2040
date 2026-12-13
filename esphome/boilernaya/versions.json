@@ -116,7 +116,7 @@
     }
   ],
   "ventilation": {
-    "version": "0.1.0",
+    "version": "0.1.1",
     "file": "ventilation.yaml",
     "title": "Вентиляция",
     "board_default": "esp32s3_n16r8",

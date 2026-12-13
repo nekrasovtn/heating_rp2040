@@ -49,7 +49,7 @@ class VentilationTests(TestCase):
         result = asyncio.run(self.helpers["generate_all"]({"options": {}, "maps": maps}))
         self.assertEqual(set(result), {"ventilation"})
         cards = result["ventilation"]["views"][0]["cards"]
-        self.assertEqual([card["entities"] for card in cards], [["sensor.flow"], ["select.mode"]])
+        self.assertEqual(cards, [{"type": "custom:boilernaya-ventilation-panel"}])
 
     def test_existing_heating_installation_keeps_original_generator(self):
         maps = {"H": {"sensor/test": "sensor.test"}, "W": {}}

@@ -11,10 +11,11 @@ esphome:
     - boilernaya/ventilation.h
   project:
     name: "V01 nekrasovtn.boilernaya_ventilation"
-    version: 0.1.0
+    version: 0.1.1
 
 logger:
-  baud_rate: 0
+  hardware_uart: UART0
+  baud_rate: 115200
 
 api:
   reboot_timeout: 0s
@@ -34,7 +35,11 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   ap:
+    ssid: "Boilernaya-Vent-Setup"
+    ap_timeout: 1min
     password: !secret boilernaya_ap_password
+
+captive_portal:
 
 time:
   - platform: homeassistant

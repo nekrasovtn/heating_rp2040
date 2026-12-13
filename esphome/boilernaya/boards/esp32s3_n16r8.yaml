@@ -1,6 +1,7 @@
 esp32:
   board: esp32-s3-devkitc-1
   flash_size: 16MB
+  flash_mode: qio
   framework:
     type: esp-idf
 

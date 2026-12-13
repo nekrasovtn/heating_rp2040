@@ -625,6 +625,38 @@ int main() {
     CHECK(io.setOutput(CH_PUMP_FLOOR, false) && !relayRegs.c[7], "выключение на плате без чтения подтверждено записью");
   }
 
+  {
+    // Configure the three auxiliary outputs without disturbing the heating map.
+    relayRegs.holdingReadSupported = true;
+    const unsigned mapping = 1 | (2 << 2) | (3 << 4);
+    espRegs.h[REG_OUTCMD_BASE + 14] = 128 | (mapping << 1);
+    ++espRegs.h[REG_OUTCMD_BASE];
+    const int writes = relayRegs.writes;
+    OUT.poll(mb, 16, io);
+    CHECK(OUT.mirrorInput(14) == 14 && OUT.mirrorInput(15) == 15 && OUT.mirrorInput(16) == 16 &&
+          relayRegs.writes == writes, "configuring mirrors leaves heating relays alone");
+    OutMap rebooted;
+    rebooted.begin();
+    CHECK(rebooted.mirrorInput(16) == 16, "mirror configuration survives reboot");
+    for (unsigned bits = 0; bits < 8; ++bits) {
+      for (unsigned i = 0; i < 3; ++i) relayRegs.di[13+i] = bits & (1u << i);
+      io.pollInputs();
+      CHECK(relayRegs.c[13] == relayRegs.di[13] && relayRegs.c[14] == relayRegs.di[14] &&
+            relayRegs.c[15] == relayRegs.di[15], "input combination reproduced on outputs 14-16");
+    }
+    const uint16_t oldPump = espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR];
+    espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR] = 14;
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(OUT.ch(CH_PUMP_FLOOR) == oldPump && espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_INVALID,
+          "reject mirror and heating relay overlap");
+    espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR] = oldPump;
+    espRegs.h[REG_OUTCMD_BASE + 14] = 128;
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(!OUT.hasMirrors() && !relayRegs.c[13] && !relayRegs.c[14] && !relayRegs.c[15],
+          "disabled mirrors release their outputs");
+  }
   printf("\n%s: %d ошибок\n", fails ? "ЕСТЬ ОШИБКИ" : "ВСЁ ХОРОШО", fails);
   return fails ? 1 : 0;
 }

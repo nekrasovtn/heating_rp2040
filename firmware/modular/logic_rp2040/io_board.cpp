@@ -50,6 +50,11 @@ bool IoBoard::setOutput(uint8_t func, bool on) {
   const uint8_t channel = OUT.ch(func);
   if (channel == 0 || channel > OUT_MAX_CHANNEL) return true;
   if (outputApplied(func, on)) return true;
+  return writeVerifiedChannel(channel, on);
+}
+
+bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on) {
+  if (!channel || channel > OUT_MAX_CHANNEL) return false;
 
   const uint32_t mask = 1ul << (channel - 1);
   bool ok = false;
@@ -147,4 +152,8 @@ void IoBoard::pollInputs() {
     uint16_t m = 0; for (uint8_t i = 0; i < 16; i++) if (b[i]) m |= 1u << i;
     _inMask = m; _inOk = true; _inFails = 0;
   } else if (++_inFails >= 3) { _inOk = false; _inFails = 3; }   // нет ответа - запросов нет (клапаны закрыты)
+  for (uint8_t channel = 14; channel <= 16; ++channel) {
+    const uint8_t source = OUT.mirrorInput(channel);
+    if (source) writeVerifiedChannel(channel, _inOk && input(source));
+  }
 }

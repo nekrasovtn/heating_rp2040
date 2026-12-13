@@ -53,12 +53,20 @@ class OutMap {
 public:
   void begin();                                        // /outputs.dat или заводская карта
   uint8_t ch(uint8_t func) const { return (func >= 1 && func <= OUT_FUNC_COUNT) ? _ch[func - 1] : 0; }
+  // Two bits per output 14..16: 0 disabled, 1..3 selects DI14..16.
+  uint8_t mirrorInput(uint8_t channel) const {
+    if (channel < 14 || channel > 16) return 0;
+    const uint8_t source = (_mirrors >> ((channel - 14) * 2)) & 3;
+    return source ? 13 + source : 0;
+  }
+  bool hasMirrors() const { return _mirrors != 0; }
   uint8_t proto() const { return _proto; }
   uint8_t valveMode() const { return _valve; }
   uint8_t zoneInput(uint8_t zone) const { return zone < ZONE_INPUTS ? _in[zone] : 0; }   // 0 = зона регулируется логикой
   // Раз в несколько секунд: команда из HA и статус в ESP. io - чтобы выключить старые выходы.
   void poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io);
 private:
+  uint8_t _mirrors = 0;
   uint8_t _ch[OUT_FUNC_COUNT];
   uint8_t _in[ZONE_INPUTS] = {0};
   uint8_t _proto = OUT_PROTO_GALVANIC, _valve = OUT_VALVE_TWO_WIRE, _result = OUT_RES_NONE;

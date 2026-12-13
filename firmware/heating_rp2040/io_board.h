@@ -25,6 +25,7 @@ public:
     void allOff();                                        // v7.1: выключить всё (смена карты выходов)
     // v7.1: входы платы (запросы комнатных термостатов). pollInputs - раз в ~1 с, если есть зоны со входами.
     void pollInputs();
+    bool writeVerifiedChannel(uint8_t channel, bool on);
     bool input(uint8_t ch) const { return ch >= 1 && ch <= 16 && (_inMask & (1u << (ch - 1))); }
     bool inputKnown(uint8_t ch) const { (void)ch; return _inOk; }
 
