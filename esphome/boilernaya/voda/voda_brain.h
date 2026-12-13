@@ -99,6 +99,17 @@ class Brain {
       ESP_LOGW(TAG, "Состояние не найдено — начинаем с нуля");
       this->dirty_ = true;
     }
+    // Признак «регенерация уже начата» должен переживать перезапуск ESP:
+    // счётчик соли сохраняется сразу при инкременте, а RAM-флаг без этого
+    // терялся - и «повторное начало» той же регенерации после перезапуска
+    // посреди цикла учитывало соль второй раз.
+    this->regen_pref_ = esphome::global_preferences->make_preference<uint8_t>(esphome::fnv1_hash("voda_regen_flags"), true);
+    uint8_t flags = 0;
+    if (this->regen_pref_.load(&flags) && flags) {
+      this->ox_reg_on_ = (flags & 1) != 0;
+      this->so_reg_on_ = (flags & 2) != 0;
+      ESP_LOGI(TAG, "Признак незавершённой регенерации восстановлен: оксидайзер=%d умягчитель=%d", this->ox_reg_on_, this->so_reg_on_);
+    }
     for (float &v : this->sep_min_) v = 0;
   }
 
@@ -291,6 +302,8 @@ class Brain {
   uint32_t ox_reg_change_{0}, so_reg_change_{0}, ox_reg_start_{0}, so_reg_start_{0};
   bool ox_reg_raw_{false}, so_reg_raw_{false};
   uint32_t ox_reg_end_ms_{0}, so_reg_end_ms_{0};
+  esphome::ESPPreferenceObject regen_pref_;   // бит 1 = оксидайзер, бит 2 = умягчитель
+  uint8_t regen_flags_{0};
   // уведомления
   float prev_salt_{NAN}, prev_bbi_{NAN}, prev_bbo_{NAN}, prev_s1_{NAN}, prev_s24_{NAN};
   int last_daily_19_{-1}, last_daily_20_{-1}, last_4h_{-1};
@@ -387,11 +400,19 @@ class Brain {
   }
 
   // регенерации: начало/конец (подтверждение 60 с), учёт соли
+  void set_regen_flag_(uint8_t bit, bool v) {
+    uint8_t f = v ? (this->regen_flags_ | bit) : (this->regen_flags_ & (uint8_t) ~bit);
+    if (f == this->regen_flags_) return;
+    this->regen_flags_ = f;
+    this->regen_pref_.save(&this->regen_flags_);
+    esphome::global_preferences->sync();
+  }
   void regen_one_(bool raw, bool &on, bool &raw_prev, uint32_t &chg, uint32_t &start, uint32_t &end_ms,
-                  uint32_t ms, const char *name, bool count_salt) {
+                  uint32_t ms, const char *name, bool count_salt, uint8_t flag_bit) {
     if (raw != raw_prev) { raw_prev = raw; chg = ms; }
     if (raw != on && ms - chg >= 60000) {
       on = raw;
+      this->set_regen_flag_(flag_bit, on);   // переживает перезапуск ESP посреди регенерации
       if (on) {
         start = ms;
         if (count_salt) { p.regen_count++; this->dirty_ = true; this->save(true); }
@@ -406,8 +427,8 @@ class Brain {
     }
   }
   void regen_events_(const In &in, uint32_t ms) {
-    this->regen_one_(in.ox_regen, ox_reg_on_, ox_reg_raw_, ox_reg_change_, ox_reg_start_, ox_reg_end_ms_, ms, in.has_so || !in.single_salt ? "оксидайзера" : "умягчителя", !in.has_so && in.single_salt);
-    this->regen_one_(in.so_regen, so_reg_on_, so_reg_raw_, so_reg_change_, so_reg_start_, so_reg_end_ms_, ms, "умягчителя", true);
+    this->regen_one_(in.ox_regen, ox_reg_on_, ox_reg_raw_, ox_reg_change_, ox_reg_start_, ox_reg_end_ms_, ms, in.has_so || !in.single_salt ? "оксидайзера" : "умягчителя", !in.has_so && in.single_salt, 1);
+    this->regen_one_(in.so_regen, so_reg_on_, so_reg_raw_, so_reg_change_, so_reg_start_, so_reg_end_ms_, ms, "умягчителя", true, 2);
   }
   // ресурс между регенерациями: остаток через минуту после регенерации, либо наибольший остаток
   void learn_capacity_(const In &in, uint32_t ms) {
