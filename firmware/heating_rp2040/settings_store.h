@@ -21,7 +21,9 @@
 // затем атомарно переименовывается поверх старого (LittleFS.rename) -
 // то есть даже при обрыве питания ровно в момент записи вы в худшем
 // случае останетесь со старой валидной версией файла, а не с
-// повреждённой смесью старого и нового.
+// повреждённой смесью старого и нового. Предыдущая версия настроек
+// дополнительно хранится как /settings.bak (последняя рабочая копия) и
+// используется, если основной файл не читается.
 //
 // Использование (в главном .ino) не изменилось:
 //   SettingsStore settingsStore;
@@ -102,6 +104,7 @@ private:
   static const uint16_t VERSION = 2;
   static constexpr const char* FILE_PATH     = "/settings.dat";
   static constexpr const char* FILE_PATH_TMP = "/settings.tmp";
+  static constexpr const char* FILE_PATH_BAK = "/settings.bak";   // последняя рабочая копия
 
   Persisted     _lastSaved{};
   bool          _haveLastSaved = false;
@@ -118,6 +121,7 @@ private:
 
   void snapshot(const SystemState& state, Persisted& out) const;
   static uint16_t crc16(const uint8_t* data, size_t len);
-  bool load(Persisted& out);
+  static bool loadFile(const char* path, Persisted& out);
+  bool load(Persisted& out);      // settings.dat, при неудаче - settings.bak
   bool save(const Persisted& p);
 };

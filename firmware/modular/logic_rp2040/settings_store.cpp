@@ -43,8 +43,8 @@ void SettingsStore::snapshot(const SystemState& state, Persisted& out) const {
   out.crc = crc16(reinterpret_cast<const uint8_t*>(&out), offsetof(Persisted, crc));
 }
 
-bool SettingsStore::load(Persisted& out) {
-  File f = LittleFS.open(FILE_PATH, "r");
+bool SettingsStore::loadFile(const char* path, Persisted& out) {
+  File f = LittleFS.open(path, "r");
   if (!f) return false;                       // файла ещё нет - первая прошивка
   size_t n = f.read(reinterpret_cast<uint8_t*>(&out), sizeof(out));
   f.close();
@@ -54,6 +54,14 @@ bool SettingsStore::load(Persisted& out) {
   uint16_t storedCrc = out.crc;
   uint16_t calc = crc16(reinterpret_cast<const uint8_t*>(&out), offsetof(Persisted, crc));
   return storedCrc == calc;
+}
+
+bool SettingsStore::load(Persisted& out) {
+  // Основной файл; при его отсутствии/повреждении - последняя рабочая
+  // копия (settings.bak), чтобы сбой питания при сохранении не сбрасывал
+  // настройки на заводские.
+  if (loadFile(out, FILE_PATH)) return true;
+  return loadFile(out, FILE_PATH_BAK);
 }
 
 bool SettingsStore::save(const Persisted& p) {
@@ -72,9 +80,11 @@ bool SettingsStore::save(const Persisted& p) {
     return false;
   }
 
-  if (LittleFS.exists(FILE_PATH)) {
-    LittleFS.remove(FILE_PATH);
-  }
+  // remove() перед rename не нужен (rename в LittleFS сам атомарно
+  // замещает файл, а удаление до rename оставляло окно, в котором сбой
+  // питания лишал устройство настроек). Старый файл перекладываем в
+  // settings.bak - восстанавливаемая последняя рабочая копия.
+  if (LittleFS.exists(FILE_PATH)) LittleFS.rename(FILE_PATH, FILE_PATH_BAK);
   return LittleFS.rename(FILE_PATH_TMP, FILE_PATH);
 }
 

@@ -39,7 +39,7 @@ bool SterilizationController::save(const SystemState& st, unsigned long nowMs) {
   size_t w = f.write(reinterpret_cast<const uint8_t*>(&p), sizeof(p));
   f.close();
   if (w != sizeof(p)) { LittleFS.remove(FILE_PATH_TMP); return false; }
-  if (LittleFS.exists(FILE_PATH)) LittleFS.remove(FILE_PATH);
+  // Без remove(): rename в LittleFS атомарно замещает существующий файл.
   if (!LittleFS.rename(FILE_PATH_TMP, FILE_PATH)) return false;
   _saved = Cfg{p.enabled, p.dow, p.minute};
   _dirty = false; _lastSaveMs = nowMs;
@@ -47,7 +47,9 @@ bool SterilizationController::save(const SystemState& st, unsigned long nowMs) {
 }
 
 void SterilizationController::begin(SystemState& st, unsigned long nowMs) {
-  if (!LittleFS.begin()) { LittleFS.format(); LittleFS.begin(); }
+  // НИКОГДА не форматируем здесь: монтирование уже выполнено в
+  // SettingsStore::begin(), форматирование стёрло бы ВСЕ настройки.
+  LittleFS.begin();
   bool ok = load(st);
   Serial.println(ok ? F("[Steril] steril.dat загружен") : F("[Steril] steril.dat нет/битый - расписание по умолчанию"));
   _saved = Cfg{(uint8_t)(st.sterEnabled ? 1 : 0), st.sterDow, st.sterMinute};

@@ -159,7 +159,7 @@ bool SensorHub::saveTable() {
         LittleFS.remove(FILE_PATH_TMP);
         return false;
     }
-    if (LittleFS.exists(FILE_PATH)) LittleFS.remove(FILE_PATH);
+    // Без remove(): rename в LittleFS атомарно замещает существующий файл.
     bool ok = LittleFS.rename(FILE_PATH_TMP, FILE_PATH);
     if (!ok) return false;
 

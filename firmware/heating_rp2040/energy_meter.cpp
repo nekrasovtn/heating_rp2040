@@ -49,7 +49,8 @@ bool EnergyMeter::save() {
     LittleFS.remove(tmpPath);
     return false;
   }
-  if (LittleFS.exists(FILE_PATH)) LittleFS.remove(FILE_PATH);
+  // Без remove(): rename в LittleFS атомарно замещает существующий файл,
+  // а удаление до rename оставляло окно для потери файла при сбое питания.
   return LittleFS.rename(tmpPath, FILE_PATH);
 }
 
@@ -57,10 +58,9 @@ void EnergyMeter::begin() {
   // LittleFS.begin() уже вызывается в SettingsStore::begin(); повторный
   // вызов безопасен (просто не делает ничего лишнего) - вызываем и тут
   // на случай, если порядок begin() в .ino когда-нибудь поменяют.
-  if (!LittleFS.begin()) {
-    LittleFS.format();
-    LittleFS.begin();
-  }
+  // НИКОГДА не форматируем здесь: монтирование уже выполнено в
+  // SettingsStore::begin(), форматирование стёрло бы ВСЕ настройки.
+  LittleFS.begin();
 
   Persisted p{};
   if (load(p)) {

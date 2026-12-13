@@ -84,7 +84,7 @@ void savePidMemory() {
   File fh = LittleFS.open("/pid.tmp", "w");
   if (!fh) return;
   bool ok = fh.write((uint8_t*)&f, sizeof(f)) == sizeof(f); fh.close();
-  if (ok) { LittleFS.remove(PID_FILE); LittleFS.rename("/pid.tmp", PID_FILE); }
+  if (ok) LittleFS.rename("/pid.tmp", PID_FILE);   // rename сам атомарно замещает файл
 }
 
 bool computeAnyTrustedZoneOpen() {

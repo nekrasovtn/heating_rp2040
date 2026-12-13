@@ -79,7 +79,7 @@ static bool cfgSave() {
   File f = LittleFS.open("/temps.tmp", "w"); if (!f) return false;
   bool ok = f.write((const uint8_t*)&cfg, sizeof(cfg)) == sizeof(cfg); f.close();
   if (!ok) return false;
-  LittleFS.remove("/temps.dat"); return LittleFS.rename("/temps.tmp", "/temps.dat");
+  return LittleFS.rename("/temps.tmp", "/temps.dat");   // rename сам атомарно замещает файл
 }
 
 static TempRegs regs;

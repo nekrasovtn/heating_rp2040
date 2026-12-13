@@ -48,7 +48,7 @@ bool BoilerCfg::save() {
   bool ok = f.write((uint8_t*)&bf, sizeof(bf)) == sizeof(bf);
   f.close();
   if (!ok) { LittleFS.remove("/boiler.tmp"); return false; }
-  LittleFS.remove(BOIL_FILE);
+  // Без remove(): rename в LittleFS атомарно замещает существующий файл.
   if (!LittleFS.rename("/boiler.tmp", BOIL_FILE)) return false;
   _savedHeat = (uint32_t)_secHeat; _savedDhw = (uint32_t)_secDhw; _savedStarts = _starts;
   return true;

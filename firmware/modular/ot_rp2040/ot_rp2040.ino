@@ -55,7 +55,7 @@ static bool cfgSave() {
   File f = LittleFS.open("/ot.tmp", "w"); if (!f) return false;
   bool ok = f.write((const uint8_t*)&cfg, sizeof(cfg)) == sizeof(cfg); f.close();
   if (!ok) return false;
-  LittleFS.remove("/ot.dat"); return LittleFS.rename("/ot.tmp", "/ot.dat");
+  return LittleFS.rename("/ot.tmp", "/ot.dat");   // rename сам атомарно замещает файл
 }
 
 static OtRegs regs;

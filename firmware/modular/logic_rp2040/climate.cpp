@@ -475,7 +475,7 @@ bool ClimateManager::save(const SystemState& st, unsigned long nowMs) {
   size_t w = f.write(reinterpret_cast<const uint8_t*>(&p), sizeof(p));
   f.close();
   if (w != sizeof(p)) { LittleFS.remove(FILE_PATH_TMP); return false; }
-  if (LittleFS.exists(FILE_PATH)) LittleFS.remove(FILE_PATH);
+  // Без remove(): rename в LittleFS атомарно замещает существующий файл.
   if (!LittleFS.rename(FILE_PATH_TMP, FILE_PATH)) return false;
   _savedCfg = c;
   _tablesDirty = false;
@@ -485,7 +485,9 @@ bool ClimateManager::save(const SystemState& st, unsigned long nowMs) {
 
 void ClimateManager::begin(SystemState& st, unsigned long nowMs) {
   for (uint8_t z = 0; z < ZONE_COUNT; z++) _learn[z].clear();
-  if (!LittleFS.begin()) { LittleFS.format(); LittleFS.begin(); }
+  // НИКОГДА не форматируем здесь: монтирование уже выполнено в
+  // SettingsStore::begin(), форматирование стёрло бы ВСЕ настройки.
+  LittleFS.begin();
   bool ok = load(st);
   Serial.println(ok ? F("[Climate] climate.dat загружен") : F("[Climate] climate.dat нет/битый - обучение с нуля, настройки по умолчанию"));
   for (uint8_t z = 0; z < ZONE_COUNT; z++) _zone[z].begin(&_learn[z], nowMs);
