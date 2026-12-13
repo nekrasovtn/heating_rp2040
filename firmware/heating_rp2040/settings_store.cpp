@@ -60,8 +60,8 @@ bool SettingsStore::load(Persisted& out) {
   // Основной файл; при его отсутствии/повреждении - последняя рабочая
   // копия (settings.bak), чтобы сбой питания при сохранении не сбрасывал
   // настройки на заводские.
-  if (loadFile(out, FILE_PATH)) return true;
-  return loadFile(out, FILE_PATH_BAK);
+  if (loadFile(FILE_PATH, out)) return true;
+  return loadFile(FILE_PATH_BAK, out);
 }
 
 bool SettingsStore::save(const Persisted& p) {
