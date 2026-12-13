@@ -361,7 +361,7 @@ int main() {
     b.poll(mb, 16, ot);                                   // первое чтение - только запомнить
     espRegs.h[0x0610] = 1; b.poll(mb, 16, ot);
     CHECK(espRegs.h[0x0619] == BOIL_RES_APPLIED && !b.otEnabled() && b.s().k1000 == 1200, "настройки из HA применены: реле вместо OpenTherm, k=1,2");
-    otRegs.permit = false; ot.disable(); st.valve3wPosition = 0; st.boilerDemandOn = true;
+    otRegs.permit = false; ot.disable(); st.valve3wPosition = 0; st.boilerDemandOn = st.boilerDemandApplied = true;
     kw = b.update(st, ot, 3, millis());
     CHECK(fabs(kw - 20.0f * 0.5f * 1.2f) < 0.01 && b.heating(), "косвенно: запрос тепла × 20 кВт × 50 % × 1,2 = 12 кВт");
     b.poll(mb, 16, ot);
@@ -370,7 +370,7 @@ int main() {
     CHECK(espRegs.h[0x0619] == BOIL_RES_INVALID && b.s().load == 50, "загрузка 0 % - отклонено, настройки прежние");
     BoilerCfg b2; b2.begin();
     CHECK(!b2.otEnabled() && b2.s().k1000 == 1200, "настройки котла сохранились во flash");
-    st.boilerDemandOn = true; c[1] = 0;
+    st.boilerDemandOn = st.boilerDemandApplied = true; c[1] = 0;
     BoilerCfg el; g_fs.files.erase("/boiler.dat"); el.begin();
     espRegs.h[0x0610] = 3; for (int i = 1; i < 8; i++) espRegs.h[0x0610 + i] = (uint16_t[]){0, 0, 1, 0, 68, 200, 50, 1000}[i];
     el.poll(mb, 16, ot); espRegs.h[0x0610] = 4; el.poll(mb, 16, ot);
