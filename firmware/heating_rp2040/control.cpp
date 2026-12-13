@@ -396,8 +396,17 @@ void Valve3Way::update(SystemState& state, IoBoard& io, bool boilerPriority, uns
   const int8_t target = boilerPriority ? 1 : 0;
   const bool single = OUT.valveMode() == OUT_VALVE_SINGLE;
   if (!io.isLinkHealthy()) {
-    begin();
+    // v7.3.7: кратковременный сбой шины НЕ сбрасывает ход клапана (позицию и фазу
+    // сохраняем, ход перезапустится по выздоровлении) - иначе на занятой шине
+    // клапан не завершает 6-секундный ход никогда и насосы/котёл молчат вечно.
+    // Полный сброс - только если связи нет давно (прошивка платы могла рестартовать).
     state.valve3wPosition = 2;
+    if (millis() - io.lastOkMs() > 2000UL) {
+      Serial.println(F("[VALVE] связь с платой потеряна >2 с - состояние клапана сброшено"));
+      begin();
+    } else {
+      _driveAccepted = false;   // перезапустить таймер хода после восстановления
+    }
     return;
   }
 
