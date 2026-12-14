@@ -51,6 +51,15 @@ public:
     if (!error) value = word(frame.bytes + 3);
     return error;
   }
+  // Input samples may arrive later than relay acknowledgements. Limit this to
+  // one bounded transaction per poll; never change the relay peer's backoff.
+  uint8_t readAuxInputs(uint8_t id, uint16_t address, uint16_t* values, uint8_t count) {
+    if (!values || !count || count > 16) return InvalidCount;
+    Frame frame(id, 3, address, count);
+    const uint8_t error = exchange(frame, 6, 5 + 2 * count, 2 * count, true, 150000u);
+    if (!error) for (uint8_t i = 0; i < count; ++i) values[i] = word(frame.bytes + 3 + 2 * i);
+    return error;
+  }
   uint8_t writeAuxHolding(uint8_t id, uint16_t address, uint16_t value) {
     Frame frame(id, 6, address, value);
     return exchange(frame, 6, 8, 0, true);
@@ -64,7 +73,7 @@ private:
   enum Error : uint8_t {
     Ok = 0, InvalidAddress = 1, InvalidBuffer = 2, InvalidCount = 3, Timeout = 4,
     BadFrame = 5, BadCrc = 6, WrongAddress = 8, Exception = 9, WrongFunction = 10,
-    WrongLength = 11, WrongByteCount = 12, WrongEcho = 14, RetryLater = 16
+    WrongLength = 11, WrongByteCount = 12, WrongEcho = 14, RetryLater = 16, TxTimeout = 17
   };
   static constexpr uint32_t IDLE_LIMIT_US = 20000;
   static constexpr uint32_t FIRST_BYTE_LIMIT_US = 500000;
@@ -143,7 +152,7 @@ private:
     return exchange(frame, 6, 8, 0);
   }
 
-  uint8_t exchange(Frame& frame, uint16_t length, uint16_t expected, uint8_t byteCount, bool auxiliary = false) {
+  uint8_t exchange(Frame& frame, uint16_t length, uint16_t expected, uint8_t byteCount, bool auxiliary = false, uint32_t auxWaitUs = 50000u) {
     _exception = 0;
     if (frame.address == 0 || frame.address > 247) return InvalidAddress;
     Peer* peer = frame.address == _gateway.address ? &_gateway :
@@ -153,7 +162,7 @@ private:
     frame.bytes[length++] = uint8_t(checksum);
     frame.bytes[length++] = uint8_t(checksum >> 8);
     // uint8_t(Timeout): gcc 13 с -Wextra не допускает смешения enum и int в тернарнике
-    const uint8_t error = transmit(frame.bytes, length) ? receive(frame, expected, byteCount, auxiliary ? 50000u : FIRST_BYTE_LIMIT_US) : uint8_t(Timeout);
+    const uint8_t error = transmit(frame.bytes, length) ? receive(frame, expected, byteCount, auxiliary ? auxWaitUs : FIRST_BYTE_LIMIT_US) : uint8_t(auxiliary ? TxTimeout : Timeout);
     if (peer && !auxiliary) {
       // An exception is a valid reply. Unsupported optional registers do not take a device offline.
       peer->waiting = error != Ok && error != Exception;

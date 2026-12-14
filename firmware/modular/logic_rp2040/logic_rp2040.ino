@@ -375,7 +375,7 @@ void loop() {
     lastIoApply = now;
   }
   if (pollMirrorInputs) ioBoard.pollInputs();
-  else ioBoard.serviceMirror();
+  ioBoard.serviceMirror();
 
 
 

@@ -63,7 +63,9 @@ private:
     uint16_t _failCount = 0;
     // v7.3.6: зеркала 14-16 и обучение «канал нельзя читать назад»
     unsigned long _mirrorLastTryMs[3] = {0, 0, 0};
-    uint8_t _nextMirror = 17;
+    bool _useInputRegisters = false;
+    uint8_t _nextMirror = 14;
+    uint8_t _pendingMirrors = 0;
     uint8_t  _mirrorFails[3] = {0, 0, 0};
     uint8_t  _readFails[16] = {0};   // подряд неудач сверки при прошедшей записи (выходы 1..16)
     unsigned long _ioLastLogMs = 0;

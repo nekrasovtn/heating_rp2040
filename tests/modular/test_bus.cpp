@@ -51,6 +51,7 @@ struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
   bool holdingReadSupported = true;
   bool holdingOutputChanges = true;
   int mirrorWrites = 0;
+  bool individualInputs = true;
   int inputMaskReads = 0;
   bool inputMaskSupported = true;
   bool mirrorOutputsSupported = true;   // false: плата не принимает выходы 14-16
@@ -58,6 +59,7 @@ struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
   bool readCoil(uint16_t a, bool& v) override { if (a >= 16) return false; v = c[a]; return true; }
   bool writeCoil(uint16_t a, bool v) override { if (a >= 16) return false; c[a] = v; writes++; return true; }
   bool readHolding(uint16_t a, uint16_t& v) override {
+    if (a >= 0x0081 && a <= 0x0090) { v = di[a - 0x0081]; return individualInputs; }
     if (a == 0x00C0) {
       ++inputMaskReads;
       if (!inputMaskSupported) return false;
@@ -723,6 +725,22 @@ int main() {
     }
     CHECK(relayRegs.inputMaskReads == readsBefore + 8, "one FC03 input-mask read per sample");
     relayRegs.inputMaskSupported = false;
+    io.pollInputs(); // mask unsupported; use the individual DI register range next poll
+    const int maskAttempts = relayRegs.inputMaskReads;
+    for (int level = 0; level <= 1; ++level) {
+      for (int cycle = 0; cycle < 70; ++cycle) {
+        for (int i = 13; i < 16; ++i) relayRegs.di[i] = level;
+        g_nowUs += 1000000;
+        io.pollOutputs();
+        io.pollInputs();
+        io.serviceMirror(); // only one output gets a turn before the next sample
+        if (cycle >= 2)
+          CHECK(relayRegs.c[13] == level && relayRegs.c[14] == level && relayRegs.c[15] == level,
+                "held DI reproduced across slow polls on all three outputs");
+      }
+    }
+    CHECK(relayRegs.inputMaskReads == maskAttempts, "working fallback remains selected");
+    relayRegs.individualInputs = false;
     for (int tick = 0; tick < 3; ++tick) {
       io.pollInputs();
       for (int channel = 0; channel < 3; ++channel) io.serviceMirror();

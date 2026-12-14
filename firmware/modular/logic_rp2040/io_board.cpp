@@ -190,11 +190,34 @@ bool IoBoard::getKnownState(uint8_t channel) const {
   return _knownMask & (1ul << (channel - 1));
 }
 void IoBoard::pollInputs() {
-  _nextMirror = OUT.hasMirrors() ? 14 : 17;
+  _pendingMirrors = OUT.hasMirrors() ? 7 : 0;
   uint16_t bits = 0;
+  uint16_t reg = 0x00C0;
   uint8_t error;
   if (OUT.proto() == OUT_PROTO_GALVANIC) {
-    error = _modbus.readAuxHolding(HW.v().ioAddr, 0x00C0, bits);
+    if (_useInputRegisters) {
+      uint16_t inputs[16] = {};
+      uint8_t first = 17, last = 0;
+      auto include = [&](uint8_t ch) {
+        if (ch && ch <= 16) {
+          if (ch < first) first = ch;
+          if (ch > last) last = ch;
+        }
+      };
+      for (uint8_t zone = 0; zone < ZONE_INPUTS; ++zone) include(OUT.zoneInput(zone));
+      for (uint8_t ch = 14; ch <= 16; ++ch) include(OUT.mirrorInput(ch));
+      if (!last) return;
+      reg = 0x0080 + first;
+      error = _modbus.readAuxInputs(HW.v().ioAddr, reg, inputs, last - first + 1);
+      if (!error)
+        for (uint8_t ch = first; ch <= last; ++ch) if (inputs[ch - first] == 1) bits |= uint16_t(1u << (ch - 1));
+    } else {
+      error = _modbus.readAuxInputs(HW.v().ioAddr, 0x00C0, &bits, 1);
+    }
+    if (error) {
+      ioLog(_useInputRegisters ? "input registers: read failed" : "inputs 00C0: read failed", 0, error);
+      if (error != 16 && error != 17) _useInputRegisters = !_useInputRegisters;
+    }
   } else {
     bool inputs[16] = {};
     error = _modbus.readDiscreteInputs(HW.v().ioAddr, 0, inputs, 16);
@@ -202,11 +225,17 @@ void IoBoard::pollInputs() {
       for (uint8_t i = 0; i < 16; ++i) if (inputs[i]) bits |= uint16_t(1u << i);
   }
   if (!error) {
+    if (OUT.hasMirrors() && (!_inOk || _inMask != bits)) {
+      Serial.print(F("[IO] inputs mask=0x"));
+      Serial.print(bits, HEX);
+      Serial.print(F(" reg=0x"));
+      Serial.println(reg, HEX);
+    }
     _inMask = bits;
     _inOk = true;
     _inFails = 0;
   } else {
-    ioLog("inputs: read failed", 0, error);
+    if (OUT.proto() != OUT_PROTO_GALVANIC) ioLog("inputs: read failed", 0, error);
     if (_inFails < 3) ++_inFails;
     if (_inFails >= 3) _inOk = false;
   }
@@ -232,6 +261,11 @@ bool IoBoard::writeMirror(uint8_t channel, bool on) {
       return false;
     }
   }
+  if (!(_knownValid & mask) || getKnownState(channel) != on) {
+    Serial.print(F("[IO] mirror DO"));
+    Serial.print(channel);
+    Serial.println(on ? " ON" : " OFF");
+  }
   if (on) _knownMask |= mask;
   else _knownMask &= ~mask;
   _knownValid |= mask;
@@ -242,8 +276,12 @@ bool IoBoard::writeMirror(uint8_t channel, bool on) {
 
 void IoBoard::serviceMirror() {
   if (!_inOk && _inFails < 3) return;
-  while (_nextMirror <= 16) {
-    const uint8_t channel = _nextMirror++;
+  while (_pendingMirrors) {
+    const uint8_t channel = _nextMirror;
+    _nextMirror = channel == 16 ? 14 : channel + 1;
+    const uint8_t bit = 1u << (channel - 14);
+    if (!(_pendingMirrors & bit)) continue;
+    _pendingMirrors &= ~bit;
     const uint8_t source = OUT.mirrorInput(channel);
     if (!source) continue;
     const bool want = _inOk && input(source);

@@ -31,6 +31,7 @@ struct FakeUart {
   uint32_t nextNoise = 0;
   int gatewayRequests = 0;
   int relayRequests = 0;
+  uint32_t replyDelay = 3800;
   bool relaySilent = false;
   bool gatewaySilent = false;
   bool noise = false;
@@ -92,7 +93,7 @@ struct FakeUart {
     }
     appendCrc(frame);
     if (corrupt) frame.back() ^= 1;
-    uint32_t ready = busyUntil + 3800;
+    uint32_t ready = busyUntil + replyDelay;
     for (uint8_t octet : frame) {
       receive.emplace_back(ready, octet);
       ready += 1042;
@@ -181,6 +182,20 @@ int main() {
     assert(isolated.writeSingleHoldingRegister(1, 12, 0x0200) == 0);
     assert(isolated.relayFailures() == 0);
   }
+  relay.replyDelay = 100000;
+  uint16_t sample[3] = {};
+  assert(isolated.readAuxInputs(1, 0x008E, sample, 3) == 0);
+  assert(sample[0] == 1 && sample[2] == 0x0405);
+  relay.relaySilent = true;
+  start = relay.time;
+  assert(isolated.readAuxInputs(1, 0x00C0, sample, 1) == 4);
+  assert(relay.time - start < 175000);
+  relay.relaySilent = false;
+  relay.writerStuck = true;
+  assert(isolated.readAuxInputs(1, 0x00C0, sample, 1) == 17);
+  relay.writerStuck = false;
+  relay.replyDelay = 3800;
+  assert(isolated.writeSingleHoldingRegister(1, 12, 0x0200) == 0);
   relay.relaySilent = true;
   assert(isolated.writeSingleHoldingRegister(1, 12, 0x0200) == 4);
   relay.relaySilent = false;

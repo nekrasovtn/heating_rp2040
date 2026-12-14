@@ -24,6 +24,9 @@ public:
   uint8_t readAuxHolding(uint8_t id, uint16_t address, uint16_t& value) {
     return readHoldingRegisters(id, address, &value, 1);
   }
+  uint8_t readAuxInputs(uint8_t id, uint16_t address, uint16_t* values, uint8_t count) {
+    return readHoldingRegisters(id, address, values, count);
+  }
   uint8_t writeAuxHolding(uint8_t id, uint16_t address, uint16_t value) {
     return writeSingleHoldingRegister(id, address, value);
   }
