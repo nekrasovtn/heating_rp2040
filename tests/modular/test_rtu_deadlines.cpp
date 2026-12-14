@@ -176,13 +176,16 @@ int main() {
     const int expected = fault == 0 ? 4 : fault == 1 ? 9 : 6;
     start = relay.time;
     assert(isolated.readAuxHolding(1, 0x00C0, bits) == expected && bits == 0xA55A);
-    assert(relay.time - start < 75000);
+    assert(relay.time - start < 175000);
     assert(isolated.writeAuxHolding(1, 14, 0x0100) == expected);
     relay.relaySilent = relay.exception = relay.corrupt = false;
     assert(isolated.writeSingleHoldingRegister(1, 12, 0x0200) == 0);
     assert(isolated.relayFailures() == 0);
   }
   relay.replyDelay = 100000;
+  assert(isolated.writeAuxHolding(1, 16, 0x0200) == 0);
+  assert(isolated.readAuxHolding(1, 0x0070, bits) == 0);
+  assert(isolated.writeSingleHoldingRegister(1, 12, 0x0200) == 0);
   uint16_t sample[3] = {};
   assert(isolated.readAuxInputs(1, 0x008E, sample, 3) == 0);
   assert(sample[0] == 1 && sample[2] == 0x0405);

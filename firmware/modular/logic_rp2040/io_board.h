@@ -66,6 +66,7 @@ private:
     bool _useInputRegisters = false;
     uint8_t _nextMirror = 14;
     uint8_t _pendingMirrors = 0;
+    bool _lastMirrorTarget[3] = {};
     uint8_t  _mirrorFails[3] = {0, 0, 0};
     uint8_t  _readFails[16] = {0};   // подряд неудач сверки при прошедшей записи (выходы 1..16)
     unsigned long _ioLastLogMs = 0;

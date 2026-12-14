@@ -1108,9 +1108,9 @@ function outCard() {
   while (v.length < 22) v.push(0);
   const mirrorBits = v[13] >> 1;
   v[13] &= 1;
-  const fw = String(st[hk(/RP прошивка: версия/)]?.state || "").match(/(\d+)\.(\d+)\.(\d+)/);
-  const mirrorSupported = mirrorBits || (fw && (+fw[1] > 7 || (+fw[1] === 7 &&
-    ((+fw[2] === 3 && +fw[3] >= 4) || (+fw[2] === 7 && +fw[3] >= 3) || +fw[2] > 7))));
+  const fw = String(st[hk(/RP прошивка: версия/)]?.state || "").match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+  const rpCode = fw ? Number(fw[1]) * 100 + Number(fw[2]) * 10 + Number(fw[3] || 0) : 0;
+  const mirrorSupported = mirrorBits || rpCode >= (isModular() ? 773 : 734);
   const mirrorRows = [14,15,16].map(relay => {
     const source = (mirrorBits >> ((relay - 14) * 2)) & 3;
     return `<div class="crow"><div class="top"><div class="t">Выход ${relay}</div><select data-mirror="${relay}" ${mirrorSupported ? "" : "disabled"}>${["Отключено","Вход 14","Вход 15","Вход 16"].map((t,i) => `<option value="${i}" ${source === i ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>`;

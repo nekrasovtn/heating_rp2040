@@ -250,12 +250,17 @@ bool IoBoard::writeMirror(uint8_t channel, bool on) {
     ioLog("mirror: write failed", channel, error);
     return false;
   }
-  if (IO_BOARD_SUPPORTS_READBACK && !(_withoutReadback & mask)) {
-    uint16_t state = 0;
-    const uint8_t status = _modbus.readAuxHolding(HW.v().ioAddr, channel, state);
-    if (readbackUnsupported(status)) {
-      _withoutReadback |= mask;
-    } else if (status || (state == 1 || state == 0x0100) != on) {
+  // FC06 has already acknowledged the write. Read the output bitmap first.
+  // A three-word fallback has a different reply length from a delayed bitmap.
+  uint16_t bitmap = 0;
+  uint8_t status = _modbus.readAuxHolding(HW.v().ioAddr, 0x0070, bitmap);
+  bool observed = (bitmap & mask) != 0;
+  if (status || observed != on) {
+    uint16_t states[3] = {};
+    status = _modbus.readAuxInputs(HW.v().ioAddr, 14, states, 3);
+    const uint16_t state = states[channel - 14];
+    observed = state == 1 || state == 0x0100;
+    if (status || observed != on || (!observed && state != 0 && state != 0x0200)) {
       _knownValid &= ~mask;
       ioLog("mirror: readback failed", channel, status);
       return false;
@@ -287,6 +292,11 @@ void IoBoard::serviceMirror() {
     const bool want = _inOk && input(source);
     const uint8_t i = channel - 14;
     const uint32_t elapsed = millis() - _mirrorLastTryMs[i];
+    // A changed request (especially OFF) must bypass the old request's pause.
+    if (_lastMirrorTarget[i] != want) {
+      _lastMirrorTarget[i] = want;
+      _mirrorFails[i] = 0;
+    }
     if (_mirrorFails[i] >= 3 && elapsed < 30000UL) continue;
     const bool known = (_knownValid & (1ul << (channel - 1))) && getKnownState(channel) == want;
     if (known && elapsed < 30000UL) continue;

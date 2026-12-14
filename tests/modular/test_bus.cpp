@@ -50,6 +50,7 @@ static bool tempsOnline = true;
 struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
   bool holdingReadSupported = true;
   bool holdingOutputChanges = true;
+  bool bitmapSupported = true;
   int mirrorWrites = 0;
   bool individualInputs = true;
   int inputMaskReads = 0;
@@ -60,6 +61,11 @@ struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
   bool writeCoil(uint16_t a, bool v) override { if (a >= 16) return false; c[a] = v; writes++; return true; }
   bool readHolding(uint16_t a, uint16_t& v) override {
     if (a >= 0x0081 && a <= 0x0090) { v = di[a - 0x0081]; return individualInputs; }
+    if (a == 0x0070) {
+      v = 0;
+      for (int i = 0; i < 16; ++i) if (c[i]) v |= 1u << i;
+      return bitmapSupported;
+    }
     if (a == 0x00C0) {
       ++inputMaskReads;
       if (!inputMaskSupported) return false;
@@ -751,6 +757,11 @@ int main() {
     io.pollInputs();
     for (int channel = 0; channel < 3; ++channel) io.serviceMirror();
     CHECK(io.inputKnown(14) && relayRegs.c[13], "valid sample restores mirror after input loss");
+    relayRegs.bitmapSupported = false;
+    relayRegs.individualInputs = true;
+    CHECK(io.writeMirror(16, false) && !relayRegs.c[15], "fallback verifies DO16 OFF");
+    CHECK(io.writeMirror(16, true) && relayRegs.c[15], "fallback verifies DO16 ON");
+    relayRegs.bitmapSupported = true;
     const uint16_t oldPump = espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR];
     espRegs.h[REG_OUTCMD_BASE + CH_PUMP_FLOOR] = 14;
     ++espRegs.h[REG_OUTCMD_BASE];
@@ -791,6 +802,11 @@ int main() {
     CHECK(relayRegs.c[10] && relayRegs.c[7] && !(st.faultBits & FAULT_BIT_IO_BOARD_COMM),
           "при отказе зеркал насос и котёл работают, флаг связи не встаёт");
     relayRegs.mirrorOutputsSupported = true;
+    relayRegs.di[13] = false;
+    io.pollInputs();
+    io.serviceMirror();
+    CHECK(relayRegs.mirrorWrites == before + 4 && !relayRegs.c[13], "OFF bypasses failed ON pause");
+    relayRegs.di[13] = true;
     g_nowUs += 30000000;
     io.pollOutputs();
     io.pollInputs();

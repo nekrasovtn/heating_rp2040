@@ -152,7 +152,7 @@ private:
     return exchange(frame, 6, 8, 0);
   }
 
-  uint8_t exchange(Frame& frame, uint16_t length, uint16_t expected, uint8_t byteCount, bool auxiliary = false, uint32_t auxWaitUs = 50000u) {
+  uint8_t exchange(Frame& frame, uint16_t length, uint16_t expected, uint8_t byteCount, bool auxiliary = false, uint32_t auxWaitUs = 150000u) {
     _exception = 0;
     if (frame.address == 0 || frame.address > 247) return InvalidAddress;
     Peer* peer = frame.address == _gateway.address ? &_gateway :
