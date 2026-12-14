@@ -73,6 +73,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .bar.big{height:8px}
 .banner{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-radius:16px;background:color-mix(in srgb,var(--bad) 12%,var(--card));border:1px solid color-mix(in srgb,var(--bad) 35%,transparent);margin-bottom:14px}
 .banner .i{color:var(--bad)}.banner.info{background:color-mix(in srgb,var(--warn) 12%,var(--card));border-color:color-mix(in srgb,var(--warn) 35%,transparent)}.banner.info .i{color:var(--warn)}
+.vstat{margin-bottom:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}.vstat .vs{display:flex;align-items:center;gap:10px}
 .rng{display:flex;align-items:center;gap:10px;font-size:12px}.rng input{flex:1;min-width:0}
 .schcard{padding:10px}.schcard.cmp>svg{display:block;max-width:500px;margin:0 auto}
 .rows .r{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--line)}

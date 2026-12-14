@@ -298,6 +298,9 @@ async def collect() -> dict:
                     groups[name] = salt_relabel(groups[name])
             except Exception:  # noqa: BLE001
                 LOG.exception("settings groups %s", name)
+    vent = build_vent_groups(maps.get("V") or {})   # у вентиляции нет шаблона Lovelace - группы строим по карте
+    if vent:
+        groups["vent"] = vent
     want = set(own.values()) | {i["entity_id"] for g in groups.values() for gr in g for i in gr["items"]}
     our_devs = {d for d in devices.values() if d}
     updates = [e["entity_id"] for e in ents if e["entity_id"].startswith("update.")
@@ -462,6 +465,29 @@ def salt_relabel(obj):
     for a, b in SALT_WORDS:
         t = t.replace(a, b)
     return json.loads(t)
+
+
+def build_vent_groups(vmap: dict) -> list:
+    """Настройки вентиляции для вкладки в приложении: режимы и параметры устройства ESP."""
+    mode, params = [], []
+    for key, eid in vmap.items():
+        dom, _, name = key.partition("/")
+        label = _vent_label(name)
+        if not label or not eid:
+            continue
+        (mode if dom in ("select", "switch") else params if dom == "number" else []).append({"entity_id": eid, "label": label})
+    out = []
+    if mode:
+        out.append({"title": "Режим работы", "items": sorted(mode, key=lambda i: i["label"])})
+    if params:
+        out.append({"title": "Параметры вентиляции", "items": sorted(params, key=lambda i: i["label"])})
+    return out
+
+
+def _vent_label(name: str) -> str:
+    """'V02 Режим вентиляции' -> 'Режим вентиляции'."""
+    import re as _re
+    return _re.sub(r"^V\d+\s*", "", name or "").strip()
 
 
 async def generate_all(info: dict | None = None) -> dict[str, dict]:

@@ -570,6 +570,7 @@ function bindInputs(root) {
   root.querySelectorAll("[data-vent-field]").forEach(el => el.oninput = () => {
     (FL.ventilation ||= {})[el.dataset.ventField] = el.value.trim();
   });
+  root.querySelectorAll("[data-vent-pick]").forEach(b => b.onclick = () => ventPick(b));
   root.querySelectorAll("[data-flsalt]").forEach(b => b.onclick = () => { FL.salt = b.dataset.flsalt; render(); });
   root.querySelectorAll("[data-flrecheck]").forEach(b => b.onclick = () => { ESP = null; loadEsp().then(render); render(); });
   root.querySelectorAll("[data-flback]").forEach(b => b.onclick = () => {
@@ -819,6 +820,7 @@ function secNotify() {
 }
 function hasH() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.H || {}).length : draft.devices.heating_device); }
 function hasW() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.W || {}).length : draft.devices.water_device); }
+function hasV() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.V || {}).length : draft.devices.ventilation_device); }
 // ---------- редактор текстов: обычный текст + «плашки» со значениями, без скобок ----------
 const ED = {};
 function chipsHTML(tpl, vars) {
@@ -954,6 +956,38 @@ function ctl(eid, label) {
 }
 function secCtrlH() { return secControllers("heating"); }
 function secCtrlW() { return secControllers("water"); }
+function secCtrlV() { return secControllers("vent"); }
+const VENT_SRC = {vent_inside: "temperature", vent_outside: "temperature", vent_speed: "wind", vent_measured: "vent_flow"};
+function ventChoices(key) {
+  const source = VENT_SRC[key] || key;
+  return (S.ha?.candidates?.[source] || []).filter(e => source === "temperature" ? ["°C", "℃"].includes(e.unit) : source !== "wind" || ["m/s", "м/с"].includes(e.unit));
+}
+// «Определить по активности»: запоминаем состояния кандидатов и ждём, какое устройство изменит пользователь
+async function ventPick(btn) {
+  const key = btn.dataset.ventPick, list = ventChoices(key), label = "Определить по активности";
+  if (!list.length) return toast("В Home Assistant нет подходящих сущностей для этого поля", true);
+  const snap = async () => {
+    try { return Object.fromEntries(((await api("api/state")).ha?.candidates?.[VENT_SRC[key] || key] || []).map(e => [e.entity_id, e.state])); }
+    catch { return null; }
+  };
+  btn.disabled = true;
+  const before = await snap(), t0 = Date.now();
+  let found = null;
+  const idle = setInterval(() => { btn.textContent = `Переключите устройство… ${Math.max(0, 20 - Math.round((Date.now() - t0) / 1000))} с`; }, 500);
+  while (before && Date.now() - t0 < 20000) {
+    await new Promise(r => setTimeout(r, 3000));
+    const now = await snap();
+    if (!now) break;
+    found = list.find(e => now[e.entity_id] != null && before[e.entity_id] != null && now[e.entity_id] !== before[e.entity_id] &&
+      !/^(unavailable|unknown)$/i.test(String(now[e.entity_id]))) || null;
+    if (found) break;
+  }
+  clearInterval(idle); btn.disabled = false; btn.textContent = label;
+  if (!found) return toast(before ? "Ничего не изменилось за 20 с — попробуйте ещё раз" : "Не удалось опросить Home Assistant", true);
+  const input = document.querySelector(`[data-vent-field="${key}"]`);
+  if (input) { input.value = found.entity_id; input.dispatchEvent(new Event("input", {bubbles: true})); }
+  toast(`Найдено: ${found.name}`);
+}
 const GRP_ICO = [[/климат|прогноз|погод/i, "🎛️"], [/общ/i, "🏠"], [/тревог|уведомл/i, "🔔"], [/бойлер|гвс/i, "🚿"], [/пид/i, "🎛️"], [/энерг/i, "⚡"], [/прошивк/i, "⬆️"],
   [/связь|систем|диагност/i, "📡"], [/датчик|назнач|слот/i, "🌡️"], [/соль/i, "🧂"], [/септик/i, "🚽"], [/регенерац/i, "🔄"], [/фильтр|bb20/i, "🧴"], [/обзор|умягч/i, "💧"]];
 const grpTitle = t => { const p = t.split(": "); return p.length === 2 && p[0] === p[1] ? p[0] : t; };
@@ -1225,10 +1259,10 @@ function secControllers(only) {
   const sensIds = SE ? new Set([SE.pick, SE.slot, SE.assign, SE.free, SE.res, SE.found, ...SE.news, ...Object.values(SE.sl)].filter(Boolean)) : new Set();
   const gs = (G[only] || []).filter(g => !(only === "heating" && /климат|прогноз/i.test(g.title)))
     .map(g => sensIds.size ? {...g, items: g.items.filter(it => !sensIds.has(it.entity_id))} : g).filter(g => g.items.length);
-  const title = only === "heating" ? "Настройки отопления" : "Настройки водоочистки";
-  const head = `<div class="secthead"><span class="ico">${only === "heating" ? "🔥" : "💧"}</span><div><h2>${title}</h2><div class="hint">Настройки самих контроллеров. Применяются сразу и хранятся в контроллере — работают и без Home Assistant.${only === "heating" ? " Погода и прогноз — на вкладке «Погода»." : ""}</div></div></div>`;
+  const title = only === "heating" ? "Настройки отопления" : only === "vent" ? "Настройки вентиляции" : "Настройки водоочистки";
+  const head = `<div class="secthead"><span class="ico">${only === "heating" ? "🔥" : only === "vent" ? "🌀" : "💧"}</span><div><h2>${title}</h2><div class="hint">Настройки самих контроллеров. Применяются сразу и хранятся в контроллере — работают и без Home Assistant.${only === "heating" ? " Погода и прогноз — на вкладке «Погода»." : ""}</div></div></div>`;
   if (!gs.length) return head + `<div class="hint">Контроллеры не найдены.</div>`;
-  return head + `<div class="cgrid">${only === "heating" ? sensorsCard() : ""}${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() + outCard() : ""}${espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>${only === "water" ? keyscanCard() : ""}`;
+  return head + `<div class="cgrid">${only === "heating" ? sensorsCard() : ""}${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() + outCard() : ""}${only === "vent" ? "" : espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>${only === "water" ? keyscanCard() : ""}`;
 }
 // ---------- мастер обучения кнопок клапана ----------
 const KEY_PINS = {esp32dev: ["GPIO25", "GPIO26", "GPIO33"], esp32s3_supermini: ["GPIO7", "GPIO8", "GPIO9"], esp32c3_supermini: ["GPIO5", "GPIO6", "GPIO7"], d1_mini: ["D6 (GPIO12)", "D7 (GPIO13)", "D2 (GPIO4)"]};
@@ -2699,9 +2733,9 @@ function flPage() {
       h += choice("vent_inverted", "Активный уровень реле", [["false","Высокий"],["true","Низкий"]]);
       h += `<details><summary>Датчики и телефоны Home Assistant</summary><div class="hint">Для работы по таймеру датчики не нужны. Для нескольких телефонов можно выбрать группу HA. При потере связи режимы по телефону выключают вентилятор.</div>`;
       for (const [k,t] of [["vent_presence","Присутствие дома · person или device_tracker"],["vent_activity","Активность · binary_sensor или input_boolean"],["vent_inside","Температура в доме · °C"],["vent_outside","Уличная температура · °C"],["vent_speed","Средняя скорость в воздуховоде · м/с"],["vent_measured","Измеренный расход · м³/ч"]]) {
-        const source = {vent_inside:"temperature", vent_outside:"temperature", vent_speed:"wind", vent_measured:"vent_flow"}[k] || k;
-        const choices = (S.ha?.candidates?.[source] || []).filter(e => source === "temperature" ? ["°C", "℃"].includes(e.unit) : source !== "wind" || ["m/s", "м/с"].includes(e.unit));
-        h += `<label class="field"><span>${t}</span><input data-vent-field="${k}" list="choices-${k}" value="${esc(current[k] || "")}" placeholder="Выберите сущность или введите ID"><datalist id="choices-${k}">${choices.map(e => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`).join("")}</datalist></label>`;
+        const choices = ventChoices(k);
+        h += `<label class="field"><span>${t}</span><input data-vent-field="${k}" list="choices-${k}" value="${esc(current[k] || "")}" placeholder="Выберите сущность или введите ID"><datalist id="choices-${k}">${choices.map(e => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`).join("")}</datalist>
+          <div style="margin-top:6px"><button type="button" class="secondary" data-vent-pick="${k}">Определить по активности</button></div></label>`;
 
       }
       h += "</details>";
@@ -2868,13 +2902,13 @@ function render() {
   else if (ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
     if (!ha.entry || rewiz) h += wizard();
     else {
-      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
+      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (!T.some(t => t[0] === tab)) tab = "overview";
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, upd: secUpdates}[tab];
+      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive || switchingChannel ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
-      const noSave = tab === "ctrlH" || tab === "ctrlW" || tab === "upd" || tab === "dash" || tab === "devices";
+      const noSave = tab === "ctrlH" || tab === "ctrlW" || tab === "ctrlV" || tab === "upd" || tab === "dash" || tab === "devices";
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
   }

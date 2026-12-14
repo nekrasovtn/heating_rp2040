@@ -329,15 +329,34 @@ class BoilernayaPanel extends HTMLElement {
 
   /* --- общие элементы страниц */
   _p_v_overview(ctx) {
-    const rows = Object.entries(ctx.cfg.maps.V || {}).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k));
-    return `<div class="card"><h3>Вытяжной вентилятор</h3>${rows.map(([key, eid]) =>
-      this._row(ctx, eid, key.split("/")[1].replace(/^V\d+ /, ""))).join("") || "Ожидаю данные ESP"}</div>`;
+    if (!Object.keys(ctx.cfg.maps.V || {}).length) return `<div class="card"><h3>Вентиляция</h3><div class="muted">Устройство вентиляции не найдено.</div></div>`;
+    const req = ctx.vfind("binary_sensor/V11");            // запрос вентиляции
+    if (req) this._hist.need(req);
+    const flow = ctx.vfind("sensor/V12"), ach = ctx.vfind("sensor/V13"), loss = ctx.vfind("sensor/V14");
+    const modeEid = ctx.vfind("select/V02");
+    const mode = modeEid ? (ctx.st(modeEid) || {}).state : null;
+    const run = ctx.on(req);
+    // прочие сенсоры устройства (кроме основных плиток и запроса) - строками
+    const extra = Object.entries(ctx.cfg.maps.V).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k) && ![flow, ach, loss, req].includes(ctx.V(k)));
+    return `
+      <div class="card vstat"><div class="vs"><span class="badge ${run ? "on" : ""}">${run ? "работает" : "покой"}</span><b>${esc(mode || "—")}</b></div>
+        <div class="muted">${run ? "есть запрос вентиляции" : "запроса нет"}</div></div>
+      <div class="grid g-hero">
+        ${flow ? this._tile(ctx, {eid: flow, label: "Расход вытяжки", icon: "fan", color: "acc", d: 0}) : ""}
+        ${ach ? this._tile(ctx, {eid: ach, label: "Кратность воздухообмена", icon: "wind", color: "acc", d: 2}) : ""}
+        ${loss ? this._tile(ctx, {eid: loss, label: "Теплопотери", icon: "flame", color: "heat", d: 2, spans: req ? this._hist.onSpans(req, this._hass) : null}) : ""}
+      </div>
+      ${extra.length ? `
+      <div class="sec">Датчики</div>
+      <div class="card">${extra.map(([key, eid]) => this._row(ctx, eid, key.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : ""}`;
   }
   _p_v_controls(ctx) {
     const lock = this._lockbar(ctx);
-    const keys = Object.keys(ctx.cfg.maps.V || {}).filter(k => /^(select|number)\/V\d+ /.test(k));
-    return lock.html + `<div class="card"><h3>Работа вытяжки</h3>${keys.sort().map(k =>
-      this._ctl(ctx, "V:" + k, lock.locked, k.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>`;
+    const keys = Object.keys(ctx.cfg.maps.V || {}).filter(k => /^(select|number)\/V\d+ /.test(k)).sort();
+    const sel = keys.filter(k => k.startsWith("select/")), num = keys.filter(k => k.startsWith("number/"));
+    const card = (title, list) => list.length ? `<div class="card"><h3>${title}</h3>${list.map(k =>
+      this._ctl(ctx, "V:" + k, lock.locked, k.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : "";
+    return lock.html + (sel.length || num.length ? card("Режим", sel) + card("Параметры", num) : `<div class="card"><h3>Настройки</h3><div class="muted">Управляемые сущности вентиляции не найдены.</div></div>`);
   }
   _tile(ctx, o) { return tileHtml(ctx, this._hist, o); }
   _row(ctx, eid, label, kind = "") {

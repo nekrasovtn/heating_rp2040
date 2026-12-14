@@ -34,6 +34,7 @@ const ICON = {
   regen: "M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4", gauge: "M12 14l4-4M4 18a9 9 0 1 1 16 0",
   up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6", back: "M15 6l-6 6 6 6", stop: "M7 7h10v10H7z", calendar: "M4 6h16v14H4zM4 10h16M9 3v4M15 3v4",
   septic: "M3 10h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM7 10V6h10v4", chart: "M4 19V5M4 19h16M8 15l3-4 3 2 4-6",
+  fan: "M10.827 16.379a6.085 6.085 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412ZM12 12v.01",
 };
 const ico = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24"><path d="${ICON[n] || ""}"/></svg>`;
 
@@ -87,6 +88,8 @@ class Ctx {
   W(key) { return this.eid("W", key); }
   S(key) { return this.eid("S", key); }
   B(key) { return this.eid("B", key); }
+  V(key) { return this.eid("V", key); }   // вентиляция: ключ целиком ("select/V02 Режим вентиляции") или поиск по началу
+  vfind(prefix) { const k = Object.keys((this.cfg.maps || {}).V || {}).find(x => x.startsWith(prefix)); return k ? this.V(k) : null; }
   any(key) { return key.startsWith("V:") ? this.eid("V", key.slice(2)) : key.startsWith("B:") ? this.B(key.slice(2)) : key.startsWith("W:") ? this.W(key.slice(2)) : key.startsWith("S:") ? this.S(key.slice(2)) : key.startsWith("H:") ? this.H(key.slice(2)) : this.H(key); }
   st(eid) { if (!eid) return null; this.used.add(eid); return this.hass.states[eid] || null; }
   num(eid) { const s = this.st(eid); if (!s || BAD.has(s.state)) return null; const v = parseFloat(s.state); return Number.isFinite(v) ? v : null; }

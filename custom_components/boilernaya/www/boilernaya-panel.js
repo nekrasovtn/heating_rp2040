@@ -7,7 +7,7 @@
  * Карточки:  custom:boilernaya-heating-scheme-card | custom:boilernaya-water-scheme-card
  *            custom:boilernaya-zone-card (zone: 1..7)
  */
-const BNP_VERSION = "2.0.0";
+const BNP_VERSION = "2.1.0";
 
 /* ================================================================== темы, акценты, палитры, фоны */
 const THEMES = {
@@ -151,6 +151,7 @@ const ICON = {
   regen: "M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4", gauge: "M12 14l4-4M4 18a9 9 0 1 1 16 0",
   up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6", back: "M15 6l-6 6 6 6", stop: "M7 7h10v10H7z", calendar: "M4 6h16v14H4zM4 10h16M9 3v4M15 3v4",
   septic: "M3 10h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM7 10V6h10v4", chart: "M4 19V5M4 19h16M8 15l3-4 3 2 4-6",
+  fan: "M10.827 16.379a6.085 6.085 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412ZM12 12v.01",
 };
 const ico = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24"><path d="${ICON[n] || ""}"/></svg>`;
 
@@ -204,6 +205,8 @@ class Ctx {
   W(key) { return this.eid("W", key); }
   S(key) { return this.eid("S", key); }
   B(key) { return this.eid("B", key); }
+  V(key) { return this.eid("V", key); }   // вентиляция: ключ целиком ("select/V02 Режим вентиляции") или поиск по началу
+  vfind(prefix) { const k = Object.keys((this.cfg.maps || {}).V || {}).find(x => x.startsWith(prefix)); return k ? this.V(k) : null; }
   any(key) { return key.startsWith("V:") ? this.eid("V", key.slice(2)) : key.startsWith("B:") ? this.B(key.slice(2)) : key.startsWith("W:") ? this.W(key.slice(2)) : key.startsWith("S:") ? this.S(key.slice(2)) : key.startsWith("H:") ? this.H(key.slice(2)) : this.H(key); }
   st(eid) { if (!eid) return null; this.used.add(eid); return this.hass.states[eid] || null; }
   num(eid) { const s = this.st(eid); if (!s || BAD.has(s.state)) return null; const v = parseFloat(s.state); return Number.isFinite(v) ? v : null; }
@@ -1520,6 +1523,7 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .bar.big{height:8px}
 .banner{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-radius:16px;background:color-mix(in srgb,var(--bad) 12%,var(--card));border:1px solid color-mix(in srgb,var(--bad) 35%,transparent);margin-bottom:14px}
 .banner .i{color:var(--bad)}.banner.info{background:color-mix(in srgb,var(--warn) 12%,var(--card));border-color:color-mix(in srgb,var(--warn) 35%,transparent)}.banner.info .i{color:var(--warn)}
+.vstat{margin-bottom:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}.vstat .vs{display:flex;align-items:center;gap:10px}
 .rng{display:flex;align-items:center;gap:10px;font-size:12px}.rng input{flex:1;min-width:0}
 .schcard{padding:10px}.schcard.cmp>svg{display:block;max-width:500px;margin:0 auto}
 .rows .r{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--line)}
@@ -2043,15 +2047,34 @@ class BoilernayaPanel extends HTMLElement {
 
   /* --- общие элементы страниц */
   _p_v_overview(ctx) {
-    const rows = Object.entries(ctx.cfg.maps.V || {}).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k));
-    return `<div class="card"><h3>Вытяжной вентилятор</h3>${rows.map(([key, eid]) =>
-      this._row(ctx, eid, key.split("/")[1].replace(/^V\d+ /, ""))).join("") || "Ожидаю данные ESP"}</div>`;
+    if (!Object.keys(ctx.cfg.maps.V || {}).length) return `<div class="card"><h3>Вентиляция</h3><div class="muted">Устройство вентиляции не найдено.</div></div>`;
+    const req = ctx.vfind("binary_sensor/V11");            // запрос вентиляции
+    if (req) this._hist.need(req);
+    const flow = ctx.vfind("sensor/V12"), ach = ctx.vfind("sensor/V13"), loss = ctx.vfind("sensor/V14");
+    const modeEid = ctx.vfind("select/V02");
+    const mode = modeEid ? (ctx.st(modeEid) || {}).state : null;
+    const run = ctx.on(req);
+    // прочие сенсоры устройства (кроме основных плиток и запроса) - строками
+    const extra = Object.entries(ctx.cfg.maps.V).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k) && ![flow, ach, loss, req].includes(ctx.V(k)));
+    return `
+      <div class="card vstat"><div class="vs"><span class="badge ${run ? "on" : ""}">${run ? "работает" : "покой"}</span><b>${esc(mode || "—")}</b></div>
+        <div class="muted">${run ? "есть запрос вентиляции" : "запроса нет"}</div></div>
+      <div class="grid g-hero">
+        ${flow ? this._tile(ctx, {eid: flow, label: "Расход вытяжки", icon: "fan", color: "acc", d: 0}) : ""}
+        ${ach ? this._tile(ctx, {eid: ach, label: "Кратность воздухообмена", icon: "wind", color: "acc", d: 2}) : ""}
+        ${loss ? this._tile(ctx, {eid: loss, label: "Теплопотери", icon: "flame", color: "heat", d: 2, spans: req ? this._hist.onSpans(req, this._hass) : null}) : ""}
+      </div>
+      ${extra.length ? `
+      <div class="sec">Датчики</div>
+      <div class="card">${extra.map(([key, eid]) => this._row(ctx, eid, key.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : ""}`;
   }
   _p_v_controls(ctx) {
     const lock = this._lockbar(ctx);
-    const keys = Object.keys(ctx.cfg.maps.V || {}).filter(k => /^(select|number)\/V\d+ /.test(k));
-    return lock.html + `<div class="card"><h3>Работа вытяжки</h3>${keys.sort().map(k =>
-      this._ctl(ctx, "V:" + k, lock.locked, k.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>`;
+    const keys = Object.keys(ctx.cfg.maps.V || {}).filter(k => /^(select|number)\/V\d+ /.test(k)).sort();
+    const sel = keys.filter(k => k.startsWith("select/")), num = keys.filter(k => k.startsWith("number/"));
+    const card = (title, list) => list.length ? `<div class="card"><h3>${title}</h3>${list.map(k =>
+      this._ctl(ctx, "V:" + k, lock.locked, k.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : "";
+    return lock.html + (sel.length || num.length ? card("Режим", sel) + card("Параметры", num) : `<div class="card"><h3>Настройки</h3><div class="muted">Управляемые сущности вентиляции не найдены.</div></div>`);
   }
   _tile(ctx, o) { return tileHtml(ctx, this._hist, o); }
   _row(ctx, eid, label, kind = "") {
