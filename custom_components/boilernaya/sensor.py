@@ -12,6 +12,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_VENT_INSIDE_ENTITY,
@@ -21,6 +22,7 @@ from .const import (
 )
 from .gas import is_gas, kwh_per_m3
 from .hub import Hub
+from .logic import ventilation_heat_loss_w
 
 E = SensorDeviceClass.ENERGY
 KWH = UnitOfEnergy.KILO_WATT_HOUR
@@ -85,6 +87,89 @@ class VentilationSourceSensor(SensorEntity):
         return {
             "source_entity": entity_id or None,
             "source_state": state.state if state else None,
+        }
+
+
+class VentilationHeatLossSensor(SensorEntity):
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, hub: Hub) -> None:
+        self.hub = hub
+        self._flow_entity: str | None = None
+        self._source_unsubs = []
+        self._attr_unique_id = f"{hub.entry.entry_id}_ventilation_heat_loss"
+        self._attr_name = "Boilernaya ventilation heat loss"
+        self._attr_device_info = hub.device_info("ventilation")
+
+    async def async_added_to_hass(self) -> None:
+        self._bind_sources()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self.hub.signal_options,
+                                                      self._options_changed))
+        self.async_on_remove(self.hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED, self._entity_registry_updated))
+
+    async def async_will_remove_from_hass(self) -> None:
+        self._unbind_sources()
+
+    def _unbind_sources(self) -> None:
+        for unsub in self._source_unsubs:
+            unsub()
+        self._source_unsubs.clear()
+
+    @callback
+    def _bind_sources(self) -> None:
+        self._unbind_sources()
+        self._flow_entity = next(
+            (entity_id for key, entity_id in self.hub.vent.items()
+             if key.startswith("sensor/V12 ")), None)
+        sources = (
+            self._flow_entity,
+            self.hub.opts.get(CONF_VENT_INSIDE_ENTITY),
+            self.hub.opts.get(CONF_VENT_OUTSIDE_ENTITY),
+        )
+        for entity_id in sources:
+            if not entity_id:
+                continue
+            self._source_unsubs.append(
+                async_track_state_change_event(self.hass, [entity_id], self._source_changed))
+
+    @callback
+    def _source_changed(self, _event) -> None:
+        self.async_write_ha_state()
+
+    @callback
+    def _options_changed(self) -> None:
+        self._bind_sources()
+        self.async_write_ha_state()
+
+    @callback
+    def _entity_registry_updated(self, event) -> None:
+        if event.data.get("action") not in {"create", "remove", "update"}:
+            return
+        self.hub.refresh_maps()
+        self._bind_sources()
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> float | None:
+        return ventilation_heat_loss_w(
+            self.hub.num(self._flow_entity),
+            self.hub.num(self.hub.opts.get(CONF_VENT_INSIDE_ENTITY)),
+            self.hub.num(self.hub.opts.get(CONF_VENT_OUTSIDE_ENTITY)),
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {
+            "flow_entity": self._flow_entity,
+            "indoor_temperature_entity": self.hub.opts.get(CONF_VENT_INSIDE_ENTITY) or None,
+            "outdoor_temperature_entity": self.hub.opts.get(CONF_VENT_OUTSIDE_ENTITY) or None,
         }
 
 
@@ -335,6 +420,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         T = SensorDeviceClass.TEMPERATURE
         W = SensorDeviceClass.WIND_SPEED
         ents.extend([
+            VentilationHeatLossSensor(hub),
             VentilationSourceSensor(hub, "ventilation_indoor_temperature",
                                     "Boilernaya ventilation indoor temperature",
                                     CONF_VENT_INSIDE_ENTITY, "°C", T),

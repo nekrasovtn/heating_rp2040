@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import math
 import re
 from typing import Any, Iterable
 
@@ -49,6 +50,19 @@ class OnTimeWindow:
 def heating_on(demand_on: bool, dhw_charging: bool) -> bool:
     """Котёл греет дом: есть запрос тепла и бойлер не заряжается."""
     return demand_on and not dhw_charging
+
+
+def ventilation_heat_loss_w(flow_m3_h: float | None, indoor_c: float | None,
+                            outdoor_c: float | None) -> float | None:
+    """Рассчитать теплопотери вентиляции по текущим значениям Home Assistant."""
+    try:
+        flow, indoor, outdoor = float(flow_m3_h), float(indoor_c), float(outdoor_c)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(value) for value in (flow, indoor, outdoor)) or flow < 0:
+        return None
+    loss = 0.335 * flow * max(0.0, indoor - outdoor)
+    return loss if math.isfinite(loss) else None
 
 
 # ---------------------------------------------------------------------------
