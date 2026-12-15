@@ -368,7 +368,9 @@ class BoilernayaPanel extends HTMLElement {
     if (!Object.keys(ctx.cfg.maps.V || {}).length) return `<div class="card"><h3>Вентиляция</h3><div class="muted">Устройство вентиляции не найдено.</div></div>`;
     const req = ctx.vfind("binary_sensor/V11");            // запрос вентиляции
     if (req) this._hist.need(req);
-    const flow = ctx.vfind("sensor/V12"), ach = ctx.vfind("sensor/V13"), loss = ctx.vfind("sensor/V14");
+    const flow = ctx.vfind("sensor/V12"), ach = ctx.vfind("sensor/V13");
+    const firmwareLoss = ctx.vfind("sensor/V14");
+    const loss = ctx.cfg.maps.B?.ventilation_heat_loss || firmwareLoss;
     const houseLoss = ctx.hfind("sensor/K4 Дом: теряет сейчас");
     const modeEid = ctx.vfind("select/V02"), methodEid = ctx.vfind("select/V18");
     const mode = modeEid ? (ctx.st(modeEid) || {}).state : null;
@@ -392,7 +394,7 @@ class BoilernayaPanel extends HTMLElement {
     const shareNow = lossNow != null && houseNow != null && houseFactor != null && houseNow > 0
       ? lossNow / (houseNow * houseFactor) * 100 : null;
     // прочие сенсоры устройства (кроме основных плиток и запроса) - строками
-    const extra = Object.entries(ctx.cfg.maps.V).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k) && ![flow, ach, loss, req].includes(ctx.V(k)));
+    const extra = Object.entries(ctx.cfg.maps.V).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k) && ![flow, ach, firmwareLoss, req].includes(ctx.V(k)));
     return `
       <div class="card vstat"><div class="chipsT">
         <span class="chip ${requestClass}"><i class="d"></i>Запрос реле <b>${requestLabel}</b></span>

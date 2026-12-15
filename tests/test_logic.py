@@ -30,6 +30,17 @@ def test_heating_on():
     assert L.heating_on(True, False) and not L.heating_on(True, True) and not L.heating_on(False, False)
 
 
+def test_ventilation_heat_loss_from_live_inputs():
+    assert L.ventilation_heat_loss_w(200, 21, 1) == 1340
+    assert L.ventilation_heat_loss_w(0, 21, 1) == 0
+    assert L.ventilation_heat_loss_w(200, 1, 21) == 0
+    assert L.ventilation_heat_loss_w(200, None, 1) is None
+    assert L.ventilation_heat_loss_w(float("nan"), 21, 1) is None
+    assert L.ventilation_heat_loss_w(200, "unknown", 1) is None
+    assert L.ventilation_heat_loss_w(float("inf"), 21, 1) is None
+    assert L.ventilation_heat_loss_w(-1, 21, 1) is None
+
+
 def test_forecast_inputs():
     now = datetime(2026, 12, 4, 6, 0, tzinfo=timezone.utc)
     fc = [{"datetime": (now + timedelta(hours=h)).isoformat(), "temperature": -5 + h, "wind_speed": 18}
