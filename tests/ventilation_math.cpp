@@ -44,7 +44,7 @@ int main() {
       "По скорости и сечению", false, nan, 2.0f, 0.02f, nan, nan);
   assert(std::fabs(designed_flow - 144.0f) < 0.001f);
   assert(std::fabs(ventilation::changes_per_hour(designed_flow, 360.0f) - 0.4f) < 0.00001f);
-  assert(std::fabs(ventilation::heating_loss_w(designed_flow, 21.0f, 0.0f) - 1013.4f) < 0.1f);
+  assert(std::fabs(ventilation::heating_loss_w(designed_flow, 21.0f, 0.0f) - 1013.04f) < 0.1f);
 
   assert(ventilation::changes_per_hour(0.0f, 360.0f) == 0.0f);
   assert(std::isnan(ventilation::changes_per_hour(nan, 360.0f)));
