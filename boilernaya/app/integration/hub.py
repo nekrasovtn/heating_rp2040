@@ -11,6 +11,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .const import (
     CONF_HEATING_DEVICE,
     CONF_SOFTENER_DEVICE,
+    CONF_VENTILATION_DEVICE,
     CONF_WATER_DEVICE,
     DEFAULT_OPTIONS,
     DOMAIN,
@@ -91,6 +92,7 @@ class Hub:
         self.hass = hass
         self.entry = entry
         self.heat: dict[str, str] = {}
+        self.vent: dict[str, str] = {}
         self.water: dict[str, str] = {}
         self.soft: dict[str, str] = {}
         self.unsubs: list[Any] = []
@@ -104,6 +106,7 @@ class Hub:
     def refresh_maps(self) -> None:
         d = self.entry.data
         self.heat = device_entity_map(self.hass, d.get(CONF_HEATING_DEVICE))
+        self.vent = device_entity_map(self.hass, d.get(CONF_VENTILATION_DEVICE))
         self.water = device_entity_map(self.hass, d.get(CONF_WATER_DEVICE))
         self.soft = device_entity_map(self.hass, d.get(CONF_SOFTENER_DEVICE))
         _LOGGER.debug("Найдено сущностей: отопление %s, вода %s, умягчитель %s",
@@ -192,11 +195,17 @@ class Hub:
     def has_water(self) -> bool:
         return bool(self.entry.data.get(CONF_WATER_DEVICE))
 
+    @property
+    def has_ventilation(self) -> bool:
+        return bool(self.entry.data.get(CONF_VENTILATION_DEVICE))
+
     def device_info(self, kind: str) -> dict[str, Any]:
-        names = {"heating": "Отопление", "water": "Водоочистка", "hub": "Бойлерная"}
+        names = {"heating": "Отопление", "water": "Водоочистка", "ventilation": "Вентиляция",
+                 "hub": "Бойлерная"}
         return {
             "identifiers": {(DOMAIN, f"{self.entry.entry_id}_{kind}")},
             "name": names.get(kind, kind),
             "manufacturer": "Бойлерная (DIY)",
-            "model": {"heating": "RP2040 + ESP32", "water": "Runxin F63P3 + ESP32"}.get(kind, "Hub"),
+            "model": {"heating": "RP2040 + ESP32", "water": "Runxin F63P3 + ESP32",
+                      "ventilation": "ESPHome + Home Assistant"}.get(kind, "Hub"),
         }

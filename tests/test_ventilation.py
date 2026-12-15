@@ -17,9 +17,11 @@ SERVER = ROOT / "boilernaya/app/server.py"
 
 def load_server_helpers():
     tree = ast.parse(SERVER.read_text(encoding="utf-8"))
-    functions = {"vent_inputs", "wrapper_text", "parse_wrapper", "generate_all"}
-    constants = {"VENT_SOURCES", "VENT_KEYS", "PIN_KEYS", "BRINE_TYPE_KEYS",
-                 "BRINE_VAL_KEYS", "BRINE_KEYS", "DASHBOARDS"}
+    functions = {"vent_inputs", "wrapper_text", "parse_wrapper", "generate_all",
+                 "validate_vent_sources", "build_vent_groups", "_vent_label"}
+    constants = {"VENT_PROXY_ENTITIES", "VENT_SOURCE_OPTIONS", "VENT_SOURCE_UNITS",
+                 "VENT_KEYS", "PIN_KEYS", "BRINE_TYPE_KEYS", "BRINE_VAL_KEYS",
+                 "BRINE_KEYS", "DASHBOARDS"}
     tree.body = [
         node for node in tree.body
         if getattr(node, "name", None) in functions or (
@@ -52,11 +54,98 @@ class VentilationTests(TestCase):
                 "vent_pin": "GPIO16", "vent_inverted": "true"}
         text = self.helpers["wrapper_text"]("ventilation", self.versions, "vent", "Vent",
                                             "esp32s3_n16r8", None, pins)
-        self.assertEqual(self.helpers["parse_wrapper"](text)["pins"], pins)
-        self.assertIn("entity_id: binary_sensor.phone", text)
-        self.assertIn("entity_id: sensor.room", text)
-        self.assertNotIn("source_vent_outside", text)
-        self.assertEqual(self.helpers["vent_inputs"]({}), "")
+        self.assertEqual(self.helpers["parse_wrapper"](text)["pins"],
+                         {"vent_pin": "GPIO16", "vent_inverted": "true"})
+        self.assertIn("entity_id: binary_sensor.boilernaya_ventilation_activity", text)
+        self.assertIn("entity_id: sensor.boilernaya_ventilation_indoor_temperature", text)
+        self.assertNotIn("binary_sensor.phone", text)
+        self.assertNotIn("sensor.room", text)
+        self.assertIn("source_vent_outside", self.helpers["vent_inputs"]({}))
+
+    def test_runtime_source_selection_accepts_only_matching_ha_candidates(self):
+        candidates = {
+            "vent_activity": [{"entity_id": "binary_sensor.fan_request"}],
+            "temperature": [{"entity_id": "sensor.room", "unit": "°C"},
+                            {"entity_id": "sensor.room_f", "unit": "°F"}],
+            "wind": [{"entity_id": "sensor.duct_speed", "unit": "m/s"}],
+            "vent_flow": [{"entity_id": "sensor.airflow", "unit": "m³/h"}],
+        }
+        selected = self.helpers["validate_vent_sources"]({
+            "vent_activity_entity": "binary_sensor.fan_request",
+            "vent_inside_entity": "sensor.room",
+            "vent_speed_entity": "sensor.duct_speed",
+        }, candidates)
+        self.assertEqual(selected, {
+            "vent_activity_entity": "binary_sensor.fan_request",
+            "vent_inside_entity": "sensor.room",
+            "vent_speed_entity": "sensor.duct_speed",
+        })
+        with self.assertRaises(ValueError):
+            self.helpers["validate_vent_sources"](
+                {"vent_inside_entity": "sensor.room_f"}, candidates)
+        with self.assertRaises(ValueError):
+            self.helpers["validate_vent_sources"](
+                {"vent_activity_entity": "sensor.airflow"}, candidates)
+
+    def test_application_groups_flow_method_separately_from_mode(self):
+        groups = self.helpers["build_vent_groups"]({
+            "select/V02 Режим вентиляции": "select.mode",
+            "select/V18 Метод расчёта расхода": "select.method",
+            "number/V03 Свободное сечение воздуховода": "number.area",
+            "number/V06 Объём помещений": "number.volume",
+        })
+        self.assertEqual([group["title"] for group in groups],
+                         ["Режим работы", "Метод расчёта расхода", "Параметры вентиляции"])
+        self.assertEqual(groups[0]["items"][0]["entity_id"], "select.mode")
+        self.assertEqual(groups[1]["items"][0]["entity_id"], "select.method")
+
+    def test_manual_temperature_inputs_are_removed_from_firmware(self):
+        config = (ROOT / "esphome/boilernaya/ventilation.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("V15", config)
+        self.assertNotIn("V16", config)
+        self.assertNotIn("V17", config)
+        self.assertIn("ventilation::heating_loss_w(id(vent_design_flow).state,", config)
+        self.assertIn("id(vent_inside), id(vent_outside)", config)
+
+    def test_time_controls_and_derived_loss_graph_math(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js not available")
+        html = (ROOT / "boilernaya/app/static/index.html").read_text(encoding="utf-8")
+        time_start = html.index("function ventClockValue(")
+        time_end = html.index("const VENT_CONTROL_HINTS", time_start)
+        time_code = html[time_start:time_end]
+        result = subprocess.run(
+            [node, "-e", time_code + """
+              console.log(JSON.stringify([
+                ventClockValue(485), ventClockToMinutes("08:05"),
+                ventClockToMinutes("24:00")
+              ]));
+            """],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(json.loads(result.stdout), ["08:05", 485, None])
+
+        panel = (ROOT / "frontend/panel/45-panel.js").read_text(encoding="utf-8")
+        math_start = panel.index("function ventilationAverageSeries(")
+        math_end = panel.index("\nclass BoilernayaPanel", math_start)
+        math_code = panel[math_start:math_end]
+        result = subprocess.run(
+            [node, "-e", math_code + """
+              const step = 15 * 60 * 1000, now = Math.floor(Date.now() / step) * step;
+              const average = ventilationAverageSeries([
+                [now - 3 * step, 10], [now - 2 * step, 20],
+                [now - step, 30], [now, 40]
+              ]);
+              const share = ventilationShareSeries([[now, 200]], [[now - 1000, 1000], [now, 0]]);
+              console.log(JSON.stringify({average: average[average.length - 1][1], share}));
+            """],
+            check=True, capture_output=True, text=True,
+        )
+        values = json.loads(result.stdout)
+        self.assertEqual(values["average"], 25)
+        self.assertEqual(values["share"][-1][1], 20)
+        self.assertTrue(all(point[1] >= 0 for point in values["share"]))
 
     def test_dashboard_can_be_installed_alone(self):
         maps = {"H": {}, "W": {}, "V": {"sensor/V12": "sensor.flow", "select/V01": "select.mode"}}

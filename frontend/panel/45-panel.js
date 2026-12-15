@@ -7,6 +7,42 @@ const PAGES = {
     ["w_filters", "Фильтры"], ["w_septic", "Септик"], ["w_diag", "Диагностика"], ["w_settings", "Настройки"]],
 };
 
+function ventilationAverageSeries(points) {
+  const sorted = (points || []).filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v))
+    .sort((a, b) => a[0] - b[0]);
+  if (!sorted.length) return [];
+  const now = Date.now(), step = 15 * 60 * 1000;
+  const start = Math.max(now - 24 * 3600 * 1000, sorted[0][0]);
+  let source = 0;
+  const samples = [];
+  for (let t = Math.ceil(start / step) * step; t <= now; t += step) {
+    while (source + 1 < sorted.length && sorted[source + 1][0] <= t) source++;
+    if (sorted[source][0] <= t) samples.push([t, sorted[source][1]]);
+  }
+  return samples.map(([t], i) => {
+    const window = samples.slice(Math.max(0, i - 3), i + 1);
+    return [t, window.reduce((sum, point) => sum + point[1], 0) / window.length];
+  });
+}
+
+function ventilationShareSeries(ventilation, heating) {
+  const events = [
+    ...(ventilation || []).map(([t, value]) => [t, "ventilation", value]),
+    ...(heating || []).map(([t, value]) => [t, "heating", value]),
+  ].filter(([t, _kind, value]) => Number.isFinite(t) && Number.isFinite(value))
+    .sort((a, b) => a[0] - b[0]);
+  let ventLoss = null, heatingLoss = null;
+  const points = [];
+  for (const [t, kind, value] of events) {
+    if (kind === "ventilation") ventLoss = value;
+    else heatingLoss = value;
+    if (ventLoss != null && ventLoss >= 0 && heatingLoss != null && heatingLoss > 0) {
+      points.push([t, ventLoss / heatingLoss * 100]);
+    }
+  }
+  return points;
+}
+
 class BoilernayaPanel extends HTMLElement {
   constructor() {
     super();
@@ -333,12 +369,28 @@ class BoilernayaPanel extends HTMLElement {
     const req = ctx.vfind("binary_sensor/V11");            // запрос вентиляции
     if (req) this._hist.need(req);
     const flow = ctx.vfind("sensor/V12"), ach = ctx.vfind("sensor/V13"), loss = ctx.vfind("sensor/V14");
+    const houseLoss = ctx.hfind("sensor/K4 Дом: теряет сейчас");
     const modeEid = ctx.vfind("select/V02"), methodEid = ctx.vfind("select/V18");
     const mode = modeEid ? (ctx.st(modeEid) || {}).state : null;
     const method = methodEid ? (ctx.st(methodEid) || {}).state : null;
     const request = req ? (ctx.st(req) || {}).state : null;
     const requestLabel = request === "on" ? "запрошено" : request === "off" ? "не запрошено" : "нет данных";
     const requestClass = request === "on" ? "heat" : request === "off" ? "ok" : "";
+    if (loss) this._hist.need(loss);
+    if (houseLoss) this._hist.need(houseLoss);
+    const lossNow = loss ? ctx.num(loss) : null;
+    const lossSeries = loss ? this._hist.series(loss, this._hass) : [];
+    const averageSeries = ventilationAverageSeries(lossSeries);
+    const averageNow = averageSeries.length ? averageSeries[averageSeries.length - 1][1] : null;
+    const houseState = houseLoss ? ctx.st(houseLoss) : null;
+    const houseFactor = houseState?.attributes?.unit_of_measurement === "kW" ? 1000
+      : houseState?.attributes?.unit_of_measurement === "W" ? 1 : null;
+    const houseSeries = houseLoss && houseFactor != null
+      ? this._hist.series(houseLoss, this._hass).map(([t, v]) => [t, v * houseFactor]) : [];
+    const shareSeries = ventilationShareSeries(lossSeries, houseSeries);
+    const houseNow = houseLoss ? ctx.num(houseLoss) : null;
+    const shareNow = lossNow != null && houseNow != null && houseFactor != null && houseNow > 0
+      ? lossNow / (houseNow * houseFactor) * 100 : null;
     // прочие сенсоры устройства (кроме основных плиток и запроса) - строками
     const extra = Object.entries(ctx.cfg.maps.V).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k) && ![flow, ach, loss, req].includes(ctx.V(k)));
     return `
@@ -352,45 +404,26 @@ class BoilernayaPanel extends HTMLElement {
         ${ach ? this._tile(ctx, {eid: ach, label: "Кратность воздухообмена", icon: "wind", color: "acc", d: 2}) : ""}
         ${loss ? this._tile(ctx, {eid: loss, label: "Теплопотери на вентиляцию", icon: "flame", color: "heat", d: 0, spans: req ? this._hist.onSpans(req, this._hass) : null}) : ""}
       </div>
+      ${loss && lossNow == null ? `<div class="card"><b>Теплопотери пока не рассчитаны</b><div class="muted">Выберите датчики температуры внутри помещения и на улице, а также подходящий источник расхода в приложении «Бойлерная» → «Настройки вентиляции».</div></div>` : ""}
+      ${loss ? `<div class="sec">Теплопотери за сутки</div><div class="grid g-hero">
+        <div class="card tile"><div class="lbl">${ico("chart")}Средние теплопотери на вентиляцию · 1 ч</div>
+          <div class="val">${fmt(averageNow, 0)}<small>Вт</small></div><div class="sub">Скользящее среднее по данным за последние 24 часа</div>
+          ${spark(averageSeries, {color: "heat", hours: 24})}</div>
+        <div class="card tile"><div class="lbl">${ico("chart")}Доля потерь на вентиляцию</div>
+          <div class="val">${fmt(shareNow, 1)}<small>%</small></div>
+          <div class="sub">${houseLoss ? "От теплопотерь дома по датчику K4" : "Для сравнения нужен датчик отопления K4 «Дом: теряет сейчас»"}</div>
+          ${spark(shareSeries, {color: "warn", hours: 24})}</div>
+      </div>` : ""}
       ${extra.length ? `
       <div class="sec">Датчики</div>
       <div class="card">${extra.map(([key, eid]) => this._row(ctx, eid, key.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : ""}`;
   }
   _p_v_controls(ctx) {
     const lock = this._lockbar(ctx);
-    const keys = Object.keys(ctx.cfg.maps.V || {}).filter(k => /^(select|number)\/V\d+ /.test(k)).sort();
-    const sel = keys.filter(k => k.startsWith("select/")), num = keys.filter(k => k.startsWith("number/"));
-    const card = (title, list) => list.length ? `<div class="card"><h3>${title}</h3>${list.map(k =>
-      this._ctl(ctx, "V:" + k, lock.locked, k.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : "";
-    const idOf = k => (k.split("/")[1].match(/^V\d+/) || [])[0];
-    const stateOf = id => {
-      const key = sel.find(k => idOf(k) === id), eid = key && ctx.V(key);
-      return eid ? (ctx.st(eid) || {}).state : null;
-    };
-    const mode = stateOf("V02"), method = stateOf("V18"), tempSource = stateOf("V15");
-    const hasFlowMethod = sel.some(k => idOf(k) === "V18");
-    const modeKeys = sel.filter(k => idOf(k) === "V02");
-    const calcKeys = sel.filter(k => ["V15", "V18"].includes(idOf(k)));
-    const otherSelects = sel.filter(k => !modeKeys.includes(k) && !calcKeys.includes(k));
-    const pulse = ["Импульсный", "Импульсный по времени"].includes(mode);
-    const scheduled = ["По времени", "Импульсный по времени"].includes(mode);
-    const shownNumbers = num.filter(k => {
-      if (!hasFlowMethod) return true;
-      const id = idOf(k);
-      if (id === "V03") return method === "По скорости и сечению";
-      if (id === "V04" || id === "V05") return method === "По производительности вентилятора";
-      if (id === "V07" || id === "V08") return pulse;
-      if (id === "V09" || id === "V10") return scheduled;
-      if (id === "V16" || id === "V17") return tempSource === "Заданные вручную";
-      return true;
-    });
-    const flowMethodHint = hasFlowMethod && (!method || method === "Не выбран")
-      ? `<div class="card"><div class="muted">Сначала выберите метод расхода. Нужные для него параметры появятся здесь.</div></div>` : "";
-    const activityNote = mode === "По активности" ? `<div class="card"><h3>Источник активности Home Assistant</h3><div class="muted">Сущность задаётся в настройках ESPHome. После её изменения нужно пересобрать и повторно прошить ESP; запрос реле не является подтверждением вращения вентилятора.</div></div>` : "";
-    return lock.html + (sel.length || num.length
-      ? card("Режим", modeKeys) + card("Метод и температуры расчёта", calcKeys) + card("Дополнительные настройки", otherSelects)
-        + flowMethodHint + card("Параметры выбранного режима и метода", shownNumbers) + activityNote
-      : `<div class="card"><h3>Настройки</h3><div class="muted">Управляемые сущности вентиляции не найдены.</div></div>`);
+    const key = Object.keys(ctx.cfg.maps.V || {}).find(k => k.startsWith("select/V02 "));
+    if (!key) return lock.html + `<div class="card"><h3>Настройки</h3><div class="muted">Режим вентиляции не найден.</div></div>`;
+    return lock.html + `<div class="card"><h3>Режим работы</h3>${this._ctl(ctx, "V:" + key, lock.locked, "Режим вентиляции")}
+      <div class="muted">Метод расхода, параметры и источники датчиков настраиваются во вкладке приложения «Настройки вентиляции».</div></div>`;
   }
   _tile(ctx, o) { return tileHtml(ctx, this._hist, o); }
   _row(ctx, eid, label, kind = "") {
