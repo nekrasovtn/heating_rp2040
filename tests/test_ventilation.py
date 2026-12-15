@@ -2,6 +2,10 @@
 import ast
 import asyncio
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import AsyncMock, Mock
@@ -32,6 +36,16 @@ class VentilationTests(TestCase):
     def setUp(self):
         self.helpers = load_server_helpers()
         self.versions = json.loads((ROOT / "esphome/boilernaya/versions.json").read_text(encoding="utf-8"))
+
+    def test_flow_sensor_uses_explicit_method_dispatch(self):
+        config = (ROOT / "esphome/boilernaya/ventilation.yaml").read_text(encoding="utf-8")
+        self.assertIn('"V18 Метод расчёта расхода"', config)
+        self.assertIn('"Не выбран"', config)
+        for method in ("По расходомеру HA", "По скорости и сечению",
+                       "По производительности вентилятора"):
+            self.assertIn(f'"{method}"', config)
+        self.assertIn("ventilation::airflow_for_method(", config)
+        self.assertIn("id(vent_flow_method).current_option()", config)
 
     def test_optional_inputs_survive_wrapper_rebuild(self):
         pins = {"vent_activity": "binary_sensor.phone", "vent_inside": "sensor.room",
@@ -81,3 +95,16 @@ class VentilationTests(TestCase):
         register.assert_awaited_once()
         self.assertEqual(register.await_args.kwargs["frontend_url_path"], "boilernaya-vent")
         self.assertEqual(register.await_args.kwargs["sidebar_title"], "Вентиляция")
+
+    def test_airflow_math_helpers_and_method_selection(self):
+        compiler = shutil.which("g++") or shutil.which("c++")
+        if not compiler:
+            self.skipTest("C++ compiler not available")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            binary = Path(temp_dir) / ("ventilation_math.exe" if os.name == "nt" else "ventilation_math")
+            subprocess.run(
+                [compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                 str(ROOT / "tests/ventilation_math.cpp"), "-o", str(binary)],
+                check=True, capture_output=True, text=True,
+            )
+            subprocess.run([str(binary)], check=True, capture_output=True, text=True)

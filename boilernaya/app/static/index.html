@@ -2731,8 +2731,12 @@ function flPage() {
       h += `<div class="crow"><b>Вытяжной вентилятор · одно реле</b><div class="hint">Рекуператор и вытяжка с тепловым насосом пока недоступны.</div></div>`;
       h += choice("vent_pin", "Выход реле (по умолчанию GPIO4)", [4,5,6,7,15,16].map(n => ["GPIO"+n,"GPIO"+n]));
       h += choice("vent_inverted", "Активный уровень реле", [["false","Высокий"],["true","Низкий"]]);
-      h += `<details><summary>Датчики и телефоны Home Assistant</summary><div class="hint">Для работы по таймеру датчики не нужны. Для нескольких телефонов можно выбрать группу HA. При потере связи режимы по телефону выключают вентилятор.</div>`;
-      for (const [k,t] of [["vent_presence","Присутствие дома · person или device_tracker"],["vent_activity","Активность · binary_sensor или input_boolean"],["vent_inside","Температура в доме · °C"],["vent_outside","Уличная температура · °C"],["vent_speed","Средняя скорость в воздуховоде · м/с"],["vent_measured","Измеренный расход · м³/ч"]]) {
+      const activityChoices = ventChoices("vent_activity");
+      h += `<label class="field"><span>Сущность для режима «По активности»</span><input data-vent-field="vent_activity" list="choices-vent_activity" value="${esc(current.vent_activity || "")}" placeholder="Выберите binary_sensor, input_boolean или group"><datalist id="choices-vent_activity">${activityChoices.map(e => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`).join("")}</datalist>
+        <div style="margin-top:6px"><button type="button" class="secondary" data-vent-pick="vent_activity">Определить по активности</button></div></label>
+      <div class="hint">Источник активности записывается в конфигурацию ESPHome. После его изменения требуется пересобрать и повторно прошить ESP. Это датчик запроса, а не обратная связь о вращении вентилятора.</div>
+      <details><summary>Присутствие и датчики расчёта</summary><div class="hint">Для режимов по времени датчики не нужны. Для нескольких людей можно выбрать группу HA.</div>`;
+      for (const [k,t] of [["vent_presence","Присутствие дома · person или device_tracker"],["vent_inside","Температура в доме · °C"],["vent_outside","Уличная температура · °C"],["vent_speed","Средняя скорость в воздуховоде · м/с"],["vent_measured","Измеренный расход · м³/ч"]]) {
         const choices = ventChoices(k);
         h += `<label class="field"><span>${t}</span><input data-vent-field="${k}" list="choices-${k}" value="${esc(current[k] || "")}" placeholder="Выберите сущность или введите ID"><datalist id="choices-${k}">${choices.map(e => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`).join("")}</datalist>
           <div style="margin-top:6px"><button type="button" class="secondary" data-vent-pick="${k}">Определить по активности</button></div></label>`;

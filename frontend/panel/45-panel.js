@@ -333,18 +333,24 @@ class BoilernayaPanel extends HTMLElement {
     const req = ctx.vfind("binary_sensor/V11");            // запрос вентиляции
     if (req) this._hist.need(req);
     const flow = ctx.vfind("sensor/V12"), ach = ctx.vfind("sensor/V13"), loss = ctx.vfind("sensor/V14");
-    const modeEid = ctx.vfind("select/V02");
+    const modeEid = ctx.vfind("select/V02"), methodEid = ctx.vfind("select/V18");
     const mode = modeEid ? (ctx.st(modeEid) || {}).state : null;
-    const run = ctx.on(req);
+    const method = methodEid ? (ctx.st(methodEid) || {}).state : null;
+    const request = req ? (ctx.st(req) || {}).state : null;
+    const requestLabel = request === "on" ? "запрошено" : request === "off" ? "не запрошено" : "нет данных";
+    const requestClass = request === "on" ? "heat" : request === "off" ? "ok" : "";
     // прочие сенсоры устройства (кроме основных плиток и запроса) - строками
     const extra = Object.entries(ctx.cfg.maps.V).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k) && ![flow, ach, loss, req].includes(ctx.V(k)));
     return `
-      <div class="card vstat"><div class="vs"><span class="badge ${run ? "on" : ""}">${run ? "работает" : "покой"}</span><b>${esc(mode || "—")}</b></div>
-        <div class="muted">${run ? "есть запрос вентиляции" : "запроса нет"}</div></div>
+      <div class="card vstat"><div class="chipsT">
+        <span class="chip ${requestClass}"><i class="d"></i>Запрос реле <b>${requestLabel}</b></span>
+        ${mode ? `<span class="chip"><i class="d"></i>Режим <b>${esc(mode)}</b></span>` : ""}
+        ${method && method !== "Не выбран" ? `<span class="chip"><i class="d"></i>Расход <b>${esc(method)}</b></span>` : ""}
+      </div><div class="muted">Запрос показывает команду реле, но не подтверждает вращение вентилятора.</div></div>
       <div class="grid g-hero">
-        ${flow ? this._tile(ctx, {eid: flow, label: "Расход вытяжки", icon: "fan", color: "acc", d: 0}) : ""}
+        ${flow ? this._tile(ctx, {eid: flow, label: "Расход воздуха", icon: "fan", color: "acc", d: 1}) : ""}
         ${ach ? this._tile(ctx, {eid: ach, label: "Кратность воздухообмена", icon: "wind", color: "acc", d: 2}) : ""}
-        ${loss ? this._tile(ctx, {eid: loss, label: "Теплопотери", icon: "flame", color: "heat", d: 2, spans: req ? this._hist.onSpans(req, this._hass) : null}) : ""}
+        ${loss ? this._tile(ctx, {eid: loss, label: "Теплопотери на вентиляцию", icon: "flame", color: "heat", d: 0, spans: req ? this._hist.onSpans(req, this._hass) : null}) : ""}
       </div>
       ${extra.length ? `
       <div class="sec">Датчики</div>
@@ -356,7 +362,35 @@ class BoilernayaPanel extends HTMLElement {
     const sel = keys.filter(k => k.startsWith("select/")), num = keys.filter(k => k.startsWith("number/"));
     const card = (title, list) => list.length ? `<div class="card"><h3>${title}</h3>${list.map(k =>
       this._ctl(ctx, "V:" + k, lock.locked, k.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : "";
-    return lock.html + (sel.length || num.length ? card("Режим", sel) + card("Параметры", num) : `<div class="card"><h3>Настройки</h3><div class="muted">Управляемые сущности вентиляции не найдены.</div></div>`);
+    const idOf = k => (k.split("/")[1].match(/^V\d+/) || [])[0];
+    const stateOf = id => {
+      const key = sel.find(k => idOf(k) === id), eid = key && ctx.V(key);
+      return eid ? (ctx.st(eid) || {}).state : null;
+    };
+    const mode = stateOf("V02"), method = stateOf("V18"), tempSource = stateOf("V15");
+    const hasFlowMethod = sel.some(k => idOf(k) === "V18");
+    const modeKeys = sel.filter(k => idOf(k) === "V02");
+    const calcKeys = sel.filter(k => ["V15", "V18"].includes(idOf(k)));
+    const otherSelects = sel.filter(k => !modeKeys.includes(k) && !calcKeys.includes(k));
+    const pulse = ["Импульсный", "Импульсный по времени"].includes(mode);
+    const scheduled = ["По времени", "Импульсный по времени"].includes(mode);
+    const shownNumbers = num.filter(k => {
+      if (!hasFlowMethod) return true;
+      const id = idOf(k);
+      if (id === "V03") return method === "По скорости и сечению";
+      if (id === "V04" || id === "V05") return method === "По производительности вентилятора";
+      if (id === "V07" || id === "V08") return pulse;
+      if (id === "V09" || id === "V10") return scheduled;
+      if (id === "V16" || id === "V17") return tempSource === "Заданные вручную";
+      return true;
+    });
+    const flowMethodHint = hasFlowMethod && (!method || method === "Не выбран")
+      ? `<div class="card"><div class="muted">Сначала выберите метод расхода. Нужные для него параметры появятся здесь.</div></div>` : "";
+    const activityNote = mode === "По активности" ? `<div class="card"><h3>Источник активности Home Assistant</h3><div class="muted">Сущность задаётся в настройках ESPHome. После её изменения нужно пересобрать и повторно прошить ESP; запрос реле не является подтверждением вращения вентилятора.</div></div>` : "";
+    return lock.html + (sel.length || num.length
+      ? card("Режим", modeKeys) + card("Метод и температуры расчёта", calcKeys) + card("Дополнительные настройки", otherSelects)
+        + flowMethodHint + card("Параметры выбранного режима и метода", shownNumbers) + activityNote
+      : `<div class="card"><h3>Настройки</h3><div class="muted">Управляемые сущности вентиляции не найдены.</div></div>`);
   }
   _tile(ctx, o) { return tileHtml(ctx, this._hist, o); }
   _row(ctx, eid, label, kind = "") {

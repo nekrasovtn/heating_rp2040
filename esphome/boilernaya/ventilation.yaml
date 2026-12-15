@@ -11,7 +11,7 @@ esphome:
     - boilernaya/ventilation.h
   project:
     name: "V01 nekrasovtn.boilernaya_ventilation"
-    version: 0.1.1
+    version: 0.1.2
 
 logger:
   hardware_uart: UART0
@@ -59,6 +59,14 @@ select:
     id: vent_temperature_source
     options: ["Датчики HA", "Заданные вручную"]
     initial_option: "Датчики HA"
+    optimistic: true
+    restore_value: true
+
+  - platform: template
+    name: "V18 Метод расчёта расхода"
+    id: vent_flow_method
+    options: ["Не выбран", "По расходомеру HA", "По скорости и сечению", "По производительности вентилятора"]
+    initial_option: "Не выбран"
     optimistic: true
     restore_value: true
 
@@ -232,18 +240,16 @@ sensor:
     accuracy_decimals: 1
     update_interval: 10s
     lambda: |-
-      if (std::isfinite(id(vent_measured)) && id(vent_measured) >= 0) return id(vent_measured);
-      float measured = ventilation::airflow(id(vent_speed), id(vent_area).state / 10000.0f);
-      if (std::isfinite(measured)) return measured;
-      return id(exhaust_relay).state ? id(vent_flow).state : id(vent_leak).state;
+      return ventilation::airflow_for_method(
+          id(vent_flow_method).current_option(), id(vent_request).state,
+          id(vent_measured), id(vent_speed), id(vent_area).state / 10000.0f,
+          id(vent_flow).state, id(vent_leak).state);
   - platform: template
     name: "V13 Расчётная кратность воздухообмена"
     unit_of_measurement: "1/ч"
     accuracy_decimals: 2
     update_interval: 10s
     lambda: return ventilation::changes_per_hour(id(vent_design_flow).state, id(vent_volume).state);
-
-
   - platform: template
     name: "V14 Теплопотери на вентиляцию"
     unit_of_measurement: W
