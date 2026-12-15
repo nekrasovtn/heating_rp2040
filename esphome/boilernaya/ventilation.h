@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <string>
 
 namespace ventilation {
 
@@ -9,6 +10,28 @@ inline float airflow(float velocity_m_s, float area_m2) {
   if (!std::isfinite(velocity_m_s) || velocity_m_s < 0 ||
       !std::isfinite(area_m2) || area_m2 <= 0) return NAN;
   return velocity_m_s * area_m2 * 3600.0f;
+}
+
+inline float measured_airflow(float flow_m3_h) {
+  if (!std::isfinite(flow_m3_h) || flow_m3_h < 0) return NAN;
+  return flow_m3_h;
+}
+
+inline float nominal_airflow(bool requested, float fan_flow_m3_h, float leakage_m3_h) {
+  const float flow = requested ? fan_flow_m3_h : leakage_m3_h;
+  if (!std::isfinite(flow) || flow < 0 || (requested && flow == 0)) return NAN;
+  return flow;
+}
+
+inline float airflow_for_method(const std::string &method, bool requested,
+                                float measured_flow_m3_h, float velocity_m_s,
+                                float area_m2, float fan_flow_m3_h,
+                                float leakage_m3_h) {
+  if (method == "По расходомеру HA") return measured_airflow(measured_flow_m3_h);
+  if (method == "По скорости и сечению") return airflow(velocity_m_s, area_m2);
+  if (method == "По производительности вентилятора")
+    return nominal_airflow(requested, fan_flow_m3_h, leakage_m3_h);
+  return NAN;
 }
 
 inline float changes_per_hour(float flow_m3_h, float volume_m3) {
