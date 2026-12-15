@@ -111,27 +111,28 @@ class VentilationTests(TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js not available")
+        def run_node(code):
+            # Windows .CMD-обёртки могут обрезать многострочный аргумент -e.
+            return subprocess.run([node, "-e", " ".join(code.splitlines())],
+                                  check=True, capture_output=True, text=True)
+
         html = (ROOT / "boilernaya/app/static/index.html").read_text(encoding="utf-8")
         time_start = html.index("function ventClockValue(")
         time_end = html.index("const VENT_CONTROL_HINTS", time_start)
         time_code = html[time_start:time_end]
-        result = subprocess.run(
-            [node, "-e", time_code + """
+        result = run_node(time_code + """
               console.log(JSON.stringify([
                 ventClockValue(485), ventClockToMinutes("08:05"),
                 ventClockToMinutes("24:00")
               ]));
-            """],
-            check=True, capture_output=True, text=True,
-        )
+            """)
         self.assertEqual(json.loads(result.stdout), ["08:05", 485, None])
 
         panel = (ROOT / "frontend/panel/45-panel.js").read_text(encoding="utf-8")
         math_start = panel.index("function ventilationAverageSeries(")
         math_end = panel.index("\nclass BoilernayaPanel", math_start)
         math_code = panel[math_start:math_end]
-        result = subprocess.run(
-            [node, "-e", math_code + """
+        result = run_node(math_code + """
               const step = 15 * 60 * 1000, now = Math.floor(Date.now() / step) * step;
               const average = ventilationAverageSeries([
                 [now - 3 * step, 10], [now - 2 * step, 20],
@@ -139,9 +140,7 @@ class VentilationTests(TestCase):
               ]);
               const share = ventilationShareSeries([[now, 200]], [[now - 1000, 1000], [now, 0]]);
               console.log(JSON.stringify({average: average[average.length - 1][1], share}));
-            """],
-            check=True, capture_output=True, text=True,
-        )
+            """)
         values = json.loads(result.stdout)
         self.assertEqual(values["average"], 25)
         self.assertEqual(values["share"][-1][1], 20)
@@ -184,6 +183,59 @@ class VentilationTests(TestCase):
         register.assert_awaited_once()
         self.assertEqual(register.await_args.kwargs["frontend_url_path"], "boilernaya-vent")
         self.assertEqual(register.await_args.kwargs["sidebar_title"], "Вентиляция")
+
+    def test_hub_discovers_ventilation_for_entry_without_device_id(self):
+        import importlib.util
+        import sys
+        import types
+        from types import SimpleNamespace
+
+        names = ("homeassistant", "homeassistant.config_entries", "homeassistant.core",
+                 "homeassistant.helpers", "homeassistant.helpers.device_registry",
+                 "homeassistant.helpers.entity_registry")
+        for name in names:
+            sys.modules.setdefault(name, types.ModuleType(name))
+        sys.modules["homeassistant.config_entries"].ConfigEntry = object
+        sys.modules["homeassistant.core"].HomeAssistant = object
+        sys.modules["homeassistant.core"].State = object
+        helpers = sys.modules["homeassistant.helpers"]
+        helpers.device_registry = sys.modules["homeassistant.helpers.device_registry"]
+        helpers.entity_registry = sys.modules["homeassistant.helpers.entity_registry"]
+
+        component = ROOT / "custom_components/boilernaya"
+        pkg = types.ModuleType("bn_vent_hub")
+        pkg.__path__ = [str(component)]
+        sys.modules["bn_vent_hub"] = pkg
+
+        def load(name, path):
+            spec = importlib.util.spec_from_file_location(name, path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            spec.loader.exec_module(module)
+            return module
+
+        load("bn_vent_hub.const", component / "const.py")
+        hub_module = load("bn_vent_hub.hub", component / "hub.py")
+        entity = SimpleNamespace(
+            platform="esphome", device_id="vent-auto",
+            unique_id="AA/0/binary_sensor/V11 Запрос вентиляции",
+            entity_id="binary_sensor.ventilation_request",
+        )
+        registry = SimpleNamespace(entities={entity.entity_id: entity})
+        helpers.entity_registry.async_get = lambda _hass: registry
+        helpers.entity_registry.async_entries_for_device = (
+            lambda _registry, device_id, include_disabled_entities=False:
+            [item for item in registry.entities.values() if item.device_id == device_id]
+        )
+
+        entry = SimpleNamespace(data={}, options={}, entry_id="entry")
+        hub = hub_module.Hub(SimpleNamespace(), entry)
+        hub.refresh_maps()
+
+        self.assertEqual(hub.vent, {
+            "binary_sensor/V11 Запрос вентиляции": "binary_sensor.ventilation_request",
+        })
+        self.assertTrue(hub.has_ventilation)
 
     def test_airflow_math_helpers_and_method_selection(self):
         compiler = shutil.which("g++") or shutil.which("c++")

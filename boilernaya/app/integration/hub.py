@@ -106,7 +106,12 @@ class Hub:
     def refresh_maps(self) -> None:
         d = self.entry.data
         self.heat = device_entity_map(self.hass, d.get(CONF_HEATING_DEVICE))
-        self.vent = device_entity_map(self.hass, d.get(CONF_VENTILATION_DEVICE))
+        # Панель умеет находить вентиляцию по V11 даже в старой записи без
+        # ventilation_device. Hub должен видеть ту же плату, иначе её прокси-
+        # датчики и расчёт теплопотерь не создаются.
+        vent_id = d.get(CONF_VENTILATION_DEVICE) or find_device_with(
+            self.hass, "binary_sensor/V11 Запрос вентиляции")
+        self.vent = device_entity_map(self.hass, vent_id)
         self.water = device_entity_map(self.hass, d.get(CONF_WATER_DEVICE))
         self.soft = device_entity_map(self.hass, d.get(CONF_SOFTENER_DEVICE))
         _LOGGER.debug("Найдено сущностей: отопление %s, вода %s, умягчитель %s",
@@ -197,7 +202,9 @@ class Hub:
 
     @property
     def has_ventilation(self) -> bool:
-        return bool(self.entry.data.get(CONF_VENTILATION_DEVICE))
+        # self.vent заполняется refresh_maps(), в том числе автопоиском платы
+        # для записей, созданных до появления поддержки вентиляции.
+        return bool(self.entry.data.get(CONF_VENTILATION_DEVICE) or self.vent)
 
     def device_info(self, kind: str) -> dict[str, Any]:
         names = {"heating": "Отопление", "water": "Водоочистка", "ventilation": "Вентиляция",
