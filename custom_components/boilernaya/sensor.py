@@ -1,19 +1,91 @@
 """Датчики интеграции: загрузка котла, энергия и расходы (котёл, дом), вода и регенерации."""
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any, Callable
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 
+from .const import (
+    CONF_VENT_INSIDE_ENTITY,
+    CONF_VENT_MEASURED_ENTITY,
+    CONF_VENT_OUTSIDE_ENTITY,
+    CONF_VENT_SPEED_ENTITY,
+)
 from .gas import is_gas, kwh_per_m3
 from .hub import Hub
 
 E = SensorDeviceClass.ENERGY
 KWH = UnitOfEnergy.KILO_WATT_HOUR
+
+
+class VentilationSourceSensor(SensorEntity):
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, hub: Hub, key: str, name: str, option: str, unit: str,
+                 device_class: SensorDeviceClass | None = None, precision: int = 1) -> None:
+        self.hub = hub
+        self.option = option
+        self._source_unsub = None
+        self._attr_unique_id = f"{hub.entry.entry_id}_{key}"
+        self._attr_name = name
+        self._attr_device_info = hub.device_info("ventilation")
+        self._attr_native_unit_of_measurement = unit
+        self._attr_device_class = device_class
+        self._attr_suggested_display_precision = precision
+
+    async def async_added_to_hass(self) -> None:
+        self._bind_source()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self.hub.signal_options,
+                                                      self._options_changed))
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._source_unsub:
+            self._source_unsub()
+            self._source_unsub = None
+
+    @callback
+    def _bind_source(self) -> None:
+        if self._source_unsub:
+            self._source_unsub()
+            self._source_unsub = None
+        if entity_id := self.hub.opts.get(self.option):
+            self._source_unsub = async_track_state_change_event(
+                self.hass, [entity_id], self._source_changed)
+
+    @callback
+    def _source_changed(self, _event) -> None:
+        self.async_write_ha_state()
+
+    @callback
+    def _options_changed(self) -> None:
+        self._bind_source()
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> float | None:
+        entity_id = self.hub.opts.get(self.option)
+        value = self.hub.num(entity_id)
+        return value if value is not None and isfinite(value) else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        entity_id = self.hub.opts.get(self.option)
+        state = self.hub.state(entity_id)
+        return {
+            "source_entity": entity_id or None,
+            "source_state": state.state if state else None,
+        }
 
 
 class ValueSensor(SensorEntity):
@@ -259,6 +331,23 @@ def _water_sensors(hub: Hub) -> list[SensorEntity]:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     hub: Hub = entry.runtime_data
     ents: list[SensorEntity] = []
+    if hub.has_ventilation:
+        T = SensorDeviceClass.TEMPERATURE
+        W = SensorDeviceClass.WIND_SPEED
+        ents.extend([
+            VentilationSourceSensor(hub, "ventilation_indoor_temperature",
+                                    "Boilernaya ventilation indoor temperature",
+                                    CONF_VENT_INSIDE_ENTITY, "°C", T),
+            VentilationSourceSensor(hub, "ventilation_outdoor_temperature",
+                                    "Boilernaya ventilation outdoor temperature",
+                                    CONF_VENT_OUTSIDE_ENTITY, "°C", T),
+            VentilationSourceSensor(hub, "ventilation_air_velocity",
+                                    "Boilernaya ventilation air velocity",
+                                    CONF_VENT_SPEED_ENTITY, "m/s", W),
+            VentilationSourceSensor(hub, "ventilation_measured_flow",
+                                    "Boilernaya ventilation measured flow",
+                                    CONF_VENT_MEASURED_ENTITY, "m³/h", precision=1),
+        ])
     if hub.has_heating:
         ents += _heating_sensors(hub)
     if hub.has_water:

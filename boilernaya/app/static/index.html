@@ -440,7 +440,19 @@ function bindInputs(root) {
   mountCardPreviews(root);
   root.querySelectorAll("[data-pick2]").forEach(b => b.onclick = async () => { await setEntity(b.dataset.pick2, b.dataset.v); render(); });
   root.querySelectorAll("[data-set2]").forEach(el => el.addEventListener("change", async () => {
-    let v = el.type === "checkbox" ? el.checked : el.value; if (el.type === "number") v = parseFloat(v); await setEntity(el.dataset.set2, v); }));
+    let v = el.type === "checkbox" ? el.checked : el.value;
+    if (el.type === "number") v = parseFloat(v);
+    if (el.dataset.ventClock) v = ventClockToMinutes(v);
+    if (v == null) return toast("Укажите время в формате ЧЧ:ММ", true);
+    await setEntity(el.dataset.set2, v);
+  }));
+  root.querySelectorAll("[data-vent-source]").forEach(el => el.addEventListener("change", async () => {
+    try {
+      await api("api/ventilation/sources", {sources: {[el.dataset.ventSource]: el.value}});
+      toast("Источник сохранён");
+      await refresh();
+    } catch (e) { toast(e.message, true); }
+  }));
   const stepT = {};
   root.querySelectorAll("[data-step]").forEach(b => b.onclick = () => { const inp = b.parentElement.querySelector("input"); const st = parseFloat(inp.step) || 1;
     let v = (parseFloat(inp.value) || 0) + st * +b.dataset.d; if (inp.min !== "") v = Math.max(+inp.min, v); if (inp.max !== "") v = Math.min(+inp.max, v);
@@ -956,11 +968,43 @@ function ctl(eid, label) {
 }
 function secCtrlH() { return secControllers("heating"); }
 function secCtrlW() { return secControllers("water"); }
-function secCtrlV() { return secControllers("vent"); }
+function secCtrlV() {
+  const base = secControllers("vent");
+  return base + (Object.keys(S.ha?.maps?.V || {}).length ? ventSourcesCard() : "");
+}
 const VENT_SRC = {vent_inside: "temperature", vent_outside: "temperature", vent_speed: "wind", vent_measured: "vent_flow"};
+const VENT_OPTION = {
+  vent_activity: "vent_activity_entity", vent_presence: "vent_presence_entity",
+  vent_inside: "vent_inside_entity", vent_outside: "vent_outside_entity",
+  vent_speed: "vent_speed_entity", vent_measured: "vent_measured_entity",
+};
 function ventChoices(key) {
   const source = VENT_SRC[key] || key;
   return (S.ha?.candidates?.[source] || []).filter(e => source === "temperature" ? ["°C", "℃"].includes(e.unit) : source !== "wind" || ["m/s", "м/с"].includes(e.unit));
+}
+function ventSourcesCard() {
+  const options = S.ha?.options || {};
+  const settings = [
+    ["vent_activity", "Активность для режима «По активности»", "binary_sensor, input_boolean или группа; выбирайте устройство, чьё состояние должно включать вытяжку."],
+    ["vent_presence", "Присутствие для режима «По присутствию»", "person, device_tracker или группа присутствия."],
+    ["vent_inside", "Температура внутри помещения", "Датчик Home Assistant, °C; используется для расчёта теплопотерь."],
+    ["vent_outside", "Температура на улице", "Датчик Home Assistant, °C; используется для расчёта теплопотерь."],
+    ["vent_speed", "Скорость воздуха в воздуховоде", "Датчик Home Assistant, м/с; нужен только для метода «По скорости и сечению»."],
+    ["vent_measured", "Измеренный расход воздуха", "Датчик Home Assistant, м³/ч; нужен только для метода «По расходомеру HA»."],
+  ];
+  return `<div class="card"><h3>Источники данных Home Assistant</h3>
+    <div class="hint">Сохранение применяется сразу. После первой установки прошивки источники можно менять без её пересборки.</div>
+    ${settings.map(([key, title, help]) => {
+      const option = VENT_OPTION[key], selected = options[option] || "", choices = ventChoices(key);
+      const valid = choices.some(item => item.entity_id === selected);
+      return `<label class="field"><span>${esc(title)}</span><select data-vent-source="${option}">
+        <option value="">Не выбрано</option>
+        ${selected && !valid ? `<option value="${esc(selected)}" selected>Сущность недоступна: ${esc(selected)}</option>` : ""}
+        ${choices.map(item => `<option value="${esc(item.entity_id)}" ${selected === item.entity_id ? "selected" : ""}>${esc(item.name)}${item.unit ? ` (${esc(item.unit)})` : ""}</option>`).join("")}
+      </select><small class="hint">${esc(help)}</small>
+      ${key === "vent_activity" ? `<button type="button" class="secondary" data-vent-pick="${key}">Определить по активности</button>` : ""}</label>`;
+    }).join("")}
+  </div>`;
 }
 // «Определить по активности»: запоминаем состояния кандидатов и ждём, какое устройство изменит пользователь
 async function ventPick(btn) {
@@ -984,10 +1028,50 @@ async function ventPick(btn) {
   }
   clearInterval(idle); btn.disabled = false; btn.textContent = label;
   if (!found) return toast(before ? "Ничего не изменилось за 20 с — попробуйте ещё раз" : "Не удалось опросить Home Assistant", true);
-  const input = document.querySelector(`[data-vent-field="${key}"]`);
-  if (input) { input.value = found.entity_id; input.dispatchEvent(new Event("input", {bubbles: true})); }
+  try {
+    await api("api/ventilation/sources", {sources: {[VENT_OPTION[key]]: found.entity_id}});
+    await refresh();
+  } catch (e) { return toast(e.message, true); }
   toast(`Найдено: ${found.name}`);
 }
+function ventControlId(eid) {
+  const key = Object.keys(S.ha?.maps?.V || {}).find(k => S.ha.maps.V[k] === eid);
+  return key?.match(/\/(V\d+)/)?.[1] || null;
+}
+function ventControlState(id) {
+  const key = Object.keys(S.ha?.maps?.V || {}).find(k => new RegExp(`/${id}\\b`).test(k));
+  const eid = key && S.ha.maps.V[key];
+  return eid ? S.ha.states?.[eid]?.state : null;
+}
+function ventControllerVisible(eid) {
+  const id = ventControlId(eid);
+  if (!id) return true;
+  if (["V02", "V15", "V16", "V17"].includes(id)) return false;
+  const mode = ventControlState("V02"), method = ventControlState("V18");
+  if (id === "V03") return method === "По скорости и сечению";
+  if (id === "V04" || id === "V05") return method === "По производительности вентилятора";
+  if (id === "V07" || id === "V08") return ["Импульсный", "Импульсный по времени"].includes(mode);
+  if (id === "V09" || id === "V10") return ["По времени", "Импульсный по времени"].includes(mode);
+  return true;
+}
+function ventClockValue(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "";
+  const minute = ((Math.round(n) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
+function ventClockToMinutes(value) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value));
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+const VENT_CONTROL_HINTS = {
+  V03: "Внутренняя площадь поперечного сечения воздуховода, см²; используется только при расчёте «Скорость × сечение».",
+  V04: "Номинальный расход вентилятора; используется только при методе «По производительности вентилятора».",
+  V05: "Расход воздуха при выключенном вентиляторе; нужен только для метода по производительности.",
+  V06: "Объём помещений, которые проветривает вытяжка. Нужен для расчёта кратности: расход ÷ объём.",
+  V09: "Время начала работы; вводите обычное время на часах.",
+  V10: "Время окончания работы; вводите обычное время на часах.",
+};
 const GRP_ICO = [[/климат|прогноз|погод/i, "🎛️"], [/общ/i, "🏠"], [/тревог|уведомл/i, "🔔"], [/бойлер|гвс/i, "🚿"], [/пид/i, "🎛️"], [/энерг/i, "⚡"], [/прошивк/i, "⬆️"],
   [/связь|систем|диагност/i, "📡"], [/датчик|назнач|слот/i, "🌡️"], [/соль/i, "🧂"], [/септик/i, "🚽"], [/регенерац/i, "🔄"], [/фильтр|bb20/i, "🧴"], [/обзор|умягч/i, "💧"]];
 const grpTitle = t => { const p = t.split(": "); return p.length === 2 && p[0] === p[1] ? p[0] : t; };
@@ -1047,7 +1131,9 @@ function problemSensor(label, on) {
 }
 function ctl2(eid, label) {
   const st = S.ha.states[eid] || {}, a = st.attr || {}, dom = eid.split(".")[0], v = st.state;
-  const hint = hintOf(ITEM_HINT, label), u = a.unit_of_measurement || "";
+  const ventId = ventControlId(eid);
+  const hint = hintOf(ITEM_HINT, label) || VENT_CONTROL_HINTS[ventId] || "";
+  const u = a.unit_of_measurement || "";
   const row = (right, below = "") => `<div class="crow"><div class="top"><div><div class="t">${esc(label)}</div>${hint ? `<div class="d">${esc(hint)}</div>` : ""}</div>${right}</div>${below}</div>`;
   if (v === "unavailable" || v === undefined) return row(`<span class="ro val">недоступно</span>`);
   if (dom === "select") {
@@ -1056,7 +1142,10 @@ function ctl2(eid, label) {
     if (opts.every(o => !OPT_HINT[o])) return row("", `<div class="pills">${opts.map(o => `<button type="button" class="pill ${o === v ? "on" : ""}" data-pick2="${eid}" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>`);
     return row("", `<div class="opts">${opts.map(o => `<div class="radio ${o === v ? "on" : ""}" data-pick2="${eid}" data-v="${esc(o)}"><input type="radio" ${o === v ? "checked" : ""}><span><b>${esc(o)}</b>${OPT_HINT[o] ? `<small>${esc(OPT_HINT[o])}</small>` : ""}</span></div>`).join("")}</div>`);
   }
-  if (dom === "number") return row(`<span class="stepper"><button type="button" data-step="${eid}" data-d="-1">−</button><input type="number" data-set2="${eid}" value="${esc(v)}" min="${a.min ?? ""}" max="${a.max ?? ""}" step="${a.step ?? "any"}">${u ? `<span>${esc(u)}</span>` : ""}<button type="button" data-step="${eid}" data-d="1">+</button></span>`);
+  if (dom === "number") {
+    if (ventId === "V09" || ventId === "V10") return row(`<input type="time" data-set2="${eid}" data-vent-clock="1" value="${ventClockValue(v)}" step="60" style="width:130px">`);
+    return row(`<span class="stepper"><button type="button" data-step="${eid}" data-d="-1">−</button><input type="number" data-set2="${eid}" value="${esc(v)}" min="${a.min ?? ""}" max="${a.max ?? ""}" step="${a.step ?? "any"}">${u ? `<span>${esc(u)}</span>` : ""}<button type="button" data-step="${eid}" data-d="1">+</button></span>`);
+  }
   if (dom === "switch" || dom === "input_boolean") return row(`<label class="toggle"><input type="checkbox" data-set2="${eid}" ${v === "on" ? "checked" : ""}><i></i></label>`);
   if (dom === "time") return row(`<input type="time" data-set2="${eid}" value="${esc(String(v).slice(0, 5))}" style="width:130px">`);
   if (dom === "text") return row(`<input type="text" data-set2="${eid}" value="${esc(v)}" style="max-width:260px">`);
@@ -1258,9 +1347,17 @@ function secControllers(only) {
   const SE = only === "heating" ? sensEnts() : null;
   const sensIds = SE ? new Set([SE.pick, SE.slot, SE.assign, SE.free, SE.res, SE.found, ...SE.news, ...Object.values(SE.sl)].filter(Boolean)) : new Set();
   const gs = (G[only] || []).filter(g => !(only === "heating" && /климат|прогноз/i.test(g.title)))
-    .map(g => sensIds.size ? {...g, items: g.items.filter(it => !sensIds.has(it.entity_id))} : g).filter(g => g.items.length);
+    .map(g => {
+      let items = g.items;
+      if (only === "vent") items = items.filter(it => ventControllerVisible(it.entity_id));
+      if (sensIds.size) items = items.filter(it => !sensIds.has(it.entity_id));
+      return {...g, items};
+    }).filter(g => g.items.length);
   const title = only === "heating" ? "Настройки отопления" : only === "vent" ? "Настройки вентиляции" : "Настройки водоочистки";
-  const head = `<div class="secthead"><span class="ico">${only === "heating" ? "🔥" : only === "vent" ? "🌀" : "💧"}</span><div><h2>${title}</h2><div class="hint">Настройки самих контроллеров. Применяются сразу и хранятся в контроллере — работают и без Home Assistant.${only === "heating" ? " Погода и прогноз — на вкладке «Погода»." : ""}</div></div></div>`;
+  const description = only === "vent"
+    ? "Параметры расчёта хранятся в контроллере. Источники HA меняются здесь без пересборки прошивки; режим работы переключается на панели «Вентиляция»."
+    : `Настройки самих контроллеров. Применяются сразу и хранятся в контроллере — работают и без Home Assistant.${only === "heating" ? " Погода и прогноз — на вкладке «Погода»." : ""}`;
+  const head = `<div class="secthead"><span class="ico">${only === "heating" ? "🔥" : only === "vent" ? "🌀" : "💧"}</span><div><h2>${title}</h2><div class="hint">${description}</div></div></div>`;
   if (!gs.length) return head + `<div class="hint">Контроллеры не найдены.</div>`;
   return head + `<div class="cgrid">${only === "heating" ? sensorsCard() : ""}${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() + outCard() : ""}${only === "vent" ? "" : espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>${only === "water" ? keyscanCard() : ""}`;
 }
@@ -2731,18 +2828,7 @@ function flPage() {
       h += `<div class="crow"><b>Вытяжной вентилятор · одно реле</b><div class="hint">Рекуператор и вытяжка с тепловым насосом пока недоступны.</div></div>`;
       h += choice("vent_pin", "Выход реле (по умолчанию GPIO4)", [4,5,6,7,15,16].map(n => ["GPIO"+n,"GPIO"+n]));
       h += choice("vent_inverted", "Активный уровень реле", [["false","Высокий"],["true","Низкий"]]);
-      const activityChoices = ventChoices("vent_activity");
-      h += `<label class="field"><span>Сущность для режима «По активности»</span><input data-vent-field="vent_activity" list="choices-vent_activity" value="${esc(current.vent_activity || "")}" placeholder="Выберите binary_sensor, input_boolean или group"><datalist id="choices-vent_activity">${activityChoices.map(e => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`).join("")}</datalist>
-        <div style="margin-top:6px"><button type="button" class="secondary" data-vent-pick="vent_activity">Определить по активности</button></div></label>
-      <div class="hint">Источник активности записывается в конфигурацию ESPHome. После его изменения требуется пересобрать и повторно прошить ESP. Это датчик запроса, а не обратная связь о вращении вентилятора.</div>
-      <details><summary>Присутствие и датчики расчёта</summary><div class="hint">Для режимов по времени датчики не нужны. Для нескольких людей можно выбрать группу HA.</div>`;
-      for (const [k,t] of [["vent_presence","Присутствие дома · person или device_tracker"],["vent_inside","Температура в доме · °C"],["vent_outside","Уличная температура · °C"],["vent_speed","Средняя скорость в воздуховоде · м/с"],["vent_measured","Измеренный расход · м³/ч"]]) {
-        const choices = ventChoices(k);
-        h += `<label class="field"><span>${t}</span><input data-vent-field="${k}" list="choices-${k}" value="${esc(current[k] || "")}" placeholder="Выберите сущность или введите ID"><datalist id="choices-${k}">${choices.map(e => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`).join("")}</datalist>
-          <div style="margin-top:6px"><button type="button" class="secondary" data-vent-pick="${k}">Определить по активности</button></div></label>`;
-
-      }
-      h += "</details>";
+      h += `<div class="hint">Режим работы переключается на панели «Вентиляция». Источники HA и параметры расчёта задаются во вкладке приложения «Настройки вентиляции»; после первой прошивки источники можно менять без повторной пересборки. Вентилятор не передаёт обратную связь о фактическом вращении.</div>`;
     }
     const role = d.role;
     if (role === "water-softener") h += `<div class="lbl2">Сколько клапанов водоочистки</div><div class="bigopts two">

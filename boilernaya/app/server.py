@@ -3,7 +3,7 @@
 Делает три вещи:
 1. ставит и обновляет интеграцию «Бойлерная» (custom_components/boilernaya);
 2. ведёт мастер первичной настройки и хранит настройки в самой интеграции;
-3. собирает панели «Отопление» и «Вода» под найденные устройства.
+3. собирает панели «Отопление», «Вентиляция» и «Вода» под найденные устройства.
 Вся работа с HA - через Supervisor (токен приложения), без паролей пользователя.
 """
 from __future__ import annotations
@@ -57,6 +57,14 @@ DASHBOARDS = {
 }
 MARKERS = {"ventilation_device": "binary_sensor/V11 Запрос вентиляции", "heating_device": "climate/Boiler Бойлер", "water_device": "sensor/Salt level",
            "softener_device": "binary_sensor/Oxidizer board link"}
+VENT_PROXY_ENTITY_IDS = {
+    "binary_sensor.boilernaya_ventilation_presence",
+    "binary_sensor.boilernaya_ventilation_activity",
+    "sensor.boilernaya_ventilation_indoor_temperature",
+    "sensor.boilernaya_ventilation_outdoor_temperature",
+    "sensor.boilernaya_ventilation_air_velocity",
+    "sensor.boilernaya_ventilation_measured_flow",
+}
 
 
 # ------------------------------------------------------------------ HA connection
@@ -276,6 +284,9 @@ async def collect() -> dict:
         for e in ents:
             if e.get("platform") == DOMAIN and str(e.get("unique_id", "")).startswith(pre):
                 own[e["unique_id"][len(pre):]] = e["entity_id"]
+    vent_proxy_ids = VENT_PROXY_ENTITY_IDS | {
+        entity_id for key, entity_id in own.items() if key.startswith("ventilation_")
+    }
     st = {s["entity_id"]: s for s in states}
     scheme = load_settings().get("water_scheme", "two")
     maps = {"V": by_dev.get(devices.get("ventilation_device") or "", {}),
@@ -321,6 +332,8 @@ async def collect() -> dict:
             "temperature": [], "illuminance": [], "wind": [], "percent": [], "voltage": [], "current": [],
             "vent_presence": [], "vent_activity": [], "vent_flow": []}
     for s in states:
+        if s["entity_id"] in vent_proxy_ids:
+            continue
         a = s.get("attributes", {})
         dom = s["entity_id"].split(".")[0]
         row = {"entity_id": s["entity_id"], "name": a.get("friendly_name", s["entity_id"]),
@@ -331,7 +344,9 @@ async def collect() -> dict:
             cand["vent_activity"].append(row)
         if dom == "sensor" and row["unit"] in ("m³/h", "m³/ч", "m3/h"):
             cand["vent_flow"].append(row)
-        if dom == "sensor" and a.get("device_class") in ("energy", "power", "temperature", "illuminance", "voltage", "current"):
+        if dom == "sensor" and (a.get("device_class") == "temperature" or row["unit"] in ("°C", "℃")):
+            cand["temperature"].append(row)
+        elif dom == "sensor" and a.get("device_class") in ("energy", "power", "illuminance", "voltage", "current"):
             cand[a["device_class"]].append(row)
         elif dom == "sensor" and (a.get("device_class") == "wind_speed"
                                   or a.get("unit_of_measurement") in ("m/s", "km/h", "mph")):
@@ -468,17 +483,25 @@ def salt_relabel(obj):
 
 
 def build_vent_groups(vmap: dict) -> list:
-    """Настройки вентиляции для вкладки в приложении: режимы и параметры устройства ESP."""
-    mode, params = [], []
+    """Настройки вентиляции для вкладки в приложении: режим, метод и параметры ESP."""
+    mode, method, params = [], [], []
     for key, eid in vmap.items():
         dom, _, name = key.partition("/")
         label = _vent_label(name)
         if not label or not eid:
             continue
-        (mode if dom in ("select", "switch") else params if dom == "number" else []).append({"entity_id": eid, "label": label})
+        item = {"entity_id": eid, "label": label}
+        if dom == "select" and name.startswith("V18 "):
+            method.append(item)
+        elif dom in ("select", "switch"):
+            mode.append(item)
+        elif dom == "number":
+            params.append(item)
     out = []
     if mode:
         out.append({"title": "Режим работы", "items": sorted(mode, key=lambda i: i["label"])})
+    if method:
+        out.append({"title": "Метод расчёта расхода", "items": sorted(method, key=lambda i: i["label"])})
     if params:
         out.append({"title": "Параметры вентиляции", "items": sorted(params, key=lambda i: i["label"])})
     return out
@@ -813,11 +836,15 @@ BRINE_PKG = {"hcsr04": ("hcsr04.yaml", ("trig", "echo"), {}), "a02yyuw": ("a02yy
              "sharp_a21": ("sharp.yaml", (), {"model": "a21"}), "sharp_a02": ("sharp.yaml", (), {"model": "a02"}),
              "sharp_a710": ("sharp.yaml", (), {"model": "a710"})}
 BRINE_TYPES = {"brine_salt": ("none",) + tuple(BRINE_PKG), "brine_flow": ("none", "pulse"), "brine_inlet": ("none", "pulse", "reed", "ha")}
-VENT_SOURCES = {"vent_presence": ("person", "device_tracker", "group", "binary_sensor"),
-                "vent_activity": ("binary_sensor", "input_boolean", "group"),
-                "vent_inside": ("sensor",), "vent_outside": ("sensor",),
-                "vent_speed": ("sensor",), "vent_measured": ("sensor",)}
-VENT_KEYS = ("vent_pin", "vent_inverted", *VENT_SOURCES)
+VENT_PROXY_ENTITIES = {
+    "vent_presence": ("text_sensor", "binary_sensor.boilernaya_ventilation_presence"),
+    "vent_activity": ("text_sensor", "binary_sensor.boilernaya_ventilation_activity"),
+    "vent_inside": ("sensor", "sensor.boilernaya_ventilation_indoor_temperature"),
+    "vent_outside": ("sensor", "sensor.boilernaya_ventilation_outdoor_temperature"),
+    "vent_speed": ("sensor", "sensor.boilernaya_ventilation_air_velocity"),
+    "vent_measured": ("sensor", "sensor.boilernaya_ventilation_measured_flow"),
+}
+VENT_KEYS = ("vent_pin", "vent_inverted")
 PIN_KEYS = VENT_KEYS + ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
 D1_PINS = {"D0": 16, "D1": 5, "D2": 4, "D3": 0, "D4": 2, "D5": 14, "D6": 12, "D7": 13, "D8": 15, "RX": 3, "TX": 1}
 
@@ -938,13 +965,11 @@ def vent_inputs(pins: dict) -> str:
     lines = []
     for group in ("sensor", "text_sensor"):
         inputs = []
-        for key in VENT_SOURCES:
-            eid = pins.get(key)
-            binary = key in ("vent_presence", "vent_activity")
-            if not eid or binary != (group == "text_sensor"):
+        for key, (entity_group, entity_id) in VENT_PROXY_ENTITIES.items():
+            if entity_group != group:
                 continue
-            value = '(x == "home" || x == "on")' if binary else "x"
-            inputs.extend(["  - platform: homeassistant", f"    entity_id: {eid}",
+            value = '(x == "on")' if group == "text_sensor" else "x"
+            inputs.extend(["  - platform: homeassistant", f"    entity_id: {entity_id}",
                            f"    id: source_{key}", "    internal: true",
                            "    on_value:", f"      - lambda: id({key}) = {value};"])
         if inputs:
@@ -1100,9 +1125,6 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
                 raise HAError("config", "Выберите свободный вывод ESP32")
             if key == "vent_inverted" and value not in ("true", "false"):
                 raise HAError("config", "Выберите уровень управления реле")
-            if key in VENT_SOURCES and value and (not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value)
-                                                  or value.partition(".")[0] not in VENT_SOURCES[key]):
-                raise HAError("config", "Проверьте идентификатор сущности Home Assistant")
             if value:
                 pins[key] = value
             else:
@@ -1277,6 +1299,53 @@ async def api_settings(req):
     save_settings(s)
     await apply_water_scheme()
     return ok(res)
+
+
+VENT_SOURCE_OPTIONS = {
+    "vent_activity_entity": "vent_activity",
+    "vent_presence_entity": "vent_presence",
+    "vent_inside_entity": "temperature",
+    "vent_outside_entity": "temperature",
+    "vent_speed_entity": "wind",
+    "vent_measured_entity": "vent_flow",
+}
+VENT_SOURCE_UNITS = {
+    "vent_inside_entity": ("°C", "℃"),
+    "vent_outside_entity": ("°C", "℃"),
+    "vent_speed_entity": ("m/s", "м/с"),
+    "vent_measured_entity": ("m³/h", "m³/ч", "m3/h"),
+}
+
+
+def validate_vent_sources(sources: dict, candidates: dict) -> dict:
+    if not isinstance(sources, dict) or not sources:
+        raise ValueError("Не выбраны источники вентиляции")
+    checked = {}
+    for key, entity_id in sources.items():
+        candidate_type = VENT_SOURCE_OPTIONS.get(key)
+        if not candidate_type or not isinstance(entity_id, str):
+            raise ValueError("Неизвестный источник вентиляции")
+        entity_id = entity_id.strip()
+        available = {
+            item["entity_id"] for item in candidates.get(candidate_type, [])
+            if key not in VENT_SOURCE_UNITS or item.get("unit") in VENT_SOURCE_UNITS[key]
+        }
+        if entity_id and entity_id not in available:
+            raise ValueError("Выберите подходящую сущность Home Assistant")
+        checked[key] = entity_id
+    return checked
+
+
+@routes.post("/api/ventilation/sources")
+async def api_ventilation_sources(req):
+    body = await req.json()
+    try:
+        info = await collect()
+        sources = validate_vent_sources(body.get("sources"), info["candidates"])
+        await ha.call({"type": "boilernaya/configure", "options": sources})
+    except (HAError, ValueError) as err:
+        return fail(getattr(err, "message", str(err)))
+    return ok(sources)
 
 
 WATER_SCHEMES = {"two": "Два клапана", "salt": "Один клапан с солью", "plain": "Один клапан без соли"}
@@ -2048,7 +2117,7 @@ async def api_esp_pins(req):
     if not w:
         return fail("Файл устройства не найден")
     if w["role"] == "ventilation":
-        return fail("Вывод реле и датчики вентиляции настраиваются в мастере прошивки вентиляции")
+        return fail("Вывод реле задаётся в мастере прошивки, источники HA — в настройках вентиляции")
     board = b.get("board") or w["board"]
     if board not in role_boards(ver, w["role"])[0]:
         return fail("Эта плата не подходит для контроллера")

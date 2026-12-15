@@ -8,6 +8,7 @@ PLATFORMS = ["sensor", "binary_sensor", "update", "switch", "number", "time", "b
 CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство контроллера отопления (termo2)
 CONF_WATER_DEVICE = "water_device"         # ESPHome-устройство «мозга» водоочистки (оксидайзер)
 CONF_SOFTENER_DEVICE = "softener_device"   # ESPHome-устройство умягчителя (необязательно)
+CONF_VENTILATION_DEVICE = "ventilation_device"
 
 # --- опции ---
 CONF_NOTIFY_TARGETS = "notify_targets"     # список notify-сервисов (без "notify.")
@@ -43,6 +44,12 @@ CONF_AUTO_STAGE = "auto_stage"             # определять ступень
 CONF_HOUSE_METERS = "house_meters"         # счётчики кВт·ч на вводе в дом (по фазам)
 CONF_HOUSE_POWER = "house_power"           # мощность на вводе (по фазам)
 CONF_LOCK_MINUTES = "lock_minutes"         # через сколько минут снова блокировать настройки
+CONF_VENT_ACTIVITY_ENTITY = "vent_activity_entity"
+CONF_VENT_PRESENCE_ENTITY = "vent_presence_entity"
+CONF_VENT_INSIDE_ENTITY = "vent_inside_entity"
+CONF_VENT_OUTSIDE_ENTITY = "vent_outside_entity"
+CONF_VENT_SPEED_ENTITY = "vent_speed_entity"
+CONF_VENT_MEASURED_ENTITY = "vent_measured_entity"
 # --- котёл и газ (0.10) ---
 CONF_BOILER_FUEL = "boiler_fuel"           # electric | gas
 CONF_BOILER_MODEL = "boiler_model"         # mizudo_m20th | custom (подставляет мощность и КПД)
@@ -110,6 +117,12 @@ DEFAULT_OPTIONS = {
     CONF_GAS_PMAX: 20.0,
     CONF_GAS_LOAD: 50,
     CONF_GAS_TARIFF: 0.0,
+    CONF_VENT_ACTIVITY_ENTITY: "",
+    CONF_VENT_PRESENCE_ENTITY: "",
+    CONF_VENT_INSIDE_ENTITY: "",
+    CONF_VENT_OUTSIDE_ENTITY: "",
+    CONF_VENT_SPEED_ENTITY: "",
+    CONF_VENT_MEASURED_ENTITY: "",
     "zone_names": {},
     "texts": {},
     "water_texts": {},
@@ -121,6 +134,8 @@ LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_
                 CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
                 CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES, CONF_WEATHER, CONF_WEATHER_INTERVAL, CONF_FORECAST_HOURS,
                 CONF_WIND_SENSOR, CONF_OUTDOOR_HA, CONF_SOLAR_SOURCE, CONF_SOLAR_SENSOR, CONF_SOLAR_LUX_FULL,
+                CONF_VENT_ACTIVITY_ENTITY, CONF_VENT_PRESENCE_ENTITY, CONF_VENT_INSIDE_ENTITY,
+                CONF_VENT_OUTSIDE_ENTITY, CONF_VENT_SPEED_ENTITY, CONF_VENT_MEASURED_ENTITY,
                 "texts", "water_texts", "alice_phrases", "alice_answers"}
 
 # --- сущности устройств: ключ = "<домен>/<имя на ESP>" (часть unique_id ESPHome) ---
