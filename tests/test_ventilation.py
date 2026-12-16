@@ -146,6 +146,72 @@ class VentilationTests(TestCase):
         self.assertEqual(values["share"][-1][1], 20)
         self.assertTrue(all(point[1] >= 0 for point in values["share"]))
 
+    def test_ventilation_panel_renders_four_instant_and_four_hourly_graphs(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js not available")
+        panel = (ROOT / "frontend/panel/45-panel.js").read_text(encoding="utf-8")
+        math_start = panel.index("function ventilationAverageSeries(")
+        math_end = panel.index("\nclass BoilernayaPanel", math_start)
+        method_start = panel.index("  _p_v_overview(ctx) {")
+        method_end = panel.index("\n  _p_v_controls(ctx)", method_start)
+        method = panel[method_start:method_end].replace(
+            "_p_v_overview(ctx) {", "function renderOverview(ctx) {", 1)
+        code = panel[math_start:math_end] + method + """
+              const fmt = (value, digits) => value == null ? "—" : String(value);
+              const esc = value => String(value ?? "");
+              const ico = () => "";
+              const spark = points => `<svg data-points="${points.length}"></svg>`;
+              const step = 15 * 60 * 1000, now = Math.floor(Date.now() / step) * step;
+              const series = values => values.map((value, index) => [now - (3 - index) * step, value]);
+              const history = {
+                "sensor.flow": series([100, 200, 300, 400]),
+                "sensor.ach": series([0.2, 0.4, 0.6, 0.8]),
+                "sensor.loss": series([200, 400, 600, 800]),
+                "sensor.house": series([2000, 2000, 2000, 2000])
+              };
+              const states = {
+                "binary_sensor.request": {state: "off", attributes: {}},
+                "sensor.flow": {state: "400", attributes: {unit_of_measurement: "m³/h"}},
+                "sensor.ach": {state: "0.8", attributes: {unit_of_measurement: "1/h"}},
+                "sensor.loss": {state: "800", attributes: {unit_of_measurement: "W"}},
+                "sensor.house": {state: "2000", attributes: {unit_of_measurement: "W"}},
+                "select.mode": {state: "Авто", attributes: {}},
+                "select.method": {state: "По расходомеру HA", attributes: {}}
+              };
+              const maps = {
+                "binary_sensor/V11 Запрос": "binary_sensor.request",
+                "sensor/V12 Расход": "sensor.flow", "sensor/V13 Кратность": "sensor.ach",
+                "sensor/V14 Теплопотери": "sensor.firmware_loss",
+                "select/V02 Режим": "select.mode", "select/V18 Метод": "select.method"
+              };
+              const ctx = {
+                cfg: {maps: {V: maps, B: {ventilation_heat_loss: "sensor.loss"}}},
+                vfind(prefix) { const key = Object.keys(maps).find(item => item.startsWith(prefix)); return key ? maps[key] : null; },
+                hfind() { return "sensor.house"; }, V(key) { return maps[key]; },
+                st(eid) { return states[eid] || null; },
+                num(eid) { const state = this.st(eid); return state ? Number(state.state) : null; },
+                unit(eid) { return this.st(eid)?.attributes?.unit_of_measurement || ""; }
+              };
+              const owner = {
+                _hass: {states}, _row() { return ""; },
+                _hist: {need() {}, series(eid) { return history[eid] || []; }, onSpans() { return []; }}
+              };
+              const html = renderOverview.call(owner, ctx);
+              const count = kind => (html.match(new RegExp(`data-vent-chart="${kind}"`, "g")) || []).length;
+              const metrics = [...html.matchAll(/data-vent-metric="([^"]+)"/g)].map(match => match[1]);
+              console.log(JSON.stringify({instant: count("instant"), hourly: count("hourly"), metrics}));
+            """
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "ventilation_panel_test.js"
+            script.write_text(code, encoding="utf-8")
+            result = subprocess.run([node, str(script)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = json.loads(result.stdout)
+        self.assertEqual(values["instant"], 4)
+        self.assertEqual(values["hourly"], 4)
+        self.assertEqual(values["metrics"], ["flow", "ach", "loss", "share"] * 2)
+
     def test_dashboard_can_be_installed_alone(self):
         maps = {"H": {}, "W": {}, "V": {"sensor/V12": "sensor.flow", "select/V01": "select.mode"}}
         result = asyncio.run(self.helpers["generate_all"]({"options": {}, "maps": maps}))

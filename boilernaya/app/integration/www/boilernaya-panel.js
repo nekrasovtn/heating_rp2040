@@ -2085,23 +2085,21 @@ class BoilernayaPanel extends HTMLElement {
   _p_v_overview(ctx) {
     if (!Object.keys(ctx.cfg.maps.V || {}).length) return `<div class="card"><h3>Вентиляция</h3><div class="muted">Устройство вентиляции не найдено.</div></div>`;
     const req = ctx.vfind("binary_sensor/V11");            // запрос вентиляции
-    if (req) this._hist.need(req);
     const flow = ctx.vfind("sensor/V12"), ach = ctx.vfind("sensor/V13");
     const firmwareLoss = ctx.vfind("sensor/V14");
     const loss = ctx.cfg.maps.B?.ventilation_heat_loss || firmwareLoss;
     const houseLoss = ctx.hfind("sensor/K4 Дом: теряет сейчас");
+    for (const eid of [req, flow, ach, loss, houseLoss]) if (eid) this._hist.need(eid);
     const modeEid = ctx.vfind("select/V02"), methodEid = ctx.vfind("select/V18");
     const mode = modeEid ? (ctx.st(modeEid) || {}).state : null;
     const method = methodEid ? (ctx.st(methodEid) || {}).state : null;
     const request = req ? (ctx.st(req) || {}).state : null;
     const requestLabel = request === "on" ? "запрошено" : request === "off" ? "не запрошено" : "нет данных";
     const requestClass = request === "on" ? "heat" : request === "off" ? "ok" : "";
-    if (loss) this._hist.need(loss);
-    if (houseLoss) this._hist.need(houseLoss);
+    const flowSeries = flow ? this._hist.series(flow, this._hass) : [];
+    const achSeries = ach ? this._hist.series(ach, this._hass) : [];
     const lossNow = loss ? ctx.num(loss) : null;
     const lossSeries = loss ? this._hist.series(loss, this._hass) : [];
-    const averageSeries = ventilationAverageSeries(lossSeries);
-    const averageNow = averageSeries.length ? averageSeries[averageSeries.length - 1][1] : null;
     const houseState = houseLoss ? ctx.st(houseLoss) : null;
     const houseFactor = houseState?.attributes?.unit_of_measurement === "kW" ? 1000
       : houseState?.attributes?.unit_of_measurement === "W" ? 1 : null;
@@ -2111,7 +2109,29 @@ class BoilernayaPanel extends HTMLElement {
     const houseNow = houseLoss ? ctx.num(houseLoss) : null;
     const shareNow = lossNow != null && houseNow != null && houseFactor != null && houseNow > 0
       ? lossNow / (houseNow * houseFactor) * 100 : null;
-    // прочие сенсоры устройства (кроме основных плиток и запроса) - строками
+    const metrics = [
+      {key: "flow", eid: flow, label: "Расход воздуха", icon: "fan", color: "acc", unit: flow ? ctx.unit(flow) : "", d: 1,
+        now: flow ? ctx.num(flow) : null, series: flowSeries},
+      {key: "ach", eid: ach, label: "Кратность воздухообмена", icon: "wind", color: "acc", unit: ach ? ctx.unit(ach) : "", d: 2,
+        now: ach ? ctx.num(ach) : null, series: achSeries},
+      {key: "loss", eid: loss, label: "Теплопотери на вентиляцию", icon: "flame", color: "heat", unit: loss ? ctx.unit(loss) : "Вт", d: 0,
+        now: lossNow, series: lossSeries, spans: req ? this._hist.onSpans(req, this._hass) : null},
+      {key: "share", eid: null, label: "Доля потерь на вентиляцию", icon: "chart", color: "warn", unit: "%", d: 1,
+        now: shareNow, series: shareSeries},
+    ];
+    const chartCard = (metric, hourly) => {
+      const points = hourly ? ventilationAverageSeries(metric.series) : metric.series;
+      const value = hourly ? (points.length ? points[points.length - 1][1] : null) : metric.now;
+      const action = !hourly && metric.eid
+        ? `data-chart="${metric.eid}" data-color="${metric.color}" data-title="${esc(metric.label)}"` : "";
+      const sub = metric.key === "share" && !houseLoss ? "Для сравнения нужен датчик K4 «Дом: теряет сейчас»"
+        : hourly ? "Скользящее среднее за 1 час" : "Мгновенное значение";
+      return `<div class="card tile ${action ? "click" : ""}" data-vent-chart="${hourly ? "hourly" : "instant"}" data-vent-metric="${metric.key}" ${action}>
+        <div class="lbl">${ico(metric.icon)}${esc(metric.label)}</div>
+        <div class="val">${fmt(value, metric.d)}<small>${esc(metric.unit)}</small></div><div class="sub">${sub}</div>
+        ${spark(points, {color: metric.color, hours: 24, spans: hourly ? null : metric.spans})}</div>`;
+    };
+    // прочие сенсоры устройства (кроме основных графиков и запроса) - строками
     const extra = Object.entries(ctx.cfg.maps.V).filter(([k]) => /^(sensor|binary_sensor)\/V\d+ /.test(k) && ![flow, ach, firmwareLoss, req].includes(ctx.V(k)));
     return `
       <div class="card vstat"><div class="chipsT">
@@ -2119,21 +2139,11 @@ class BoilernayaPanel extends HTMLElement {
         ${mode ? `<span class="chip"><i class="d"></i>Режим <b>${esc(mode)}</b></span>` : ""}
         ${method && method !== "Не выбран" ? `<span class="chip"><i class="d"></i>Расход <b>${esc(method)}</b></span>` : ""}
       </div><div class="muted">Запрос показывает команду реле, но не подтверждает вращение вентилятора.</div></div>
-      <div class="grid g-hero">
-        ${flow ? this._tile(ctx, {eid: flow, label: "Расход воздуха", icon: "fan", color: "acc", d: 1}) : ""}
-        ${ach ? this._tile(ctx, {eid: ach, label: "Кратность воздухообмена", icon: "wind", color: "acc", d: 2}) : ""}
-        ${loss ? this._tile(ctx, {eid: loss, label: "Теплопотери на вентиляцию", icon: "flame", color: "heat", d: 0, spans: req ? this._hist.onSpans(req, this._hass) : null}) : ""}
-      </div>
       ${loss && lossNow == null ? `<div class="card"><b>Теплопотери пока не рассчитаны</b><div class="muted">Выберите датчики температуры внутри помещения и на улице, а также подходящий источник расхода в приложении «Бойлерная» → «Настройки вентиляции».</div></div>` : ""}
-      ${loss ? `<div class="sec">Теплопотери за сутки</div><div class="grid g-hero">
-        <div class="card tile"><div class="lbl">${ico("chart")}Средние теплопотери на вентиляцию · 1 ч</div>
-          <div class="val">${fmt(averageNow, 0)}<small>Вт</small></div><div class="sub">Скользящее среднее по данным за последние 24 часа</div>
-          ${spark(averageSeries, {color: "heat", hours: 24})}</div>
-        <div class="card tile"><div class="lbl">${ico("chart")}Доля потерь на вентиляцию</div>
-          <div class="val">${fmt(shareNow, 1)}<small>%</small></div>
-          <div class="sub">${houseLoss ? "От теплопотерь дома по датчику K4" : "Для сравнения нужен датчик отопления K4 «Дом: теряет сейчас»"}</div>
-          ${spark(shareSeries, {color: "warn", hours: 24})}</div>
-      </div>` : ""}
+      <div class="sec">Мгновенные значения · история за 24 часа</div>
+      <div class="grid g-hero" data-vent-charts="instant">${metrics.map(metric => chartCard(metric, false)).join("")}</div>
+      <div class="sec">Средние за 1 час · история за 24 часа</div>
+      <div class="grid g-hero" data-vent-charts="hourly">${metrics.map(metric => chartCard(metric, true)).join("")}</div>
       ${extra.length ? `
       <div class="sec">Датчики</div>
       <div class="card">${extra.map(([key, eid]) => this._row(ctx, eid, key.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : ""}`;
