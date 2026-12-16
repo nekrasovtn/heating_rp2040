@@ -16,7 +16,7 @@ esphome:
         - lambda: 'ventilation_history().setup();'
   project:
     name: "V01 nekrasovtn.boilernaya_ventilation"
-    version: 0.1.5
+    version: 0.1.6
 
 logger:
   hardware_uart: UART0
@@ -24,6 +24,7 @@ logger:
 
 api:
   reboot_timeout: 0s
+  homeassistant_services: true  # обязательно для выгрузки NVS-журнала в HA
   # Не сбрасываем режим и последние входы: локальная автоматика продолжает работать.
   on_client_connected:
     - if:
