@@ -136,10 +136,12 @@ class VentilationTests(TestCase):
                 [now - step, 30], [now, 40]
               ]);
               const share = ventilationShareSeries([[now, 200]], [[now - 1000, 1000], [now, 0]]);
-              console.log(JSON.stringify({average: average[average.length - 1][1], share}));
+              const pulse = ventilationAverageSeries([[now - 60 * 60000, 100], [now - 15 * 60000, 0], [now, 0]]);
+              console.log(JSON.stringify({average: average[average.length - 1][1], pulse: pulse.at(-1)[1], share}));
             """)
         values = json.loads(result.stdout)
-        self.assertEqual(values["average"], 25)
+        self.assertEqual(values["average"], 20)  # за прошедший час: 10, 20 и 30 действовали по 15 минут
+        self.assertEqual(values["pulse"], 75)  # 45 минут работы и 15 минут паузы, не среднее отсчётов 50
         self.assertEqual(values["share"][-1][1], 20)
         self.assertTrue(all(point[1] >= 0 for point in values["share"]))
 
@@ -230,7 +232,7 @@ class VentilationTests(TestCase):
             const c = {eid: "sensor.loss", secondaryEid: "sensor.house", derived: "average-share", hours: 24};
             const owner = {_chart: c, _hass: {states: {"sensor.house": {attributes: {unit_of_measurement: "W"}}}}, _render() {}};
             await loadChart.call(owner);
-            if (c.data.pts.at(-1)[1] !== 25 || c.data.band !== null) throw new Error(JSON.stringify(c.data));
+            if (c.data.pts.at(-1)[1] !== 20 || c.data.band !== null) throw new Error(JSON.stringify(c.data));
             const modes = ventilationModeSet("Импульсный + По времени"); modes.add("По присутствию");
             if (ventilationModeValue(modes) !== "Импульсный + По времени + По присутствию") throw new Error("modes");
             const merged = mergeVentilationHistory([[0, 100]], [[0, 999], [3600000, 200]]);

@@ -7,7 +7,7 @@
  * Карточки:  custom:boilernaya-heating-scheme-card | custom:boilernaya-water-scheme-card
  *            custom:boilernaya-zone-card (zone: 1..7)
  */
-const BNP_VERSION = "2.1.2";
+const BNP_VERSION = "2.1.3";
 
 /* ================================================================== темы, акценты, палитры, фоны */
 const THEMES = {
@@ -1730,11 +1730,22 @@ const PAGES = {
 function ventilationAverageSeries(points) {
   const sorted = (points || []).filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v))
     .sort((a, b) => a[0] - b[0]);
-  let first = 0, sum = 0;
+  /* Значение действует до следующего отсчёта: интегрируем длительность,
+     иначе единственный ноль после выключения неправильно заменяет средний час. */
+  const areas = [0];
+  for (let i = 1; i < sorted.length; i++) {
+    areas[i] = areas[i - 1] + sorted[i - 1][1] * (sorted[i][0] - sorted[i - 1][0]);
+  }
+  let left = 0;
   return sorted.map(([t, value], i) => {
-    sum += value;
-    while (sorted[first][0] < t - 3600000) sum -= sorted[first++][1];
-    return [t, sum / (i - first + 1)];
+    const start = t - 3600000;
+    while (left + 1 < i && sorted[left + 1][0] <= start) left++;
+    const from = Math.max(start, sorted[0][0]);
+    const covered = t - from;
+    if (covered <= 0) return [t, value];
+    let area = areas[i];
+    if (from > sorted[0][0]) area -= areas[left] + sorted[left][1] * (from - sorted[left][0]);
+    return [t, area / covered];
   });
 }
 
