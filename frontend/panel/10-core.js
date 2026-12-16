@@ -155,19 +155,19 @@ function toSpans(raw, st) {
   return spans;
 }
 /** Данные увеличенного графика за период: до 2 суток - история, дольше - долгосрочная статистика (если есть). */
-async function chartData(hass, eid, hours) {
+async function chartData(hass, eid, hours, hourly = false) {
   const start = new Date(Date.now() - hours * 3600e3).toISOString();
   const isBin = eid.startsWith("binary_sensor.");
-  if (hours > 48 && !isBin) {
+  if ((hours > 48 || hourly) && !isBin) {
     try {
       const r = await hass.callWS({type: "recorder/statistics_during_period", start_time: start, statistic_ids: [eid],
-        period: hours > 24 * 8 ? "hour" : "5minute", types: ["mean", "min", "max", "state"], units: {}});
+        period: hourly ? "hour" : hours > 24 * 8 ? "hour" : "5minute", types: ["mean", "min", "max", "state"], units: {}});
       const rows = r[eid] || [];
-      if (rows.length > 3) {
+      if (rows.length > (hourly ? 0 : 3)) {
         const pts = rows.map(x => [typeof x.start === "number" ? x.start : Date.parse(x.start), x.mean ?? x.state]).filter(p => Number.isFinite(p[1]));
         const band = rows.filter(x => x.min != null && x.max != null).map(x => [typeof x.start === "number" ? x.start : Date.parse(x.start), x.min, x.max]);
         const st = hass.states[eid]; const v = st ? parseFloat(st.state) : NaN;
-        if (Number.isFinite(v)) pts.push([Date.now(), v]);
+        if (!hourly && Number.isFinite(v)) pts.push([Date.now(), v]);
         return {pts, band, kind: "stat"};
       }
     } catch (e) { /* нет статистики - берём историю */ }

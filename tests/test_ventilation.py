@@ -48,6 +48,7 @@ class VentilationTests(TestCase):
             self.assertIn(f'"{method}"', config)
         self.assertIn("ventilation::airflow_for_method(", config)
         self.assertIn("id(vent_flow_method).current_option()", config)
+        self.assertEqual(config.count("state_class: measurement"), 3)
 
     def test_optional_inputs_survive_wrapper_rebuild(self):
         pins = {"vent_activity": "binary_sensor.phone", "vent_inside": "sensor.room",
@@ -126,22 +127,28 @@ class VentilationTests(TestCase):
         self.assertEqual(json.loads(result.stdout), ["08:05", 485, None])
 
         panel = (ROOT / "frontend/panel/45-panel.js").read_text(encoding="utf-8")
-        math_start = panel.index("function ventilationAverageSeries(")
+        math_start = panel.index("function ventilationHourlySeries(")
         math_end = panel.index("\nclass BoilernayaPanel", math_start)
         math_code = panel[math_start:math_end]
         result = run_node(math_code + """
-              const step = 15 * 60 * 1000, now = Math.floor(Date.now() / step) * step;
-              const average = ventilationAverageSeries([
+              const step = 15 * 60 * 1000, now = Math.floor(Date.now() / 3600000) * 3600000 + 3600000;
+              const average = ventilationHourlySeries([
                 [now - 3 * step, 10], [now - 2 * step, 20],
                 [now - step, 30], [now, 40]
               ]);
               const share = ventilationShareSeries([[now, 200]], [[now - 1000, 1000], [now, 0]]);
-              const pulse = ventilationAverageSeries([[now - 60 * 60000, 100], [now - 15 * 60000, 0], [now, 0]]);
-              console.log(JSON.stringify({average: average[average.length - 1][1], pulse: pulse.at(-1)[1], share}));
+              const pulse = ventilationHourlySeries([[now - 60 * 60000, 100], [now - 15 * 60000, 0], [now, 0]]);
+              const alternating = [];
+              for (let t = now - 2 * 3600000; t <= now; t += 300000) alternating.push([t, (t / 300000) % 2 ? 100 : 0]);
+              const cyclic = ventilationHourlySeries(alternating);
+              const withLocal = mergeVentilationHistory(cyclic, [[now - 3600000, 50]]);
+              console.log(JSON.stringify({average: average[average.length - 1][1], pulse: pulse.at(-1)[1], cyclic: cyclic.at(-1)[1], withLocal: withLocal.at(-1)[1], share}));
             """)
         values = json.loads(result.stdout)
         self.assertEqual(values["average"], 20)  # за прошедший час: 10, 20 и 30 действовали по 15 минут
-        self.assertEqual(values["pulse"], 75)  # 45 минут работы и 15 минут паузы, не среднее отсчётов 50
+        self.assertEqual(values["pulse"], 75)  # 45 минут работы и 15 минут паузы в одном часе
+        self.assertEqual(values["cyclic"], 50)  # циклы 5 минут 100 + 5 минут 0
+        self.assertEqual(values["withLocal"], 50)  # среднее NVS не усредняется повторно
         self.assertEqual(values["share"][-1][1], 20)
         self.assertTrue(all(point[1] >= 0 for point in values["share"]))
 
@@ -150,7 +157,7 @@ class VentilationTests(TestCase):
         if not node:
             self.skipTest("Node.js not available")
         panel = (ROOT / "frontend/panel/45-panel.js").read_text(encoding="utf-8")
-        math_start = panel.index("function ventilationAverageSeries(")
+        math_start = panel.index("function ventilationHourlySeries(")
         math_end = panel.index("\nclass BoilernayaPanel", math_start)
         method_start = panel.index("  _p_v_overview(ctx) {")
         method_end = panel.index("\n  _p_v_controls(ctx)", method_start)
@@ -161,7 +168,7 @@ class VentilationTests(TestCase):
               const esc = value => String(value ?? "");
               const ico = () => "";
               const spark = points => `<svg data-points="${points.length}"></svg>`;
-              const step = 15 * 60 * 1000, now = Math.floor(Date.now() / step) * step;
+              const step = 15 * 60 * 1000, now = Math.floor(Date.now() / 3600000) * 3600000 + 3600000;
               const series = values => values.map((value, index) => [now - (3 - index) * step, value]);
               const pulse = [[now - 60 * 60000, 100], [now - 15 * 60000, 0], [now, 0]];
               const history = {
@@ -206,7 +213,7 @@ class VentilationTests(TestCase):
                 .map(match => match[1]);
               const rendered = flowValues(html);
               owner._hist.series = eid => eid === "sensor.flow" ? [[now, 0]] : [];
-              owner._ventLocal = {"sensor.flow": pulse.slice(0, 2)};
+              owner._ventLocal = {"sensor.flow": [[now - 3600000, 50]]};
               const fromLocal = flowValues(renderOverview.call(owner, ctx));
               console.log(JSON.stringify({instant: count("instant"), hourly: count("hourly"), metrics, interactive, derived, rendered, fromLocal}));
             """
@@ -222,29 +229,48 @@ class VentilationTests(TestCase):
         self.assertEqual(values["interactive"], 8)
         self.assertEqual(values["derived"], 5)
         self.assertEqual(values["rendered"], ["0", "75"])
-        self.assertEqual(values["fromLocal"], ["0", "75"])
+        self.assertEqual(values["fromLocal"], ["0", "50"])
 
     def test_derived_chart_history_and_mode_combinations(self):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node.js not available")
         panel = (ROOT / "frontend/panel/45-panel.js").read_text(encoding="utf-8")
-        math = panel[panel.index("function ventilationAverageSeries("):panel.index("\nclass BoilernayaPanel")]
+        math = panel[panel.index("function ventilationHourlySeries("):panel.index("\nclass BoilernayaPanel")]
         start = panel.index("  async _loadChart() {")
         method = panel[start:panel.index("\n  _chartHtml()", start)].replace(
             "  async _loadChart() {", "async function loadChart() {", 1)
         local_start = panel.index("  async _refreshVentLocal(force) {")
         local_method = panel[local_start:panel.index("\n  _queue(force)", local_start)].replace(
             "  async _refreshVentLocal(force) {", "async function refreshVentLocal(force) {", 1)
-        code = math + method + local_method + r'''
-          const chartData = async (_hass, eid) => ({kind: "stat", band: [[1, 0, 1]],
-            pts: eid === "sensor.loss" ? [[0, 100], [900000, 200], [1800000, 300], [2700000, 400]]
-              : [[0, 1000], [2700000, 1000]]});
+        core = (ROOT / "frontend/panel/10-core.js").read_text(encoding="utf-8")
+        chart_data = core[core.index("async function chartData("):].replace(
+            "async function chartData(", "async function chartDataCore(", 1)
+        code = math + method + local_method + chart_data + r'''
+          const now = Math.floor(Date.now() / 3600000) * 3600000 + 3600000;
+          const pulse = [[now - 3600000, 100], [now - 900000, 0], [now, 0]];
+          const chartCalls = [];
+          const chartData = async (_hass, eid, hours, hourly) => {
+            chartCalls.push({eid, hours, hourly});
+            if (eid === "sensor.flow") return {kind: "hist", pts: pulse};
+            return {kind: "stat", band: [[1, 0, 1]],
+              pts: eid === "sensor.loss" ? [[0, 100], [900000, 200], [1800000, 300], [2700000, 400]]
+                : [[0, 1000], [2700000, 1000]]};
+          };
           (async () => {
             const c = {eid: "sensor.loss", secondaryEid: "sensor.house", derived: "average-share", hours: 24};
             const owner = {_chart: c, _hass: {states: {"sensor.house": {attributes: {unit_of_measurement: "W"}}}}, _render() {}};
             await loadChart.call(owner);
-            if (c.data.pts.at(-1)[1] !== 20 || c.data.band !== null) throw new Error(JSON.stringify(c.data));
+            if (c.data.pts.at(-1)[1] !== 40 || c.data.band !== null) throw new Error(JSON.stringify(c.data));
+            if (chartCalls.some(call => !call.hourly)) throw new Error("hourly statistics not requested");
+            const flowChart = {eid: "sensor.flow", derived: "average", hours: 24, localHistory: true};
+            const flowOwner = {_chart: flowChart, _hass: {states: {}, async callWS() { return {points: []}; }}, _render() {}};
+            await loadChart.call(flowOwner);
+            if (flowChart.data.pts.at(-1)[1] !== 75) throw new Error("tile/chart mismatch: " + JSON.stringify(flowChart.data));
+            const statData = await chartDataCore({states: {"sensor.flow": {state: "0"}}, async callWS() {
+              return {"sensor.flow": [{start: 3600000, mean: 50}]};
+            }}, "sensor.flow", 24, true);
+            if (statData.pts.length !== 1 || statData.pts[0][1] !== 50) throw new Error("instant state mixed into hourly statistics");
             const modes = ventilationModeSet("Импульсный + По времени"); modes.add("По присутствию");
             if (ventilationModeValue(modes) !== "Импульсный + По времени + По присутствию") throw new Error("modes");
             const merged = mergeVentilationHistory([[0, 100]], [[0, 999], [3600000, 200]]);
@@ -252,11 +278,14 @@ class VentilationTests(TestCase):
             const requests = [];
             const localOwner = {
               kind: "ventilation", _page: "v_overview", _ventLocalBusy: false, _ventLocalT: 0, _ventLocalKey: "",
-              _ctx: {cfg: {maps: {B: {}}}, vfind(prefix) { return {"sensor/V12": "sensor.flow", "sensor/V13": "sensor.ach", "sensor/V14": "sensor.loss"}[prefix]; }},
+              _ctx: {cfg: {maps: {B: {}}}, vfind(prefix) { return {"sensor/V12": "sensor.flow", "sensor/V13": "sensor.ach", "sensor/V14": "sensor.loss"}[prefix]; }, hfind() { return "sensor.house"; }},
               _hass: {async callWS(request) { requests.push(request); return {points: [[3600000, 100]]}; }}
             };
             if (!await refreshVentLocal.call(localOwner, false)) throw new Error("local refresh skipped");
-            if (requests.length !== 3 || requests.some(request => request.hours !== 24)) throw new Error("local requests");
+            const localRequests = requests.filter(request => request.type === "boilernaya/ventilation_history");
+            const statRequests = requests.filter(request => request.type === "recorder/statistics_during_period");
+            if (localRequests.length !== 3 || localRequests.some(request => request.hours !== 24)) throw new Error("local requests");
+            if (statRequests.length !== 4 || statRequests.some(request => request.period !== "hour")) throw new Error("hourly statistics requests");
             if (localOwner._ventLocal["sensor.flow"][0][1] !== 100) throw new Error("local cache");
           })().catch(e => { console.error(e); process.exit(1); });
         '''

@@ -16,7 +16,7 @@ esphome:
         - lambda: 'ventilation_history().setup();'
   project:
     name: "V01 nekrasovtn.boilernaya_ventilation"
-    version: 0.1.6
+    version: 0.1.7
 
 logger:
   hardware_uart: UART0
@@ -293,6 +293,7 @@ sensor:
     id: vent_design_flow
     name: "V12 Расход вытяжки"
     unit_of_measurement: "м³/ч"
+    state_class: measurement
     accuracy_decimals: 1
     update_interval: 10s
     lambda: |-
@@ -304,6 +305,7 @@ sensor:
     id: vent_air_changes
     name: "V13 Расчётная кратность воздухообмена"
     unit_of_measurement: "1/ч"
+    state_class: measurement
     accuracy_decimals: 2
     update_interval: 10s
     lambda: return ventilation::changes_per_hour(id(vent_design_flow).state, id(vent_volume).state);
@@ -311,6 +313,7 @@ sensor:
     id: vent_heat_loss
     name: "V14 Теплопотери на вентиляцию"
     unit_of_measurement: W
+    state_class: measurement
     accuracy_decimals: 0
     update_interval: 10s
     lambda: |-
