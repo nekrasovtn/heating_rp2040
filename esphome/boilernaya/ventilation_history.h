@@ -38,8 +38,10 @@ class History {
   void setup() {
     pref_ = esphome::global_preferences->make_preference<HistoryData>(
         esphome::fnv1_hash("ventilation_history_v1"), true);
-    HistoryData saved{};
-    if (pref_.load(&saved) && saved.magic == HISTORY_MAGIC) data_ = saved;
+    // Журнал ~17 КБ: читаем прямо в статический объект, не занимая стек задачи ESP32.
+    if (pref_.load(&data_) && data_.magic == HISTORY_MAGIC) return;
+    memset(&data_, 0, sizeof(data_));
+    data_.magic = HISTORY_MAGIC;
   }
 
   void sample(uint32_t epoch, bool time_valid, float flow, float ach, float loss, bool requested) {
