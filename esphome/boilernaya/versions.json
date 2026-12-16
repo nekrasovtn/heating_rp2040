@@ -106,6 +106,7 @@
     "brine/inlet_ha.yaml",
     "ventilation.yaml",
     "ventilation.h",
+    "ventilation_history.h",
     "boards/esp32s3_n16r8.yaml"
   ],
   "valves": [
@@ -116,7 +117,7 @@
     }
   ],
   "ventilation": {
-    "version": "0.1.4",
+    "version": "0.1.5",
     "file": "ventilation.yaml",
     "title": "Вентиляция",
     "board_default": "esp32s3_n16r8",

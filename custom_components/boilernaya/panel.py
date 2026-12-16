@@ -200,7 +200,22 @@ async def ws_ui_set(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], cur)
 
 
+@websocket_api.websocket_command({vol.Required("type"): "boilernaya/ventilation_history",
+                                 vol.Required("entity_id"): str, vol.Required("hours"): int})
+@websocket_api.async_response
+async def ws_ventilation_history(hass: HomeAssistant, connection, msg) -> None:
+    """Почасовые точки из журнала ESP: дополняют историю HA после перерыва связи."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    hub = getattr(entries[0], "runtime_data", None) if entries else None
+    journal = hub.services.get("vent_history") if hub else None
+    if journal is None:
+        connection.send_error(msg["id"], "not_ready", "Журнал вентиляции не настроен")
+        return
+    connection.send_result(msg["id"], {"points": journal.points(msg["entity_id"], msg["hours"])})
+
+
 @callback
 def async_register_ws(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_ui)
     websocket_api.async_register_command(hass, ws_ui_set)
+    websocket_api.async_register_command(hass, ws_ventilation_history)

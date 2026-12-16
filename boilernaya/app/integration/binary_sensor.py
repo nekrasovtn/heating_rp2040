@@ -110,9 +110,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
     hub: Hub = entry.runtime_data
     if hub.has_ventilation:
         add([
-            VentilationSourceBinarySensor(hub, "ventilation_presence", "Boilernaya ventilation presence",
+            VentilationSourceBinarySensor(hub, "ventilation_presence", "Присутствие для вентиляции",
                                           CONF_VENT_PRESENCE_ENTITY),
-            VentilationSourceBinarySensor(hub, "ventilation_activity", "Boilernaya ventilation activity",
+            VentilationSourceBinarySensor(hub, "ventilation_activity", "Активность для вентиляции",
                                           CONF_VENT_ACTIVITY_ENTITY),
         ])
     if hub.has_heating:

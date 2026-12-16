@@ -9,9 +9,14 @@ esphome:
   friendly_name: ${friendly_name}
   includes:
     - boilernaya/ventilation.h
+    - boilernaya/ventilation_history.h
+  on_boot:
+    - priority: 250
+      then:
+        - lambda: 'ventilation_history().setup();'
   project:
     name: "V01 nekrasovtn.boilernaya_ventilation"
-    version: 0.1.4
+    version: 0.1.5
 
 logger:
   hardware_uart: UART0
@@ -19,14 +24,39 @@ logger:
 
 api:
   reboot_timeout: 0s
-  on_client_disconnected:
-    - lambda: |-
-        if (client_info.rfind("Home Assistant", 0) != 0) return;
-        id(vent_presence) = id(vent_activity) = false;
-        id(vent_measured) = id(vent_speed) = id(vent_inside) = id(vent_outside) = id(vent_humidity) = NAN;
-        id(vent_humidity_latched) = false;
+  # Не сбрасываем режим и последние входы: локальная автоматика продолжает работать.
+  on_client_connected:
+    - if:
+        condition:
+          lambda: 'return client_info.rfind("Home Assistant", 0) == 0;'
+        then:
+          - script.execute: vent_send_history
+  actions:
+    - action: vent_history_send
+      then:
+        - script.execute: vent_send_history
   encryption:
     key: !secret boilernaya_ventilation_api_key
+
+script:
+  - id: vent_send_history
+    then:
+      - lambda: |-
+          auto now = id(vent_clock).now();
+          uint32_t current_hour = now.is_valid() ? now.timestamp / 3600 : ventilation_history().latest_hour() + 1;
+          if (!current_hour) return;
+          esphome::api::CustomAPIDevice api;
+          int cursor = -1;
+          while (const auto *row = ventilation_history().next(cursor, current_hour)) {
+            api.fire_homeassistant_event("esphome.boilernaya_vent_history", {
+              {"hour", to_string(row->hour * 3600)},
+              {"flow", to_string(row->mean(row->flow_sum, row->flow_count))},
+              {"ach", to_string(row->mean(row->ach_sum, row->ach_count))},
+              {"loss", to_string(row->mean(row->loss_sum, row->loss_count))},
+              {"run_seconds", to_string(row->run_seconds)}
+            });
+            delay(5);
+          }
 
 ota:
   - platform: esphome
@@ -43,8 +73,10 @@ wifi:
 captive_portal:
 
 time:
-  - platform: homeassistant
+  - platform: sntp
     id: vent_clock
+    timezone: Europe/Moscow
+
 
 select:
   - platform: template
@@ -52,9 +84,9 @@ select:
     id: vent_mode
     optimistic: true
     restore_value: true
-    options: ["Выключено", "Непрерывно", "Импульсный", "По времени", "Импульсный по времени", "По активности", "По присутствию", "По влажности",
+    options: ["Выключено", "Непрерывно", "Импульсный", "По времени", "Импульсный + По времени", "По активности", "По присутствию", "По влажности",
       "Непрерывно + Импульсный", "Непрерывно + По времени", "Непрерывно + По активности", "Непрерывно + По присутствию", "Непрерывно + По влажности",
-      "Импульсный + По времени", "Импульсный + По активности", "Импульсный + По присутствию", "Импульсный + По влажности",
+      "Импульсный + По активности", "Импульсный + По присутствию", "Импульсный + По влажности",
       "По времени + По активности", "По времени + По присутствию", "По времени + По влажности", "По активности + По присутствию",
       "По активности + По влажности", "По присутствию + По влажности",
       "Непрерывно + Импульсный + По времени", "Непрерывно + Импульсный + По активности", "Непрерывно + Импульсный + По присутствию",
@@ -95,14 +127,14 @@ switch:
     restore_mode: ALWAYS_OFF
 
 globals:
-  - {id: vent_presence, type: bool, initial_value: 'false'}
-  - {id: vent_activity, type: bool, initial_value: 'false'}
-  - {id: vent_inside, type: float, initial_value: 'NAN'}
-  - {id: vent_outside, type: float, initial_value: 'NAN'}
-  - {id: vent_measured, type: float, initial_value: 'NAN'}
-  - {id: vent_speed, type: float, initial_value: 'NAN'}
-  - {id: vent_humidity, type: float, initial_value: 'NAN'}
-  - {id: vent_humidity_latched, type: bool, initial_value: 'false'}
+  - {id: vent_presence, type: bool, initial_value: 'false', restore_value: true}
+  - {id: vent_activity, type: bool, initial_value: 'false', restore_value: true}
+  - {id: vent_inside, type: float, initial_value: 'NAN', restore_value: true}
+  - {id: vent_outside, type: float, initial_value: 'NAN', restore_value: true}
+  - {id: vent_measured, type: float, initial_value: 'NAN', restore_value: true}
+  - {id: vent_speed, type: float, initial_value: 'NAN', restore_value: true}
+  - {id: vent_humidity, type: float, initial_value: 'NAN', restore_value: true}
+  - {id: vent_humidity_latched, type: bool, initial_value: 'false', restore_value: true}
 
 number:
   - platform: template
@@ -216,6 +248,13 @@ number:
     optimistic: true
     mode: box
 interval:
+  - interval: 60s
+    then:
+      - lambda: |-
+          auto now = id(vent_clock).now();
+          ventilation_history().sample(now.timestamp, now.is_valid(),
+              id(vent_design_flow).state, id(vent_air_changes).state,
+              id(vent_heat_loss).state, id(vent_request).state);
   - interval: 5s
     then:
       - binary_sensor.template.publish:
@@ -261,12 +300,14 @@ sensor:
           id(vent_measured), id(vent_speed), id(vent_area).state / 10000.0f,
           id(vent_flow).state, id(vent_leak).state);
   - platform: template
+    id: vent_air_changes
     name: "V13 Расчётная кратность воздухообмена"
     unit_of_measurement: "1/ч"
     accuracy_decimals: 2
     update_interval: 10s
     lambda: return ventilation::changes_per_hour(id(vent_design_flow).state, id(vent_volume).state);
   - platform: template
+    id: vent_heat_loss
     name: "V14 Теплопотери на вентиляцию"
     unit_of_measurement: W
     accuracy_decimals: 0

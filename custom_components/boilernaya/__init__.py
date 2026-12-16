@@ -55,6 +55,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     notifier = Notifier(hub)
     hub.services["notifier"] = notifier
     starts = []
+    if hub.has_ventilation:
+        from .vent_history import VentilationHistory
+        hub.services["vent_history"] = VentilationHistory(hub)
+        starts.append("vent_history")
     if hub.has_heating:
         energy = EnergyCounter(hub)
         hub.services.update({

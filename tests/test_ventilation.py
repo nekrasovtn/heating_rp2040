@@ -231,8 +231,10 @@ class VentilationTests(TestCase):
             const owner = {_chart: c, _hass: {states: {"sensor.house": {attributes: {unit_of_measurement: "W"}}}}, _render() {}};
             await loadChart.call(owner);
             if (c.data.pts.at(-1)[1] !== 25 || c.data.band !== null) throw new Error(JSON.stringify(c.data));
-            const modes = ventilationModeSet("Импульсный по времени"); modes.add("По присутствию");
+            const modes = ventilationModeSet("Импульсный + По времени"); modes.add("По присутствию");
             if (ventilationModeValue(modes) !== "Импульсный + По времени + По присутствию") throw new Error("modes");
+            const merged = mergeVentilationHistory([[0, 100]], [[0, 999], [3600000, 200]]);
+            if (JSON.stringify(merged) !== JSON.stringify([[0, 100], [3600000, 200]])) throw new Error("local history");
           })().catch(e => { console.error(e); process.exit(1); });
         '''
         with tempfile.TemporaryDirectory() as tmp:

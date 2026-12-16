@@ -7,7 +7,7 @@
  * Карточки:  custom:boilernaya-heating-scheme-card | custom:boilernaya-water-scheme-card
  *            custom:boilernaya-zone-card (zone: 1..7)
  */
-const BNP_VERSION = "2.1.1";
+const BNP_VERSION = "2.1.2";
 
 /* ================================================================== темы, акценты, палитры, фоны */
 const THEMES = {
@@ -1742,13 +1742,19 @@ const VENT_MODE_ORDER = ["Импульсный", "По времени", "По а
 function ventilationModeSet(mode) {
   if (!mode || mode === "Выключено") return new Set();
   if (mode === "Непрерывно") return new Set([mode]);
-  if (mode === "Импульсный по времени") return new Set(["Импульсный", "По времени"]);
   return new Set(String(mode).split(" + ").filter(m => VENT_MODE_ORDER.includes(m)));
 }
 function ventilationModeValue(modes) {
   if (modes.has("Непрерывно")) return "Непрерывно";
   const selected = VENT_MODE_ORDER.filter(m => modes.has(m));
   return selected.length ? selected.join(" + ") : "Выключено";
+}
+
+function mergeVentilationHistory(points, localPoints) {
+  const rows = new Map();
+  for (const point of localPoints || []) if (Number.isFinite(point[0]) && Number.isFinite(point[1])) rows.set(point[0], point);
+  for (const point of points || []) if (Number.isFinite(point[0]) && Number.isFinite(point[1])) rows.set(point[0], point);
+  return [...rows.values()].sort((a, b) => a[0] - b[0]);
 }
 
 function ventilationShareSeries(ventilation, heating) {
@@ -1910,6 +1916,7 @@ class BoilernayaPanel extends HTMLElement {
       ref: d.ref !== undefined && d.ref !== "" ? +d.ref : null, spansEid: d.spans || null,
       derived: d.derived || null, secondaryEid: d.secondary || null,
       current: d.value !== undefined && d.value !== "" ? +d.value : null, unit: d.unit ?? unit, hours: this._lastHours || 24,
+      localHistory: d.localHistory === "1",
       data: null, loading: true, stamp: Date.now(), flip: this._ui.anim === "off" ? null : el.getBoundingClientRect()};
     this._render();
     this._loadChart();
@@ -1931,12 +1938,14 @@ class BoilernayaPanel extends HTMLElement {
     const c = this._chart; if (!c) return;
     c.loading = true; c.stamp = Date.now(); this._render();
     try {
-      let [data, sp, secondary] = await Promise.all([
+      let [data, sp, secondary, local] = await Promise.all([
         chartData(this._hass, c.eid, c.hours),
         c.spansEid ? chartData(this._hass, c.spansEid, c.hours) : null,
         c.secondaryEid ? chartData(this._hass, c.secondaryEid, c.hours) : null,
+        c.localHistory ? this._hass.callWS({type: "boilernaya/ventilation_history", entity_id: c.eid, hours: c.hours}).catch(() => null) : null,
       ]);
       if (this._chart !== c) return;
+      if (local?.points?.length) data = {...data, pts: mergeVentilationHistory(data.pts, local.points)};
       if (c.derived) {
         let points = data.pts || [];
         if (c.derived.includes("share")) {
@@ -2164,7 +2173,7 @@ class BoilernayaPanel extends HTMLElement {
       const action = available
         ? `data-chart="${source}" data-color="${metric.color}" data-title="${esc(metric.label + (hourly ? " · среднее за час" : ""))}"
            data-value="${value ?? ""}" data-unit="${esc(metric.unit)}" data-derived="${metric.key === "share" ? hourly ? "average-share" : "share" : hourly ? "average" : ""}"
-           ${metric.key === "share" ? `data-secondary="${houseLoss}"` : ""} role="button" tabindex="0" aria-label="Открыть историю: ${esc(metric.label)}"` : "";
+           ${metric.key === "share" ? `data-secondary="${houseLoss}"` : ""} ${metric.key !== "share" ? `data-local-history="1"` : ""} role="button" tabindex="0" aria-label="Открыть историю: ${esc(metric.label)}"` : "";
       const sub = metric.key === "share" && !houseLoss ? "Для сравнения нужен датчик K4 «Дом: теряет сейчас»"
         : (hourly ? "Скользящее среднее за 1 час" : "Мгновенное значение") + (available ? " · нажмите для истории" : "");
       return `<div class="card tile ${action ? "click" : ""}" data-vent-chart="${hourly ? "hourly" : "instant"}" data-vent-metric="${metric.key}" ${action}>
@@ -2185,6 +2194,7 @@ class BoilernayaPanel extends HTMLElement {
       <div class="grid g-hero" data-vent-charts="instant">${metrics.map(metric => chartCard(metric, false)).join("")}</div>
       <div class="sec">Средние за 1 час · история за 24 часа</div>
       <div class="grid g-hero" data-vent-charts="hourly">${metrics.map(metric => chartCard(metric, true)).join("")}</div>
+      <div class="card muted">Контроллер хранит почасовую историю расхода, кратности и теплопотерь в своей flash-памяти 30 суток и дополняет ею эти графики после перерыва связи с Home Assistant.</div>
       ${extra.length ? `
       <div class="sec">Датчики</div>
       <div class="card">${extra.map(([key, eid]) => this._row(ctx, eid, key.split("/")[1].replace(/^V\d+ /, ""))).join("")}</div>` : ""}`;
@@ -2205,7 +2215,7 @@ class BoilernayaPanel extends HTMLElement {
       ["Расписание и влажность", ["number/V07 ", "number/V08 ", "number/V09 ", "number/V10 ", "number/V19 ", "number/V20 "].map(vkey).filter(Boolean)],
     ];
     return lock.html + `<div class="card"><h3>Режимы работы</h3><div class="opt o3">${tiles}</div>
-      <div class="muted">Нажимайте плитки, чтобы включить один или несколько режимов. Выбранные автоматические режимы объединяются по «ИЛИ»: вытяжка работает, если сработал хотя бы один. «Непрерывно» и «Выключено» отменяют остальные. «Импульсный + По времени» даёт импульсы только внутри расписания. «По влажности» включает вытяжку выше порога и выключает её ниже порога минус гистерезис.</div></div>
+      <div class="muted">Нажимайте плитки, чтобы включить один или несколько режимов. Выбранные автоматические режимы объединяются по «ИЛИ»: вытяжка работает, если сработал хотя бы один. «Непрерывно» и «Выключено» отменяют остальные. «Импульсный + По времени» даёт импульсы только внутри расписания. «По влажности» включает вытяжку выше порога и выключает её ниже порога минус гистерезис. При потере связи с Home Assistant режимы и последние состояния внешних датчиков сохраняются; новые показания появятся после восстановления связи.</div></div>
       ${this._settingsGrid(ctx, sections, lock.locked)}
       <div class="card muted">Датчик влажности и остальные источники выбираются в приложении «Бойлерная» → «Настройки вентиляции».</div>`;
   }

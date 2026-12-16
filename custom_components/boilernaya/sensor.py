@@ -105,7 +105,7 @@ class VentilationHeatLossSensor(SensorEntity):
         self._flow_entity: str | None = None
         self._source_unsubs = []
         self._attr_unique_id = f"{hub.entry.entry_id}_ventilation_heat_loss"
-        self._attr_name = "Boilernaya ventilation heat loss"
+        self._attr_name = "Теплопотери на вентиляцию"
         self._attr_device_info = hub.device_info("ventilation")
 
     async def async_added_to_hass(self) -> None:
@@ -423,19 +423,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         ents.extend([
             VentilationHeatLossSensor(hub),
             VentilationSourceSensor(hub, "ventilation_indoor_temperature",
-                                    "Boilernaya ventilation indoor temperature",
+                                    "Температура в помещении для вентиляции",
                                     CONF_VENT_INSIDE_ENTITY, "°C", T),
             VentilationSourceSensor(hub, "ventilation_outdoor_temperature",
-                                    "Boilernaya ventilation outdoor temperature",
+                                    "Уличная температура для вентиляции",
                                     CONF_VENT_OUTSIDE_ENTITY, "°C", T),
             VentilationSourceSensor(hub, "ventilation_air_velocity",
-                                    "Boilernaya ventilation air velocity",
+                                    "Скорость воздуха в воздуховоде",
                                     CONF_VENT_SPEED_ENTITY, "m/s", W),
             VentilationSourceSensor(hub, "ventilation_measured_flow",
-                                    "Boilernaya ventilation measured flow",
+                                    "Измеренный расход воздуха",
                                     CONF_VENT_MEASURED_ENTITY, "m³/h", precision=1),
             VentilationSourceSensor(hub, "ventilation_humidity",
-                                    "Boilernaya ventilation humidity",
+                                    "Влажность для вентиляции",
                                     CONF_VENT_HUMIDITY_ENTITY, PERCENTAGE,
                                     SensorDeviceClass.HUMIDITY, precision=1),
         ])

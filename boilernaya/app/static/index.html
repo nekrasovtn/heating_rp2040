@@ -1055,7 +1055,7 @@ function ventControllerVisible(eid) {
   if (!id) return true;
   if (["V02", "V15", "V16", "V17"].includes(id)) return false;
   const mode = ventControlState("V02"), method = ventControlState("V18");
-  const modes = new Set(mode === "Импульсный по времени" ? ["Импульсный", "По времени"] : String(mode || "").split(" + "));
+  const modes = new Set(String(mode || "").split(" + "));
   if (id === "V03") return method === "По скорости и сечению";
   if (id === "V04" || id === "V05") return method === "По производительности вентилятора";
   if (id === "V07" || id === "V08") return modes.has("Импульсный");

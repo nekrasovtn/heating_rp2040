@@ -81,8 +81,7 @@ inline bool mode_request(const std::string &selected, bool presence, bool activi
                          unsigned start, unsigned end, unsigned elapsed,
                          unsigned run, unsigned idle) {
   if (selected == "Выключено") return false;
-  std::string modes = selected == "Импульсный по времени" ?
-      "Импульсный + По времени" : selected;
+  const std::string &modes = selected;
   if (has_mode(modes, "Непрерывно") || (has_mode(modes, "По присутствию") && presence) ||
       (has_mode(modes, "По активности") && activity)) return true;
   const bool scheduled = has_mode(modes, "По времени");

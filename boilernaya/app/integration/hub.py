@@ -19,6 +19,37 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Внутренние ключи ESPHome не меняем: от них зависят unique_id, панели и OTA.
+VENTILATION_ENTITY_NAMES = {
+    "select/V02 Режим вентиляции": "Режим вентиляции",
+    "number/V03 Свободное сечение воздуховода": "Свободное сечение воздуховода",
+    "number/V04 Производительность вентилятора": "Производительность вентилятора",
+    "number/V05 Самопроток выключенной вытяжки": "Самопроток выключенной вытяжки",
+    "number/V06 Объём помещений": "Объём помещений",
+    "number/V07 Длительность работы": "Длительность работы",
+    "number/V08 Длительность паузы": "Длительность паузы",
+    "number/V09 Начало расписания": "Начало расписания",
+    "number/V10 Конец расписания": "Конец расписания",
+    "binary_sensor/V11 Запрос вентиляции": "Запрос вентиляции",
+    "sensor/V12 Расход вытяжки": "Расход вытяжки",
+    "sensor/V13 Расчётная кратность воздухообмена": "Кратность воздухообмена",
+    "sensor/V14 Теплопотери на вентиляцию": "Теплопотери на вентиляцию",
+    "select/V18 Метод расчёта расхода": "Метод расчёта расхода",
+    "number/V19 Порог влажности": "Порог влажности",
+    "number/V20 Гистерезис влажности": "Гистерезис влажности",
+}
+
+
+def apply_ventilation_names(hass: HomeAssistant, device_id: str | None) -> None:
+    """Дать сущностям понятные имена, сохранив их entity_id и unique_id."""
+    if not device_id:
+        return
+    reg = er.async_get(hass)
+    for ent in er.async_entries_for_device(reg, device_id, include_disabled_entities=True):
+        name = VENTILATION_ENTITY_NAMES.get(esp_key(ent.unique_id))
+        if name and ent.name != name:
+            reg.async_update_entity(ent.entity_id, name=name)
+
 
 def esp_key(unique_id: str | None) -> str | None:
     """unique_id ESPHome вида '<MAC>/0/<домен>/<имя>' -> '<домен>/<имя>'."""
@@ -95,6 +126,7 @@ class Hub:
         self.vent: dict[str, str] = {}
         self.water: dict[str, str] = {}
         self.soft: dict[str, str] = {}
+        self.own: dict[str, str] = {}
         self.unsubs: list[Any] = []
         self.services: dict[str, Any] = {}   # подсистемы (notifier, load, energy, ...)
         self.live_update = False             # опции меняет переключатель на панели: без перезапуска
@@ -105,10 +137,16 @@ class Hub:
 
     def refresh_maps(self) -> None:
         d = self.entry.data
+        apply_ventilation_names(self.hass, d.get(CONF_VENTILATION_DEVICE))
         self.heat = device_entity_map(self.hass, d.get(CONF_HEATING_DEVICE))
         self.vent = device_entity_map(self.hass, d.get(CONF_VENTILATION_DEVICE))
         self.water = device_entity_map(self.hass, d.get(CONF_WATER_DEVICE))
         self.soft = device_entity_map(self.hass, d.get(CONF_SOFTENER_DEVICE))
+        reg = er.async_get(self.hass)
+        prefix = self.entry.entry_id + "_"
+        self.own = {ent.unique_id[len(prefix):]: ent.entity_id
+                    for ent in er.async_entries_for_config_entry(reg, self.entry.entry_id)
+                    if ent.unique_id.startswith(prefix)}
         _LOGGER.debug("Найдено сущностей: отопление %s, вода %s, умягчитель %s",
                       len(self.heat), len(self.water), len(self.soft))
 

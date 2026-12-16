@@ -80,7 +80,7 @@ int main() {
   assert(request("По присутствию + По влажности", false, 65.0f, true));
   assert(request("По присутствию + По влажности", true, 50.0f, false));
   assert(!request("По присутствию + По влажности", false, 50.0f, false));
-  assert(request("Импульсный по времени", false, 50.0f, false));
+  assert(request("Импульсный + По времени", false, 50.0f, false));
   assert(request("Непрерывно + По времени", false, 50.0f, false));
   assert(!request("Выключено", true, 65.0f, true));
 }
