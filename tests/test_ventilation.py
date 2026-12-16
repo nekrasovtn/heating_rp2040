@@ -163,15 +163,16 @@ class VentilationTests(TestCase):
               const spark = points => `<svg data-points="${points.length}"></svg>`;
               const step = 15 * 60 * 1000, now = Math.floor(Date.now() / step) * step;
               const series = values => values.map((value, index) => [now - (3 - index) * step, value]);
+              const pulse = [[now - 60 * 60000, 100], [now - 15 * 60000, 0], [now, 0]];
               const history = {
-                "sensor.flow": series([100, 200, 300, 400]),
+                "sensor.flow": pulse,
                 "sensor.ach": series([0.2, 0.4, 0.6, 0.8]),
                 "sensor.loss": series([200, 400, 600, 800]),
                 "sensor.house": series([2000, 2000, 2000, 2000])
               };
               const states = {
                 "binary_sensor.request": {state: "off", attributes: {}},
-                "sensor.flow": {state: "400", attributes: {unit_of_measurement: "m³/h"}},
+                "sensor.flow": {state: "0", attributes: {unit_of_measurement: "m³/h"}},
                 "sensor.ach": {state: "0.8", attributes: {unit_of_measurement: "1/h"}},
                 "sensor.loss": {state: "800", attributes: {unit_of_measurement: "W"}},
                 "sensor.house": {state: "2000", attributes: {unit_of_measurement: "W"}},
@@ -201,7 +202,13 @@ class VentilationTests(TestCase):
               const metrics = [...html.matchAll(/data-vent-metric="([^"]+)"/g)].map(match => match[1]);
               const interactive = (html.match(/data-chart="sensor[.]/g) || []).length;
               const derived = (html.match(/data-derived="(average|share|average-share)"/g) || []).length;
-              console.log(JSON.stringify({instant: count("instant"), hourly: count("hourly"), metrics, interactive, derived}));
+              const flowValues = source => [...source.matchAll(/<div class="card tile[\\s\\S]*?data-vent-metric="flow"[\\s\\S]*?<div class="val">([^<]+)/g)]
+                .map(match => match[1]);
+              const rendered = flowValues(html);
+              owner._hist.series = eid => eid === "sensor.flow" ? [[now, 0]] : [];
+              owner._ventLocal = {"sensor.flow": pulse.slice(0, 2)};
+              const fromLocal = flowValues(renderOverview.call(owner, ctx));
+              console.log(JSON.stringify({instant: count("instant"), hourly: count("hourly"), metrics, interactive, derived, rendered, fromLocal}));
             """
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "ventilation_panel_test.js"
@@ -214,6 +221,8 @@ class VentilationTests(TestCase):
         self.assertEqual(values["metrics"], ["flow", "ach", "loss", "share"] * 2)
         self.assertEqual(values["interactive"], 8)
         self.assertEqual(values["derived"], 5)
+        self.assertEqual(values["rendered"], ["0", "75"])
+        self.assertEqual(values["fromLocal"], ["0", "75"])
 
     def test_derived_chart_history_and_mode_combinations(self):
         node = shutil.which("node")
@@ -224,7 +233,10 @@ class VentilationTests(TestCase):
         start = panel.index("  async _loadChart() {")
         method = panel[start:panel.index("\n  _chartHtml()", start)].replace(
             "  async _loadChart() {", "async function loadChart() {", 1)
-        code = math + method + r'''
+        local_start = panel.index("  async _refreshVentLocal(force) {")
+        local_method = panel[local_start:panel.index("\n  _queue(force)", local_start)].replace(
+            "  async _refreshVentLocal(force) {", "async function refreshVentLocal(force) {", 1)
+        code = math + method + local_method + r'''
           const chartData = async (_hass, eid) => ({kind: "stat", band: [[1, 0, 1]],
             pts: eid === "sensor.loss" ? [[0, 100], [900000, 200], [1800000, 300], [2700000, 400]]
               : [[0, 1000], [2700000, 1000]]});
@@ -237,6 +249,15 @@ class VentilationTests(TestCase):
             if (ventilationModeValue(modes) !== "Импульсный + По времени + По присутствию") throw new Error("modes");
             const merged = mergeVentilationHistory([[0, 100]], [[0, 999], [3600000, 200]]);
             if (JSON.stringify(merged) !== JSON.stringify([[0, 100], [3600000, 200]])) throw new Error("local history");
+            const requests = [];
+            const localOwner = {
+              kind: "ventilation", _page: "v_overview", _ventLocalBusy: false, _ventLocalT: 0, _ventLocalKey: "",
+              _ctx: {cfg: {maps: {B: {}}}, vfind(prefix) { return {"sensor/V12": "sensor.flow", "sensor/V13": "sensor.ach", "sensor/V14": "sensor.loss"}[prefix]; }},
+              _hass: {async callWS(request) { requests.push(request); return {points: [[3600000, 100]]}; }}
+            };
+            if (!await refreshVentLocal.call(localOwner, false)) throw new Error("local refresh skipped");
+            if (requests.length !== 3 || requests.some(request => request.hours !== 24)) throw new Error("local requests");
+            if (localOwner._ventLocal["sensor.flow"][0][1] !== 100) throw new Error("local cache");
           })().catch(e => { console.error(e); process.exit(1); });
         '''
         with tempfile.TemporaryDirectory() as tmp:

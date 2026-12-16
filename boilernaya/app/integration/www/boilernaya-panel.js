@@ -7,7 +7,7 @@
  * Карточки:  custom:boilernaya-heating-scheme-card | custom:boilernaya-water-scheme-card
  *            custom:boilernaya-zone-card (zone: 1..7)
  */
-const BNP_VERSION = "2.1.3";
+const BNP_VERSION = "2.1.4";
 
 /* ================================================================== темы, акценты, палитры, фоны */
 const THEMES = {
@@ -1742,11 +1742,11 @@ function ventilationAverageSeries(points) {
     while (left + 1 < i && sorted[left + 1][0] <= start) left++;
     const from = Math.max(start, sorted[0][0]);
     const covered = t - from;
-    if (covered <= 0) return [t, value];
+    if (covered <= 0) return [t, null];
     let area = areas[i];
     if (from > sorted[0][0]) area -= areas[left] + sorted[left][1] * (from - sorted[left][0]);
     return [t, area / covered];
-  });
+  }).filter(([, value]) => Number.isFinite(value));
 }
 
 const VENT_MODE_ORDER = ["Импульсный", "По времени", "По активности", "По присутствию", "По влажности"];
@@ -1795,6 +1795,7 @@ class BoilernayaPanel extends HTMLElement {
     this._page = (location.hash || "").replace("#", "");
     this._used = new Set(); this._sig = ""; this._hist = new History(); this._pend = {}; this._timers = {};
     this._unlocked = 0; this._drawer = false; this._chart = null; this._compact = false;
+    this._ventLocal = {}; this._ventLocalKey = ""; this._ventLocalT = 0; this._ventLocalBusy = false;
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="root"></div>`;
     this._root = this.shadowRoot.querySelector(".root");
     this.shadowRoot.addEventListener("click", e => this._click(e));
@@ -1853,7 +1854,33 @@ class BoilernayaPanel extends HTMLElement {
     } catch (e) { this._err = e.message || String(e); }
     this._loading = false; this._queue(true);
   }
-  async _refreshHist(force) { if (this._hass && await this._hist.refresh(this._hass, force)) this._queue(true); }
+  async _refreshHist(force) {
+    if (!this._hass) return;
+    const [haChanged, localChanged] = await Promise.all([
+      this._hist.refresh(this._hass, force), this._refreshVentLocal(force),
+    ]);
+    if (haChanged || localChanged) this._queue(true);
+  }
+  /** Почасовой журнал ESP нужен и мини-карточкам, не только увеличенным графикам. */
+  async _refreshVentLocal(force) {
+    const ctx = this._ctx;
+    if (!ctx || this.kind !== "ventilation" || this._page !== "v_overview" || this._ventLocalBusy) return false;
+    const flow = ctx.vfind("sensor/V12"), ach = ctx.vfind("sensor/V13");
+    const loss = ctx.cfg.maps.B?.ventilation_heat_loss || ctx.vfind("sensor/V14");
+    const ids = [...new Set([flow, ach, loss].filter(Boolean))];
+    if (!ids.length) return false;
+    const key = ids.join("|");
+    if (!force && key === this._ventLocalKey && Date.now() - this._ventLocalT < 60000) return false;
+    this._ventLocalKey = key; this._ventLocalT = Date.now(); this._ventLocalBusy = true;
+    try {
+      const rows = await Promise.all(ids.map(entity_id => this._hass.callWS({
+        type: "boilernaya/ventilation_history", entity_id, hours: 24,
+      }).catch(() => null)));
+      if (key !== this._ventLocalKey) return false;
+      this._ventLocal = Object.fromEntries(ids.map((eid, i) => [eid, rows[i]?.points || []]));
+      return true;
+    } finally { this._ventLocalBusy = false; }
+  }
   _queue(force) {
     if (force) this._sig = "";
     if (this._raf) return;
@@ -2153,10 +2180,10 @@ class BoilernayaPanel extends HTMLElement {
     const request = req ? (ctx.st(req) || {}).state : null;
     const requestLabel = request === "on" ? "запрошено" : request === "off" ? "не запрошено" : "нет данных";
     const requestClass = request === "on" ? "heat" : request === "off" ? "ok" : "";
-    const flowSeries = flow ? this._hist.series(flow, this._hass) : [];
-    const achSeries = ach ? this._hist.series(ach, this._hass) : [];
+    const flowSeries = flow ? mergeVentilationHistory(this._hist.series(flow, this._hass), this._ventLocal?.[flow]) : [];
+    const achSeries = ach ? mergeVentilationHistory(this._hist.series(ach, this._hass), this._ventLocal?.[ach]) : [];
     const lossNow = loss ? ctx.num(loss) : null;
-    const lossSeries = loss ? this._hist.series(loss, this._hass) : [];
+    const lossSeries = loss ? mergeVentilationHistory(this._hist.series(loss, this._hass), this._ventLocal?.[loss]) : [];
     const houseState = houseLoss ? ctx.st(houseLoss) : null;
     const houseFactor = houseState?.attributes?.unit_of_measurement === "kW" ? 1000
       : houseState?.attributes?.unit_of_measurement === "W" ? 1 : null;
@@ -2186,6 +2213,7 @@ class BoilernayaPanel extends HTMLElement {
            data-value="${value ?? ""}" data-unit="${esc(metric.unit)}" data-derived="${metric.key === "share" ? hourly ? "average-share" : "share" : hourly ? "average" : ""}"
            ${metric.key === "share" ? `data-secondary="${houseLoss}"` : ""} ${metric.key !== "share" ? `data-local-history="1"` : ""} role="button" tabindex="0" aria-label="Открыть историю: ${esc(metric.label)}"` : "";
       const sub = metric.key === "share" && !houseLoss ? "Для сравнения нужен датчик K4 «Дом: теряет сейчас»"
+        : hourly && !points.length ? "Нет данных за последний час"
         : (hourly ? "Скользящее среднее за 1 час" : "Мгновенное значение") + (available ? " · нажмите для истории" : "");
       return `<div class="card tile ${action ? "click" : ""}" data-vent-chart="${hourly ? "hourly" : "instant"}" data-vent-metric="${metric.key}" ${action}>
         <div class="lbl">${ico(metric.icon)}${esc(metric.label)}</div>
