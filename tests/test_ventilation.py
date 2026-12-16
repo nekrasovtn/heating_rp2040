@@ -19,7 +19,7 @@ def load_server_helpers():
     tree = ast.parse(SERVER.read_text(encoding="utf-8"))
     functions = {"vent_inputs", "wrapper_text", "parse_wrapper", "generate_all",
                  "validate_vent_sources", "build_vent_groups", "_vent_label"}
-    constants = {"VENT_PROXY_ENTITIES", "VENT_SOURCE_OPTIONS", "VENT_SOURCE_UNITS",
+    constants = {"VENT_PROXY_ENTITIES", "VENT_PROXY_KEYS", "VENT_SOURCE_OPTIONS", "VENT_SOURCE_UNITS",
                  "VENT_KEYS", "PIN_KEYS", "BRINE_TYPE_KEYS", "BRINE_VAL_KEYS",
                  "BRINE_KEYS", "DASHBOARDS"}
     tree.body = [
@@ -61,31 +61,28 @@ class VentilationTests(TestCase):
         self.assertNotIn("binary_sensor.phone", text)
         self.assertNotIn("sensor.room", text)
         self.assertIn("source_vent_outside", self.helpers["vent_inputs"]({}))
+        self.assertIn("source_vent_humidity", self.helpers["vent_inputs"]({}))
+        proxies = dict(self.helpers["VENT_PROXY_ENTITIES"])
+        proxies["vent_inside"] = ("sensor", "sensor.ventiliatsiia_indoor_temperature")
+        text = self.helpers["wrapper_text"]("ventilation", self.versions, "vent", "Vent",
+                                            "esp32s3_n16r8", None, pins, proxies)
+        self.assertIn("entity_id: sensor.ventiliatsiia_indoor_temperature", text)
 
-    def test_runtime_source_selection_accepts_only_matching_ha_candidates(self):
-        candidates = {
-            "vent_activity": [{"entity_id": "binary_sensor.fan_request"}],
-            "temperature": [{"entity_id": "sensor.room", "unit": "°C"},
-                            {"entity_id": "sensor.room_f", "unit": "°F"}],
-            "wind": [{"entity_id": "sensor.duct_speed", "unit": "m/s"}],
-            "vent_flow": [{"entity_id": "sensor.airflow", "unit": "m³/h"}],
-        }
+    def test_runtime_source_selection_accepts_any_existing_ha_entity(self):
+        candidates = {"vent_entities": [
+            {"entity_id": "sensor.room_f", "unit": "°F"},
+            {"entity_id": "sensor.custom_humidity", "unit": "%"},
+            {"entity_id": "input_boolean.manual_vent"},
+        ]}
         selected = self.helpers["validate_vent_sources"]({
-            "vent_activity_entity": "binary_sensor.fan_request",
-            "vent_inside_entity": "sensor.room",
-            "vent_speed_entity": "sensor.duct_speed",
+            "vent_activity_entity": "input_boolean.manual_vent",
+            "vent_inside_entity": "sensor.room_f",
+            "vent_humidity_entity": "sensor.custom_humidity",
         }, candidates)
-        self.assertEqual(selected, {
-            "vent_activity_entity": "binary_sensor.fan_request",
-            "vent_inside_entity": "sensor.room",
-            "vent_speed_entity": "sensor.duct_speed",
-        })
+        self.assertEqual(selected["vent_humidity_entity"], "sensor.custom_humidity")
         with self.assertRaises(ValueError):
             self.helpers["validate_vent_sources"](
-                {"vent_inside_entity": "sensor.room_f"}, candidates)
-        with self.assertRaises(ValueError):
-            self.helpers["validate_vent_sources"](
-                {"vent_activity_entity": "sensor.airflow"}, candidates)
+                {"vent_activity_entity": "sensor.does_not_exist"}, candidates)
 
     def test_application_groups_flow_method_separately_from_mode(self):
         groups = self.helpers["build_vent_groups"]({
@@ -200,7 +197,9 @@ class VentilationTests(TestCase):
               const html = renderOverview.call(owner, ctx);
               const count = kind => (html.match(new RegExp(`data-vent-chart="${kind}"`, "g")) || []).length;
               const metrics = [...html.matchAll(/data-vent-metric="([^"]+)"/g)].map(match => match[1]);
-              console.log(JSON.stringify({instant: count("instant"), hourly: count("hourly"), metrics}));
+              const interactive = (html.match(/data-chart="sensor[.]/g) || []).length;
+              const derived = (html.match(/data-derived="(average|share|average-share)"/g) || []).length;
+              console.log(JSON.stringify({instant: count("instant"), hourly: count("hourly"), metrics, interactive, derived}));
             """
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "ventilation_panel_test.js"
@@ -211,6 +210,36 @@ class VentilationTests(TestCase):
         self.assertEqual(values["instant"], 4)
         self.assertEqual(values["hourly"], 4)
         self.assertEqual(values["metrics"], ["flow", "ach", "loss", "share"] * 2)
+        self.assertEqual(values["interactive"], 8)
+        self.assertEqual(values["derived"], 5)
+
+    def test_derived_chart_history_and_mode_combinations(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js not available")
+        panel = (ROOT / "frontend/panel/45-panel.js").read_text(encoding="utf-8")
+        math = panel[panel.index("function ventilationAverageSeries("):panel.index("\nclass BoilernayaPanel")]
+        start = panel.index("  async _loadChart() {")
+        method = panel[start:panel.index("\n  _chartHtml()", start)].replace(
+            "  async _loadChart() {", "async function loadChart() {", 1)
+        code = math + method + r'''
+          const chartData = async (_hass, eid) => ({kind: "stat", band: [[1, 0, 1]],
+            pts: eid === "sensor.loss" ? [[0, 100], [900000, 200], [1800000, 300], [2700000, 400]]
+              : [[0, 1000], [2700000, 1000]]});
+          (async () => {
+            const c = {eid: "sensor.loss", secondaryEid: "sensor.house", derived: "average-share", hours: 24};
+            const owner = {_chart: c, _hass: {states: {"sensor.house": {attributes: {unit_of_measurement: "W"}}}}, _render() {}};
+            await loadChart.call(owner);
+            if (c.data.pts.at(-1)[1] !== 25 || c.data.band !== null) throw new Error(JSON.stringify(c.data));
+            const modes = ventilationModeSet("Импульсный по времени"); modes.add("По присутствию");
+            if (ventilationModeValue(modes) !== "Импульсный + По времени + По присутствию") throw new Error("modes");
+          })().catch(e => { console.error(e); process.exit(1); });
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "derived_chart_test.js"
+            script.write_text(code, encoding="utf-8")
+            result = subprocess.run([node, str(script)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_dashboard_can_be_installed_alone(self):
         maps = {"H": {}, "W": {}, "V": {"sensor/V12": "sensor.flow", "select/V01": "select.mode"}}

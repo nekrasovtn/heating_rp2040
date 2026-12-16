@@ -50,6 +50,7 @@ CONF_VENT_INSIDE_ENTITY = "vent_inside_entity"
 CONF_VENT_OUTSIDE_ENTITY = "vent_outside_entity"
 CONF_VENT_SPEED_ENTITY = "vent_speed_entity"
 CONF_VENT_MEASURED_ENTITY = "vent_measured_entity"
+CONF_VENT_HUMIDITY_ENTITY = "vent_humidity_entity"
 # --- котёл и газ (0.10) ---
 CONF_BOILER_FUEL = "boiler_fuel"           # electric | gas
 CONF_BOILER_MODEL = "boiler_model"         # mizudo_m20th | custom (подставляет мощность и КПД)
@@ -123,6 +124,7 @@ DEFAULT_OPTIONS = {
     CONF_VENT_OUTSIDE_ENTITY: "",
     CONF_VENT_SPEED_ENTITY: "",
     CONF_VENT_MEASURED_ENTITY: "",
+    CONF_VENT_HUMIDITY_ENTITY: "",
     "zone_names": {},
     "texts": {},
     "water_texts": {},
@@ -135,7 +137,7 @@ LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_
                 CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES, CONF_WEATHER, CONF_WEATHER_INTERVAL, CONF_FORECAST_HOURS,
                 CONF_WIND_SENSOR, CONF_OUTDOOR_HA, CONF_SOLAR_SOURCE, CONF_SOLAR_SENSOR, CONF_SOLAR_LUX_FULL,
                 CONF_VENT_ACTIVITY_ENTITY, CONF_VENT_PRESENCE_ENTITY, CONF_VENT_INSIDE_ENTITY,
-                CONF_VENT_OUTSIDE_ENTITY, CONF_VENT_SPEED_ENTITY, CONF_VENT_MEASURED_ENTITY,
+                CONF_VENT_OUTSIDE_ENTITY, CONF_VENT_SPEED_ENTITY, CONF_VENT_MEASURED_ENTITY, CONF_VENT_HUMIDITY_ENTITY,
                 "texts", "water_texts", "alice_phrases", "alice_answers"}
 
 # --- сущности устройств: ключ = "<домен>/<имя на ESP>" (часть unique_id ESPHome) ---

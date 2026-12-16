@@ -7,7 +7,7 @@
  * Карточки:  custom:boilernaya-heating-scheme-card | custom:boilernaya-water-scheme-card
  *            custom:boilernaya-zone-card (zone: 1..7)
  */
-const BNP_VERSION = "2.1.0";
+const BNP_VERSION = "2.1.1";
 
 /* ================================================================== темы, акценты, палитры, фоны */
 const THEMES = {
@@ -1558,6 +1558,8 @@ select,input[type=time],input[type=number]{font:inherit;color:var(--ink);backgro
 .sw .pv{height:64px;position:relative}
 .sw .pv i{position:absolute;left:10px;right:10px;bottom:10px;height:20px;border-radius:8px;background:var(--card);border:1px solid var(--line)}
 .sw span{display:block;padding:6px 10px;font-size:12.5px;font-weight:650}
+button.sw{color:var(--ink);font:inherit;text-align:center;padding:8px;min-height:58px}
+button.sw:disabled{opacity:.5;cursor:default;transform:none}
 .dots{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}
 .dot{width:34px;height:34px;border-radius:50%;border:3px solid var(--solid);box-shadow:0 0 0 1px var(--line);cursor:pointer;transition:transform .15s,box-shadow .2s;position:relative}
 .dot.on{box-shadow:0 0 0 2px var(--ink)}.dot:hover{transform:scale(1.08)}
@@ -1728,19 +1730,25 @@ const PAGES = {
 function ventilationAverageSeries(points) {
   const sorted = (points || []).filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v))
     .sort((a, b) => a[0] - b[0]);
-  if (!sorted.length) return [];
-  const now = Date.now(), step = 15 * 60 * 1000;
-  const start = Math.max(now - 24 * 3600 * 1000, sorted[0][0]);
-  let source = 0;
-  const samples = [];
-  for (let t = Math.ceil(start / step) * step; t <= now; t += step) {
-    while (source + 1 < sorted.length && sorted[source + 1][0] <= t) source++;
-    if (sorted[source][0] <= t) samples.push([t, sorted[source][1]]);
-  }
-  return samples.map(([t], i) => {
-    const window = samples.slice(Math.max(0, i - 3), i + 1);
-    return [t, window.reduce((sum, point) => sum + point[1], 0) / window.length];
+  let first = 0, sum = 0;
+  return sorted.map(([t, value], i) => {
+    sum += value;
+    while (sorted[first][0] < t - 3600000) sum -= sorted[first++][1];
+    return [t, sum / (i - first + 1)];
   });
+}
+
+const VENT_MODE_ORDER = ["Импульсный", "По времени", "По активности", "По присутствию", "По влажности"];
+function ventilationModeSet(mode) {
+  if (!mode || mode === "Выключено") return new Set();
+  if (mode === "Непрерывно") return new Set([mode]);
+  if (mode === "Импульсный по времени") return new Set(["Импульсный", "По времени"]);
+  return new Set(String(mode).split(" + ").filter(m => VENT_MODE_ORDER.includes(m)));
+}
+function ventilationModeValue(modes) {
+  if (modes.has("Непрерывно")) return "Непрерывно";
+  const selected = VENT_MODE_ORDER.filter(m => modes.has(m));
+  return selected.length ? selected.join(" + ") : "Выключено";
 }
 
 function ventilationShareSeries(ventilation, heating) {
@@ -1755,7 +1763,9 @@ function ventilationShareSeries(ventilation, heating) {
     if (kind === "ventilation") ventLoss = value;
     else heatingLoss = value;
     if (ventLoss != null && ventLoss >= 0 && heatingLoss != null && heatingLoss > 0) {
-      points.push([t, ventLoss / heatingLoss * 100]);
+      const share = ventLoss / heatingLoss * 100;
+      if (points.length && points[points.length - 1][0] === t) points[points.length - 1][1] = share;
+      else points.push([t, share]);
     }
   }
   return points;
@@ -1774,7 +1784,7 @@ class BoilernayaPanel extends HTMLElement {
     this.shadowRoot.addEventListener("keydown", e => {
       if (e.key !== "Enter" && e.key !== " ") return;
       const el = e.composedPath()[0];
-      if (!el.matches?.(".heat-plan [role=button]")) return;
+      if (!el.matches?.(".heat-plan [role=button], [role=button][data-chart]")) return;
       e.preventDefault();
       this._click(e);
     });
@@ -1897,7 +1907,9 @@ class BoilernayaPanel extends HTMLElement {
     const unit = st ? (UNITS[st.attributes.unit_of_measurement] ?? st.attributes.unit_of_measurement ?? "") : "";
     this._chartEl = el;
     this._chart = {eid: d.chart, title: d.title || (st && st.attributes.friendly_name) || "", color: d.color || "acc",
-      ref: d.ref !== undefined && d.ref !== "" ? +d.ref : null, spansEid: d.spans || null, unit, hours: this._lastHours || 24,
+      ref: d.ref !== undefined && d.ref !== "" ? +d.ref : null, spansEid: d.spans || null,
+      derived: d.derived || null, secondaryEid: d.secondary || null,
+      current: d.value !== undefined && d.value !== "" ? +d.value : null, unit: d.unit ?? unit, hours: this._lastHours || 24,
       data: null, loading: true, stamp: Date.now(), flip: this._ui.anim === "off" ? null : el.getBoundingClientRect()};
     this._render();
     this._loadChart();
@@ -1919,16 +1931,31 @@ class BoilernayaPanel extends HTMLElement {
     const c = this._chart; if (!c) return;
     c.loading = true; c.stamp = Date.now(); this._render();
     try {
-      const [data, sp] = await Promise.all([chartData(this._hass, c.eid, c.hours), c.spansEid ? chartData(this._hass, c.spansEid, c.hours) : null]);
+      let [data, sp, secondary] = await Promise.all([
+        chartData(this._hass, c.eid, c.hours),
+        c.spansEid ? chartData(this._hass, c.spansEid, c.hours) : null,
+        c.secondaryEid ? chartData(this._hass, c.secondaryEid, c.hours) : null,
+      ]);
       if (this._chart !== c) return;
+      if (c.derived) {
+        let points = data.pts || [];
+        if (c.derived.includes("share")) {
+          const unit = this._hass.states[c.secondaryEid]?.attributes?.unit_of_measurement;
+          const factor = unit === "kW" ? 1000 : 1;
+          points = ventilationShareSeries(points, (secondary?.pts || []).map(([t, v]) => [t, v * factor]));
+        }
+        if (c.derived.includes("average")) points = ventilationAverageSeries(points);
+        data = {...data, pts: points, band: null, kind: "hist"};
+      }
       c.data = data; c.spans = sp ? sp.spans : null; c.dataHours = c.hours;
     } catch (e) { c.data = {pts: [], kind: "hist", err: e.message}; }
     c.loading = false; c.stamp = Date.now(); this._render();
   }
   _chartHtml() {
     const c = this._chart, st = this._hass.states[c.eid];
-    let cur = st ? st.state : "—"; const n = parseFloat(cur);
-    if (st && c.eid.startsWith("binary_sensor.")) cur = st.state === "on" ? "вкл" : "выкл";
+    let cur = c.current != null ? c.current : st ? st.state : "—"; const n = parseFloat(cur);
+    if (c.current != null) cur = fmtAuto(c.current);
+    else if (st && c.eid.startsWith("binary_sensor.")) cur = st.state === "on" ? "вкл" : "выкл";
     else if (Number.isFinite(n)) cur = fmtAuto(n);
     // размер графика не меняется между загрузкой и данными - ничего не прыгает
     const W = Math.min(980, Math.max(320, (this.clientWidth || 900) - 70)), Hc = W < 500 ? 240 : 300;
@@ -2048,6 +2075,16 @@ class BoilernayaPanel extends HTMLElement {
       case "hvac": h.callService("climate", "set_hvac_mode", {entity_id: d.eid, hvac_mode: d.mode}); break;
       case "preset": h.callService("climate", "set_preset_mode", {entity_id: d.eid, preset_mode: d.v}); break;
       case "select": if (el.tagName === "BUTTON") h.callService("select", "select_option", {entity_id: d.eid, option: d.v}); break;
+      case "vmode": {
+        const current = ventilationModeSet(h.states[d.eid]?.state);
+        if (d.v === "Выключено" || d.v === "Непрерывно") {
+          current.clear();
+          if (d.v !== "Выключено") current.add(d.v);
+        } else if (current.has(d.v)) current.delete(d.v);
+        else { current.delete("Непрерывно"); current.add(d.v); }
+        h.callService("select", "select_option", {entity_id: d.eid, option: ventilationModeValue(current)});
+        break;
+      }
       case "press": if (!d.confirm || confirm(d.confirm)) h.callService("button", "press", {entity_id: d.eid}); break;
       case "lock":
         if (d.eid) h.callService("switch", d.v === "on" ? "turn_on" : "turn_off", {entity_id: d.eid});
@@ -2122,10 +2159,14 @@ class BoilernayaPanel extends HTMLElement {
     const chartCard = (metric, hourly) => {
       const points = hourly ? ventilationAverageSeries(metric.series) : metric.series;
       const value = hourly ? (points.length ? points[points.length - 1][1] : null) : metric.now;
-      const action = !hourly && metric.eid
-        ? `data-chart="${metric.eid}" data-color="${metric.color}" data-title="${esc(metric.label)}"` : "";
+      const source = metric.key === "share" ? loss : metric.eid;
+      const available = source && (metric.key !== "share" || houseLoss);
+      const action = available
+        ? `data-chart="${source}" data-color="${metric.color}" data-title="${esc(metric.label + (hourly ? " · среднее за час" : ""))}"
+           data-value="${value ?? ""}" data-unit="${esc(metric.unit)}" data-derived="${metric.key === "share" ? hourly ? "average-share" : "share" : hourly ? "average" : ""}"
+           ${metric.key === "share" ? `data-secondary="${houseLoss}"` : ""} role="button" tabindex="0" aria-label="Открыть историю: ${esc(metric.label)}"` : "";
       const sub = metric.key === "share" && !houseLoss ? "Для сравнения нужен датчик K4 «Дом: теряет сейчас»"
-        : hourly ? "Скользящее среднее за 1 час" : "Мгновенное значение";
+        : (hourly ? "Скользящее среднее за 1 час" : "Мгновенное значение") + (available ? " · нажмите для истории" : "");
       return `<div class="card tile ${action ? "click" : ""}" data-vent-chart="${hourly ? "hourly" : "instant"}" data-vent-metric="${metric.key}" ${action}>
         <div class="lbl">${ico(metric.icon)}${esc(metric.label)}</div>
         <div class="val">${fmt(value, metric.d)}<small>${esc(metric.unit)}</small></div><div class="sub">${sub}</div>
@@ -2150,10 +2191,23 @@ class BoilernayaPanel extends HTMLElement {
   }
   _p_v_controls(ctx) {
     const lock = this._lockbar(ctx);
-    const key = Object.keys(ctx.cfg.maps.V || {}).find(k => k.startsWith("select/V02 "));
+    const maps = ctx.cfg.maps.V || {};
+    const key = Object.keys(maps).find(k => k.startsWith("select/V02 "));
     if (!key) return lock.html + `<div class="card"><h3>Настройки</h3><div class="muted">Режим вентиляции не найден.</div></div>`;
-    return lock.html + `<div class="card"><h3>Режим работы</h3>${this._ctl(ctx, "V:" + key, lock.locked, "Режим вентиляции")}
-      <div class="muted">Метод расхода, параметры и источники датчиков настраиваются во вкладке приложения «Настройки вентиляции».</div></div>`;
+    const eid = maps[key], mode = ctx.st(eid)?.state, selected = ventilationModeSet(mode);
+    const tiles = ["Выключено", "Непрерывно", ...VENT_MODE_ORDER].map(m => {
+      const on = m === "Выключено" ? !selected.size : selected.has(m);
+      return `<button class="sw ${on ? "on" : ""}" data-act="vmode" data-eid="${eid}" data-v="${m}" aria-pressed="${on}" ${lock.locked ? "disabled" : ""}>${m}</button>`;
+    }).join("");
+    const vkey = prefix => { const k = Object.keys(maps).find(x => x.startsWith(prefix)); return k ? "V:" + k : null; };
+    const sections = [
+      ["Расход и помещение", ["select/V18 ", "number/V03 ", "number/V04 ", "number/V05 ", "number/V06 "].map(vkey).filter(Boolean)],
+      ["Расписание и влажность", ["number/V07 ", "number/V08 ", "number/V09 ", "number/V10 ", "number/V19 ", "number/V20 "].map(vkey).filter(Boolean)],
+    ];
+    return lock.html + `<div class="card"><h3>Режимы работы</h3><div class="opt o3">${tiles}</div>
+      <div class="muted">Нажимайте плитки, чтобы включить один или несколько режимов. Выбранные автоматические режимы объединяются по «ИЛИ»: вытяжка работает, если сработал хотя бы один. «Непрерывно» и «Выключено» отменяют остальные. «Импульсный + По времени» даёт импульсы только внутри расписания. «По влажности» включает вытяжку выше порога и выключает её ниже порога минус гистерезис.</div></div>
+      ${this._settingsGrid(ctx, sections, lock.locked)}
+      <div class="card muted">Датчик влажности и остальные источники выбираются в приложении «Бойлерная» → «Настройки вентиляции».</div>`;
   }
   _tile(ctx, o) { return tileHtml(ctx, this._hist, o); }
   _row(ctx, eid, label, kind = "") {

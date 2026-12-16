@@ -57,4 +57,45 @@ inline bool pulse(unsigned elapsed_minutes, unsigned run_minutes, unsigned idle_
   return elapsed_minutes % (run_minutes + idle_minutes) < run_minutes;
 }
 
+inline bool has_mode(const std::string &modes, const std::string &wanted) {
+  size_t start = 0;
+  while (start <= modes.size()) {
+    size_t end = modes.find(" + ", start);
+    if (end == std::string::npos) end = modes.size();
+    if (modes.compare(start, end - start, wanted) == 0) return true;
+    start = end + 3;
+  }
+  return false;
+}
+
+inline bool humidity_request(float humidity, float threshold, float hysteresis, bool latched) {
+  if (!std::isfinite(humidity) || !std::isfinite(threshold) || !std::isfinite(hysteresis)) return false;
+  if (humidity >= threshold) return true;
+  if (humidity <= threshold - hysteresis) return false;
+  return latched;
+}
+
+inline bool mode_request(const std::string &selected, bool presence, bool activity,
+                         float humidity, float humidity_threshold, float humidity_hysteresis,
+                         bool humidity_latched, bool time_valid, unsigned minute,
+                         unsigned start, unsigned end, unsigned elapsed,
+                         unsigned run, unsigned idle) {
+  if (selected == "Выключено") return false;
+  std::string modes = selected == "Импульсный по времени" ?
+      "Импульсный + По времени" : selected;
+  if (has_mode(modes, "Непрерывно") || (has_mode(modes, "По присутствию") && presence) ||
+      (has_mode(modes, "По активности") && activity)) return true;
+  const bool scheduled = has_mode(modes, "По времени");
+  bool pulsed = has_mode(modes, "Импульсный");
+  if (scheduled && time_valid && in_schedule(minute, start, end)) {
+    if (!pulsed) return true;
+    elapsed = (minute + 1440 - start) % 1440;
+  } else if (scheduled) {
+    pulsed = false;
+  }
+  if (pulsed && pulse(elapsed, run, idle)) return true;
+  return has_mode(modes, "По влажности") &&
+      humidity_request(humidity, humidity_threshold, humidity_hysteresis, humidity_latched);
+}
+
 }  // namespace ventilation

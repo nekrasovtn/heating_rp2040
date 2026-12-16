@@ -64,6 +64,7 @@ VENT_PROXY_ENTITY_IDS = {
     "sensor.boilernaya_ventilation_outdoor_temperature",
     "sensor.boilernaya_ventilation_air_velocity",
     "sensor.boilernaya_ventilation_measured_flow",
+    "sensor.boilernaya_ventilation_humidity",
 }
 
 
@@ -330,7 +331,7 @@ async def collect() -> dict:
              "current_temperature", "hvac_action", "target_temp_low")
     cand = {"energy": [], "power": [], "media_player": [], "weather": [],
             "temperature": [], "illuminance": [], "wind": [], "percent": [], "voltage": [], "current": [],
-            "vent_presence": [], "vent_activity": [], "vent_flow": []}
+            "vent_presence": [], "vent_activity": [], "vent_flow": [], "vent_entities": []}
     for s in states:
         if s["entity_id"] in vent_proxy_ids:
             continue
@@ -338,6 +339,7 @@ async def collect() -> dict:
         dom = s["entity_id"].split(".")[0]
         row = {"entity_id": s["entity_id"], "name": a.get("friendly_name", s["entity_id"]),
                "state": s.get("state"), "unit": a.get("unit_of_measurement")}
+        cand["vent_entities"].append(row)
         if dom in ("person", "device_tracker", "group"):
             cand["vent_presence"].append(row)
         if dom in ("binary_sensor", "input_boolean", "group"):
@@ -843,6 +845,13 @@ VENT_PROXY_ENTITIES = {
     "vent_outside": ("sensor", "sensor.boilernaya_ventilation_outdoor_temperature"),
     "vent_speed": ("sensor", "sensor.boilernaya_ventilation_air_velocity"),
     "vent_measured": ("sensor", "sensor.boilernaya_ventilation_measured_flow"),
+    "vent_humidity": ("sensor", "sensor.boilernaya_ventilation_humidity"),
+}
+VENT_PROXY_KEYS = {
+    "vent_presence": "ventilation_presence", "vent_activity": "ventilation_activity",
+    "vent_inside": "ventilation_indoor_temperature", "vent_outside": "ventilation_outdoor_temperature",
+    "vent_speed": "ventilation_air_velocity", "vent_measured": "ventilation_measured_flow",
+    "vent_humidity": "ventilation_humidity",
 }
 VENT_KEYS = ("vent_pin", "vent_inverted")
 PIN_KEYS = VENT_KEYS + ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
@@ -961,11 +970,12 @@ def esp_wrappers(ver: dict | None) -> list[dict]:
     return res
 
 
-def vent_inputs(pins: dict) -> str:
+def vent_inputs(pins: dict, proxy_entities: dict | None = None) -> str:
     lines = []
+    entities = proxy_entities or VENT_PROXY_ENTITIES
     for group in ("sensor", "text_sensor"):
         inputs = []
-        for key, (entity_group, entity_id) in VENT_PROXY_ENTITIES.items():
+        for key, (entity_group, entity_id) in entities.items():
             if entity_group != group:
                 continue
             value = '(x == "on")' if group == "text_sensor" else "x"
@@ -978,7 +988,7 @@ def vent_inputs(pins: dict) -> str:
 
 
 def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, board: str,
-                 rp_url: str | None, pins: dict | None = None) -> str:
+                 rp_url: str | None, pins: dict | None = None, proxy_entities: dict | None = None) -> str:
     return ("# Файл устройства создан приложением «Бойлерная». Сама прошивка - в папке boilernaya/\n"
             "# (обновляется с GitHub). Здесь только имя устройства, плата и адреса.\n"
             "substitutions:\n"
@@ -992,7 +1002,7 @@ def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, boa
             f"  board: !include boilernaya/boards/{board}.yaml\n"
             f"  boilernaya: !include boilernaya/{ver[role]['file']}\n"
             + ("".join(brine_packages(pins or {})) if role == "water-softener" else "")
-            + (vent_inputs(pins or {}) if role == "ventilation" else ""))
+            + (vent_inputs(pins or {}, proxy_entities) if role == "ventilation" else ""))
 
 
 def upgrade_wrappers(ver: dict) -> list[str]:
@@ -1133,7 +1143,17 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         if valve_model not in [x.get("id") for x in ver.get("valves", [])]:
             raise HAError("valve", "Неизвестная модель клапана")
         pins["valve_model"] = valve_model
-    wrapper = wrapper_text(role, ver, device_name, friendly_name, board, rp_url, pins)
+    proxy_entities = None
+    if role == "ventilation":
+        try:
+            own = (await collect())["maps"]["B"]
+            proxy_entities = {
+                key: (group, own.get(VENT_PROXY_KEYS[key], fallback))
+                for key, (group, fallback) in VENT_PROXY_ENTITIES.items()
+            }
+        except (HAError, KeyError, TypeError):
+            LOG.warning("Не удалось получить фактические proxy-сущности вентиляции; используются стандартные ID")
+    wrapper = wrapper_text(role, ver, device_name, friendly_name, board, rp_url, pins, proxy_entities)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(wrapper)
     return {"config": config, "device_name": device_name, "version": ver[role]["version"],
@@ -1302,12 +1322,13 @@ async def api_settings(req):
 
 
 VENT_SOURCE_OPTIONS = {
-    "vent_activity_entity": "vent_activity",
-    "vent_presence_entity": "vent_presence",
-    "vent_inside_entity": "temperature",
-    "vent_outside_entity": "temperature",
-    "vent_speed_entity": "wind",
-    "vent_measured_entity": "vent_flow",
+    "vent_activity_entity": "vent_entities",
+    "vent_presence_entity": "vent_entities",
+    "vent_inside_entity": "vent_entities",
+    "vent_outside_entity": "vent_entities",
+    "vent_speed_entity": "vent_entities",
+    "vent_measured_entity": "vent_entities",
+    "vent_humidity_entity": "vent_entities",
 }
 VENT_SOURCE_UNITS = {
     "vent_inside_entity": ("°C", "℃"),
@@ -1326,10 +1347,7 @@ def validate_vent_sources(sources: dict, candidates: dict) -> dict:
         if not candidate_type or not isinstance(entity_id, str):
             raise ValueError("Неизвестный источник вентиляции")
         entity_id = entity_id.strip()
-        available = {
-            item["entity_id"] for item in candidates.get(candidate_type, [])
-            if key not in VENT_SOURCE_UNITS or item.get("unit") in VENT_SOURCE_UNITS[key]
-        }
+        available = {item["entity_id"] for item in candidates.get(candidate_type, [])}
         if entity_id and entity_id not in available:
             raise ValueError("Выберите подходящую сущность Home Assistant")
         checked[key] = entity_id

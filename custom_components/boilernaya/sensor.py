@@ -15,6 +15,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
+    CONF_VENT_HUMIDITY_ENTITY,
     CONF_VENT_INSIDE_ENTITY,
     CONF_VENT_MEASURED_ENTITY,
     CONF_VENT_OUTSIDE_ENTITY,
@@ -433,6 +434,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             VentilationSourceSensor(hub, "ventilation_measured_flow",
                                     "Boilernaya ventilation measured flow",
                                     CONF_VENT_MEASURED_ENTITY, "m³/h", precision=1),
+            VentilationSourceSensor(hub, "ventilation_humidity",
+                                    "Boilernaya ventilation humidity",
+                                    CONF_VENT_HUMIDITY_ENTITY, PERCENTAGE,
+                                    SensorDeviceClass.HUMIDITY, precision=1),
         ])
     if hub.has_heating:
         ents += _heating_sensors(hub)

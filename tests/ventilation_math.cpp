@@ -65,4 +65,22 @@ int main() {
       "Не выбран", false, nan, nan, nan, nan, nan);
   assert(std::isnan(ventilation::changes_per_hour(no_flow, 360.0f)));
   assert(std::isnan(ventilation::heating_loss_w(no_flow, 21.0f, 0.0f)));
+
+  assert(ventilation::has_mode("Импульсный + По присутствию", "По присутствию"));
+  assert(!ventilation::has_mode("Импульсный + По присутствию", "По времени"));
+  assert(ventilation::humidity_request(61.0f, 60.0f, 5.0f, false));
+  assert(ventilation::humidity_request(58.0f, 60.0f, 5.0f, true));
+  assert(!ventilation::humidity_request(55.0f, 60.0f, 5.0f, true));
+  assert(!ventilation::humidity_request(nan, 60.0f, 5.0f, true));
+
+  auto request = [](const std::string &mode, bool presence, float humidity, bool latched) {
+    return ventilation::mode_request(mode, presence, false, humidity, 60.0f, 5.0f,
+                                     latched, true, 600, 480, 1320, 1, 10, 20);
+  };
+  assert(request("По присутствию + По влажности", false, 65.0f, true));
+  assert(request("По присутствию + По влажности", true, 50.0f, false));
+  assert(!request("По присутствию + По влажности", false, 50.0f, false));
+  assert(request("Импульсный по времени", false, 50.0f, false));
+  assert(request("Непрерывно + По времени", false, 50.0f, false));
+  assert(!request("Выключено", true, 65.0f, true));
 }

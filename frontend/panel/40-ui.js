@@ -108,6 +108,8 @@ select,input[type=time],input[type=number]{font:inherit;color:var(--ink);backgro
 .sw .pv{height:64px;position:relative}
 .sw .pv i{position:absolute;left:10px;right:10px;bottom:10px;height:20px;border-radius:8px;background:var(--card);border:1px solid var(--line)}
 .sw span{display:block;padding:6px 10px;font-size:12.5px;font-weight:650}
+button.sw{color:var(--ink);font:inherit;text-align:center;padding:8px;min-height:58px}
+button.sw:disabled{opacity:.5;cursor:default;transform:none}
 .dots{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}
 .dot{width:34px;height:34px;border-radius:50%;border:3px solid var(--solid);box-shadow:0 0 0 1px var(--line);cursor:pointer;transition:transform .15s,box-shadow .2s;position:relative}
 .dot.on{box-shadow:0 0 0 2px var(--ink)}.dot:hover{transform:scale(1.08)}

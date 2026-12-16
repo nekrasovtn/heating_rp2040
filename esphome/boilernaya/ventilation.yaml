@@ -11,7 +11,7 @@ esphome:
     - boilernaya/ventilation.h
   project:
     name: "V01 nekrasovtn.boilernaya_ventilation"
-    version: 0.1.3
+    version: 0.1.4
 
 logger:
   hardware_uart: UART0
@@ -23,7 +23,8 @@ api:
     - lambda: |-
         if (client_info.rfind("Home Assistant", 0) != 0) return;
         id(vent_presence) = id(vent_activity) = false;
-        id(vent_measured) = id(vent_speed) = id(vent_inside) = id(vent_outside) = NAN;
+        id(vent_measured) = id(vent_speed) = id(vent_inside) = id(vent_outside) = id(vent_humidity) = NAN;
+        id(vent_humidity_latched) = false;
   encryption:
     key: !secret boilernaya_ventilation_api_key
 
@@ -51,7 +52,29 @@ select:
     id: vent_mode
     optimistic: true
     restore_value: true
-    options: ["Выключено", "Непрерывно", "Импульсный", "По времени", "Импульсный по времени", "По активности", "По присутствию"]
+    options: ["Выключено", "Непрерывно", "Импульсный", "По времени", "Импульсный по времени", "По активности", "По присутствию", "По влажности",
+      "Непрерывно + Импульсный", "Непрерывно + По времени", "Непрерывно + По активности", "Непрерывно + По присутствию", "Непрерывно + По влажности",
+      "Импульсный + По времени", "Импульсный + По активности", "Импульсный + По присутствию", "Импульсный + По влажности",
+      "По времени + По активности", "По времени + По присутствию", "По времени + По влажности", "По активности + По присутствию",
+      "По активности + По влажности", "По присутствию + По влажности",
+      "Непрерывно + Импульсный + По времени", "Непрерывно + Импульсный + По активности", "Непрерывно + Импульсный + По присутствию",
+      "Непрерывно + Импульсный + По влажности", "Непрерывно + По времени + По активности", "Непрерывно + По времени + По присутствию",
+      "Непрерывно + По времени + По влажности", "Непрерывно + По активности + По присутствию", "Непрерывно + По активности + По влажности",
+      "Непрерывно + По присутствию + По влажности", "Импульсный + По времени + По активности", "Импульсный + По времени + По присутствию",
+      "Импульсный + По времени + По влажности", "Импульсный + По активности + По присутствию", "Импульсный + По активности + По влажности",
+      "Импульсный + По присутствию + По влажности", "По времени + По активности + По присутствию", "По времени + По активности + По влажности",
+      "По времени + По присутствию + По влажности", "По активности + По присутствию + По влажности",
+      "Непрерывно + Импульсный + По времени + По активности", "Непрерывно + Импульсный + По времени + По присутствию",
+      "Непрерывно + Импульсный + По времени + По влажности", "Непрерывно + Импульсный + По активности + По присутствию",
+      "Непрерывно + Импульсный + По активности + По влажности", "Непрерывно + По времени + По активности + По присутствию",
+      "Непрерывно + По времени + По активности + По влажности", "Непрерывно + По времени + По присутствию + По влажности",
+      "Непрерывно + По активности + По присутствию + По влажности", "Импульсный + По времени + По активности + По присутствию",
+      "Импульсный + По времени + По активности + По влажности", "Импульсный + По времени + По присутствию + По влажности",
+      "Импульсный + По активности + По присутствию + По влажности", "По времени + По активности + По присутствию + По влажности",
+      "Непрерывно + Импульсный + По времени + По активности + По присутствию", "Непрерывно + Импульсный + По времени + По активности + По влажности",
+      "Непрерывно + Импульсный + По времени + По присутствию + По влажности", "Непрерывно + Импульсный + По активности + По присутствию + По влажности",
+      "Непрерывно + По времени + По активности + По присутствию + По влажности", "Импульсный + По времени + По активности + По присутствию + По влажности",
+      "Непрерывно + Импульсный + По времени + По активности + По присутствию + По влажности"]
     initial_option: "Выключено"
 
   - platform: template
@@ -78,6 +101,8 @@ globals:
   - {id: vent_outside, type: float, initial_value: 'NAN'}
   - {id: vent_measured, type: float, initial_value: 'NAN'}
   - {id: vent_speed, type: float, initial_value: 'NAN'}
+  - {id: vent_humidity, type: float, initial_value: 'NAN'}
+  - {id: vent_humidity_latched, type: bool, initial_value: 'false'}
 
 number:
   - platform: template
@@ -168,6 +193,46 @@ number:
     restore_value: true
     optimistic: true
     mode: box
+  - platform: template
+    id: vent_humidity_threshold
+    name: "V19 Порог влажности"
+    unit_of_measurement: "%"
+    min_value: 30
+    max_value: 95
+    step: 1
+    initial_value: 60
+    restore_value: true
+    optimistic: true
+    mode: box
+  - platform: template
+    id: vent_humidity_hysteresis
+    name: "V20 Гистерезис влажности"
+    unit_of_measurement: "%"
+    min_value: 1
+    max_value: 30
+    step: 1
+    initial_value: 5
+    restore_value: true
+    optimistic: true
+    mode: box
+interval:
+  - interval: 5s
+    then:
+      - binary_sensor.template.publish:
+          id: vent_request
+          state: !lambda |-
+            auto now = id(vent_clock).now();
+            bool humidity_on = ventilation::humidity_request(
+                id(vent_humidity), id(vent_humidity_threshold).state,
+                id(vent_humidity_hysteresis).state, id(vent_humidity_latched));
+            id(vent_humidity_latched) = humidity_on;
+            return ventilation::mode_request(
+                id(vent_mode).current_option(), id(vent_presence), id(vent_activity),
+                id(vent_humidity), id(vent_humidity_threshold).state,
+                id(vent_humidity_hysteresis).state, humidity_on, now.is_valid(),
+                now.hour * 60 + now.minute, id(vent_start).state, id(vent_end).state,
+                millis() / 60000UL, id(vent_run).state, id(vent_idle).state);
+
 binary_sensor:
   - platform: template
     id: vent_request
@@ -182,24 +247,6 @@ binary_sensor:
               - switch.turn_on: exhaust_relay
             else:
               - switch.turn_off: exhaust_relay
-    lambda: |-
-      auto mode = id(vent_mode).current_option();
-      if (mode == "Непрерывно") return true;
-      if (mode == "Выключено") return false;
-      if (mode == "По присутствию") return id(vent_presence);
-      if (mode == "По активности") return id(vent_activity);
-      auto now = id(vent_clock).now();
-      bool scheduled = mode == "По времени" || mode == "Импульсный по времени";
-      if (!scheduled && mode != "Импульсный") return false;
-      unsigned elapsed = millis() / 60000UL;
-      if (scheduled) {
-        if (!now.is_valid()) return false;
-        unsigned minute = now.hour * 60 + now.minute;
-        unsigned start = id(vent_start).state;
-        if (!ventilation::in_schedule(minute, start, id(vent_end).state)) return false;
-        elapsed = (minute + 1440 - start) % 1440;
-      }
-      return mode == "По времени" || ventilation::pulse(elapsed, id(vent_run).state, id(vent_idle).state);
 
 sensor:
   - platform: template
