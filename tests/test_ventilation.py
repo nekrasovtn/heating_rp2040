@@ -152,6 +152,35 @@ class VentilationTests(TestCase):
         self.assertEqual(values["share"][-1][1], 20)
         self.assertTrue(all(point[1] >= 0 for point in values["share"]))
 
+    def test_chart_thinning_preserves_extrema_and_time_weighted_average(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js not available")
+        charts = (ROOT / "frontend/panel/20-charts.js").read_text(encoding="utf-8")
+        start = charts.index("function thin(")
+        end = charts.index("\n/** Мини-график", start)
+        code = charts[start:end] + r'''
+          const hour = 3600000, points = [];
+          for (let t = 0; t <= 24 * hour; t += 300000) points.push([t, (t / 300000) % 2 ? 100 : 0]);
+          const reduced = thin(points, 48);
+          const pulse = chartSummary([[0, 100], [45 * 60000, 0], [hour, 0]], 0, hour, true);
+          const carried = chartSummary([[-15 * 60000, 100], [15 * 60000, 0], [hour, 0]], 0, hour, true);
+          console.log(JSON.stringify({reduced, pulse, carried}));
+        '''
+        result = subprocess.run([node, "-e", " ".join(code.splitlines())],
+                                check=True, capture_output=True, text=True)
+        values = json.loads(result.stdout)
+        reduced = values["reduced"]
+        self.assertLessEqual(len(reduced), 50)
+        self.assertEqual(reduced[0], [0, 0])
+        self.assertEqual(reduced[-1], [86400000, 0])
+        self.assertEqual(min(point[1] for point in reduced), 0)
+        self.assertEqual(max(point[1] for point in reduced), 100)
+        self.assertAlmostEqual(values["pulse"]["avg"], 75)
+        self.assertEqual(values["pulse"]["min"], 0)
+        self.assertEqual(values["pulse"]["max"], 100)
+        self.assertAlmostEqual(values["carried"]["avg"], 25)
+
     def test_ventilation_panel_renders_four_instant_and_four_hourly_graphs(self):
         node = shutil.which("node")
         if not node:

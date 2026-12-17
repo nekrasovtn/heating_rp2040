@@ -7,5 +7,5 @@
  * Карточки:  custom:boilernaya-heating-scheme-card | custom:boilernaya-water-scheme-card
  *            custom:boilernaya-zone-card (zone: 1..7)
  */
-const BNP_VERSION = "2.1.5";
+const BNP_VERSION = "2.1.6";
 

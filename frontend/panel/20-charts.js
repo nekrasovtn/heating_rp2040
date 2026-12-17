@@ -24,18 +24,57 @@ function linePath(P, smooth) {
   }
   return d;
 }
-/** Прореживание: не больше max точек (по среднему в корзине), чтобы плавная линия не дрожала. */
+/** Прореживание с сохранением экстремумов: усреднение здесь недопустимо —
+  * оно стирает нули и пики импульсных сигналов. В каждой корзине оставляем
+  * минимум и максимум в исходном хронологическом порядке. */
 function thin(pts, max) {
   if (pts.length <= max) return pts;
-  const t0 = pts[0][0], t1 = pts[pts.length - 1][0], step = (t1 - t0) / max, out = [];
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+  const buckets = Math.max(1, Math.floor(max / 2)), step = (t1 - t0) / buckets, out = [];
   let i = 0;
-  for (let b = 0; b < max; b++) {
-    const end = t0 + (b + 1) * step; let s = 0, c = 0, tt = 0;
-    while (i < pts.length && pts[i][0] <= end) { s += pts[i][1]; tt += pts[i][0]; c++; i++; }
-    if (c) out.push([tt / c, s / c]);
+  for (let b = 0; b < buckets; b++) {
+    const end = t0 + (b + 1) * step, start = i;
+    while (i < pts.length && (b === buckets - 1 ? pts[i][0] <= t1 : pts[i][0] < end)) i++;
+    if (i === start) continue;
+    let lo = pts[start], hi = pts[start];
+    for (let j = start + 1; j < i; j++) {
+      if (pts[j][1] < lo[1]) lo = pts[j];
+      if (pts[j][1] > hi[1]) hi = pts[j];
+    }
+    if (lo === hi) out.push(lo);
+    else if (lo[0] <= hi[0]) out.push(lo, hi); else out.push(hi, lo);
   }
-  if (out.length && out[out.length - 1][0] < t1) out.push(pts[pts.length - 1]);
+  if (out[0] !== pts[0]) out.unshift(pts[0]);
+  if (out[out.length - 1] !== pts[pts.length - 1]) out.push(pts[pts.length - 1]);
   return out;
+}
+
+/** Итоги именно за видимый период. Для сырых состояний среднее взвешивается
+  * по длительности значения; для готовых средних статистики — по числу периодов. */
+function chartSummary(pts, t0, t1, weighted) {
+  const sorted = (pts || []).filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1])).sort((a, b) => a[0] - b[0]);
+  const visible = sorted.filter(p => p[0] >= t0 && p[0] <= t1);
+  const previous = [...sorted].reverse().find(p => p[0] < t0);
+  const values = visible.map(p => p[1]);
+  if (previous) values.push(previous[1]);
+  if (!values.length) return {min: null, max: null, avg: null, current: null};
+  let avg = values.reduce((a, b) => a + b, 0) / values.length;
+  if (weighted) {
+    const states = [...visible];
+    if (previous) states.unshift([t0, previous[1]]);
+    let area = 0, duration = 0;
+    for (let i = 1; i < states.length; i++) {
+      const a = Math.max(t0, states[i - 1][0]), b = Math.min(t1, states[i][0]);
+      if (b > a) { area += states[i - 1][1] * (b - a); duration += b - a; }
+    }
+    if (states.length) {
+      const last = states[states.length - 1], a = Math.max(t0, last[0]);
+      if (t1 > a) { area += last[1] * (t1 - a); duration += t1 - a; }
+    }
+    avg = duration ? area / duration : null;
+  }
+  return {min: Math.min(...values), max: Math.max(...values), avg,
+    current: sorted[sorted.length - 1][1]};
 }
 
 /** Мини-график плитки. */
@@ -67,7 +106,7 @@ function spark(pts, {w = 160, h = 40, color = "acc", ref = null, spans = null, m
 const PERIODS = [[6, "6 ч"], [24, "Сутки"], [72, "3 дня"], [168, "Неделя"], [720, "Месяц"]];
 /** Большой график с осями; точки для подсказки сохраняются в CHART_HOVER. */
 let CHART_HOVER = null;
-function bigChart(data, {color = "acc", ref = null, hours = 24, unit = "", spans = null, W = 900, H = 280} = {}) {
+function bigChart(data, {color = "acc", ref = null, hours = 24, unit = "", spans = null, W = 900, H = 280, hourly = false} = {}) {
   const c = col(color), t1 = Date.now(), t0 = t1 - hours * 3600e3;
   const L = 44, R = 12, T = 14, B = 26, iw = W - L - R, ih = H - T - B;
   const X = t => L + ((clamp(t, t0, t1) - t0) / (t1 - t0)) * iw;
@@ -91,12 +130,13 @@ function bigChart(data, {color = "acc", ref = null, hours = 24, unit = "", spans
   let lo = Math.min(...pts.map(p => p[1])), hi = Math.max(...pts.map(p => p[1]));
   for (const b of data.band || []) { lo = Math.min(lo, b[1]); hi = Math.max(hi, b[2]); }
   if (ref != null) { lo = Math.min(lo, ref); hi = Math.max(hi, ref); }
-  const span = hi - lo || 1; lo -= span * 0.08; hi += span * 0.08;
+  if (hi - lo < 0.5) { const m = (hi + lo) / 2; lo = m - 0.25; hi = m + 0.25; }
+  const span = hi - lo; lo -= span * 0.08; hi += span * 0.08;
   const Y = v => T + ih - ((v - lo) / (hi - lo)) * ih;
   const yt = []; const nice = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
   const ys = nice.find(s => (hi - lo) / s <= 5) || 10000;
   for (let v = Math.ceil(lo / ys) * ys; v <= hi; v += ys) yt.push(v);
-  const yAxis = yt.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" class="gl"/><text x="${L - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end" class="ax">${fmt(v, ys < 1 ? 1 : 0)}</text>`).join("");
+  const yAxis = yt.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" class="gl"/><text x="${L - 6}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end" class="ax">${fmt(Math.abs(v) < ys / 1e6 ? 0 : v, ys < 1 ? 1 : 0)}</text>`).join("");
   const smooth = CHART_STYLE === "smooth";
   const P0 = smooth ? thin(pts, Math.min(160, Math.round(iw / 5))) : pts;
   const P = P0.map(([t, v]) => [X(t), Y(v)]);
@@ -106,8 +146,7 @@ function bigChart(data, {color = "acc", ref = null, hours = 24, unit = "", spans
   const sp = (spans || []).map(([a, b]) => `<rect x="${X(a).toFixed(1)}" y="${T + ih - 4}" width="${Math.max(1.5, X(b) - X(a)).toFixed(1)}" height="4" rx="2" fill="var(--ch-heat)" opacity=".75"/>`).join("");
   const rl = ref != null ? `<line x1="${L}" x2="${W - R}" y1="${Y(ref).toFixed(1)}" y2="${Y(ref).toFixed(1)}" stroke="${c}" stroke-dasharray="5 4" opacity=".6"/>` : "";
   CHART_HOVER = {pts, X, Y, L, R: W - R, T, ih, unit, W, H, t0, t1};
-  const vals = pts.map(p => p[1]);
-  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  const summary = chartSummary(pts, t0, t1, !hourly && data.kind === "hist");
   return {svg: `<svg viewBox="0 0 ${W} ${H}" class="big" data-hover="1">
       <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity=".30"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></linearGradient></defs>
       ${yAxis}${xAxis}${band}
@@ -115,7 +154,7 @@ function bigChart(data, {color = "acc", ref = null, hours = 24, unit = "", spans
       <path d="${d}" stroke="${c}" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-linecap="round" class="line"/>${rl}${sp}
       <g class="hov" style="display:none"><line class="hl" y1="${T}" y2="${T + ih}" stroke="var(--muted)" stroke-dasharray="3 3"/><circle r="5" fill="var(--solid)" stroke="${c}" stroke-width="2.5"/></g>
     </svg>`,
-    stats: [["Мин", `${fmtAuto(Math.min(...vals))} ${unit}`], ["Макс", `${fmtAuto(Math.max(...vals))} ${unit}`], ["Среднее", `${fmtAuto(avg)} ${unit}`], ["Сейчас", `${fmtAuto(vals[vals.length - 1])} ${unit}`]]};
+    stats: [["Мин", `${fmtAuto(summary.min)} ${unit}`], ["Макс", `${fmtAuto(summary.max)} ${unit}`], ["Среднее", `${fmtAuto(summary.avg)} ${unit}`], [hourly ? "Последний час" : "Сейчас", `${fmtAuto(summary.current)} ${unit}`]]};
 }
 /** Подсказка под пальцем/мышью: двигаем элементы напрямую, без перерисовки. */
 function chartHover(svg, ev, tip) {

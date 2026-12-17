@@ -303,7 +303,7 @@ class BoilernayaPanel extends HTMLElement {
     // размер графика не меняется между загрузкой и данными - ничего не прыгает
     const W = Math.min(980, Math.max(320, (this.clientWidth || 900) - 70)), Hc = W < 500 ? 240 : 300;
     let body, stats;
-    if (c.data) { const r = bigChart(c.data, {color: c.color, ref: c.ref, hours: c.dataHours || c.hours, unit: c.unit, spans: c.spans, W, H: Hc}); body = r.svg; stats = r.stats; }
+    if (c.data) { const r = bigChart(c.data, {color: c.color, ref: c.ref, hours: c.dataHours || c.hours, unit: c.unit, spans: c.spans, W, H: Hc, hourly: c.derived?.includes("average")}); body = r.svg; stats = r.stats; }
     else { body = `<svg viewBox="0 0 ${W} ${Hc}" class="big"><text x="${W / 2}" y="${Hc / 2}" text-anchor="middle" class="ax">Загрузка…</text></svg>`; stats = [["Мин", "—"], ["Макс", "—"], ["Среднее", "—"], ["Сейчас", "—"]]; }
     return `<div class="cm" data-act="chartclose"><div class="cmc" data-stop="1">
       <div class="cmh"><div><div class="t">${esc(c.title)}</div><div class="v">${esc(cur)} <span class="muted" style="font-size:16px">${esc(c.unit)}</span></div></div><span class="sp"></span>
