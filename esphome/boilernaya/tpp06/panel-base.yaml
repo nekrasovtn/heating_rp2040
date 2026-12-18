@@ -5,7 +5,7 @@ esphome:
   compile_process_limit: 4
   project:
     name: nekrasovtn.tpp06-boilernaya
-    version: 0.2.0
+    version: 0.2.1
   on_boot:
     priority: -100
     then:

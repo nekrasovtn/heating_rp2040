@@ -4,11 +4,11 @@
 #include "esphome/core/hal.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
-#include <linux/fb.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -64,11 +64,22 @@ void Framebuffer::setup() {
     return;
   }
   pixels_ = static_cast<uint8_t *>(mapped);
+  // The Anyka LCD can still scan out the boot logo while fb0 is writable.
+  // Request the current viewport after LVGL has copied a complete frame.
+  if (std::strncmp(fixed.id, "ak-lcd", sizeof(fixed.id)) == 0) {
+    if (variable.xoffset == 0 && variable.yoffset == 0) {
+      presentation_mode_ = variable;
+      needs_presentation_ = true;
+    } else {
+      ESP_LOGW(TAG, "Anyka framebuffer has unexpected offsets %u,%u", variable.xoffset, variable.yoffset);
+    }
+  }
 }
 
 void Framebuffer::dump_config() {
   ESP_LOGCONFIG(TAG, "320x480 RGB565 framebuffer; simulation=%s; stride=%u",
                 YESNO(simulation_), static_cast<unsigned>(stride_));
+  ESP_LOGCONFIG(TAG, "  Anyka LCD presentation: %s", YESNO(needs_presentation_));
 }
 
 void Framebuffer::draw_pixel_at(int x, int y, Color color) {
@@ -112,6 +123,32 @@ float Framebuffer::frame_rate() {
   return rate;
 }
 
+void Framebuffer::record_frame() {
+  if (!frame_dirty_) return;
+  frame_dirty_ = false;
+  if (needs_presentation_) presentation_pending_ = true;
+  else ++frames_;
+}
+
+void Framebuffer::present() {
+  if (!presentation_pending_ || fd_ < 0) return;
+  const uint32_t now = millis();
+  if (presentation_failed_ && now - last_presentation_attempt_ < 1000) return;
+  last_presentation_attempt_ = now;
+
+  auto viewport = presentation_mode_;
+  if (ioctl(fd_, FBIOPAN_DISPLAY, &viewport) != 0) {
+    if (!presentation_failed_)
+      ESP_LOGW(TAG, "Cannot present frame on the Anyka LCD: %s", std::strerror(errno));
+    presentation_failed_ = true;
+    return;
+  }
+  if (presentation_failed_) ESP_LOGI(TAG, "Anyka LCD presentation recovered");
+  presentation_failed_ = false;
+  presentation_pending_ = false;
+  ++frames_;
+}
+
 void Framebuffer::save_snapshot() {
   const char *path = getenv("TPP06_SNAPSHOT");
   if (!path || !*path) return;
@@ -134,7 +171,11 @@ void Framebuffer::save_snapshot() {
 }
 
 void Framebuffer::loop() {
-  if (!simulation_ || !dirty_ || millis() - last_snapshot_ < 180) return;
+  if (!simulation_) {
+    present();
+    return;
+  }
+  if (!dirty_ || millis() - last_snapshot_ < 180) return;
   last_snapshot_ = millis();
   dirty_ = false;
   save_snapshot();

@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <linux/fb.h>
 #include <vector>
 
 namespace esphome::boiler_panel {
@@ -19,7 +20,7 @@ class Framebuffer final : public display::Display {
   display::DisplayType get_display_type() override { return display::DISPLAY_TYPE_COLOR; }
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
   float frame_rate();
-  void record_frame() { if (frame_dirty_) { ++frames_; frame_dirty_ = false; } }
+  void record_frame();
   bool ready() const { return pixels_ != nullptr; }
   void on_shutdown() override;
 
@@ -33,6 +34,7 @@ class Framebuffer final : public display::Display {
  private:
   static constexpr int WIDTH = 320;
   static constexpr int HEIGHT = 480;
+  void present();
   void save_snapshot();
   uint8_t *pixels_{nullptr};
   int fd_{-1};
@@ -43,6 +45,11 @@ class Framebuffer final : public display::Display {
   bool dirty_{false};
   bool frame_dirty_{false};
   bool bgr_{false};
+  bool needs_presentation_{false};
+  bool presentation_pending_{false};
+  bool presentation_failed_{false};
+  fb_var_screeninfo presentation_mode_{};
+  uint32_t last_presentation_attempt_{0};
   std::vector<uint8_t> simulation_buffer_;
   uint32_t last_snapshot_{0};
   uint32_t frame_period_begin_{0};
