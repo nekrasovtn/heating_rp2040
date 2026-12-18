@@ -1,0 +1,256 @@
+import ast
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / "boilernaya" / "app" / "server.py"
+TREE = ast.parse(SERVER.read_text(encoding="utf-8"))
+API_KEY = base64.b64encode(bytes(range(32))).decode()
+MAC = "02:00:00:00:00:06"
+
+
+class HAError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def selected_nodes(functions=(), assignments=()):
+    result = []
+    for node in TREE.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in functions:
+            node = ast.parse(ast.unparse(node)).body[0]
+            node.decorator_list.clear()
+            result.append(node)
+        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in assignments for t in node.targets):
+            result.append(node)
+    return result
+
+
+class Tpp06Tests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.esp_dir = Path(self.tmp.name)
+        self.channel = "developer"
+        self.versions = AsyncMock(return_value={
+            "tpp06": {"version": "0.2.0", "file": "tpp06/panel-base.yaml"},
+            "files": [],
+        })
+        self.download = AsyncMock()
+        self.registry = AsyncMock(return_value=[])
+        self.info = {
+            "maps": {
+                "H": {
+                    "climate/Z1 Гостиная": "climate.real_zone",
+                    "sensor/Z1 Гостиная: мощность нагрева 20": "sensor.real_zone_power",
+                    "sensor/Z1 Гостиная: температура воздуха": "sensor.real_zone_air",
+                    "climate/Boiler Бойлер": "climate.real_boiler",
+                },
+                "B": {
+                    "kwh_day": "sensor.real_energy",
+                    "rub_day": "sensor.real_cost",
+                    "problem": "binary_sensor.real_problem",
+                    "water_ox_day": "sensor.real_water",
+                    "septic_day": "sensor.real_septic",
+                },
+                "W": {}, "S": {}, "V": {},
+            },
+            "options": {"zone_names": {"1": "Новая гостиная"}},
+            "states": {},
+        }
+        self.collect = AsyncMock(return_value=self.info)
+        scope = {
+            "os": os, "re": re, "json": json, "shutil": shutil,
+            "ESP_DIR": str(self.esp_dir),
+            "PKG_DIR": str(ROOT / "esphome" / "boilernaya"),
+            "PIN_KEYS": (), "ROLE_BOARD": {},
+            "HAError": HAError,
+            "update_channel": lambda: self.channel,
+            "esp_versions": self.versions,
+            "download_esp_package": self.download,
+            "collect": self.collect,
+            "ha": SimpleNamespace(call=self.registry),
+            "_gen_pass": lambda: "test-ota-password",
+        }
+        functions = (
+            "parse_wrapper", "role_boards", "esp_wrappers", "_old_value", "read_secrets", "set_secret",
+            "add_secrets", "_tpp06_secret_value", "_tpp06_registry_mac", "tpp06_profile_text",
+            "tpp06_wrapper_text", "tpp06_prepare",
+        )
+        nodes = selected_nodes(functions, ("TPP06_METRIC_MAP",))
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SERVER), "exec"), scope)
+        self.scope = scope
+        self.prepare = scope["tpp06_prepare"]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_old_panel(self, text=None):
+        path = self.esp_dir / "old-panel.yaml"
+        path.write_text(text or """substitutions:
+  panel_name: old-panel
+  panel_friendly_name: Старая панель
+  panel_mac: !secret panel_mac
+  panel_ip: !secret panel_ip
+packages:
+  core: !include panel-base.yaml
+  devices: !include profiles/boilernaya.yaml
+""", encoding="utf-8")
+        return path
+
+    def write_secrets(self, **extra):
+        values = {"panel_api_key": API_KEY, "panel_mac": MAC, "panel_ip": "192.0.2.188", **extra}
+        (self.esp_dir / "secrets.yaml").write_text(
+            "".join(f"{key}: {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items()), encoding="utf-8")
+
+    async def test_prepare_preserves_old_identity_without_exposing_secrets(self):
+        path = self.write_old_panel()
+        self.write_secrets(panel_ota_password="existing-ota")
+
+        result = await self.prepare(path.name, "replacement-name", "Replacement", None)
+
+        self.assertEqual(result, {
+            "config": path.name, "device_name": "old-panel", "version": "0.2.0", "board": None, "existing": True,
+        })
+        self.assertNotIn("api_key", result)
+        wrapper = path.read_text(encoding="utf-8")
+        self.assertIn("panel_name: old-panel", wrapper)
+        self.assertIn("panel_friendly_name: \"Старая панель\"", wrapper)
+        self.assertIn("panel_mac: !secret panel_mac", wrapper)
+        self.assertIn("panel_ip: !secret panel_ip", wrapper)
+        self.assertIn("panel_components: \"boilernaya/tpp06/components\"", wrapper)
+        self.assertIn("core: !include boilernaya/tpp06/panel-base.yaml", wrapper)
+        self.assertNotIn(API_KEY, wrapper)
+        self.assertNotIn(MAC, wrapper)
+        self.assertNotIn("192.0.2.188", wrapper)
+        self.assertNotIn("wifi", wrapper.lower())
+        self.assertEqual(list(self.esp_dir.glob("old-panel.yaml.bak-*")), [next(self.esp_dir.glob("old-panel.yaml.bak-*"))])
+        secrets = (self.esp_dir / "secrets.yaml").read_text(encoding="utf-8")
+        self.assertIn(API_KEY, secrets)
+        self.assertIn("existing-ota", secrets)
+        self.assertNotIn("test-ota-password", secrets)
+        self.download.assert_awaited_once()
+
+        listed = self.scope["esp_wrappers"](self.versions.return_value)
+        self.assertEqual(len(listed), 1)
+        public = json.dumps(listed, ensure_ascii=False)
+        self.assertNotIn(API_KEY, public)
+        self.assertNotIn(MAC, public)
+        self.assertNotIn("192.0.2.188", public)
+
+    async def test_prepare_uses_registry_mac_and_inline_api_key(self):
+        path = self.write_old_panel("""esphome:
+  name: panel-from-registry
+  friendly_name: Panel
+api:
+  encryption:
+    key: "%s"
+""" % API_KEY)
+        self.registry.return_value = [{"id": "device-1", "connections": [["mac", "02-00-00-00-00-06"]]}]
+
+        result = await self.prepare(path.name, None, None, "device-1")
+
+        self.assertEqual(result["device_name"], "panel-from-registry")
+        secrets = self.scope["read_secrets"]()
+        self.assertEqual(secrets["panel_mac"], MAC)
+        self.assertEqual(secrets["panel_api_key"], API_KEY)
+        self.assertEqual(secrets["panel_ota_password"], "test-ota-password")
+        self.registry.assert_awaited_once_with({"type": "config/device_registry/list"})
+
+    async def test_non_developer_channel_is_rejected_before_changes(self):
+        path = self.write_old_panel()
+        self.write_secrets()
+        before = path.read_text(encoding="utf-8")
+        for channel in ("stable", "beta"):
+            self.channel = channel
+            with self.subTest(channel=channel), self.assertRaises(HAError) as caught:
+                await self.prepare(path.name, None, None, None)
+            self.assertEqual(caught.exception.code, "channel")
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+        self.versions.assert_not_awaited()
+        self.download.assert_not_awaited()
+
+    async def test_unsafe_or_foreign_configuration_is_rejected(self):
+        path = self.write_old_panel()
+        self.write_secrets()
+        for config in ("../old-panel.yaml", "secrets.yaml", "missing.yaml", "bad_name.yaml"):
+            with self.subTest(config=config), self.assertRaises(HAError) as caught:
+                await self.prepare(config, None, None, None)
+            self.assertEqual(caught.exception.code, "config")
+        path.write_text("packages:\n  boilernaya: !include boilernaya/heating.yaml\n", encoding="utf-8")
+        with self.assertRaises(HAError) as caught:
+            await self.prepare(path.name, None, None, None)
+        self.assertEqual(caught.exception.code, "config")
+        self.download.assert_not_awaited()
+
+    async def test_missing_or_invalid_api_key_does_not_create_a_new_identity(self):
+        path = self.write_old_panel()
+        self.write_secrets(panel_api_key="")
+        with self.assertRaises(HAError) as caught:
+            await self.prepare(path.name, None, None, None)
+        self.assertEqual(caught.exception.code, "identity")
+        self.assertFalse(self.scope["read_secrets"]().get("panel_api_key"))
+        self.download.assert_not_awaited()
+
+    async def test_profile_uses_real_entities_and_drops_unresolved_defaults(self):
+        self.write_old_panel()
+        self.write_secrets()
+        await self.prepare("old-panel.yaml", None, None, None)
+
+        profile_path = self.esp_dir / "boilernaya" / "tpp06-runtime" / "old-panel.yaml"
+        profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))["boiler_panel"]
+        metrics = {item["key"]: item["entity"] for item in profile["metrics"]}
+        self.assertEqual(metrics["energy"], "sensor.real_energy")
+        self.assertEqual(metrics["cost"], "sensor.real_cost")
+        self.assertEqual(metrics["fault"], "binary_sensor.real_problem")
+        self.assertEqual(metrics["water_today"], "sensor.real_water")
+        self.assertEqual(metrics["septic"], "sensor.real_septic")
+        self.assertNotIn("outdoor", metrics)
+        self.assertNotIn("vent_mode", metrics)
+        self.assertEqual([zone["name"] for zone in profile["zones"]], ["Новая гостиная", "Бойлер ГВС"])
+        self.assertEqual(profile["zones"][0]["entity"], "climate.real_zone")
+        self.assertEqual(profile["zones"][0]["power_entity"], "sensor.real_zone_power")
+        self.assertEqual(profile["zones"][0]["floor_entity"], "")
+        self.assertEqual(profile["zones"][1]["entity"], "climate.real_boiler")
+
+    async def test_generated_wrapper_can_be_prepared_again_without_identity_drift(self):
+        path = self.write_old_panel()
+        self.write_secrets(panel_ota_password="existing-ota")
+        await self.prepare(path.name, None, None, None)
+        first = path.read_text(encoding="utf-8")
+        first_profile = (self.esp_dir / "boilernaya" / "tpp06-runtime" / "old-panel.yaml").read_text(encoding="utf-8")
+
+        result = await self.prepare(path.name, "another-name", "Another name", None)
+
+        self.assertEqual(result["device_name"], "old-panel")
+        self.assertEqual(path.read_text(encoding="utf-8"), first)
+        self.assertEqual((self.esp_dir / "boilernaya" / "tpp06-runtime" / "old-panel.yaml").read_text(encoding="utf-8"), first_profile)
+        self.assertEqual(self.scope["read_secrets"]()["panel_ota_password"], "existing-ota")
+        self.assertNotIn("api_key", result)
+
+    async def test_prepare_route_forwards_selected_device_id(self):
+        prepare = AsyncMock(return_value={"config": "old-panel.yaml"})
+        scope = {"esp_prepare": prepare, "ok": lambda value: value, "fail": lambda message: {"error": message}, "HAError": HAError}
+        node = selected_nodes(("api_esp_prepare",))[0]
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(SERVER), "exec"), scope)
+        request = SimpleNamespace(json=AsyncMock(return_value={
+            "role": "tpp06", "config": "old-panel.yaml", "device_id": "device-1",
+        }))
+        self.assertEqual(await scope["api_esp_prepare"](request), {"config": "old-panel.yaml"})
+        self.assertEqual(prepare.await_args.args[-1], "device-1")
+
+
+if __name__ == "__main__":
+    unittest.main()

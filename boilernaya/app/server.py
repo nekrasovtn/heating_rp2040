@@ -57,6 +57,8 @@ DASHBOARDS = {
 }
 MARKERS = {"ventilation_device": "binary_sensor/V11 Запрос вентиляции", "heating_device": "climate/Boiler Бойлер", "water_device": "sensor/Salt level",
            "softener_device": "binary_sensor/Oxidizer board link"}
+TPP06_DEVICE = "tpp06_device"
+TPP06_MARKER = "binary_sensor/Экран в ожидании"
 VENT_PROXY_ENTITY_IDS = {
     "binary_sensor.boilernaya_ventilation_presence",
     "binary_sensor.boilernaya_ventilation_activity",
@@ -257,6 +259,9 @@ async def collect() -> dict:
     found: dict[str, str] = {}
     by_dev: dict[str, dict[str, str]] = {}
     esphome_devs: dict[str, str] = {}
+    markers = dict(MARKERS)
+    if update_channel() == "developer":
+        markers[TPP06_DEVICE] = TPP06_MARKER
     for e in ents:
         if e.get("platform") != "esphome" or not e.get("device_id"):
             continue
@@ -266,7 +271,7 @@ async def collect() -> dict:
             continue
         if e.get("disabled_by") is None:
             by_dev.setdefault(e["device_id"], {})[k] = e["entity_id"]
-        for role, marker in MARKERS.items():
+        for role, marker in markers.items():
             if k == marker:
                 found.setdefault(role, e["device_id"])
     opts: dict = {}
@@ -278,7 +283,7 @@ async def collect() -> dict:
             opts, data = info["options"], info["data"]
         except HAError:
             info = None
-    devices = {role: data.get(role) or found.get(role) for role in MARKERS}
+    devices = {role: data.get(role) or found.get(role) for role in markers}
     own: dict[str, str] = {}
     if entry:
         pre = entry["entry_id"] + "_"
@@ -379,7 +384,7 @@ async def collect() -> dict:
 
 
 # ------------------------------------------------------------------ setup / options
-FLOW_DEVICE_KEYS = ("ventilation_device", "heating_device", "water_device", "softener_device")
+FLOW_DEVICE_KEYS = ("ventilation_device", "heating_device", "water_device", "softener_device", TPP06_DEVICE)
 
 
 async def create_entry(devices: dict) -> str:
@@ -672,13 +677,14 @@ async def sync_channel_to_integration() -> bool:
 def channel_branch(ch: str | None = None) -> str:
     return {"beta": "beta", "developer": "developer"}.get(ch or update_channel(), "main")
 ROLE_KEYS = {"ventilation": "boilernaya_ventilation_api_key", "heating": "boilernaya_heating_api_key", "water-filter": "boilernaya_filter_api_key",
-             "water-softener": "boilernaya_softener_api_key"}
+             "water-softener": "boilernaya_softener_api_key", "tpp06": "panel_api_key"}
 ROLE_DEFAULTS = {"ventilation": ("boilernaya-vent", "Вентиляция"), "heating": ("boilernaya-heating", "Контроллер отопления"),
                  "water-filter": ("water-filter", "Обезжелезивание (Оксидайзер)"),
-                 "water-softener": ("water-softener", "Умягчитель")}
+                 "water-softener": ("water-softener", "Умягчитель"), "tpp06": ("tpp06-panel", "Панель TPP06")}
 # плата по умолчанию, если в versions.json нет раздела boards (старые версии)
 ROLE_BOARD = {"ventilation": "esp32s3_n16r8", "heating": "esp32s3_supermini", "water-filter": "esp32dev", "water-softener": "d1_mini"}
-DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener", "ventilation_device": "ventilation"}
+DEVICE_ROLE = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener", "ventilation_device": "ventilation",
+               TPP06_DEVICE: "tpp06"}
 _versions_cache: dict = {"t": 0, "data": None}
 
 
@@ -756,7 +762,8 @@ async def channel_info(ch: str) -> dict:
         async with ha.session.get(base + "versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
             if r.status == 200:
                 v = json.loads(await r.text())
-                out["fw"] = {k: v[k].get("version") for k in ("heating", "water-filter", "water-softener", "ventilation") if isinstance(v.get(k), dict)}
+                roles = ("heating", "water-filter", "water-softener", "ventilation") + (("tpp06",) if ch == "developer" else ())
+                out["fw"] = {k: v[k].get("version") for k in roles if isinstance(v.get(k), dict)}
     except Exception as err:  # noqa: BLE001
         LOG.debug("channel %s: %s", ch, err)
     return out
@@ -823,6 +830,8 @@ def _old_value(text: str, pattern: str) -> str | None:
 
 def role_boards(ver: dict, role: str) -> tuple[list[str], str]:
     """Какие платы подходят контроллеру и какая по умолчанию (из versions.json)."""
+    if role == "tpp06":
+        return [], ""
     r = ver.get(role, {})
     allowed = [b["id"] for b in r.get("boards", [])] or [ROLE_BOARD[role]]
     return allowed, r.get("board_default") or ROLE_BOARD[role]
@@ -933,10 +942,12 @@ def parse_wrapper(txt: str) -> dict:
     import re
     out: dict = {"pins": {}}
     m = re.search(r"boilernaya: !include boilernaya/([\w.-]+\.yaml)", txt)
+    if not m:
+        m = re.search(r"(?m)^\s+core:\s*!include\s+boilernaya/(tpp06/panel-base\.yaml)\s*$", txt)
     out["file_pkg"] = m.group(1) if m else None
     m = re.search(r"boilernaya/boards/([\w-]+)\.yaml", txt)
     out["board"] = m.group(1) if m else None
-    for k in ("device_name", "friendly_name", "rp_fw_url") + PIN_KEYS:
+    for k in ("device_name", "friendly_name", "rp_fw_url", "panel_name", "panel_friendly_name", "panel_mac", "panel_ip") + PIN_KEYS:
         m = re.search(rf"(?m)^\s+{k}:\s*(.+?)\s*$", txt)
         if m:
             v = m.group(1).split(" #")[0].strip()
@@ -964,8 +975,11 @@ def esp_wrappers(ver: dict | None) -> list[dict]:
             continue
         if w.get("file_pkg") in file_role:
             role = file_role[w["file_pkg"]]
-            res.append({"file": f, "role": role, "board": w.get("board") or role_boards(ver, role)[1],
-                        "device_name": w.get("device_name"), "friendly_name": w.get("friendly_name"),
+            panel = role == "tpp06"
+            res.append({"file": f, "role": role, "board": None if panel else w.get("board") or role_boards(ver, role)[1],
+                        "device_name": w.get("panel_name") if panel else w.get("device_name"),
+                        "friendly_name": w.get("panel_friendly_name") if panel else w.get("friendly_name"),
+                        "panel_mac": w.get("panel_mac"), "panel_ip": w.get("panel_ip"),
                         "pins": w["pins"]})
     return res
 
@@ -1031,24 +1045,203 @@ def upgrade_wrappers(ver: dict) -> list[str]:
     return done
 
 
-async def esp_prepare(role: str, config: str | None, device_name: str | None,
-                      friendly_name: str | None, wifi: dict | None, board: str | None = None,
-                      valve_model: str | None = None, ventilation: dict | None = None) -> dict:
-    """Скачать пакет с GitHub, подготовить секреты и файл устройства. Компиляцию запускает интерфейс."""
-    import re
+TPP06_METRIC_MAP = {
+    "outdoor": ("H", "sensor/K1 Улица: температура"),
+    "indoor": ("H", "sensor/K8 Дом: средняя температура"),
+    "dhw": ("H", "sensor/Boiler Бойлер: температура"),
+    "loss": ("H", "sensor/K4 Дом: теряет сейчас"),
+    "heat": ("H", "binary_sensor/Котёл: запрос тепла 6"),
+    "heating_enabled": ("H", "switch/Отопление: общий выключатель"),
+    "supply": ("H", "sensor/Подача (общая)"),
+    "return": ("H", "sensor/Обратка (общая)"),
+    "energy": ("B", "kwh_day"),
+    "cost": ("B", "rub_day"),
+    "fault": ("B", "problem"),
+    "water_today": ("B", "water_ox_day"),
+    "water_flow": ("W", "sensor/Flow rate"),
+    "oxidizer": ("W", "sensor/Oxidizer resource"),
+    "softener": ("W", "sensor/Softener resource"),
+    "salt": ("S", "sensor/Salt level"),
+    "filter_in": ("W", "sensor/BB20 in resource"),
+    "filter_out": ("W", "sensor/BB20 out resource"),
+    "septic": ("B", "septic_day"),
+    "ox_regen": ("W", "binary_sensor/Regenerating"),
+    "so_regen": ("S", "binary_sensor/Regenerating"),
+    "vent_mode": ("V", "select/V02 Режим вентиляции"),
+    "vent_request": ("V", "binary_sensor/V11 Запрос вентиляции"),
+    "vent_flow": ("V", "sensor/V12 Расход вытяжки"),
+    "vent_exchange": ("V", "sensor/V13 Расчётная кратность воздухообмена"),
+    "vent_loss": ("V", "sensor/V14 Теплопотери на вентиляцию"),
+}
+
+
+def tpp06_profile_text(info: dict) -> str:
+    """Персональный профиль панели: реальные entity_id и названия из записи «Бойлерной»."""
+    import yaml
+    with open(os.path.join(PKG_DIR, "tpp06", "profiles", "boilernaya.yaml"), encoding="utf-8") as fh:
+        profile = yaml.safe_load(fh)
+    panel = profile["boiler_panel"]
+    maps = info.get("maps") or {}
+    options = info.get("options") or {}
+    resolved = set()
+    for metric in panel.get("metrics", []):
+        target = TPP06_METRIC_MAP.get(metric.get("key"))
+        if not target:
+            continue
+        group, key = target
+        entity = (maps.get(group) or {}).get(key)
+        if not entity and group == "S":   # в двухклапанной схеме общие данные живут на плате оксидайзера
+            entity = (maps.get("W") or {}).get(key)
+        if entity:
+            metric["entity"] = entity
+            resolved.add(metric["key"])
+    panel["metrics"] = [metric for metric in panel.get("metrics", [])
+                        if metric.get("key") not in TPP06_METRIC_MAP or metric.get("key") in resolved]
+    heat = maps.get("H") or {}
+    zone_names = options.get("zone_names") or {}
+    zones = []
+    for zone, number in zip(panel.get("zones", [])[:5], (1, 2, 4, 5, 7)):
+        prefix = f"Z{number} "
+        climate = next((key for key in heat if key.startswith("climate/" + prefix)), None)
+        if not climate:
+            continue
+        zone["entity"] = heat[climate]
+        zone["name"] = (zone_names.get(str(number)) or zone["name"]).strip()
+        for field, words in (("power_entity", "мощность нагрева"), ("air_entity", "температура воздуха"),
+                             ("floor_entity", "температура пола")):
+            key = next((key for key in heat if key.startswith("sensor/" + prefix) and words in key), None)
+            zone[field] = heat[key] if key else ""
+        zones.append(zone)
+    if len(panel.get("zones", [])) > 5 and heat.get("climate/Boiler Бойлер"):
+        boiler = panel["zones"][5]
+        boiler["entity"] = heat["climate/Boiler Бойлер"]
+        zones.append(boiler)
+    if not zones:
+        raise HAError("profile", "В Home Assistant не найдены зоны отопления или климат бойлера для профиля панели")
+    panel["zones"] = zones
+    salt_button = (maps.get("W") or {}).get("button/Salt filled") or (maps.get("S") or {}).get("button/Salt added")
+    if salt_button:
+        panel["salt_button"] = salt_button
+    vent_select = (maps.get("V") or {}).get("select/V02 Режим вентиляции")
+    vent_options = (((info.get("states") or {}).get(vent_select) or {}).get("attr") or {}).get("options")
+    if vent_options:
+        panel["vent_modes"] = vent_options
+    return yaml.safe_dump(profile, allow_unicode=True, sort_keys=False)
+
+
+def tpp06_wrapper_text(device_name: str, friendly_name: str, profile_rel: str) -> str:
+    return ("# Файл создан приложением «Бойлерная». Секреты остаются в secrets.yaml.\n"
+            "substitutions:\n"
+            f"  panel_name: {device_name}\n"
+            f"  panel_friendly_name: {json.dumps(friendly_name, ensure_ascii=False)}\n"
+            "  panel_mac: !secret panel_mac\n"
+            "  panel_ip: !secret panel_ip\n"
+            "  panel_simulation: \"false\"\n"
+            "  panel_api_port: \"6053\"\n"
+            "  panel_ota_port: \"8082\"\n"
+            "  panel_components: \"boilernaya/tpp06/components\"\n"
+            "packages:\n"
+            "  core: !include boilernaya/tpp06/panel-base.yaml\n"
+            f"  devices: !include {profile_rel}\n")
+
+
+def _tpp06_secret_value(value: str | None, secrets_map: dict[str, str]) -> str | None:
+    if value and value.startswith("!secret "):
+        return secrets_map.get(value.split(None, 1)[1].strip())
+    return value
+
+
+async def _tpp06_registry_mac(device_id: str | None) -> str | None:
+    if not device_id:
+        return None
+    devices = await ha.call({"type": "config/device_registry/list"})
+    for device in devices:
+        if device.get("id") != device_id:
+            continue
+        for kind, value in device.get("connections") or []:
+            if kind == "mac":
+                raw = re.sub(r"[^0-9A-Fa-f]", "", value)
+                if len(raw) == 12:
+                    return ":".join(raw.lower()[i:i + 2] for i in range(0, 12, 2))
+    return None
+
+
+async def tpp06_prepare(config: str | None, device_name: str | None, friendly_name: str | None,
+                        device_id: str | None = None) -> dict:
+    """Подготовить OTA существующей Linux-панели, не меняя её регистрацию и ключ API."""
+    import base64
     import time as _t
-    if role not in ROLE_KEYS:
-        raise HAError("role", "неизвестный контроллер")
+    if update_channel() != "developer":
+        raise HAError("channel", "Панель TPP06 доступна только в канале developer")
     ver = await esp_versions(force=True)
-    if not ver:
-        raise HAError("github", "Не удалось скачать описание прошивок с GitHub")
-    if role not in ver:
-        raise HAError("role", "В выбранном канале нет прошивки этого контроллера")
+    if not ver or not isinstance(ver.get("tpp06"), dict):
+        raise HAError("role", "В канале developer нет прошивки TPP06")
+    config = config or ""
+    if config != os.path.basename(config) or config == "secrets.yaml" or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.yaml", config):
+        raise HAError("config", "Выберите существующий YAML-файл панели в ESPHome")
+    path = os.path.join(ESP_DIR, config)
+    if not os.path.isfile(path):
+        raise HAError("config", "Файл панели не найден в ESPHome Device Builder")
+    with open(path, encoding="utf-8") as fh:
+        old = fh.read()
+    parsed = parse_wrapper(old)
+    current = parsed.get("file_pkg") == "tpp06/panel-base.yaml"
+    if parsed.get("file_pkg") and not current:
+        raise HAError("config", "Выбран YAML другого контроллера, а не панели TPP06")
+    sec = read_secrets()
+    device_name = parsed.get("panel_name") or _old_value(
+        old, r"(?m)^\s*device_name:\s*\"?([a-z0-9-]+)") or _old_value(
+        old, r"(?m)^\s*name:\s*\"?([a-z0-9-]+)") or re.sub(
+        r"[^a-z0-9-]", "-", (device_name or "tpp06-panel").lower()).strip("-") or "tpp06-panel"
+    friendly_name = parsed.get("panel_friendly_name") or _old_value(
+        old, r"(?m)^\s*friendly_name:\s*\"?([^\"\n]+)") or friendly_name or "Панель TPP06"
+    mac = _tpp06_secret_value(parsed.get("panel_mac"), sec)
+    mac = mac or _old_value(old, r"(?m)^\s*mac_address:\s*\"?([0-9A-Fa-f:-]+)") or await _tpp06_registry_mac(device_id)
+    if mac and len(re.sub(r"[^0-9A-Fa-f]", "", mac)) == 12:
+        raw_mac = re.sub(r"[^0-9A-Fa-f]", "", mac).lower()
+        mac = ":".join(raw_mac[i:i + 2] for i in range(0, 12, 2))
+    if not mac or not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac.lower()):
+        raise HAError("identity", "Не удалось определить MAC панели; выберите её устройство ESPHome в мастере")
+    mac = mac.lower()
+    address = _tpp06_secret_value(parsed.get("panel_ip"), sec) or _old_value(
+        old, r"(?m)^\s*(?:device_address|use_address):\s*\"?([A-Za-z0-9.-]+)") or f"{device_name}.local"
+    key_ref = _old_value(old, r"(?m)^\s*api_encryption_key:\s*!secret\s+([\w-]+)")
+    api_key = sec.get("panel_api_key") or (sec.get(key_ref) if key_ref else None) \
+        or _old_value(old, r"encryption:\s*\n\s*key:\s*\"?([A-Za-z0-9+/=]{40,})") or sec.get("tpp06_api_encryption_key")
+    try:
+        if not api_key or len(base64.b64decode(api_key, validate=True)) != 32:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise HAError("identity", "Существующий ключ API панели не найден; новый ключ не создавался") from None
+    info = await collect()
+    await download_esp_package(ver)
+    ts = _t.strftime("%Y%m%d-%H%M%S")
+    shutil.copy2(path, f"{path}.bak-{ts}")
+    set_secret("panel_api_key", api_key)
+    set_secret("panel_mac", mac)
+    set_secret("panel_ip", address)
+    if not read_secrets().get("panel_ota_password"):
+        add_secrets({"panel_ota_password": _gen_pass()})
+    profile_rel = f"boilernaya/tpp06-runtime/{config[:-5]}.yaml"
+    profile_path = os.path.join(ESP_DIR, profile_rel)
+    os.makedirs(os.path.dirname(profile_path), exist_ok=True)
+    with open(profile_path + ".tmp", "w", encoding="utf-8") as fh:
+        fh.write(tpp06_profile_text(info))
+    os.replace(profile_path + ".tmp", profile_path)
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        fh.write(tpp06_wrapper_text(device_name, friendly_name, profile_rel))
+    os.replace(path + ".tmp", path)
+    return {"config": config, "device_name": device_name, "version": ver["tpp06"]["version"],
+            "board": None, "existing": True}
+
+
+async def download_esp_package(ver: dict) -> None:
+    """Атомарно обновить файлы пакета выбранного канала, сохранив прежнюю копию."""
+    import time as _t
     files = {}
     base = await esp_repo_base()
     for rel in ver.get("files", []):
-        async with ha.session.get(f"{base}{rel}",
-                                  timeout=aiohttp.ClientTimeout(total=60)) as r:
+        async with ha.session.get(f"{base}{rel}", timeout=aiohttp.ClientTimeout(total=60)) as r:
             if r.status != 200:
                 raise HAError("github", f"Не удалось скачать {rel} (HTTP {r.status})")
             files[rel] = await r.read()
@@ -1067,6 +1260,26 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
             os.replace(dst + ".tmp", dst)
     await asyncio.get_running_loop().run_in_executor(None, write_pkg)
     await asyncio.get_running_loop().run_in_executor(None, upgrade_wrappers, ver)
+
+
+async def esp_prepare(role: str, config: str | None, device_name: str | None,
+                      friendly_name: str | None, wifi: dict | None, board: str | None = None,
+                      valve_model: str | None = None, ventilation: dict | None = None,
+                      device_id: str | None = None) -> dict:
+    """Скачать пакет с GitHub, подготовить секреты и файл устройства. Компиляцию запускает интерфейс."""
+    import re
+    if role == "tpp06":
+        return await tpp06_prepare(config, device_name, friendly_name, device_id)
+    if role not in ROLE_KEYS:
+        raise HAError("role", "неизвестный контроллер")
+    ver = await esp_versions(force=True)
+    if not ver:
+        raise HAError("github", "Не удалось скачать описание прошивок с GitHub")
+    if role not in ver:
+        raise HAError("role", "В выбранном канале нет прошивки этого контроллера")
+    await download_esp_package(ver)
+    import time as _t
+    ts = _t.strftime("%Y%m%d-%H%M%S")
 
     dn, fn = ROLE_DEFAULTS[role]
     device_name = re.sub(r"[^a-z0-9-]", "-", (device_name or dn).lower()).strip("-")[:31].strip("-") or dn
@@ -2184,7 +2397,8 @@ async def api_esp_prepare(req):
     b = await req.json()
     try:
         return ok(await esp_prepare(b.get("role"), b.get("config"), b.get("device_name"),
-                                    b.get("friendly_name"), b.get("wifi"), b.get("board"), b.get("valve_model"), b.get("ventilation")))
+                                    b.get("friendly_name"), b.get("wifi"), b.get("board"), b.get("valve_model"),
+                                    b.get("ventilation"), b.get("device_id")))
     except HAError as err:
         return fail(err.message)
     except OSError as err:
@@ -2483,8 +2697,9 @@ async def check_and_notify_updates() -> None:
         esp = (await collect()).get("esp") or {}
     except Exception:  # noqa: BLE001
         pass
-    role_of = {"heating_device": "heating", "water_device": "water-filter", "softener_device": "water-softener", "ventilation_device": "ventilation"}
-    names = {"ventilation": "вентиляция", "heating": "отопление", "water-filter": "оксидайзер", "water-softener": "умягчитель"}
+    role_of = DEVICE_ROLE
+    names = {"ventilation": "вентиляция", "heating": "отопление", "water-filter": "оксидайзер", "water-softener": "умягчитель",
+             "tpp06": "панель TPP06"}
     cur_fw = {}
     for k, d in esp.items():
         m = re.match(r"^([0-9][0-9.]*) \(ESPHome", str((d or {}).get("sw") or ""))

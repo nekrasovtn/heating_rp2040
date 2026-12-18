@@ -15,7 +15,7 @@ from .const import (
     CONF_ENERGY_ENTITY, CONF_ENERGY_SOURCE, CONF_FORECAST, CONF_FW_URL, CONF_HEATING_DEVICE,
     CONF_LOAD_THRESHOLD, CONF_NOTIFY_ALERTS, CONF_NOTIFY_FAULTS, CONF_NOTIFY_LOAD,
     CONF_NOTIFY_PERSISTENT, CONF_NOTIFY_TARGETS, CONF_NOTIFY_WATER, CONF_SOFTENER_DEVICE,
-    CONF_TARIFF, CONF_WATER_DEVICE, CONF_WEATHER, DEFAULT_OPTIONS, DOMAIN, ENERGY_HA, ENERGY_RP,
+    CONF_TARIFF, CONF_TPP06_DEVICE, CONF_WATER_DEVICE, CONF_WEATHER, DEFAULT_OPTIONS, DOMAIN, ENERGY_HA, ENERGY_RP,
     ENERGY_RS485, CONF_BOILER_METERS, CONF_BOILER_POWER, CONF_AUTO_STAGE, CONF_HOUSE_METERS,
     CONF_HOUSE_POWER, CONF_INACTIVE_ZONES, ZONES,
 )
@@ -119,7 +119,7 @@ class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
         data = {k: v for k, v in (import_data.get("data") or {}).items() if v}
-        if not any(data.get(k) for k in (CONF_HEATING_DEVICE, CONF_WATER_DEVICE, "ventilation_device")):
+        if not any(data.get(k) for k in (CONF_HEATING_DEVICE, CONF_WATER_DEVICE, "ventilation_device", CONF_TPP06_DEVICE)):
             return self.async_abort(reason="nothing_selected")
         data[CONF_ALICE_SECRET] = secrets.token_urlsafe(16)
         return self.async_create_entry(title="Бойлерная", data=data,
@@ -130,7 +130,7 @@ class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         errors: dict[str, str] = {}
         if user_input is not None:
-            if not any(user_input.get(k) for k in (CONF_HEATING_DEVICE, CONF_WATER_DEVICE, "ventilation_device")):
+            if not any(user_input.get(k) for k in (CONF_HEATING_DEVICE, CONF_WATER_DEVICE, "ventilation_device", CONF_TPP06_DEVICE)):
                 errors["base"] = "nothing_selected"
             else:
                 self._data = {k: v for k, v in user_input.items() if v}
@@ -139,10 +139,12 @@ class BoilernayaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         heat = find_device_with(self.hass, "climate/Boiler Бойлер")
         water = find_device_with(self.hass, "sensor/Salt level")
         soft = find_device_with(self.hass, "binary_sensor/Oxidizer board link")
+        panel = find_device_with(self.hass, "binary_sensor/Экран в ожидании")
         dev = lambda: sel.DeviceSelector(sel.DeviceSelectorConfig(integration="esphome"))  # noqa: E731
         sch = {}
         for key, found in ((CONF_HEATING_DEVICE, heat), (CONF_WATER_DEVICE, water), (CONF_SOFTENER_DEVICE, soft),
-                           ("ventilation_device", find_device_with(self.hass, "binary_sensor/V11 Запрос вентиляции"))):
+                           ("ventilation_device", find_device_with(self.hass, "binary_sensor/V11 Запрос вентиляции")),
+                           (CONF_TPP06_DEVICE, panel)):
             sch[vol.Optional(key, description={"suggested_value": found}) if found else vol.Optional(key)] = dev()
         return self.async_show_form(step_id="user", data_schema=vol.Schema(sch), errors=errors)
 

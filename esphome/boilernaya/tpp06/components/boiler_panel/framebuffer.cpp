@@ -1,0 +1,150 @@
+#include "framebuffer.h"
+
+#include "esphome/core/log.h"
+#include "esphome/core/hal.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+namespace esphome::boiler_panel {
+static const char *const TAG = "boiler_panel.fb";
+
+void Framebuffer::setup() {
+  if (simulation_) {
+    simulation_buffer_.resize(WIDTH * HEIGHT * 2);
+    pixels_ = simulation_buffer_.data();
+    return;
+  }
+  fd_ = ::open("/dev/fb0", O_RDWR | O_CLOEXEC);
+  if (fd_ == -1) {
+    ESP_LOGE(TAG, "Cannot open framebuffer: %s", strerror(errno));
+    mark_failed();
+    return;
+  }
+  fb_fix_screeninfo fixed{};
+  fb_var_screeninfo variable{};
+  if (ioctl(fd_, FBIOGET_FSCREENINFO, &fixed) != 0 ||
+      ioctl(fd_, FBIOGET_VSCREENINFO, &variable) != 0 ||
+      variable.xres != WIDTH || variable.yres != HEIGHT ||
+      variable.bits_per_pixel != 16 || fixed.line_length < WIDTH * 2 ||
+      variable.red.length != 5 || variable.green.length != 6 || variable.blue.length != 5 ||
+      variable.green.offset != 5 ||
+      !((variable.red.offset == 11 && variable.blue.offset == 0) ||
+        (variable.red.offset == 0 && variable.blue.offset == 11))) {
+    ESP_LOGE(TAG, "Unsupported framebuffer geometry or pixel format");
+    ::close(fd_);
+    fd_ = -1;
+    mark_failed();
+    return;
+  }
+  stride_ = fixed.line_length;
+  bgr_ = variable.red.offset == 0;
+  mapping_size_ = fixed.smem_len;
+  pixel_offset_ = variable.yoffset * stride_ + variable.xoffset * 2;
+  if (pixel_offset_ + (HEIGHT - 1) * stride_ + WIDTH * 2 > mapping_size_) {
+    ESP_LOGE(TAG, "Framebuffer mapping shorter than the visible surface");
+    ::close(fd_);
+    fd_ = -1;
+    mark_failed();
+    return;
+  }
+  void *mapped = mmap(nullptr, mapping_size_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
+  if (mapped == MAP_FAILED) {
+    ESP_LOGE(TAG, "Framebuffer mmap failed: %s", strerror(errno));
+    ::close(fd_);
+    fd_ = -1;
+    mark_failed();
+    return;
+  }
+  pixels_ = static_cast<uint8_t *>(mapped);
+}
+
+void Framebuffer::dump_config() {
+  ESP_LOGCONFIG(TAG, "320x480 RGB565 framebuffer; simulation=%s; stride=%u",
+                YESNO(simulation_), static_cast<unsigned>(stride_));
+}
+
+void Framebuffer::draw_pixel_at(int x, int y, Color color) {
+  if (!pixels_ || x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) return;
+  const uint16_t red = color.r >> 3;
+  const uint16_t green = color.g >> 2;
+  const uint16_t blue = color.b >> 3;
+  const uint16_t packed = ((bgr_ ? blue : red) << 11) | (green << 5) | (bgr_ ? red : blue);
+  std::memcpy(pixels_ + pixel_offset_ + y * stride_ + x * 2, &packed, 2);
+  dirty_ = true;
+  frame_dirty_ = true;
+}
+
+void Framebuffer::draw_pixels_internal(int x, int y, int w, int h, const uint8_t *data,
+                                       display::ColorBitness bitness, bool big_endian,
+                                       int x_offset, int y_offset, int x_pad) {
+  if (!pixels_ || !data || w <= 0 || h <= 0) return;
+  if (bitness != display::COLOR_BITNESS_565 || big_endian || bgr_ ||
+      x < 0 || y < 0 || x + w > WIDTH || y + h > HEIGHT) {
+    Display::draw_pixels_internal(x, y, w, h, data, bitness, big_endian, x_offset, y_offset, x_pad);
+    return;
+  }
+  const size_t source_stride = (x_offset + w + x_pad) * 2;
+  const uint8_t *source = data + y_offset * source_stride + x_offset * 2;
+  uint8_t *destination = pixels_ + pixel_offset_ + y * stride_ + x * 2;
+  for (int row = 0; row < h; ++row) {
+    std::memcpy(destination, source, w * 2);
+    source += source_stride;
+    destination += stride_;
+  }
+  dirty_ = true;
+  frame_dirty_ = true;
+}
+
+float Framebuffer::frame_rate() {
+  const uint32_t now = millis();
+  const uint32_t duration = now - frame_period_begin_;
+  const float rate = duration ? frames_ * 1000.0f / duration : 0;
+  frames_ = 0;
+  frame_period_begin_ = now;
+  return rate;
+}
+
+void Framebuffer::save_snapshot() {
+  const char *path = getenv("TPP06_SNAPSHOT");
+  if (!path || !*path) return;
+  std::string tmp = std::string(path) + ".tmp";
+  FILE *out = fopen(tmp.c_str(), "wb");
+  if (!out) return;
+  fprintf(out, "P6\n%d %d\n255\n", WIDTH, HEIGHT);
+  std::vector<uint8_t> rgb(WIDTH * 3);
+  for (int y = 0; y < HEIGHT; ++y) {
+    for (int x = 0; x < WIDTH; ++x) {
+      uint16_t p;
+      std::memcpy(&p, pixels_ + y * stride_ + x * 2, 2);
+      rgb[x * 3] = ((p >> 11) & 31) * 255 / 31;
+      rgb[x * 3 + 1] = ((p >> 5) & 63) * 255 / 63;
+      rgb[x * 3 + 2] = (p & 31) * 255 / 31;
+    }
+    fwrite(rgb.data(), 1, rgb.size(), out);
+  }
+  if (fclose(out) == 0) rename(tmp.c_str(), path);
+}
+
+void Framebuffer::loop() {
+  if (!simulation_ || !dirty_ || millis() - last_snapshot_ < 180) return;
+  last_snapshot_ = millis();
+  dirty_ = false;
+  save_snapshot();
+}
+
+void Framebuffer::on_shutdown() {
+  if (!simulation_ && pixels_) munmap(pixels_, mapping_size_);
+  if (fd_ >= 0) ::close(fd_);
+  pixels_ = nullptr;
+  fd_ = -1;
+}
+
+}  // namespace esphome::boiler_panel

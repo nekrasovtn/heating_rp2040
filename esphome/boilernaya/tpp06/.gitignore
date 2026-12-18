@@ -1,0 +1,7 @@
+.esphome/
+artifacts/
+secrets.yaml
+__pycache__/
+*.py[cod]
+*.tmp
+*.bak-*

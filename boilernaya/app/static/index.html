@@ -377,7 +377,8 @@ function initDraft() {
   if (!o.boiler_meters.length && o.energy_entity) o.boiler_meters = [o.energy_entity];
   for (const k of ["zone_names","texts","water_texts","alice_phrases","alice_answers"]) o[k] = JSON.parse(JSON.stringify(o[k] || {}));
   const dev = {};
-  for (const k of ["heating_device","water_device","softener_device","ventilation_device"]) dev[k] = ha.devices?.[k]?.id || "";
+  for (const k of ["heating_device","water_device","softener_device","ventilation_device",
+    ...(S.app?.channel === "developer" ? ["tpp06_device"] : [])]) dev[k] = ha.devices?.[k]?.id || "";
   if (!o.weather_entity && ha.candidates?.weather?.length) o.weather_entity = ha.candidates.weather[0].entity_id;
   const old = (S.dashboards || []).filter(d => !d.url_path.startsWith("boilernaya-") && d.show_in_sidebar && /^(Отопление|Вода)$/i.test(d.title || "")).map(d => d.url_path);
   draft = {devices: dev, options: o, hide_old: S.settings?.hide_old ?? old, make_dashboards: true};
@@ -561,7 +562,7 @@ function bindInputs(root) {
   root.querySelectorAll("[data-use]").forEach(el => el.onclick = e => { e.preventDefault(); const k = el.dataset.use, wasSolo = soloSoft();
     draft.use[k] = !draft.use[k];
     if (k !== "heating_device" && wasSolo !== soloSoft()) { draft.devices.water_device = ""; draft.devices.softener_device = ""; }   // поменялась схема - плату выбрать заново
-    for (const [rk] of ROLES3.slice(1)) if (!draft.use[rk] && slot(rk) === rk) draft.devices[rk] = "";
+    for (const [rk] of rolesAll().slice(1)) if (!draft.use[rk] && slot(rk) === rk) draft.devices[rk] = "";
     if (!draft.use.heating_device) draft.devices.heating_device = "";
     const dk = slot(k); if (draft.use[k] && !draft.devices[dk]) draft.devices[dk] = (soloSoft() && k === "softener_device" ? "" : S.ha?.devices?.[dk]?.id) || "";
     render(); });
@@ -572,7 +573,7 @@ function bindInputs(root) {
     k.busy = true; render();
     try { const r = await api("api/esp/connect", {flow_id: id, key: k.key || null});
       if (r.ok) { toast("Контроллер добавлен в Home Assistant"); delete DISCKEY[id]; await new Promise(r => setTimeout(r, 6000)); const prev = {...draft.devices}; await refresh();
-        for (const [rk] of ROLES3) if ((!prev[rk] || prev[rk] === "__new__") && S.ha.devices?.[rk]) { draft.devices[rk] = S.ha.devices[rk].id; draft.use[rk] = true; }
+        for (const [rk] of rolesAll()) if ((!prev[rk] || prev[rk] === "__new__") && S.ha.devices?.[rk]) { draft.devices[rk] = S.ha.devices[rk].id; draft.use[rk] = true; }
         DISC = null; }
       else { k.need = !!r.need_key; if (r.reason) toast("Не получилось: " + (typeof r.reason === "string" ? r.reason : "неверный ключ"), true); else if (k.key) toast("Ключ не подошёл", true); }
     } catch (e) { toast(e.message, true); }
@@ -661,6 +662,8 @@ const ROLES3 = [["heating_device", "🔥", "Отопление", "контрол
   ["ventilation_device", "🌀", "Вентиляция", "Вытяжной вентилятор с одним реле на ESP32-S3 N16R8"],
   ["water_device", "💧", "Обезжелезивание (оксидайзер)", "клапан без соли"],
   ["softener_device", "🧂", "Умягчитель или комбинированный фильтр", "клапан с солью"]];
+const TPP06_ROLE = ["tpp06_device", "🖥️", "Панель TPP06", "сенсорная Linux-панель; подключение и обновление по OTA"];
+const rolesAll = () => S.app?.channel === "developer" ? [...ROLES3, TPP06_ROLE] : ROLES3;
 // схема водоочистки по отмеченным клапанам. Один клапан с солью работает на «полной» прошивке
 // (она сама считает соль, ресурс и шлёт уведомления), поэтому в настройках он занимает место water_device.
 function soloSoft() { return !!(draft?.use?.softener_device && !draft?.use?.water_device); }
@@ -728,7 +731,7 @@ function sysPick() {
 const FKEY_OF = k => k === "ventilation_device" ? "vent" : k === "heating_device" ? "esp" : k === "water_device" && !soloSoft() ? "wfilter" : "wsoft";
 function useInit() {
   if (draft.use) return;
-  draft.use = Object.fromEntries(ROLES3.map(([k]) => [k, !!draft.devices[k]]));
+  draft.use = Object.fromEntries(rolesAll().map(([k]) => [k, !!draft.devices[k]]));
   if (S.settings?.water_scheme === "salt" && draft.devices.water_device && !draft.devices.softener_device) { draft.use.water_device = false; draft.use.softener_device = true; }
 }
 function modularPresence() {
@@ -752,7 +755,7 @@ function secHave() {
         ${isModular() ? modularPresence() : ""}</div>` : ""}</div>`; };
   return `<div class="wzhead"><h2>Что есть в доме?</h2><div class="hint">Нажмите на всё, что у вас установлено. Выберите установленные системы.</div>
     ${!S.ha?.entry ? `<div class="row" style="gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><span class="muted">Платы ещё не прошиты?</span><button type="button" class="secondary" data-flashonly>⚡ Прошить плату</button></div>` : ""}</div>
-    ${ROLES3.map(card).join("")}
+    ${rolesAll().map(card).join("")}
     <div class="hint">Водоочистка: два клапана — отметьте оба; комбинированный фильтр или один умягчитель — только «Умягчитель»; один клапан без соли — только «Обезжелезивание».</div>`;
 }
 // ---------- шаг 2: поиск плат в Home Assistant ----------
@@ -760,7 +763,7 @@ function secHave() {
 // своей связи с HA не имеют - их видно через плату ESP32 котельной (по записям обновлений).
 function linkAuto() {
   useInit();
-  for (const [k] of ROLES3) { const dk = slot(k); if (draft.use[k] && !draft.devices[dk] && S.ha?.devices?.[dk]) draft.devices[dk] = S.ha.devices[dk].id; }
+  for (const [k] of rolesAll()) { const dk = slot(k); if (draft.use[k] && !draft.devices[dk] && S.ha?.devices?.[dk]) draft.devices[dk] = S.ha.devices[dk].id; }
 }
 function busState(title) {   // модуль на шине: версия из записи обновления
   const e = (S.ha?.updates || []).find(id => (S.ha.states[id]?.attr?.title || "") === title);
@@ -770,10 +773,12 @@ function busState(title) {   // модуль на шине: версия из з
 }
 function secLink() {
   linkAuto();
-  const used = ROLES3.filter(([k]) => draft.use[k]);
+  const used = rolesAll().filter(([k]) => draft.use[k]);
   const espRow = ([k, ico, title]) => { const dk = slot(k), v = draft.devices[dk];
     const name = v ? ((S.ha?.esphome_devices || []).find(d => d.id === v) || {}).name || S.ha?.devices?.[dk]?.name || "" : "";
     const t = k === "softener_device" && soloSoft() ? "Умягчитель" : title;
+    if (k === "tpp06_device") return `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${t}</b><small>Выберите существующее устройство ESPHome. Старую прошивку панели нельзя определить по имени автоматически.</small>
+      <label class="field" style="margin-top:8px">${select(k, v, S.ha?.esphome_devices || [], "— выберите панель —", "data-dev")}</label></div>${v ? `<span class="okpill">выбрана</span>` : `<span class="badpill">не выбрана</span>`}</div>`;
     return `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${t}</b><small>${v ? "найдена: " + esc(name) : "не найдена"}</small></div>${v ? `<span class="okpill">на связи</span>` : `<span class="badpill">нет</span>`}</div>`; };
   const miss = used.filter(([k]) => !draft.devices[slot(k)]);
   let h = `<div class="wzhead"><h2>Поиск плат</h2><div class="hint">Приложение само ищет платы «Бойлерной» в Home Assistant — выбирать ничего не нужно.</div></div>
@@ -799,7 +804,7 @@ function secLink() {
 // ---------- вкладка «Устройства» (только просмотр; всё меняется в мастере) ----------
 function secDevicesTab() {
   const devs = S.ha?.devices || {};
-  const rows = ROLES3.filter(([k]) => devs[k]).map(([k, ico, title]) => `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${k === "water_device" && isSalt() ? "Умягчитель" : title}</b><small>${esc(devs[k].name || "")}</small></div><span class="okpill">подключено</span></div>`).join("");
+  const rows = rolesAll().filter(([k]) => devs[k]).map(([k, ico, title]) => `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${k === "water_device" && isSalt() ? "Умягчитель" : title}</b><small>${esc(devs[k].name || "")}</small></div><span class="okpill">подключено</span></div>`).join("");
   let mods = "";
   if (isModularHA()) { const M = (S.ha?.options?.modules) || {};
     const names = [["logic", "Модуль логики"], ["temps", "Модуль температур"], ["ot", "Модуль OpenTherm"], ["relay", "Плата реле"], ["screen", "Экран схемы"], ["thermo", "Термостаты"]].filter(([k]) => k === "logic" || k === "relay" || M[k]?.on !== false && M[k]);
@@ -1697,9 +1702,9 @@ async function waitForAppStart(target, previousRun, report) {
 }
 
 async function applyComponent(component, report) {
-  const {component:kind, role, haname, entity, target} = component;
+  const {component:kind, role, haname, entity, target, deviceid} = component;
   if (kind === "esp") {
-    const ok = await flashEsp(role, {port:"OTA", haName:haname, onProgress:report});
+    const ok = await flashEsp(role, {port:"OTA", haName:haname, device_id:deviceid, onProgress:report});
     if (!ok) throw new Error("Установка ESPHome не завершена. Подробности в журнале прошивки");
     return "Прошивка передана контроллеру";
   }
@@ -1841,13 +1846,14 @@ function vcmp(a, b) {   // сравнение версий «1.6.10» > «1.6.9�
 function espRows() {
   if (!ESP && !switchingChannel && !channelLoadError) { loadEsp().then(() => tab === "upd" && render()); return ""; }
   const V = switchingChannel || channelLoadError ? {} : ESP?.versions || {}, E = S.ha.esp || {};
-  const roleOf = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener", ventilation_device: "ventilation"};
-  return Object.entries(E).map(([k, d]) => { const role = roleOf[k]; if (!role) return "";
+  return Object.entries(E).map(([k, d]) => { const role = ROLE_OF[k]; if (!role || role === "tpp06" && S.app?.channel !== "developer") return "";
     const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
     const need = latest && (!cur || vcmp(latest, cur) > 0), newer = latest && cur && vcmp(cur, latest) > 0;
+    const attrs = `data-role="${role}" data-haname="${esc(d.orig || d.name || "")}" data-deviceid="${esc(d.device_id || "")}"`;
+    const wiring = role === "tpp06" ? "" : `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>`;
     return updRow(`${esc(roleTitle(role))}${d.name && d.name !== roleTitle(role) ? ": " + esc(d.name) : ""}`,
       `${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : newer ? ` (новее, чем ${esc(latest)} в этом канале)` : ""}`,
-      `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>${cur ? componentButton("esp", cur, latest, `data-role="${role}" data-haname="${esc(d.orig || d.name || "")}"`) : latest ? `<button data-component="esp" data-direction="Обновить" data-role="${role}" data-haname="${esc(d.orig || d.name || "")}" data-target="${esc(latest)}" ${busy || FWB.busy ? "disabled" : ""}>Установить</button>` : ""}`,
+      wiring + (cur ? componentButton("esp", cur, latest, attrs) : latest ? `<button data-component="esp" data-direction="Обновить" ${attrs} data-target="${esc(latest)}" ${busy || FWB.busy ? "disabled" : ""}>Установить</button>` : ""),
       whatsNew(role, cur, latest), role); }).join("");
 }
 function toggleRaw(id, on, title, small) {
@@ -2233,8 +2239,8 @@ function dailyCharts(list) {
   return `<div class="card"><h2>Расход воды по дням</h2><div class="dgrid">${list.map(one).join("")}</div></div>`;
 }
 // ---------- прошивка ESP через ESPHome Device Builder ----------
-const ROLE_OF = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener", ventilation_device: "ventilation"};
-const ROLE_TITLE = {"ventilation": "Вентиляция", "heating": "Контроллер отопления", "water-filter": "Обезжелезивание (Оксидайзер)", "water-softener": "Умягчитель"};
+const ROLE_OF = {heating_device: "heating", water_device: "water-filter", softener_device: "water-softener", ventilation_device: "ventilation", tpp06_device: "tpp06"};
+const ROLE_TITLE = {"ventilation": "Вентиляция", "heating": "Контроллер отопления", "water-filter": "Обезжелезивание (Оксидайзер)", "water-softener": "Умягчитель", "tpp06": "Панель TPP06"};
 // выводы плат - те же, что в esphome/boilernaya/boards/*.yaml; silk - как подписано на самой плате
 const BOARD_PINS = {
   esp32s3_supermini: {rs485_tx: "GPIO4", rs485_rx: "GPIO5", runxin_pin: "GPIO6", key_out: "GPIO11", v5: "5V", gnd: "GND", v33: "3V3"},
@@ -2481,7 +2487,9 @@ async function buildEsp(role, opts, m) {
     opts.config = hit.configuration;
   }
   const names = opts.names || (!opts.config && role === "water-filter" && isSalt() ? {device_name: "water-softener", friendly_name: "Умягчитель"} : {});
-  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board, ...(opts.ventilation ? {ventilation: opts.ventilation} : {}), ...names, ...(opts.valve_model ? {valve_model: opts.valve_model} : {})});
+  const p = await api("api/esp/prepare", {role, config: opts.config, wifi: opts.wifi, board: opts.board,
+    ...(opts.device_id ? {device_id: opts.device_id} : {}), ...(opts.ventilation ? {ventilation: opts.ventilation} : {}),
+    ...names, ...(opts.valve_model ? {valve_model: opts.valve_model} : {})});
   m.status(`Собираю прошивку ${p.version} в ESPHome Device Builder — это 3–10 минут…`);
   if (!await esphomeCmd("compile", {configuration: p.config}, m)) throw new Error("сборка не удалась, посмотрите журнал выше");
   return p;
@@ -2534,6 +2542,7 @@ async function adoptEsp(p, m) {
   return a.ok;
 }
 async function flashEsp(role, opts = {}) {
+  if (role === "tpp06" && opts.port !== "OTA") return toast("Панель TPP06 обновляется только по OTA через ESPHome Device Builder", true);
   if (!ESP) await loadEsp();
   if (!ESP.addon?.installed) return toast("Нужно приложение ESPHome Device Builder: Настройки → Приложения → Магазин → ESPHome", true);
   if (ESP.addon.state !== "started") return toast("Запустите приложение ESPHome Device Builder", true);
@@ -2949,7 +2958,7 @@ async function flGo() {
       if (!okk) return flSay("Не получилось — подробности в окне прошивки. Можно попробовать ещё раз.", "bad");
       ESP = null; FL.done = true;
       if (FL.from === "setup") { await new Promise(z => setTimeout(z, 3000)); const prev = {...draft.devices}; await refresh();
-        for (const [rk] of ROLES3) { const dk = slot(rk); if (draft.use?.[rk] && !prev[dk] && S.ha.devices?.[dk]) draft.devices[dk] = S.ha.devices[dk].id; } }
+        for (const [rk] of rolesAll()) { const dk = slot(rk); if (draft.use?.[rk] && !prev[dk] && S.ha.devices?.[dk]) draft.devices[dk] = S.ha.devices[dk].id; } }
       return flSay("Плата прошита и добавлена в Home Assistant.", "ok");
     }
   } catch (e) { flSay(e.name === "NotFoundError" || e.name === "AbortError" ? "" : "Ошибка: " + e.message, e.name === "NotFoundError" || e.name === "AbortError" ? "" : "bad"); }
@@ -3030,8 +3039,8 @@ function render() {
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
   on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
   on("next", () => {
-    if (step === 0) { const u = draft.use || {}; if (!ROLES3.some(([k]) => u[k])) return toast("Нажмите хотя бы на одно устройство", true); }
-    if (step === 1) { const miss = ROLES3.filter(([k]) => draft.use?.[k] && !draft.devices[slot(k)]);
+    if (step === 0) { const u = draft.use || {}; if (!rolesAll().some(([k]) => u[k])) return toast("Нажмите хотя бы на одно устройство", true); }
+    if (step === 1) { const miss = rolesAll().filter(([k]) => draft.use?.[k] && !draft.devices[slot(k)]);
       if (miss.length && !confirm(`Не нашлась плата: ${miss.map(m => m[2]).join(", ")}. Продолжить без неё? Когда она появится в сети, запустите мастер ещё раз.`)) return; }
     if (step === 4 && energyBad()) return toast(energyBad(), true);
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });

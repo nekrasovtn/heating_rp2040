@@ -1,0 +1,13 @@
+substitutions:
+  panel_name: tpp06-panel
+  panel_friendly_name: TPP06 Panel
+  panel_mac: !secret panel_mac
+  panel_ip: !secret panel_ip
+  panel_simulation: "false"
+  panel_api_port: "6053"
+  panel_ota_port: "8082"
+  panel_components: "components"
+
+packages:
+  core: !include panel-base.yaml
+  devices: !include profiles/boilernaya.yaml

@@ -8,7 +8,8 @@
           "heating_device": "Контроллер отопления (ESPHome, например termo2)",
           "water_device": "Водоочистка: плата оксидайзера (с соль/картриджами)",
           "ventilation_device": "Вентиляция (ESP32)",
-          "softener_device": "Водоочистка: плата умягчителя (необязательно)"
+          "softener_device": "Водоочистка: плата умягчителя (необязательно)",
+          "tpp06_device": "Панель TPP06 (ESPHome, только developer)"
         }
       },
       "notify": {

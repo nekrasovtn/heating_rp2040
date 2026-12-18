@@ -9,6 +9,7 @@ CONF_HEATING_DEVICE = "heating_device"     # ESPHome-устройство кон
 CONF_WATER_DEVICE = "water_device"         # ESPHome-устройство «мозга» водоочистки (оксидайзер)
 CONF_SOFTENER_DEVICE = "softener_device"   # ESPHome-устройство умягчителя (необязательно)
 CONF_VENTILATION_DEVICE = "ventilation_device"
+CONF_TPP06_DEVICE = "tpp06_device"          # Linux-панель TPP06 (только developer-канал приложения)
 
 # --- опции ---
 CONF_NOTIFY_TARGETS = "notify_targets"     # список notify-сервисов (без "notify.")

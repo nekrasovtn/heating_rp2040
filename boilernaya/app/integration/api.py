@@ -11,8 +11,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
-    ALICE_INTENTS, ALICE_VAR_LIST, ALICE_VARS, NOTIFY_VARS, WATER_ITEM_VARS, CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE, CONF_WATER_DEVICE,
-    DEFAULT_OPTIONS, DOMAIN, NOTIFY_TEXTS, ZONES,
+    ALICE_INTENTS, ALICE_VAR_LIST, ALICE_VARS, NOTIFY_VARS, WATER_ITEM_VARS, CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE,
+    CONF_TPP06_DEVICE, CONF_WATER_DEVICE, DEFAULT_OPTIONS, DOMAIN, NOTIFY_TEXTS, ZONES,
 )
 from .hub import device_entity_map, device_name, find_device_with
 from .logic import ALICE_DEFAULTS
@@ -72,6 +72,7 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
         CONF_WATER_DEVICE: find_device_with(hass, "sensor/Salt level"),
         "ventilation_device": find_device_with(hass, "binary_sensor/V11 Запрос вентиляции"),
         CONF_SOFTENER_DEVICE: find_device_with(hass, "binary_sensor/Oxidizer board link"),
+        CONF_TPP06_DEVICE: find_device_with(hass, "binary_sensor/Экран в ожидании"),
     }
     data = dict(entry.data) if entry else {}
     devs = {k: data.get(k) or v for k, v in found.items()}

@@ -1,0 +1,52 @@
+boiler_panel:
+  id: panel
+  simulation: ${panel_simulation}
+  lvgl_id: panel_lvgl
+  display_id: panel_display
+  clock_id: ha_time
+  font_small: text_small
+  font_normal: text_normal
+  font_medium: text_medium
+  font_large: text_large
+  font_clock: text_clock
+  relay_control: true
+  timezone_label: "Москва"
+  metrics:
+    - {key: outdoor, entity: sensor.boilernaia_termo2_k1_ulitsa_temperatura}
+    - {key: indoor, entity: sensor.boilernaia_termo2_k8_dom_sredniaia_temperatura}
+    - {key: dhw, entity: sensor.termo2_boiler_boiler_temperatura}
+    - {key: loss, entity: sensor.boilernaia_termo2_k4_dom_teriaet_seichas}
+    - {key: heat, entity: binary_sensor.termo2_kotel_zapros_tepla_6}
+    - {key: heating_enabled, entity: switch.termo2_otoplenie_obshchii_vykliuchatel}
+    - {key: supply, entity: sensor.termo2_podacha_obshchaia}
+    - {key: return, entity: sensor.termo2_obratka_obshchaia}
+    - {key: energy, entity: sensor.otoplenie_energiia_za_segodnia}
+    - {key: cost, entity: sensor.energiia_segodnia_rub}
+    - {key: fault, entity: binary_sensor.boilernaia_est_problemy}
+    - {key: water_today, entity: sensor.vodoochistka_voda_cherez_oksidaizer_za_segodnia}
+    - {key: water_flow, entity: sensor.filtr_vody_flow_rate}
+    - {key: oxidizer, entity: sensor.oksidaizer_resurs}
+    - {key: softener, entity: sensor.umiagchitel_resurs}
+    - {key: salt, entity: sensor.umiagchitel_uroven_soli}
+    - {key: filter_in, entity: sensor.bb20_vkhod_ostatok_resursa}
+    - {key: filter_out, entity: sensor.bb20_vykhod_ostatok_resursa}
+    - {key: septic, entity: sensor.vodoochistka_septik_sbros_za_segodnia}
+    - {key: ox_regen, entity: binary_sensor.filtr_vody_regenerating}
+    - {key: so_regen, entity: binary_sensor.umiagchitel_regenerating}
+    - {key: vent_mode, entity: select.ventiliatsiia_v02_rezhim_ventiliatsii}
+    - {key: vent_request, entity: binary_sensor.ventiliatsiia_v11_zapros_ventiliatsii}
+    - {key: vent_flow, entity: sensor.ventiliatsiia_v12_raskhod_vytiazhki}
+    - {key: vent_exchange, entity: sensor.ventiliatsiia_v13_raschetnaia_kratnost_vozdukhoobmena}
+    - {key: vent_loss, entity: sensor.ventiliatsiia_v14_teplopoteri_na_ventiliatsiiu}
+  zones:
+    - {name: "Гостиная", entity: climate.termo2_z1_gostinaia, power_entity: sensor.termo2_z1_gostinaia_moshchnost_nagreva_20, air_entity: sensor.termo2_z1_gostinaia_temperatura_vozdukha, floor_entity: sensor.termo2_z1_gostinaia_temperatura_pola}
+    - {name: "Спальня", entity: climate.termo2_z2_spalnia_1, power_entity: sensor.termo2_z2_spalnia_1_moshchnost_nagreva_21, air_entity: sensor.boilernaia_termo2_z2_spalnia_1_temperatura_vozdukha, floor_entity: sensor.boilernaia_termo2_z2_spalnia_1_temperatura_pola}
+    - {name: "Постирочная", entity: climate.termo2_z4_kukhnia, power_entity: sensor.termo2_z4_kukhnia_moshchnost_nagreva_23, air_entity: sensor.boilernaia_termo2_z4_kukhnia_temperatura_vozdukha, floor_entity: sensor.boilernaia_termo2_z4_kukhnia_temperatura_pola}
+    - {name: "Санузел", entity: climate.termo2_z5_sanuzel_1, power_entity: sensor.termo2_z5_sanuzel_1_moshchnost_nagreva_24, air_entity: sensor.boilernaia_termo2_z5_sanuzel_1_temperatura_vozdukha, floor_entity: sensor.boilernaia_termo2_z5_sanuzel_1_temperatura_pola}
+    - {name: "Коридор", entity: climate.termo2_z7_prikhozhaia, power_entity: sensor.termo2_z7_prikhozhaia_moshchnost_nagreva_26, air_entity: sensor.termo2_z7_prikhozhaia_temperatura_vozdukha, floor_entity: sensor.termo2_z7_prikhozhaia_temperatura_pola}
+    - {name: "Бойлер ГВС", entity: climate.termo2_boiler_boiler, min: 35, max: 70, step: 1, boiler: true}
+  button_targets:
+    - {name: "Выключатель 1", entity: switch.yeelink_sw1_6c5e_first_switch_service}
+    - {name: "Выключатель 2", entity: switch.yeelink_sw1_6c5e_second_switch_service}
+  salt_button: button.boilernaia_filtr_vody_salt_filled
+  vent_modes: ["Выключено", "Непрерывно", "Импульсный", "По влажности"]

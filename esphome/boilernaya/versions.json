@@ -78,6 +78,12 @@
       }
     ]
   },
+  "tpp06": {
+    "version": "0.2.0",
+    "file": "tpp06/panel-base.yaml",
+    "title": "Панель TPP06",
+    "ota_only": true
+  },
   "files": [
     "boards/d1_mini.yaml",
     "boards/esp32c3_supermini.yaml",
@@ -107,7 +113,27 @@
     "ventilation.yaml",
     "ventilation.h",
     "ventilation_history.h",
-    "boards/esp32s3_n16r8.yaml"
+    "boards/esp32s3_n16r8.yaml",
+    "tpp06/panel-base.yaml",
+    "tpp06/panel.yaml",
+    "tpp06/simulator.yaml",
+    "tpp06/secrets.example.yaml",
+    "tpp06/README.md",
+    "tpp06/THIRD_PARTY.md",
+    "tpp06/profiles/boilernaya.yaml",
+    "tpp06/components/boiler_panel/__init__.py",
+    "tpp06/components/boiler_panel/display.py",
+    "tpp06/components/boiler_panel/switch.py",
+    "tpp06/components/boiler_panel/panel.h",
+    "tpp06/components/boiler_panel/panel.cpp",
+    "tpp06/components/boiler_panel/framebuffer.h",
+    "tpp06/components/boiler_panel/framebuffer.cpp",
+    "tpp06/components/boiler_panel/hardware.cpp",
+    "tpp06/components/boiler_panel/ui.cpp",
+    "tpp06/scripts/build-arm.sh",
+    "tpp06/scripts/build-simulator.sh",
+    "tpp06/scripts/build-openssl-arm.sh",
+    "tpp06/scripts/smoke-ui.py"
   ],
   "valves": [
     {

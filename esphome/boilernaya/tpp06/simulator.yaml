@@ -1,0 +1,13 @@
+substitutions:
+  panel_name: tpp06-boilernaya-simulator
+  panel_friendly_name: TPP06 Simulator
+  panel_mac: "02:00:00:06:00:01"
+  panel_ip: "127.0.0.1"
+  panel_simulation: "true"
+  panel_api_port: "16053"
+  panel_ota_port: "13232"
+  panel_components: "components"
+
+packages:
+  core: !include panel-base.yaml
+  devices: !include profiles/boilernaya.yaml
