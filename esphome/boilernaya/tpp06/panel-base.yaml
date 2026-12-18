@@ -1,4 +1,5 @@
 substitutions:
+  panel_components: "components"
   panel_weather_entity: "weather.forecast_home"
 
 esphome:
@@ -8,7 +9,7 @@ esphome:
   compile_process_limit: 4
   project:
     name: nekrasovtn.tpp06-boilernaya
-    version: 0.3.1
+    version: 0.3.2
   on_boot:
     priority: -100
     then:
@@ -73,7 +74,7 @@ ota:
 external_components:
   - source:
       type: local
-      path: components
+      path: "${panel_components}"
     components: [boiler_panel]
 
 time:

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from string import Template
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -114,6 +115,22 @@ packages:
         values = {"panel_api_key": API_KEY, "panel_mac": MAC, "panel_ip": "192.0.2.188", **extra}
         (self.esp_dir / "secrets.yaml").write_text(
             "".join(f"{key}: {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items()), encoding="utf-8")
+
+    def test_wizard_package_resolves_the_downloaded_panel_component(self):
+        package = ROOT / "esphome" / "boilernaya"
+        manifest = json.loads((package / "versions.json").read_text(encoding="utf-8"))
+        text = self.scope["tpp06_wrapper_text"]("test-panel", "Test Panel", "boilernaya/tpp06-runtime/test-panel.yaml")
+        wrapper = yaml.load(text, Loader=yaml.BaseLoader)
+        core = Path(wrapper["packages"]["core"]).relative_to("boilernaya")
+        self.assertIn(core.as_posix(), manifest["files"])
+        settings = yaml.load((package / core).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        substitutions = {**settings.get("substitutions", {}), **wrapper["substitutions"]}
+        component = next(entry for entry in settings["external_components"] if "boiler_panel" in entry["components"])
+        component_dir = Path(Template(component["source"]["path"]).substitute(substitutions))
+        self.assertTrue(component_dir.is_relative_to("boilernaya"), component_dir)
+        module = component_dir.relative_to("boilernaya") / "boiler_panel" / "__init__.py"
+        self.assertIn(module.as_posix(), manifest["files"])
+        self.assertTrue((package / module).is_file())
 
     async def test_prepare_preserves_old_identity_without_exposing_secrets(self):
         path = self.write_old_panel()
