@@ -3117,8 +3117,13 @@ function drawTpp06Preview(canvas, v) {
     fill("#edb96a",269,22,18,18,9); fill(cold,254,31,34,11,6); fill(cold,260,25,15,12,8);
     txt("1,0°",254,78,22,ink,700);
     const values=["1,0°","24,4°","2,9 кВт","100 м³/ч","12,8 кВт·ч","0,46 м³","3,2 м/с","71%","1,0°"];
-    TPP06_LOCK_RECTS[v[3]].forEach((rect,i)=>card(rect,TPP06_CHARTS[v[6+i]],values[v[6+i]],v[6+i]));
-    fill(tile,12,351,296,63,12); txt("Септик · 24 ч",23,377,14,muted); txt("415 / 950 л",216,377,14);
+    TPP06_LOCK_RECTS[v[3]].forEach((rect,i)=>{
+      const raw = S.ha.states[S.ha.tpp06_entities?.["chart"+(i+1)]]?.state || "";
+      const [id,name,unit] = raw.split("|");
+      const state = S.ha.candidates?.tpp06_sensors?.find(sensor=>sensor.entity_id===id)?.state;
+      card(rect,name || TPP06_CHARTS[v[6+i]],name ? [state || "—",unit].filter(Boolean).join(" ") : values[v[6+i]],v[6+i]);
+    });
+    fill(tile,12,351,296,63,12); txt("Септик · сегодня",23,377,14,muted); txt("415 / 950 л",216,377,14);
     fill(muted,23,395,274,8,4); fill("#66b991",23,395,120,8,4);
     fill(tile,12,422,296,44,12); txt("07:42 · Мало соли",23,448,14,muted);
   } else {
@@ -3179,7 +3184,7 @@ function secTpp06Entities() {
   if (!S.ha.devices?.tpp06_device) return `<div class="hint">Подключите панель TPP06 в мастере устройств.</div>`;
   if (!S.ha.tpp06_configurable) return `<div class="hint">Обновите прошивку TPP06 до 0.4.0 или новее.</div>`;
   const targets = S.ha.candidates?.vent_entities || [];
-  const toggles = ["switch", "light", "fan", "input_boolean"];
+  const toggles = ["switch", "light", "fan", "input_boolean", "button"];
   const local = [{id: "off", name: "Отключено"}, ...[1, 2, 3].map(i => ({id: `relay:${i}`, name: `Реле панели ${i}`}))];
   const row = (key, title, domains) => {
     const eid = S.ha.tpp06_entities?.[key], state = S.ha.states[eid]?.state;
@@ -3194,7 +3199,16 @@ function secTpp06Entities() {
     return `<label class="brow"><span>${title}</span>${select(key, value, items, weather ? "Без прогноза" : "По настройке панели", "data-tpp06-entity")}</label>`;
   };
   const rows = (prefix, count, domains) => Array.from({length:count},(_,i)=>row(prefix+(i+1), `Позиция ${i+1}`, domains)).join("");
+  const charts = [1,2,3,4].map(i=>{
+    const key="chart"+i, eid=S.ha.tpp06_entities?.[key], raw=S.ha.states[eid]?.state;
+    if (raw == null || raw === "unavailable") return "";
+    const current=(raw === "unknown" ? "" : raw).split("|")[0];
+    const items=[...(S.ha.candidates?.tpp06_sensors || [])];
+    if (current && !items.some(sensor=>sensor.entity_id===current)) items.unshift({entity_id:current,name:current});
+    return `<label class="brow"><span>График ${i}</span>${select(key,current,items,"Стандартный график","data-tpp06-entity")}</label>`;
+  }).join("");
   return `${secTpp06Appearance()}<div class="bigopts" style="align-items:start">
+    ${charts ? `<section class="ccard"><h3>Датчики на блокировке</h3>${charts}</section>` : ""}
     <section class="ccard"><h3>Физические кнопки</h3>${rows("button",3,[...toggles,"cover","scene","script"])}</section>
     <section class="ccard"><h3>Плитки управления</h3>${rows("quick",S.ha.tpp06_entities?.quick6?6:3,toggles)}</section>
     <section class="ccard"><h3>Погода</h3>${row("weather","Источник прогноза",["weather"])}</section></div>`;

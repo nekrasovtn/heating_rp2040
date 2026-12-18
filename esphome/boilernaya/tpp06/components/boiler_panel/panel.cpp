@@ -1,4 +1,6 @@
 #include "panel.h"
+#include "esphome/components/api/api_connection.h"
+#include "esphome/components/api/homeassistant_service.h"
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -25,6 +27,11 @@ int set_panel_time(const timeval *value) {
   ha_epoch = value->tv_sec;
   ha_sync_ms = esphome::millis_64();
   return 0;
+}
+
+bool is_home_assistant(esphome::api::APIConnection &client) {
+  return client.is_authenticated() && !client.is_marked_for_removal() &&
+         std::string_view(client.get_name()).starts_with("Home Assistant");
 }
 }  // namespace
 
@@ -71,7 +78,13 @@ bool due(uint32_t now, uint32_t deadline) {
 }
 }  // namespace
 
-float Metric::number() const { return parse_number(state); }
+float Metric::number() const {
+  if (entity.starts_with("binary_sensor.")) {
+    if (state == "on") return 1;
+    if (state == "off") return 0;
+  }
+  return parse_number(state);
+}
 bool Metric::available() const { return !state.empty() && state != "unavailable" && state != "unknown"; }
 void Metric::sample() { sample(number()); }
 void Metric::sample(float value) {
@@ -133,7 +146,11 @@ std::string Panel::value(const std::string &key, int decimals, const char *suffi
 }
 
 bool Panel::connected() const {
-  return simulation_ || (api::global_api_server && api::global_api_server->is_connected_with_state_subscription());
+  if (simulation_) return true;
+  if (!api::global_api_server) return false;
+  for (const auto &client : api::global_api_server->active_clients())
+    if (is_home_assistant(*client)) return true;
+  return false;
 }
 
 void Panel::subscribe() {
@@ -214,7 +231,7 @@ void Panel::seed_demo() {
       {"heating_enabled","on"},{"supply","40.8"},{"return","34.0"},{"energy","40.4"},
       {"cost","444"},{"fault","off"},{"water_today","0.14"},{"water_flow","0.0"},
       {"oxidizer","99"},{"softener","71"},{"salt","30"},{"filter_in","0"},{"filter_out","0"},
-      {"septic","140"},{"septic_24h","415"},{"septic_limit","950"},
+      {"septic","140"},{"septic_limit","950"},
       {"ox_regen","off"},{"so_regen","off"},{"vent_mode","Непрерывно"},
       {"vent_request","on"},{"vent_flow","100"},{"vent_exchange","0.34"},{"vent_loss","784"}};
   for (auto &metric_value : metrics_) {
@@ -385,7 +402,7 @@ void Panel::set_quick_target(int index, const std::string &entity) {
   if (index < 0 || index >= int(quick_targets_.size())) return;
   const auto target = entity.starts_with("ha:") ? entity.substr(3) : entity;
   const auto domain = target.substr(0, target.find('.'));
-  const bool toggleable = domain == "switch" || domain == "light" || domain == "fan" || domain == "input_boolean";
+  const bool toggleable = domain == "switch" || domain == "light" || domain == "fan" || domain == "input_boolean" || domain == "button";
   const bool local = entity == "off" || entity == "relay:1" || entity == "relay:2" || entity == "relay:3";
   quick_targets_[index] = local || (toggleable && allowed_target(target)) ? entity : "";
   dirty_ = true;
@@ -400,11 +417,81 @@ void Panel::set_weather_entity(const std::string &entity) {
   if (next == weather_entity_) return;
   weather_entity_ = next;
   if (simulation_) return;
+  weather_now_ = {};
+  weather_now_temperature_ = {};
+  weather_now_.entity = weather_now_temperature_.entity = next;
+  if (!next.empty()) {
+    std::copy(next.c_str(), next.c_str() + next.size() + 1, weather_id_.begin());
+    if (weather_bound_) {
+      refresh_live_source(weather_id_.data(), nullptr);
+      refresh_live_source(weather_id_.data(), "temperature");
+    } else if (api::global_api_server) {
+      bind_live_source(weather_now_, weather_id_, nullptr);
+      bind_live_source(weather_now_temperature_, weather_id_, "temperature");
+      weather_bound_ = true;
+    }
+  }
   forecast_requested_ = forecast_updated_ = 0;
   hourly_forecast_.history_size = 0;
   forecast_condition_.clear();
   if (forecast_icon_) lv_obj_invalidate(forecast_icon_);
   dirty_ = true;
+}
+
+void Panel::bind_live_source(Metric &metric, std::array<char, 101> &storage, const char *attribute) {
+  api::global_api_server->subscribe_home_assistant_state(storage.data(), attribute, [this, &metric](StringRef text) {
+    if (metric.entity.empty()) return;
+    metric.state = text.str();
+    if (!metric.history_size && std::isfinite(metric.number())) metric.sample();
+    if (&metric == &weather_now_ && forecast_icon_ && forecast_condition_.empty()) lv_obj_invalidate(forecast_icon_);
+    dirty_ = true;
+  });
+  refresh_live_source(storage.data(), attribute);
+}
+
+void Panel::refresh_live_source(const char *entity_id, const char *attribute) {
+  if (!api::global_api_server) return;
+  api::SubscribeHomeAssistantStateResponse subscription;
+  subscription.entity_id = StringRef(entity_id);
+  if (attribute) subscription.attribute = StringRef(attribute);
+  for (const auto &client : api::global_api_server->active_clients())
+    if (is_home_assistant(*client) && !client->send_message(subscription))
+      ESP_LOGW(TAG, "Could not refresh state subscription: %s", entity_id);
+}
+
+void Panel::set_chart_entity(size_t slot, const std::string &value) {
+  if (slot >= chart_sources_.size()) return;
+  auto &metric = chart_sources_[slot];
+  if (value.empty()) {
+    metric = {};
+  } else {
+    const auto first = value.find('|');
+    const auto second = first == std::string::npos ? first : value.find('|', first + 1);
+    if (second == std::string::npos || first > 100) return;
+    auto entity = value.substr(0, first);
+    const auto dot = entity.find('.');
+    const auto domain = entity.substr(0, dot);
+    if (dot == std::string::npos || dot + 1 == entity.size() ||
+        (domain != "sensor" && domain != "binary_sensor" && domain != "number" && domain != "input_number") ||
+        !std::all_of(entity.begin() + dot + 1, entity.end(), [](unsigned char ch) {
+          return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_';
+        })) return;
+    const bool changed = metric.entity != entity;
+    if (changed) metric = {};
+    metric.entity = std::move(entity);
+    metric.key = value.substr(first + 1, second - first - 1);
+    metric.attribute = value.substr(second + 1);
+    if (changed) {
+      auto &id = chart_ids_[slot];
+      std::copy(metric.entity.c_str(), metric.entity.c_str() + metric.entity.size() + 1, id.begin());
+      if (chart_bound_[slot]) refresh_live_source(id.data(), nullptr);
+      else if (api::global_api_server && !simulation_) {
+        bind_live_source(metric, id, nullptr);
+        chart_bound_[slot] = true;
+      }
+    }
+  }
+  if (started_ && (page_ == Page::STANDBY || page_ == Page::LOCK_SETTINGS)) navigate(page_);
 }
 
 bool Panel::begin_forecast_update() {
@@ -415,16 +502,22 @@ bool Panel::begin_forecast_update() {
   return true;
 }
 
-void Panel::receive_forecast(const std::string &entity, const std::vector<float> &temperatures, std::string condition) {
+bool Panel::receive_forecast(const std::string &entity, const std::vector<float> &temperatures, std::string condition, bool daily) {
   if (entity != weather_entity_ ||
       std::none_of(temperatures.begin(), temperatures.end(), [](float value) { return std::isfinite(value); }))
-    return;
+    return false;
   hourly_forecast_.history_size = 0;
   for (const float temperature : temperatures) hourly_forecast_.sample(temperature);
   forecast_condition_ = std::move(condition);
+  daily_forecast_ = daily;
   if (forecast_icon_) lv_obj_invalidate(forecast_icon_);
   forecast_updated_ = millis();
   dirty_ = true;
+  return true;
+}
+
+void Panel::fetch_daily_forecast(const std::string &entity) {
+  if (entity == weather_entity_ && connected() && daily_forecast_sender_) daily_forecast_sender_(entity);
 }
 
 bool Panel::allowed_target(const std::string &entity) const {
@@ -433,7 +526,7 @@ bool Panel::allowed_target(const std::string &entity) const {
   if (dot == std::string::npos || dot == entity.size() - 1) return false;
   const auto domain = entity.substr(0, dot);
   if (domain != "switch" && domain != "light" && domain != "fan" &&
-      domain != "input_boolean" && domain != "cover" && domain != "scene" && domain != "script")
+      domain != "input_boolean" && domain != "cover" && domain != "scene" && domain != "script" && domain != "button")
     return false;
   return std::all_of(entity.begin() + dot + 1, entity.end(), [](unsigned char ch) {
     return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_';
@@ -450,9 +543,44 @@ bool Panel::service(const std::string &name, const std::string &entity,
     ESP_LOGI(TAG, "Simulated action %s", name.c_str());
     return true;
   }
-  std::map<std::string, std::string> data{{"entity_id", entity}};
-  if (!parameter.empty()) data[parameter] = value;
-  call_homeassistant_service(name, data);
+  auto *api_server = api::global_api_server;
+  if (pending_action_id_) {
+    show_message("Жду ответ Home Assistant");
+    return false;
+  }
+  api::HomeassistantActionRequest request;
+  request.service = ProgmemStringRef(StringRef(name));
+  request.call_id = ++panel_action_id_;
+  request.data.init(parameter.empty() ? 1 : 2);
+  auto &target = request.data.emplace_back();
+  target.key = ProgmemStringRef(StringRef("entity_id"));
+  target.value = ProgmemStringRef(StringRef(entity));
+  if (!parameter.empty()) {
+    auto &arg = request.data.emplace_back();
+    arg.key = ProgmemStringRef(StringRef(parameter));
+    arg.value = ProgmemStringRef(StringRef(value));
+  }
+  bool sent = false;
+  for (const auto &client : api_server->active_clients()) {
+    if (is_home_assistant(*client) && client->send_homeassistant_action(request)) {
+      sent = true;
+      break;
+    }
+  }
+  if (!sent) {
+    show_message("HA не принимает действия");
+    return false;
+  }
+  const auto id = pending_action_id_ = request.call_id;
+  api_server->register_action_response_callback(id, [this](const api::ActionResponse &response) {
+    pending_action_id_ = 0;
+    show_message(response.is_success() ? "Home Assistant принял команду" : "Home Assistant отклонил команду");
+  });
+  set_timeout("panel_action", 5000, [this, id] {
+    if (pending_action_id_ != id) return;
+    api::global_api_server->handle_action_response(id, false, {});
+    show_message("Проверьте разрешение ESPHome");
+  });
   return true;
 }
 
@@ -602,7 +730,8 @@ void Panel::activate_assignment(int assignment, size_t index, bool quick) {
   if (entity.starts_with("ha:")) entity.erase(0, 3);
   if (!allowed_target(entity)) { show_message("Назначьте устройство HA"); return; }
   const std::string domain = entity.substr(0, entity.find('.'));
-  const std::string action = (domain == "scene" || domain == "script") ? domain + ".turn_on" : domain + ".toggle";
+  const std::string action = domain == "button" ? "button.press" :
+      (domain == "scene" || domain == "script") ? domain + ".turn_on" : domain + ".toggle";
   if (service(action, entity)) {
     if (simulation_ && assignment >= 5) {
       auto &target = targets_[assignment - 5];
@@ -634,6 +763,16 @@ void Panel::start() {
   }, LV_EVENT_REFR_READY, display_);
   last_activity_ = millis();
   have_connection_ = connected();
+  if (!simulation_ && !weather_bound_ && !weather_entity_.empty()) {
+    bind_live_source(weather_now_, weather_id_, nullptr);
+    bind_live_source(weather_now_temperature_, weather_id_, "temperature");
+    weather_bound_ = true;
+  }
+  for (size_t i = 0; i < chart_sources_.size(); ++i)
+    if (!simulation_ && !chart_bound_[i] && !chart_sources_[i].entity.empty()) {
+      bind_live_source(chart_sources_[i], chart_ids_[i], nullptr);
+      chart_bound_[i] = true;
+    }
   draw_page(DASHBOARDS[settings_.home], false);
   ESP_LOGI(TAG, "Independent panel interface ready");
 }
@@ -648,10 +787,14 @@ void Panel::loop() {
   const bool connection = connected();
   if (connection != have_connection_) {
     have_connection_ = connection;
+    forecast_requested_ = 0;
     dirty_ = true;
     refresh_indicators();
     if (!connection) {
       for (auto &item : metrics_) item.state.clear();
+      for (auto &item : chart_sources_) item.state.clear();
+      weather_now_.state.clear();
+      weather_now_temperature_.state.clear();
       for (auto &zone : zones_) {
         zone.mode.clear(); zone.action.clear();
         zone.current = zone.target = zone.power = zone.air = zone.floor = NAN;
@@ -683,6 +826,7 @@ void Panel::loop() {
   }
   if (now - last_sample_ >= 60000) {
     for (auto &item : metrics_) item.sample(connection ? item.number() : NAN);
+    for (auto &item : chart_sources_) if (!item.entity.empty()) item.sample(connection ? item.number() : NAN);
     for (auto &zone : zones_) {
       zone.sample_temperature(connection ? zone.current : NAN,
           connection && zone.mode != "off" &&

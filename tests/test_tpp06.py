@@ -225,6 +225,7 @@ api:
     async def test_profile_uses_real_entities_and_drops_unresolved_defaults(self):
         self.write_old_panel()
         self.write_secrets()
+        self.info["maps"]["W"].update({"sensor/Septic today": "sensor.today", "sensor/Septic 24h": "sensor.rolling"})
         await self.prepare("old-panel.yaml", None, None, None)
 
         profile_path = self.esp_dir / "boilernaya" / "tpp06-runtime" / "old-panel.yaml"
@@ -234,7 +235,8 @@ api:
         self.assertEqual(metrics["cost"], "sensor.real_cost")
         self.assertEqual(metrics["fault"], "binary_sensor.real_problem")
         self.assertEqual(metrics["water_today"], "sensor.real_water")
-        self.assertEqual(metrics["septic"], "sensor.real_septic")
+        self.assertEqual(metrics["septic"], "sensor.today")
+        self.assertNotIn("sensor.rolling", metrics.values())
         self.assertNotIn("outdoor", metrics)
         self.assertNotIn("vent_mode", metrics)
         self.assertNotIn("weather_condition", metrics)
@@ -315,6 +317,13 @@ api:
         info["states"]["text.renamed"]["state"] = "unavailable"
         self.assertIn("error", await scope["api_tpp06_entities"](request))
         self.assertEqual(call.await_count, 1)
+
+        info["tpp06_entities"]["chart1"] = "text.chart"
+        info["states"]["text.chart"] = {"state": "unknown"}
+        info["candidates"]["tpp06_sensors"] = [{"entity_id": "sensor.air", "name": "Воздух", "unit": "°C"}]
+        request.json.return_value = {"key": "chart1", "value": "sensor.air"}
+        self.assertEqual(await scope["api_tpp06_entities"](request), "sensor.air|Воздух|°C")
+        self.assertEqual(call.await_args.args[0]["target"], {"entity_id": "text.chart"})
 
 
 if __name__ == "__main__":

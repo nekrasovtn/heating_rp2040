@@ -62,10 +62,12 @@ TPP06_MARKER = "binary_sensor/Экран в ожидании"
 TPP06_ENTITY_FIELDS = {
     **{f"button{i}": (f"Кнопка {i} — сущность HA", "button") for i in range(1, 4)},
     **{f"quick{i}": (f"Центр · сущность {i}", "quick") for i in range(1, 7)},
+    **{f"chart{i}": (f"График {i} · датчик HA", "chart") for i in range(1, 5)},
     "weather": ("Погода · источник прогноза", "weather"),
     "appearance": ("Внешний вид TPP06", "appearance"),
 }
-TPP06_TOGGLE_DOMAINS = {"switch", "light", "fan", "input_boolean"}
+TPP06_TOGGLE_DOMAINS = {"switch", "light", "fan", "input_boolean", "button"}
+TPP06_SENSOR_DOMAINS = {"sensor", "binary_sensor", "number", "input_number"}
 VENT_PROXY_ENTITY_IDS = {
     "binary_sensor.boilernaya_ventilation_presence",
     "binary_sensor.boilernaya_ventilation_activity",
@@ -285,7 +287,8 @@ async def collect() -> dict:
     by_dev: dict[str, dict[str, str]] = {}
     esphome_devs: dict[str, str] = {}
     markers = dict(MARKERS)
-    if update_channel() == "developer":
+    update_channel_value = update_channel()
+    if update_channel_value == "developer":
         markers[TPP06_DEVICE] = TPP06_MARKER
     for e in ents:
         if e.get("platform") != "esphome" or not e.get("device_id"):
@@ -365,14 +368,16 @@ async def collect() -> dict:
              "current_temperature", "hvac_action", "target_temp_low")
     cand = {"energy": [], "power": [], "media_player": [], "weather": [],
             "temperature": [], "illuminance": [], "wind": [], "percent": [], "voltage": [], "current": [],
-            "vent_presence": [], "vent_activity": [], "vent_flow": [], "vent_entities": []}
+            "vent_presence": [], "vent_activity": [], "vent_flow": [], "vent_entities": [], "tpp06_sensors": []}
     for s in states:
-        if s["entity_id"] in vent_proxy_ids:
-            continue
         a = s.get("attributes", {})
         dom = s["entity_id"].split(".")[0]
         row = {"entity_id": s["entity_id"], "name": a.get("friendly_name", s["entity_id"]),
                "state": s.get("state"), "unit": a.get("unit_of_measurement")}
+        if dom in TPP06_SENSOR_DOMAINS and update_channel_value == "developer":
+            cand["tpp06_sensors"].append(row)
+        if s["entity_id"] in vent_proxy_ids:
+            continue
         cand["vent_entities"].append(row)
         if dom in ("person", "device_tracker", "group"):
             cand["vent_presence"].append(row)
@@ -1098,8 +1103,7 @@ TPP06_METRIC_MAP = {
     "salt": ("S", "sensor/Salt level"),
     "filter_in": ("W", "sensor/BB20 in resource"),
     "filter_out": ("W", "sensor/BB20 out resource"),
-    "septic": ("B", "septic_day"),
-    "septic_24h": ("W", "sensor/Septic 24h"),
+    "septic": ("W", "sensor/Septic today"),
     "septic_limit": ("W", "number/Septic 24h maximum"),
     "ox_regen": ("W", "binary_sensor/Regenerating"),
     "so_regen": ("S", "binary_sensor/Regenerating"),
@@ -1134,6 +1138,8 @@ def tpp06_profile_text(info: dict) -> str:
             continue
         group, key = target
         entity = (maps.get(group) or {}).get(key)
+        if not entity and metric["key"] == "septic":
+            entity = (maps.get("B") or {}).get("septic_day")
         if not entity and metric["key"] == "humidity" and weather:
             entity = weather
             metric["attribute"] = "humidity"
@@ -1660,8 +1666,15 @@ async def api_tpp06_entities(req):
         domains = {"weather"} if kind == "weather" else TPP06_TOGGLE_DOMAINS
         if kind == "button":
             domains = domains | {"cover", "scene", "script"}
-        local = kind != "weather" and value in {"off", "relay:1", "relay:2", "relay:3"}
-        if kind != "appearance" and value and not local:
+        local = kind in {"button", "quick"} and value in {"off", "relay:1", "relay:2", "relay:3"}
+        if kind == "chart" and value:
+            row = next((row for row in info["candidates"]["tpp06_sensors"] if row["entity_id"] == value), None)
+            if not row or len(value) > 100 or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value):
+                return fail("Выберите датчик Home Assistant")
+            name = (row["name"] or value).replace("|", " ").encode()[:96].decode(errors="ignore")
+            unit = (row["unit"] or "").replace("|", " ").encode()[:32].decode(errors="ignore")
+            value = f"{value}|{name}|{unit}"
+        elif kind not in {"appearance", "chart"} and value and not local:
             if (len(value) > 97 or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value)
                     or value.split(".", 1)[0] not in domains
                     or not any(row["entity_id"] == value for row in info["candidates"]["vent_entities"])):

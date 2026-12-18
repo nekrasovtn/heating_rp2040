@@ -77,6 +77,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void set_custom_target(int index, const std::string &entity);
   void set_quick_target(int index, const std::string &entity);
   void set_weather_entity(const std::string &entity);
+  void set_chart_entity(size_t slot, const std::string &value);
   void bind_appearance(text::Text *control);
   void set_appearance(const std::string &value);
   void set_temperature_sender(std::function<void(int, int, std::string, float)> sender) { temperature_sender_ = std::move(sender); }
@@ -84,7 +85,10 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void temperature_accepted(int index, int request);
   const std::string &weather_entity() const { return weather_entity_; }
   bool begin_forecast_update();
-  void receive_forecast(const std::string &entity, const std::vector<float> &temperatures, std::string condition);
+  bool receive_forecast(const std::string &entity, const std::vector<float> &temperatures, std::string condition,
+                        bool daily);
+  void fetch_daily_forecast(const std::string &entity);
+  void set_daily_forecast_sender(std::function<void(std::string)> sender) { daily_forecast_sender_ = std::move(sender); }
   void register_relay(PanelRelay *relay, int index);
   bool set_relay(int index, bool value);
   bool read_relay(int index, bool &value) const;
@@ -172,6 +176,8 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void update_lock_notice(uint32_t now);
   void publish_appearance();
   void subscribe();
+  void bind_live_source(Metric &metric, std::array<char, 101> &storage, const char *attribute);
+  void refresh_live_source(const char *entity_id, const char *attribute);
   void seed_demo();
   void tick_pending(uint32_t now);
   bool service(const std::string &name, const std::string &entity,
@@ -272,6 +278,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::array<lv_image_dsc_t, 2> background_images_{};
   text::Text *appearance_control_{nullptr};
   std::function<void(int, int, std::string, float)> temperature_sender_;
+  std::function<void(std::string)> daily_forecast_sender_;
   std::vector<Metric> metrics_;
   std::vector<Zone> zones_;
   std::vector<ButtonTarget> targets_;
@@ -290,6 +297,13 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::array<std::string, 3> custom_targets_;
   std::array<std::string, 6> quick_targets_;
   std::string timezone_label_, salt_button_, weather_entity_, forecast_condition_;
+  std::array<Metric, 4> chart_sources_;
+  std::array<std::array<char, 101>, 4> chart_ids_{};
+  std::array<char, 101> weather_id_{};
+  Metric weather_now_, weather_now_temperature_;
+  bool weather_bound_{false}, daily_forecast_{false};
+  std::array<bool, 4> chart_bound_{};
+  uint32_t panel_action_id_{0x40000000}, pending_action_id_{0};
   lv_obj_t *forecast_icon_{nullptr};
   Metric hourly_forecast_;
   uint32_t forecast_requested_{0}, forecast_updated_{0};

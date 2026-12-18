@@ -753,7 +753,9 @@ void Panel::build_lock_settings() {
   static_assert(LOCK_CHARTS.size() == LOCK_CHART_COUNT);
   static constexpr const char *labels[] = {"Верхний слева", "Верхний справа", "Нижний слева", "Нижний справа"};
   for (size_t i = 0; i < settings_.lock_charts.size(); ++i)
-    setting_row(57 + i * 69, labels[i], [this, i] { return LOCK_CHARTS[settings_.lock_charts[i]].name; },
+    setting_row(57 + i * 69, labels[i], [this, i] {
+      return chart_sources_[i].entity.empty() ? std::string(LOCK_CHARTS[settings_.lock_charts[i]].name) : chart_sources_[i].key;
+    },
                 LOCK_CHART_BASE + i * 2, LOCK_CHART_BASE + i * 2 + 1);
   button(screen_, "Заблокировать сейчас", 12, 340, 296, 47, STANDBY_NOW);
   button(screen_, "Назад", 12, 430, 94, 38, BACK);
@@ -810,12 +812,12 @@ std::string Panel::forecast_temperature() const {
     const float temperature = forecast.history[(oldest + i) % forecast.history.size()];
     if (std::isfinite(temperature)) return format_number(temperature, 1, "°");
   }
-  return "—";
+  return format_number(weather_now_temperature_.number(), 1, "°");
 }
 
 void Panel::draw_forecast_icon(lv_event_t *event) const {
-  const auto &condition = forecast_condition_;
-  if (condition.empty()) return;
+  const auto &condition = forecast_condition_.empty() ? weather_now_.state : forecast_condition_;
+  if (condition.empty() || condition == "unknown" || condition == "unavailable") return;
   auto *layer = lv_event_get_layer(event);
   lv_area_t bounds;
   lv_obj_get_coords(static_cast<lv_obj_t *>(lv_event_get_target(event)), &bounds);
@@ -866,6 +868,10 @@ void Panel::build_standby() {
   }, LV_EVENT_DRAW_MAIN, this);
   value_label(screen_, 233, 62, 78, fmedium(), theme().ink,
               [this] { return forecast_temperature(); }, LV_TEXT_ALIGN_CENTER);
+  value_label(screen_, 233, 87, 78, fsmall(), theme().muted, [this] {
+    if (hourly_forecast_.history_size) return daily_forecast_ ? "По дням" : "По часам";
+    return std::isfinite(weather_now_temperature_.number()) ? "Сейчас" : "";
+  }, LV_TEXT_ALIGN_CENTER);
 
   struct Rect { int x, y, w, h; };
   static constexpr Rect layouts[3][4]{
@@ -878,30 +884,34 @@ void Panel::build_standby() {
     const auto [x, y, w, h] = layouts[settings_.lock_layout][i];
     const int selection = settings_.lock_charts[i];
     const auto chart = LOCK_CHARTS[selection];
+    const auto *custom = chart_sources_[i].entity.empty() ? nullptr : &chart_sources_[i];
     auto *box = card(screen_, x, top + y, w, h, 11);
     const auto color = *chart.key && selection != 0 ? theme().heat : theme().cold;
     const bool wide = w == 296;
     const int graph_x = wide ? 148 : 7;
     const int graph_y = wide ? 8 : 54;
-    sparkline(box, *chart.key ? metric(chart.key) : &hourly_forecast_,
+    sparkline(box, custom ? custom : *chart.key ? metric(chart.key) : &hourly_forecast_,
               graph_x, graph_y, w - graph_x - 8, h - graph_y - 8, color);
-    title(box, *chart.key ? chart.name : "Прогноз", 8, 6, wide ? 138 : w - 16);
-    value_label(box, 8, wide ? 23 : 29, wide ? 138 : w - 16, w < 100 || h < 60 ? fnormal() : fmedium(),
-                theme().ink, [this, chart] {
+    title(box, custom ? custom->key : *chart.key ? chart.name : "Прогноз", 8, 6, wide ? 138 : w - 16);
+    auto *reading = value_label(box, 8, wide ? 23 : 29, wide ? 138 : w - 16, w < 100 || h < 60 ? fnormal() : fmedium(),
+                theme().ink, [this, chart, custom] {
+      if (custom) return format_number(custom->number(), custom->entity.starts_with("binary_sensor.") ? 0 : 1,
+                                       (custom->attribute.empty() ? "" : " " + custom->attribute).c_str());
       return *chart.key ? value(chart.key, chart.decimals, chart.unit) : forecast_temperature();
     });
+    lv_label_set_long_mode(reading, LV_LABEL_LONG_CLIP);
   }
 
   auto *septic = card(screen_, 12, 351, 296, 63, 13);
-  title(septic, "Септик · 24 ч", 11, 12, 127);
+  title(septic, "Септик · сегодня", 11, 12, 138);
   value_label(septic, 130, 9, 155, fnormal(), theme().ink, [this] {
-    const float used = num("septic_24h"), limit = num("septic_limit");
+    const float used = num("septic"), limit = num("septic_limit");
     if (!std::isfinite(used)) return std::string("—");
     return limit > 0 ? format_number(used, 0) + " / " + format_number(limit, 0, " л")
                      : format_number(used, 0, " л");
   }, LV_TEXT_ALIGN_RIGHT);
   bar(septic, 11, 44, 274, 8, theme().good, [this] {
-    const float used = num("septic_24h"), limit = num("septic_limit");
+    const float used = num("septic"), limit = num("septic_limit");
     return std::isfinite(used) && limit > 0 ? std::clamp(used / limit, 0.0f, 1.0f) * 100 : 0.0f;
   });
   auto *notice = card(screen_, 12, 422, 296, 44, 11);
@@ -1016,20 +1026,28 @@ void Panel::draw_page(Page next, bool animate) {
   }
   lv_obj_update_layout(screen_);
   update_sparklines();
-  lv_screen_load_anim_t motion = LV_SCREEN_LOAD_ANIM_NONE;
-  if (animate && settings_.animations && page_ != Page::STANDBY) {
-    switch (transition_) {
-      case Swipe::LEFT: motion = LV_SCREEN_LOAD_ANIM_OVER_LEFT; break;
-      case Swipe::RIGHT: motion = LV_SCREEN_LOAD_ANIM_OVER_RIGHT; break;
-      case Swipe::UP: motion = LV_SCREEN_LOAD_ANIM_OVER_TOP; break;
-      case Swipe::DOWN: motion = LV_SCREEN_LOAD_ANIM_OVER_BOTTOM; break;
-      case Swipe::NONE: if (waking) motion = LV_SCREEN_LOAD_ANIM_FADE_ON; break;
-    }
-  }
+  const auto swipe = transition_;
   transition_ = Swipe::NONE;
-  const int duration = motion == LV_SCREEN_LOAD_ANIM_NONE ? 0 : waking ? 160 : 135;
-  lv_screen_load_anim(screen_, motion, duration, 0, true);
-  transition_until_ = millis() + duration + 1;
+  lv_screen_load_anim(screen_, LV_SCREEN_LOAD_ANIM_NONE, 0, 0, true);
+  transition_until_ = millis() + 1;
+  if (animate && settings_.animations && (waking || swipe != Swipe::NONE)) {
+    const bool horizontal = swipe == Swipe::LEFT || swipe == Swipe::RIGHT;
+    auto *edge = lv_obj_create(screen_);
+    plain(edge);
+    lv_obj_set_size(edge, horizontal ? 3 : WIDTH, horizontal ? HEIGHT : 3);
+    lv_obj_set_pos(edge, swipe == Swipe::LEFT ? WIDTH - 3 : 0, swipe == Swipe::UP ? HEIGHT - 3 : 0);
+    lv_obj_set_style_bg_color(edge, lv_color_hex(theme().accent), 0);
+    lv_anim_t fade;
+    lv_anim_init(&fade);
+    lv_anim_set_var(&fade, edge);
+    lv_anim_set_values(&fade, LV_OPA_70, LV_OPA_TRANSP);
+    lv_anim_set_duration(&fade, waking ? 185 : 125);
+    lv_anim_set_exec_cb(&fade, [](void *object, int32_t opacity) {
+      lv_obj_set_style_bg_opa(static_cast<lv_obj_t *>(object), opacity, 0);
+    });
+    lv_anim_set_completed_cb(&fade, [](lv_anim_t *finished) { lv_obj_delete(static_cast<lv_obj_t *>(finished->var)); });
+    lv_anim_start(&fade);
+  }
   if (page_==Page::STANDBY) apply_brightness(settings_.standby_mode?0:settings_.dim);
   else restore_brightness();
   dirty_=true;
@@ -1130,6 +1148,7 @@ void Panel::handle_action(int action) {
   }
   if (action >= LOCK_CHART_BASE && action < LOCK_CHART_BASE + int(settings_.lock_charts.size() * 2)) {
     const int code = action - LOCK_CHART_BASE;
+    if (!chart_sources_[code / 2].entity.empty()) { show_message("Датчик выбран в Бойлерной"); return; }
     auto &selection = settings_.lock_charts[code / 2];
     selection = (selection + (code % 2 ? 1 : LOCK_CHART_COUNT - 1)) % LOCK_CHART_COUNT;
     settings_changed();
