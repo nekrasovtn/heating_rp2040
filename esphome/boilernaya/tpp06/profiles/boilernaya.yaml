@@ -13,6 +13,10 @@ boiler_panel:
   timezone_label: "Москва"
   metrics:
     - {key: outdoor, entity: sensor.boilernaia_termo2_k1_ulitsa_temperatura}
+    - {key: weather_condition, entity: sensor.boilernaia_pogoda_ulitsa_dlia_kontrollera, attribute: "погода"}
+    - {key: outdoor_ahead, entity: sensor.boilernaia_pogoda_ulitsa_po_prognozu}
+    - {key: wind, entity: sensor.boilernaia_pogoda_veter_seichas}
+    - {key: humidity, entity: sensor.boilernaia_pogoda_vlazhnost}
     - {key: indoor, entity: sensor.boilernaia_termo2_k8_dom_sredniaia_temperatura}
     - {key: dhw, entity: sensor.termo2_boiler_boiler_temperatura}
     - {key: loss, entity: sensor.boilernaia_termo2_k4_dom_teriaet_seichas}

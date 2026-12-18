@@ -15,6 +15,7 @@ Framebuffer = panel_ns.class_("Framebuffer", display.Display, cg.PollingComponen
 METRIC = cv.Schema({
     cv.Required("key"): cv.string,
     cv.Required("entity"): cv.string,
+    cv.Optional("attribute", default=""): cv.string,
 })
 ZONE = cv.Schema({
     cv.Required("name"): cv.string,
@@ -71,6 +72,8 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
+    cg.add_build_flag("-Wl,--wrap=settimeofday,--wrap=__settimeofday64")
+    cg.add_define("USE_HOMEASSISTANT_TIMEZONE")
     if config["arm_toolchain"]:
         from .arm_toolchain import configure_arm_toolchain
         configure_arm_toolchain()
@@ -84,7 +87,7 @@ async def to_code(config):
     for key in ("simulation", "relay_control", "timezone_label", "salt_button"):
         cg.add(getattr(panel, "set_" + key)(config[key]))
     for metric in config["metrics"]:
-        cg.add(panel.add_metric(metric["key"], metric["entity"]))
+        cg.add(panel.add_metric(metric["key"], metric["entity"], metric["attribute"]))
     for zone in config["zones"]:
         cg.add(panel.add_zone(zone["name"], zone["entity"], zone["power_entity"],
                               zone["air_entity"], zone["floor_entity"],

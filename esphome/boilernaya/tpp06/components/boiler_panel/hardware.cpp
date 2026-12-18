@@ -48,10 +48,21 @@ void Panel::load_settings() {
   Settings candidate;
   if (!(input >> version >> candidate.theme >> candidate.home >> candidate.brightness >>
         candidate.dim >> candidate.timeout >> candidate.standby_mode >> candidate.assignment[0] >>
-        candidate.assignment[1] >> candidate.assignment[2]) || version != SETTINGS_VERSION)
+        candidate.assignment[1] >> candidate.assignment[2]) || (version < 1 || version > SETTINGS_VERSION))
     return;
   candidate.theme = std::clamp(candidate.theme, 0, 1);
-  candidate.home = std::clamp(candidate.home, 0, 2);
+  if (version == 1) candidate.home = 0;
+  else if (!(input >> candidate.favorite >> candidate.chart >> candidate.show_date >> candidate.animations >>
+             candidate.quick[0] >> candidate.quick[1] >> candidate.quick[2])) return;
+  if (version >= 3 && !(input >> candidate.second_chart)) return;
+  if (version == 2 && candidate.chart == 8) candidate.chart = 0;
+  candidate.home = std::clamp(candidate.home, 0, int(DASHBOARDS.size()) - 1);
+  candidate.favorite = std::clamp(candidate.favorite, 0, std::max(0, int(zones_.size()) - 1));
+  if (candidate.chart < 0 || candidate.chart >= int(LOCK_CHART_COUNT)) candidate.chart = 0;
+  if (candidate.second_chart < 0 || candidate.second_chart >= int(LOCK_CHART_COUNT)) candidate.second_chart = 8;
+  candidate.show_date = candidate.show_date != 0;
+  candidate.animations = candidate.animations != 0;
+  for (int &mapping : candidate.quick) mapping = std::clamp(mapping, 0, int(targets_.size()) + 6);
   candidate.brightness = std::clamp(candidate.brightness, 15, 100);
   candidate.dim = std::clamp(candidate.dim, 1, candidate.brightness);
   if (std::find(WAIT_SECONDS.begin(), WAIT_SECONDS.end(), candidate.timeout) == WAIT_SECONDS.end())
@@ -65,10 +76,12 @@ void Panel::save_settings() {
   const std::string file = simulation_ ? "simulator-settings.ini" : SETTINGS_FILE;
   const std::string temp = file + ".tmp";
   char data[160];
-  int size = snprintf(data, sizeof(data), "%u %d %d %d %d %d %d %d %d %d\n",
+  int size = snprintf(data, sizeof(data), "%u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
       SETTINGS_VERSION, settings_.theme, settings_.home, settings_.brightness, settings_.dim,
       settings_.timeout, settings_.standby_mode, settings_.assignment[0], settings_.assignment[1],
-      settings_.assignment[2]);
+      settings_.assignment[2], settings_.favorite, settings_.chart,
+      settings_.show_date, settings_.animations, settings_.quick[0], settings_.quick[1], settings_.quick[2],
+      settings_.second_chart);
   int fd = ::open(temp.c_str(), O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC, 0600);
   if (fd < 0) {
     ESP_LOGW(TAG, "Settings could not be opened");
@@ -262,6 +275,8 @@ void Panel::read_touch(lv_indev_data_t *data) {
         touching_ = ev.value != 0;
       } else if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
         touching_ = false;
+        touch_valid_ = false;
+        suppress_click_ = true;
       }
     }
   }
@@ -275,11 +290,32 @@ void Panel::read_touch(lv_indev_data_t *data) {
     data->point.x = scale(raw_x_, min_x_, max_x_, WIDTH);
     data->point.y = scale(raw_y_, min_y_, max_y_, HEIGHT);
   }
-  if (touching_) {
-    if (!was_touching && page_ == Page::STANDBY) pointer_wake_guard_ = true;
-    pointer_activity();
-  } else {
-    pointer_wake_guard_ = false;
+  if (touching_ && !was_touching) {
+    touch_start_ = data->point;
+    pointer_wake_guard_ = page_ == Page::STANDBY || page_change_ ||
+        static_cast<int32_t>(millis() - transition_until_) < 0;
+    touch_valid_ = !pointer_wake_guard_;
+    suppress_click_ = pointer_wake_guard_;
+    swipe_handled_ = false;
+  }
+  if (touching_) pointer_activity();
+  if (touch_valid_ && (touching_ || was_touching) && !swipe_handled_) {
+    const int dx = data->point.x - touch_start_.x;
+    const int dy = data->point.y - touch_start_.y;
+    const int ax = std::abs(dx), ay = std::abs(dy);
+    if (std::max(ax, ay) >= 24) suppress_click_ = true;
+    Swipe swipe = Swipe::NONE;
+    if (ax >= 52 && ax * 2 > ay * 3) swipe = dx < 0 ? Swipe::LEFT : Swipe::RIGHT;
+    if (ay >= 58 && ay * 2 > ax * 3) {
+      // Preserve list scrolling for profiles with more than six zones.
+      if (page_ != Page::ZONES || zones_.size() <= 6 || touch_start_.y < 62 || touch_start_.y >= 428)
+        swipe = dy < 0 ? Swipe::UP : Swipe::DOWN;
+    }
+    if (swipe != Swipe::NONE) {
+      swipe_handled_ = true;
+      lv_indev_wait_release(pointer_);
+      handle_swipe(swipe);
+    }
   }
   data->state = touching_ && !pointer_wake_guard_ ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }

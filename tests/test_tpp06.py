@@ -220,11 +220,35 @@ api:
         self.assertEqual(metrics["septic"], "sensor.real_septic")
         self.assertNotIn("outdoor", metrics)
         self.assertNotIn("vent_mode", metrics)
+        self.assertNotIn("weather_condition", metrics)
         self.assertEqual([zone["name"] for zone in profile["zones"]], ["Новая гостиная", "Бойлер ГВС"])
         self.assertEqual(profile["zones"][0]["entity"], "climate.real_zone")
         self.assertEqual(profile["zones"][0]["power_entity"], "sensor.real_zone_power")
         self.assertEqual(profile["zones"][0]["floor_entity"], "")
         self.assertEqual(profile["zones"][1]["entity"], "climate.real_boiler")
+
+    def test_profile_prefers_configured_weather_and_uses_available_weather_metrics(self):
+        self.info["options"]["weather_entity"] = "weather.selected"
+        self.info["states"]["weather.other"] = {}
+        self.info["maps"]["B"]["wx_wind_now"] = "sensor.wind_mps"
+        profile = yaml.safe_load(self.scope["tpp06_profile_text"](self.info))
+        self.assertEqual(profile["substitutions"]["panel_weather_entity"], "weather.selected")
+        metrics = {row["key"]: row for row in profile["boiler_panel"]["metrics"]}
+        self.assertEqual(metrics["weather_condition"]["entity"], "weather.selected")
+        self.assertEqual(metrics["humidity"], {"key": "humidity", "entity": "weather.selected", "attribute": "humidity"})
+        self.assertEqual(metrics["wind"]["entity"], "sensor.wind_mps")
+        self.info["options"].pop("weather_entity")
+        profile = yaml.safe_load(self.scope["tpp06_profile_text"](self.info))
+        self.assertEqual(profile["substitutions"]["panel_weather_entity"], "weather.other")
+
+    def test_profile_includes_all_active_thermostats(self):
+        self.info["options"]["inactive_zones"] = [1]
+        self.info["maps"]["H"]["climate/Z3 Вторая спальня"] = "climate.bedroom"
+        self.info["maps"]["H"]["climate/Z6 Гостевой санузел"] = "climate.guest_bath"
+        profile = yaml.safe_load(self.scope["tpp06_profile_text"](self.info))
+        zones = profile["boiler_panel"]["zones"]
+        self.assertEqual([zone["entity"] for zone in zones], ["climate.bedroom", "climate.guest_bath", "climate.real_boiler"])
+        self.assertEqual(zones[0]["name"], "Вторая спальня")
 
     async def test_generated_wrapper_can_be_prepared_again_without_identity_drift(self):
         path = self.write_old_panel()

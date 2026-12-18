@@ -1,3 +1,6 @@
+substitutions:
+  panel_weather_entity: "weather.forecast_home"
+
 esphome:
   name: ${panel_name}
   friendly_name: ${panel_friendly_name}
@@ -5,7 +8,7 @@ esphome:
   compile_process_limit: 4
   project:
     name: nekrasovtn.tpp06-boilernaya
-    version: 0.2.1
+    version: 0.3.0
   on_boot:
     priority: -100
     then:
@@ -27,6 +30,41 @@ api:
   homeassistant_services: true
   reboot_timeout: 0s
 
+interval:
+  - interval: 45s
+    startup_delay: 8s
+    then:
+      - if:
+          condition:
+            lambda: return id(panel).begin_forecast_update();
+          then:
+            - script.execute:
+                id: fetch_hourly_forecast
+                weather_entity: !lambda return id(panel).weather_entity();
+
+script:
+  - id: fetch_hourly_forecast
+    mode: single
+    parameters:
+      weather_entity: string
+    then:
+      - homeassistant.action:
+          action: weather.get_forecasts
+          data:
+            entity_id: !lambda return weather_entity;
+            type: hourly
+          capture_response: true
+          on_success:
+            - lambda: |-
+                std::vector<float> temperatures;
+                temperatures.reserve(8);
+                for (JsonObjectConst hour : response[weather_entity.c_str()]["forecast"].as<JsonArrayConst>()) {
+                  const auto temperature = hour["temperature"];
+                  temperatures.push_back(temperature.is<float>() ? temperature.as<float>() : NAN);
+                  if (temperatures.size() == 8) break;
+                }
+                id(panel).receive_forecast(weather_entity, temperatures);
+
 ota:
   - platform: esphome
     port: ${panel_ota_port}
@@ -35,13 +73,14 @@ ota:
 external_components:
   - source:
       type: local
-      path: ${panel_components}
+      path: components
     components: [boiler_panel]
 
 time:
   - platform: homeassistant
     id: ha_time
     timezone: Europe/Moscow
+    update_interval: 60s
 
 font:
   - file: gfonts://Inter@500
@@ -113,6 +152,16 @@ switch:
 
 text:
   - platform: template
+    id: weather_source
+    name: "Погода · источник прогноза"
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: "${panel_weather_entity}"
+    max_length: 100
+    on_value:
+      - lambda: id(panel).set_weather_entity(x);
+  - platform: template
     id: button_entity_1
     name: "Кнопка 1 — сущность HA"
     mode: text
@@ -142,6 +191,37 @@ text:
     max_length: 100
     on_value:
       - lambda: id(panel).set_custom_target(2, x);
+
+  - platform: template
+    id: quick_entity_1
+    name: "Центр · сущность 1"
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 100
+    on_value:
+      - lambda: id(panel).set_quick_target(0, x);
+  - platform: template
+    id: quick_entity_2
+    name: "Центр · сущность 2"
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 100
+    on_value:
+      - lambda: id(panel).set_quick_target(1, x);
+  - platform: template
+    id: quick_entity_3
+    name: "Центр · сущность 3"
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    max_length: 100
+    on_value:
+      - lambda: id(panel).set_quick_target(2, x);
 
 binary_sensor:
   - platform: template

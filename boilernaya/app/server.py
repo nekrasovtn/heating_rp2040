@@ -1047,6 +1047,9 @@ def upgrade_wrappers(ver: dict) -> list[str]:
 
 TPP06_METRIC_MAP = {
     "outdoor": ("H", "sensor/K1 Улица: температура"),
+    "outdoor_ahead": ("B", "wx_outdoor_ahead"),
+    "wind": ("B", "wx_wind_now"),
+    "humidity": ("B", "wx_humidity"),
     "indoor": ("H", "sensor/K8 Дом: средняя температура"),
     "dhw": ("H", "sensor/Boiler Бойлер: температура"),
     "loss": ("H", "sensor/K4 Дом: теряет сейчас"),
@@ -1083,6 +1086,14 @@ def tpp06_profile_text(info: dict) -> str:
     panel = profile["boiler_panel"]
     maps = info.get("maps") or {}
     options = info.get("options") or {}
+    states = info.get("states") or {}
+    weather_entities = [options.get("weather_entity"), *states]
+    weather = next((entity for entity in weather_entities if isinstance(entity, str)
+                    and re.fullmatch(r"weather\.[a-z0-9_]+", entity)), "")
+    profile.setdefault("substitutions", {})["panel_weather_entity"] = weather
+    panel["metrics"] = [metric for metric in panel.get("metrics", []) if metric.get("key") != "weather_condition"]
+    if weather:
+        panel["metrics"].append({"key": "weather_condition", "entity": weather})
     resolved = set()
     for metric in panel.get("metrics", []):
         target = TPP06_METRIC_MAP.get(metric.get("key"))
@@ -1090,6 +1101,9 @@ def tpp06_profile_text(info: dict) -> str:
             continue
         group, key = target
         entity = (maps.get(group) or {}).get(key)
+        if not entity and metric["key"] == "humidity" and weather:
+            entity = weather
+            metric["attribute"] = "humidity"
         if not entity and group == "S":   # в двухклапанной схеме общие данные живут на плате оксидайзера
             entity = (maps.get("W") or {}).get(key)
         if entity:
@@ -1099,14 +1113,19 @@ def tpp06_profile_text(info: dict) -> str:
                         if metric.get("key") not in TPP06_METRIC_MAP or metric.get("key") in resolved]
     heat = maps.get("H") or {}
     zone_names = options.get("zone_names") or {}
+    inactive = {str(number) for number in options.get("inactive_zones") or []}
+    zone_defaults = dict(zip((1, 2, 4, 5, 7), panel.get("zones", [])[:5]))
     zones = []
-    for zone, number in zip(panel.get("zones", [])[:5], (1, 2, 4, 5, 7)):
+    for number in range(1, 8):
+        if str(number) in inactive:
+            continue
         prefix = f"Z{number} "
         climate = next((key for key in heat if key.startswith("climate/" + prefix)), None)
         if not climate:
             continue
+        zone = dict(zone_defaults.get(number, {}))
         zone["entity"] = heat[climate]
-        zone["name"] = (zone_names.get(str(number)) or zone["name"]).strip()
+        zone["name"] = (zone_names.get(str(number)) or zone.get("name") or climate.split(" ", 1)[1]).strip()
         for field, words in (("power_entity", "мощность нагрева"), ("air_entity", "температура воздуха"),
                              ("floor_entity", "температура пола")):
             key = next((key for key in heat if key.startswith("sensor/" + prefix) and words in key), None)
@@ -1123,7 +1142,7 @@ def tpp06_profile_text(info: dict) -> str:
     if salt_button:
         panel["salt_button"] = salt_button
     vent_select = (maps.get("V") or {}).get("select/V02 Режим вентиляции")
-    vent_options = (((info.get("states") or {}).get(vent_select) or {}).get("attr") or {}).get("options")
+    vent_options = ((states.get(vent_select) or {}).get("attr") or {}).get("options")
     if vent_options:
         panel["vent_modes"] = vent_options
     return yaml.safe_dump(profile, allow_unicode=True, sort_keys=False)

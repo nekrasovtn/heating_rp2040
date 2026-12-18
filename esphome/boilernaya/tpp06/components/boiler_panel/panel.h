@@ -26,10 +26,11 @@ struct ColorTheme {
 };
 
 struct Metric {
-  std::string key, entity, state;
+  std::string key, entity, state, attribute;
   std::array<float, 48> history{};
   uint8_t history_size{0}, history_next{0};
   void sample();
+  void sample(float value);
   float number() const;
   bool available() const;
 };
@@ -39,6 +40,9 @@ struct Zone {
   float current{NAN}, target{NAN}, power{NAN}, air{NAN}, floor{NAN};
   float minimum{15}, maximum{32}, step{0.1f};
   bool boiler{false};
+  Metric temperature_history;
+  std::array<bool, 48> heating_history{};
+  void sample_temperature(float temperature, bool heating);
   float pending{NAN};
   uint32_t send_at{0}, reply_by{0};
 };
@@ -61,13 +65,18 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void set_relay_control(bool value) { relay_control_ = value; }
   void set_timezone_label(const std::string &value) { timezone_label_ = value; }
   void set_salt_button(const std::string &value) { salt_button_ = value; }
-  void add_metric(std::string key, std::string entity);
+  void add_metric(std::string key, std::string entity, std::string attribute);
   void add_zone(std::string name, std::string entity, std::string power_entity,
                 std::string air_entity, std::string floor_entity,
                 float minimum, float maximum, float step, bool boiler);
   void add_target(std::string name, std::string entity);
   void add_vent_mode(std::string mode) { vent_modes_.push_back(std::move(mode)); }
   void set_custom_target(int index, const std::string &entity);
+  void set_quick_target(int index, const std::string &entity);
+  void set_weather_entity(const std::string &entity);
+  const std::string &weather_entity() const { return weather_entity_; }
+  bool begin_forecast_update();
+  void receive_forecast(const std::string &entity, const std::vector<float> &temperatures);
   void register_relay(PanelRelay *relay, int index);
   bool set_relay(int index, bool value);
   bool read_relay(int index, bool &value) const;
@@ -80,22 +89,32 @@ class Panel final : public Component, public api::CustomAPIDevice {
   float get_setup_priority() const override { return setup_priority::LATE + 10; }
 
  private:
-  enum class Page { HOME, ZONES, THERMOSTAT, WATER, VENT, SETTINGS, BUTTONS, STANDBY };
+  enum class Page { HOME, ZONES, OUTDOOR, BOILER, VENT, WATER, ENERGY,
+                    THERMOSTAT, SETTINGS, DISPLAY_SETTINGS, LOCK_SETTINGS, BUTTONS, QUICK, QUICK_SETTINGS, STANDBY };
+  static constexpr std::array<Page, 7> DASHBOARDS{
+      Page::HOME, Page::ZONES, Page::OUTDOOR, Page::BOILER, Page::VENT, Page::WATER, Page::ENERGY};
+  static constexpr std::array<const char *, 7> DASHBOARD_NAMES{
+      "Сводка", "Температуры дома", "Уличный климат", "Бойлер", "Вентиляция", "Вода", "Энергия"};
+  enum class Swipe { NONE, LEFT, RIGHT, UP, DOWN };
   enum Action {
-    HOME = 1, ZONES, WATER, VENT, SETTINGS, BACK, CHANGE_THEME, HOME_PREV, HOME_NEXT,
+    HOME = 1, ZONES, WATER, VENT, OUTDOOR_SCREEN, BOILER_SCREEN, ENERGY_SCREEN, SETTINGS, BACK, HOME_PREV, HOME_NEXT,
     STANDBY_NOW, BRIGHTNESS_DOWN, BRIGHTNESS_UP, DIM_DOWN, DIM_UP,
     TIMEOUT_DOWN, TIMEOUT_UP, TOGGLE_STANDBY, BUTTON_SETTINGS, WAKE,
     TARGET_DOWN, TARGET_UP, ZONE_POWER, HEAT_TOGGLE, SALT_CONFIRM, SALT_COMMIT,
-    SETTINGS_HOME0, SETTINGS_HOME1, SETTINGS_HOME2, THEME_DARK, THEME_LIGHT,
+    THEME_DARK, THEME_LIGHT, DISPLAY_OPTIONS, QUICK_OPTIONS, LOCK_OPTIONS,
+    FAVORITE_PREV, FAVORITE_NEXT, CHART_PREV, CHART_NEXT, SECOND_CHART_PREV, SECOND_CHART_NEXT, TOGGLE_DATE, TOGGLE_ANIMATION, CLOSE_QUICK,
     ZONE_BASE = 100, MODE_BASE = 200, BUTTON_PREV_BASE = 300,
-    BUTTON_NEXT_BASE = 310, RELAY_TOGGLE_BASE = 320, CUSTOM_BASE = 330
+    BUTTON_NEXT_BASE = 310, RELAY_TOGGLE_BASE = 320, QUICK_TOGGLE_BASE = 330, QUICK_PREV_BASE = 340, QUICK_NEXT_BASE = 350
   };
   static constexpr int WIDTH = 320;
   static constexpr int HEIGHT = 480;
-  static constexpr uint32_t SETTINGS_VERSION = 1;
+  static constexpr uint32_t SETTINGS_VERSION = 3;
+  static constexpr size_t LOCK_CHART_COUNT = 9;
   struct Settings {
     int theme{0}, home{0}, brightness{80}, dim{12}, timeout{60}, standby_mode{0};
+    int favorite{0}, chart{0}, show_date{1}, animations{1}, second_chart{8};
     std::array<int, 3> assignment{1, 2, 3};
+    std::array<int, 3> quick{5, 6, 0};
   } settings_;
   struct TextBinding {
     lv_obj_t *label;
@@ -109,10 +128,16 @@ class Panel final : public Component, public api::CustomAPIDevice {
     bool arc{false};
   };
   struct Sparkline {
-    lv_obj_t *parent;
-    std::string metric;
-    std::array<lv_obj_t *, 16> segments;
+    lv_obj_t *object;
+    const Metric *source;
     uint32_t color;
+    const Zone *zone{nullptr};
+    float reference{NAN};
+    int reference_y{-1};
+    std::array<bool, 24> heating{};
+    std::array<lv_point_t, 24> points{};
+    size_t count{0};
+    uint8_t sample_next{255}, sample_size{255};
   };
   struct Pulse {
     lv_obj_t *object;
@@ -128,8 +153,14 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::string value(const std::string &key, int decimals = 1, const char *suffix = "") const;
   std::string zone_status(const Zone &zone) const;
   std::string assignment_name(int index) const;
+  std::string target_name(int assignment, size_t index, bool quick = false) const;
+  std::string quick_state(size_t index) const;
+  void activate_assignment(int assignment, size_t index, bool quick = false);
+  ESPTime local_time() const;
   std::string read_clock() const;
   std::string read_date() const;
+  std::string weather_caption() const;
+  void update_notifications(bool connection);
   void subscribe();
   void seed_demo();
   void tick_pending(uint32_t now);
@@ -145,6 +176,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void read_touch(lv_indev_data_t *data);
   static void pointer_read(lv_indev_t *indev, lv_indev_data_t *data);
   void pointer_activity();
+  void handle_swipe(Swipe swipe);
   void apply_brightness(int percent);
   void restore_brightness();
   int read_integer(const std::string &path) const;
@@ -169,8 +201,15 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void build_nav();
   void build_home();
   void build_summary();
-  void build_overview();
-  void build_large();
+  void build_outdoor();
+  void build_boiler();
+  void build_energy();
+  void build_quick();
+  void build_quick_settings();
+  void build_display_settings();
+  void build_lock_settings();
+  void setting_row(int y, const char *caption, std::function<std::string()> text, int down, int up);
+  void chart_card(int y, const char *caption, const char *key, int decimals, const char *unit, uint32_t color);
   void build_zones();
   void build_thermostat();
   void build_water();
@@ -178,6 +217,8 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void build_settings();
   void build_buttons();
   void build_standby();
+  void lock_chart(int y, int height, const char *caption, const Metric *source, uint32_t color,
+                  std::function<std::string()> current, std::function<std::string()> context);
   lv_obj_t *card(lv_obj_t *parent, int x, int y, int w, int h, int radius = 15);
   lv_obj_t *label(lv_obj_t *parent, std::string text, int x, int y, int w,
                   const lv_font_t *font, uint32_t color, lv_text_align_t align = LV_TEXT_ALIGN_LEFT);
@@ -191,6 +232,8 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void pulse_dot(lv_obj_t *parent, int x, int y, uint32_t color, std::function<bool()> active);
   void sparkline(lv_obj_t *parent, const std::string &key, int x, int y, int width,
                  int height, uint32_t color);
+  void sparkline(lv_obj_t *parent, const Metric *source, int x, int y, int width, int height, uint32_t color, const Zone *zone = nullptr);
+  static void draw_sparkline(lv_event_t *event);
   void update_sparklines();
   void bar(lv_obj_t *parent, int x, int y, int width, int height, uint32_t color,
            std::function<float()> value);
@@ -213,7 +256,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   lv_obj_t *screen_{nullptr}, *message_{nullptr};
   std::vector<TextBinding> texts_;
   std::vector<ProgressBinding> progress_;
-  std::vector<Sparkline> sparklines_;
+  std::vector<Sparkline *> sparklines_;
   std::vector<Pulse> pulses_;
   std::array<std::vector<uint16_t>, 2> background_pixels_;
   std::array<lv_image_dsc_t, 2> background_images_{};
@@ -221,16 +264,24 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::vector<Zone> zones_;
   std::vector<ButtonTarget> targets_;
   std::vector<std::string> vent_modes_;
+  std::array<std::string, 2> notifications_;
+  std::array<bool, 5> active_alerts_{};
   std::array<PanelRelay *, 3> relays_{};
   std::array<bool, 3> relay_state_{};
   std::array<bool, 3> relay_valid_{};
   std::array<bool, 3> key_down_{};
   std::array<int, 3> led_state_{{-1, -1, -1}};
   std::array<uint32_t, 3> key_changed_{};
-  std::array<std::string, 3> custom_targets_;
-  std::string timezone_label_, salt_button_;
+  std::array<std::string, 3> custom_targets_, quick_targets_;
+  std::string timezone_label_, salt_button_, weather_entity_;
+  Metric hourly_forecast_;
+  uint32_t forecast_requested_{0}, forecast_updated_{0};
   int touch_fd_{-1}, key_fd_{-1};
   int raw_x_{0}, raw_y_{0}, min_x_{0}, max_x_{319}, min_y_{0}, max_y_{479};
+  lv_point_t touch_start_{};
+  bool suppress_click_{false}, swipe_handled_{false}, touch_valid_{false};
+  Swipe transition_{Swipe::NONE};
+  Page overlay_return_{Page::HOME}, quick_settings_return_{Page::SETTINGS};
   bool touching_{false}, pointer_wake_guard_{false}, input_swapped_{false};
   bool simulation_{false}, relay_control_{false}, started_{false}, dirty_{true};
   bool settings_dirty_{false}, salt_pending_{false}, have_connection_{false};

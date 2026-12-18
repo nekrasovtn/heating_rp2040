@@ -45,7 +45,9 @@ void Framebuffer::setup() {
     return;
   }
   stride_ = fixed.line_length;
-  bgr_ = variable.red.offset == 0;
+  const bool anyka = std::strncmp(fixed.id, "ak-lcd", sizeof(fixed.id)) == 0;
+  // The TPP06 LCD scans out RGB565 even when ak-lcd reports BGR offsets.
+  bgr_ = !anyka && variable.red.offset == 0;
   mapping_size_ = fixed.smem_len;
   pixel_offset_ = variable.yoffset * stride_ + variable.xoffset * 2;
   if (pixel_offset_ + (HEIGHT - 1) * stride_ + WIDTH * 2 > mapping_size_) {
@@ -66,7 +68,7 @@ void Framebuffer::setup() {
   pixels_ = static_cast<uint8_t *>(mapped);
   // The Anyka LCD can still scan out the boot logo while fb0 is writable.
   // Request the current viewport after LVGL has copied a complete frame.
-  if (std::strncmp(fixed.id, "ak-lcd", sizeof(fixed.id)) == 0) {
+  if (anyka) {
     if (variable.xoffset == 0 && variable.yoffset == 0) {
       presentation_mode_ = variable;
       needs_presentation_ = true;

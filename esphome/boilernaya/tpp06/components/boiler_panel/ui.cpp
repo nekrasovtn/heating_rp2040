@@ -14,6 +14,17 @@ const ColorTheme GRAPHITE{0x13161a, 0x20252b, 0x353c44, 0x2a3038, 0xe9ecef, 0xa2
 const ColorTheme WARM{0xf5f1eb, 0xfffdfa, 0xe2d9ce, 0xeee7de, 0x2b2622, 0x796f65,
     0xb9825a, 0xffffff, 0xd96e28, 0x337eaa, 0x298b58, 0xb47818, 0xc65353,
     {0xf3d9c2, 0xe6dff0, 0xd6e8df}};
+struct LockChart {
+  const char *name, *key, *unit;
+  int decimals;
+};
+constexpr std::array<LockChart, 9> LOCK_CHARTS{{
+    {"Датчик улицы", "outdoor", "°", 1}, {"В доме", "indoor", "°", 1},
+    {"Дом теряет", "loss", " кВт", 1}, {"Вентиляция", "vent_flow", " м³/ч", 0},
+    {"Энергия", "energy", " кВт·ч", 1}, {"Вода сегодня", "water_today", " м³", 2},
+    {"Ветер", "wind", " м/с", 1}, {"Влажность", "humidity", "%", 0},
+    {"Прогноз погоды", "", "°", 1},
+}};
 const std::array<int, 9> WAIT_SECONDS{15,30,60,120,300,600,900,1800,0};
 
 std::string format_number(float value, int decimals = 1, const char *suffix = "") {
@@ -172,7 +183,7 @@ void Panel::bind(lv_obj_t *object, int action) {
 void Panel::on_click(lv_event_t *event) {
   auto *panel = static_cast<Panel *>(lv_event_get_user_data(event));
   auto *target = lv_event_get_current_target_obj(event);
-  if (panel && target) panel->handle_action(int(reinterpret_cast<intptr_t>(lv_obj_get_user_data(target))));
+  if (panel && target && !panel->suppress_click_) panel->handle_action(int(reinterpret_cast<intptr_t>(lv_obj_get_user_data(target))));
 }
 
 lv_obj_t *Panel::button(lv_obj_t *parent, const std::string &text, int x, int y, int w,
@@ -234,58 +245,121 @@ lv_obj_t *Panel::ring(lv_obj_t *parent, int x, int y, int diameter, int thicknes
 
 void Panel::sparkline(lv_obj_t *parent, const std::string &key, int x, int y,
                        int width, int height, uint32_t color) {
+  sparkline(parent, metric(key), x, y, width, height, color);
+}
+
+void Panel::sparkline(lv_obj_t *parent, const Metric *source, int x, int y,
+                       int width, int height, uint32_t color, const Zone *zone) {
   auto *plot = lv_obj_create(parent);
   plain(plot);
   lv_obj_set_pos(plot, x, y);
   lv_obj_set_size(plot, width, height);
-  Sparkline chart{plot, key, {}, color};
-  const int spacing = width / chart.segments.size();
-  for (size_t i = 0; i < chart.segments.size(); ++i) {
-    auto *segment = lv_obj_create(plot);
-    plain(segment);
-    lv_obj_set_size(segment, std::max(2, spacing - 2), 1);
-    lv_obj_set_pos(segment, i * spacing, height - 1);
-    lv_obj_set_style_bg_color(segment, lv_color_hex(color), 0);
-    lv_obj_set_style_bg_opa(segment, 180, 0);
-    lv_obj_set_style_radius(segment, 3, 0);
-    chart.segments[i] = segment;
-  }
+  auto *chart = new Sparkline{plot, source, color, zone};
+  lv_obj_add_event_cb(plot, draw_sparkline, LV_EVENT_DRAW_MAIN, chart);
+  lv_obj_add_event_cb(plot, [](lv_event_t *event) {
+    delete static_cast<Sparkline *>(lv_event_get_user_data(event));
+  }, LV_EVENT_DELETE, chart);
   sparklines_.push_back(chart);
 }
 
+void Panel::draw_sparkline(lv_event_t *event) {
+  auto &chart = *static_cast<Sparkline *>(lv_event_get_user_data(event));
+  auto *layer = lv_event_get_layer(event);
+  lv_area_t bounds;
+  lv_obj_get_coords(chart.object, &bounds);
+  lv_draw_line_dsc_t line;
+  lv_draw_line_dsc_init(&line);
+  line.color = lv_color_hex(chart.color);
+  line.width = 2;
+  line.opa = LV_OPA_70;
+  lv_draw_triangle_dsc_t fill;
+  lv_draw_triangle_dsc_init(&fill);
+  fill.color = line.color;
+  fill.opa = LV_OPA_20;
+  if (chart.count < 2) {
+    line.width = 1;
+    line.opa = LV_OPA_20;
+    line.p1 = {bounds.x1, bounds.y2 - 1};
+    line.p2 = {bounds.x2, bounds.y2 - 1};
+    lv_draw_line(layer, &line);
+    return;
+  }
+  for (size_t i = 1; i < chart.count; ++i) {
+    const auto &a = chart.points[i - 1], &b = chart.points[i];
+    if (a.y < 0 || b.y < 0) continue;
+    line.p1 = {bounds.x1 + a.x, bounds.y1 + a.y};
+    line.p2 = {bounds.x1 + b.x, bounds.y1 + b.y};
+    const lv_point_precise_t left{line.p1.x, bounds.y2}, right{line.p2.x, bounds.y2};
+    fill.p[0] = line.p1; fill.p[1] = left; fill.p[2] = line.p2;
+    lv_draw_triangle(layer, &fill);
+    fill.p[0] = left; fill.p[1] = right;
+    lv_draw_triangle(layer, &fill);
+    lv_draw_line(layer, &line);
+  }
+  if (chart.reference_y >= 0) {
+    line.width = 1;
+    line.dash_width = 4;
+    line.dash_gap = 4;
+    line.opa = LV_OPA_60;
+    line.p1 = {bounds.x1, bounds.y1 + chart.reference_y};
+    line.p2 = {bounds.x2, bounds.y1 + chart.reference_y};
+    lv_draw_line(layer, &line);
+  }
+  line.width = 3;
+  line.dash_width = 0;
+  line.opa = LV_OPA_90;
+  for (size_t i = 1; i < chart.count; ++i) {
+    if (!chart.heating[i - 1]) continue;
+    line.p1 = {bounds.x1 + chart.points[i - 1].x, bounds.y2 - 1};
+    line.p2 = {bounds.x1 + chart.points[i].x, bounds.y2 - 1};
+    lv_draw_line(layer, &line);
+  }
+
+}
+
 void Panel::update_sparklines() {
-  for (auto &chart : sparklines_) {
-    const Metric *source = metric(chart.metric);
-    if (!source || source->history_size < 2) {
-      for (auto *segment : chart.segments) lv_obj_set_hidden(segment, true);
+  for (auto *chart : sparklines_) {
+    const auto *source = chart->source;
+    if (!source) continue;
+    const float reference = chart->zone ? chart->zone->target : NAN;
+    const bool reference_changed = std::isfinite(reference) != std::isfinite(chart->reference) ||
+        (std::isfinite(reference) && chart->reference != reference);
+    if (!reference_changed && chart->sample_size == source->history_size && chart->sample_next == source->history_next)
       continue;
-    }
-    std::array<float, 16> values{};
+    chart->reference = reference;
+    chart->sample_size = source->history_size;
+    chart->sample_next = source->history_next;
+    chart->count = std::min<size_t>(source->history_size, chart->points.size());
+    const int width = lv_obj_get_width(chart->object);
+    const int height = lv_obj_get_height(chart->object);
+    std::array<float, 24> values{};
     float lower = INFINITY, upper = -INFINITY;
-    for (size_t i = 0; i < values.size(); ++i) {
-      const int sample = (i * (source->history_size - 1)) / (values.size() - 1);
-      int idx = (source->history_next + source->history.size() - source->history_size + sample) %
+    for (size_t i = 0; i < chart->count; ++i) {
+      const auto sample = i * (source->history_size - 1) / std::max<size_t>(1, chart->count - 1);
+      const auto pos = (source->history_next + source->history.size() - source->history_size + sample) %
           source->history.size();
-      values[i] = source->history[idx];
+      values[i] = source->history[pos];
+      chart->heating[i] = chart->zone && chart->zone->heating_history[pos];
       if (std::isfinite(values[i])) {
         lower = std::min(lower, values[i]);
         upper = std::max(upper, values[i]);
       }
     }
-    int height = lv_obj_get_height(chart.parent);
-    if (height <= 0) height = 22;
-    for (size_t i = 0; i < values.size(); ++i) {
-      auto *segment = chart.segments[i];
-      if (!std::isfinite(values[i])) {
-        lv_obj_set_hidden(segment, true);
-        continue;
-      }
-      lv_obj_set_hidden(segment, false);
-      const float normalized = upper - lower > 0.001f ? (values[i] - lower) / (upper - lower) : 0.5f;
-      int h = 3 + int(normalized * (height - 4));
-      lv_obj_set_height(segment, h);
-      lv_obj_set_y(segment, height - h);
+    if (std::isfinite(lower) && std::isfinite(reference)) {
+      lower = std::min(lower, reference);
+      upper = std::max(upper, reference);
     }
+    const auto project = [lower, upper, height](float value) {
+      if (!std::isfinite(value) || !std::isfinite(lower)) return -1;
+      const float level = upper - lower > 0.001f ? (value - lower) / (upper - lower) : 0.5f;
+      return height - 5 - int(level * (height - 10));
+    };
+    chart->reference_y = project(reference);
+    for (size_t i = 0; i < chart->count; ++i) {
+      const int x = 1 + int(i * (width - 3) / std::max<size_t>(1, chart->count - 1));
+      chart->points[i] = {x, project(values[i])};
+    }
+    lv_obj_invalidate(chart->object);
   }
 }
 
@@ -293,102 +367,120 @@ void Panel::small_metric(int x, int y, int w, int h, const std::string &caption,
                           const std::string &key, int decimals, const std::string &unit,
                           uint32_t color, bool with_history) {
   auto *box = card(screen_, x, y, w, h);
+  if (with_history) sparkline(box, key, 4, 27, w - 8, h - 30, color);
   light_dot(box, 12, 14, color, 7);
   title(box, caption, 25, 8, w - 34);
   value_label(box, 12, 32, w - 23, fmedium(), color,
       [this,key,decimals,unit] { return value(key, decimals, unit.c_str()); });
-  if (with_history) sparkline(box, key, 12, h - 29, w - 24, 21, color);
 }
 
 void Panel::build_header(const char *caption, bool gear) {
-  label(screen_, caption, 14, 8, 203, fmedium(), theme().ink);
+  auto *heading = label(screen_, caption, 14, 8, 203, fmedium(), theme().ink);
+  lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
   value_label(screen_, 218, 9, gear ? 55 : 87, fnormal(), theme().ink,
               [this] { return read_clock(); }, LV_TEXT_ALIGN_RIGHT);
-  value_label(screen_, 15, 36, 235, fsmall(), theme().muted, [this] {
-    return connected() ? state("fault") == "on" ? "Требует внимания" : "На связи · Бойлерная" : "Нет связи с Home Assistant";
-  });
   if (gear) button(screen_, "···", 280, 9, 29, 33, SETTINGS);
 }
 
 void Panel::build_nav() {
-  auto *nav = card(screen_, 8, 428, 304, 44, 15);
-  const std::array<std::pair<const char *, int>, 4> items{{{"Дом",HOME},{"Зоны",ZONES},{"Вода",WATER},{"Вент.",VENT}}};
-  for (size_t i = 0; i < items.size(); ++i) {
-    bool selected = (i == 0 && page_ == Page::HOME) ||
-        (i == 1 && (page_ == Page::ZONES || page_ == Page::THERMOSTAT)) ||
-        (i == 2 && page_ == Page::WATER) || (i == 3 && page_ == Page::VENT);
-    button(nav, items[i].first, 4 + i * 75, 4, 71, 35, items[i].second, selected);
+  const auto active = std::find(DASHBOARDS.begin(), DASHBOARDS.end(), page_);
+  if (active == DASHBOARDS.end()) {
+    button(screen_, "Домой", 12, 430, 94, 38, HOME);
+    return;
+  }
+  for (size_t i = 0; i < DASHBOARDS.size(); ++i) {
+    light_dot(screen_, 107 + 16 * i, 446,
+              DASHBOARDS[i] == page_ ? theme().accent : theme().edge, 7);
   }
 }
 
 void Panel::build_home() {
-  build_header("Бойлерная");
-  button(screen_, "Сводка", 12, 58, 94, 36, SETTINGS_HOME0, settings_.home == 0);
-  button(screen_, "Обзор", 113, 58, 94, 36, SETTINGS_HOME1, settings_.home == 1);
-  button(screen_, "Крупно", 214, 58, 94, 36, SETTINGS_HOME2, settings_.home == 2);
-  if (settings_.home == 0) build_summary();
-  else if (settings_.home == 1) build_overview();
-  else build_large();
+  build_header("Сводка");
+  build_summary();
   build_nav();
 }
 
 void Panel::build_summary() {
-  auto *hero = card(screen_, 12, 104, 296, 122, 18);
-  title(hero, "ТЕМПЕРАТУРА ДОМА", 13, 10, 268);
-  value_label(hero, 12, 31, 166, flarge(), theme().ink,
+  auto *hero = card(screen_, 12, 53, 296, 120, 18);
+  sparkline(hero, "indoor", 7, 37, 173, 77, theme().accent);
+  title(hero, "ТЕМПЕРАТУРА ДОМА", 13, 10, 170);
+  value_label(hero, 12, 30, 166, flarge(), theme().ink,
               [this] { return value("indoor", 1, "°"); });
-  pulse_dot(hero,13,87,theme().heat,[this]{return state("heat")=="on";});
-  value_label(hero, 27, 82, 153, fsmall(), theme().muted, [this] {
-    return state("heat") == "on" ? "Котёл: запрос тепла" : state("heat") == "off" ? "Котёл ожидает" : "Котёл недоступен";
+  pulse_dot(hero, 13, 88, theme().heat, [this] { return state("heat") == "on"; });
+  value_label(hero, 27, 82, 152, fsmall(), theme().muted, [this] {
+    return state("heat") == "on" ? "Котёл греет" : state("heat") == "off" ? "Котёл ожидает" : "Котёл недоступен";
   });
-  auto *outside = card(hero, 182, 13, 102, 93, 13);
-  title(outside, "На улице", 9, 8, 85);
-  value_label(outside, 7, 31, 89, fmedium(), theme().cold, [this] { return value("outdoor", 1, "°"); });
-  value_label(outside, 8, 66, 86, fsmall(), theme().muted, [this] { return value("loss", 1, " кВт"); });
   bind(hero, ZONES);
-  small_metric(12, 235, 144, 84, "Горячая вода", "dhw", 1, "°", theme().heat);
-  bind(lv_obj_get_child(screen_, -1), ZONES);
-  small_metric(164, 235, 144, 84, "Вентиляция", "vent_flow", 0, " м³/ч", theme().cold);
+  auto *outside = card(hero, 182, 12, 102, 95, 13);
+  sparkline(outside, "outdoor", 4, 33, 94, 58, theme().cold);
+  title(outside, "На улице", 9, 8, 85);
+  value_label(outside, 8, 31, 89, fmedium(), theme().ink, [this] { return value("outdoor", 1, "°"); });
+  bind(outside, OUTDOOR_SCREEN);
+
+  small_metric(12, 181, 296, 73, "Дом теряет", "loss", 1, " кВт", theme().heat, true);
+  small_metric(12, 262, 144, 75, "Горячая вода", "dhw", 1, "°", theme().heat, true);
+  bind(lv_obj_get_child(screen_, -1), BOILER_SCREEN);
+  small_metric(164, 262, 144, 75, "Вентиляция", "vent_flow", 0, " м³/ч", theme().cold, true);
   bind(lv_obj_get_child(screen_, -1), VENT);
-  auto *water = card(screen_, 12, 328, 144, 90);
-  light_dot(water, 12, 15, theme().cold, 8);
-  title(water, "Вода сегодня", 25, 9, 115);
-  value_label(water, 12, 32, 132, fmedium(), theme().ink, [this] {
+  auto *water = card(screen_, 12, 345, 144, 77);
+  sparkline(water, "water_today", 4, 27, 136, 46, theme().cold);
+  title(water, "Вода сегодня", 11, 8, 122);
+  value_label(water, 11, 29, 122, fmedium(), theme().ink, [this] {
     return format_number(num("water_today") * 1000, 0, " л");
   });
-  value_label(water, 12, 65, 130, fsmall(), theme().muted, [this]{ return "Соль " + value("salt",0,"%"); });
+  value_label(water, 11, 56, 122, fsmall(), theme().muted, [this] { return "Соль " + value("salt",0,"%"); });
   bind(water, WATER);
-  auto *energy = card(screen_, 164, 328, 144, 90);
-  light_dot(energy, 12, 15, theme().warning, 8);
-  title(energy,"Энергия", 25, 9, 108);
-  value_label(energy, 12, 32, 132, fmedium(), theme().ink, [this] { return value("cost",0," ₽"); });
-  value_label(energy, 12, 65, 132, fsmall(), theme().muted, [this] { return value("energy",1," кВт·ч"); });
+  auto *energy = card(screen_, 164, 345, 144, 77);
+  sparkline(energy, "energy", 4, 27, 136, 46, theme().warning);
+  title(energy, "Энергия", 11, 8, 122);
+  value_label(energy, 11, 29, 122, fmedium(), theme().ink, [this] { return value("cost",0," ₽"); });
+  value_label(energy, 11, 56, 122, fsmall(), theme().muted, [this] { return value("energy",1," кВт·ч"); });
+  bind(energy, ENERGY_SCREEN);
 }
 
-void Panel::build_overview() {
-  small_metric(12,104,144,99,"Улица","outdoor",1,"°",theme().cold,true);
-  small_metric(164,104,144,99,"Дом","indoor",1,"°",theme().ink,true);
-  small_metric(12,211,144,99,"Бойлер","dhw",1,"°",theme().heat,true);
-  small_metric(164,211,144,99,"Дом теряет","loss",1," кВт",theme().heat,true);
-  small_metric(12,318,144,100,"Вода, сегодня","water_today",2," м³",theme().cold,true);
-  small_metric(164,318,144,100,"Вентиляция","vent_flow",0," м³/ч",theme().good,true);
-  bind(lv_obj_get_child(screen_, -2), WATER);
-  bind(lv_obj_get_child(screen_, -1), VENT);
+void Panel::chart_card(int y, const char *caption, const char *key, int decimals, const char *unit, uint32_t color) {
+  auto *box = card(screen_, 12, y, 296, 175, 18);
+  sparkline(box, key, 10, 57, 276, 108, color);
+  title(box, caption, 14, 12, 268);
+  value_label(box, 13, 35, 270, flarge(), theme().ink,
+      [this, key, decimals, unit] { return value(key, decimals, unit); });
 }
 
-void Panel::build_large() {
-  auto large_card = [this](int y, const std::string &caption, const std::string &key,
-                           uint32_t color, const std::string &sub, int action) {
-    auto *box = card(screen_, 12, y, 296, 98, 18);
-    light_dot(box, 15, 17, color, 10);
-    title(box, caption, 31, 11, 144);
-    label(box, sub, 16, 57, 148, fsmall(), theme().muted);
-    value_label(box, 150, 25, 135, flarge(), color, [this,key]{ return value(key,1,"°"); }, LV_TEXT_ALIGN_RIGHT);
-    bind(box, action);
-  };
-  large_card(104,"В доме","indoor",theme().ink,"Ср. температура",ZONES);
-  large_card(212,"На улице","outdoor",theme().cold,"Наружный датчик",ZONES);
-  large_card(320,"Горячая вода","dhw",theme().heat,"Бойлер ГВС",ZONES);
+void Panel::build_outdoor() {
+  build_header("Уличный климат");
+  chart_card(53, "Температура · история", "outdoor", 1, "°", theme().cold);
+  auto *local = card(screen_, 12, 237, 296, 87);
+  value_label(local, 12, 8, 272, fnormal(), theme().ink, [this] {
+    const auto condition = weather_caption();
+    return condition.empty() ? std::string("Текущая погода") : condition;
+  });
+  value_label(local, 12, 34, 272, fsmall(), theme().muted, [this] {
+    return "Ветер " + value("wind", 1, " м/с") + " · Влажность " + value("humidity", 0, "%");
+  });
+  value_label(local, 12, 58, 272, fsmall(), theme().cold, [this] {
+    return "По прогнозу " + value("outdoor_ahead", 1, "°");
+  });
+  small_metric(12, 332, 296, 87, "Дом теряет", "loss", 1, " кВт", theme().heat, true);
+  build_nav();
+}
+
+void Panel::build_boiler() {
+  build_header("Бойлер");
+  chart_card(53, "Горячая вода · история", "dhw", 1, "°", theme().heat);
+  small_metric(12, 237, 144, 94, "Подача", "supply", 1, "°", theme().heat, true);
+  small_metric(164, 237, 144, 94, "Обратка", "return", 1, "°", theme().cold, true);
+  const auto boiler = std::find_if(zones_.begin(), zones_.end(), [](const Zone &zone) { return zone.boiler; });
+  if (boiler != zones_.end())
+    button(screen_, "Термостат бойлера", 12, 347, 296, 54, ZONE_BASE + (boiler - zones_.begin()));
+  build_nav();
+}
+
+void Panel::build_energy() {
+  build_header("Энергия");
+  chart_card(53, "Отопление сегодня", "energy", 1, " кВт·ч", theme().warning);
+  small_metric(12, 237, 296, 87, "Стоимость сегодня", "cost", 0, " ₽", theme().warning, true);
+  small_metric(12, 332, 296, 87, "Дом теряет", "loss", 1, " кВт", theme().heat, true);
+  build_nav();
 }
 
 void Panel::build_zones() {
@@ -421,60 +513,73 @@ void Panel::build_zones() {
 }
 
 void Panel::build_thermostat() {
-  if (selected_zone_ >= zones_.size()) selected_zone_ = 0;
-  const auto &zone = zones_[selected_zone_];
+  const auto index = selected_zone_;
+  const auto &zone = zones_[index];
+  const uint32_t color = zone.boiler ? theme().cold : theme().heat;
   build_header(zone.name.c_str(), false);
-  auto *back = button(screen_, "Все зоны", 12, 61, 93, 32, ZONES);
-  (void)back;
-  value_label(screen_, 112, 67, 196, fsmall(), theme().muted,
-      [this]{return zone_status(zones_[selected_zone_]);}, LV_TEXT_ALIGN_RIGHT);
-  ring(screen_, 63, 101, 194, 11, zone.boiler ? theme().cold : theme().heat, [this] {
-    const auto &z = zones_[selected_zone_];
-    float target = std::isfinite(z.pending) ? z.pending : z.target;
-    return connected() ? (target - z.minimum) * 100 / (z.maximum - z.minimum) : NAN;
+
+  auto *box = card(screen_, 12, 55, 296, 350, 18);
+  title(box, zone.boiler ? "Горячая вода" : "Температура зоны", 13, 13, 160);
+  auto *status = card(box, 180, 9, 104, 29, 10);
+  pulse_dot(status, 9, 11, color, [this, index] { return zone_status(zones_[index]) == "Греет"; });
+  value_label(status, 22, 6, 79, fsmall(), theme().muted,
+              [this, index] { return zone_status(zones_[index]); });
+
+  value_label(box, 13, 44, 115, flarge(), theme().ink, [this, index] {
+    return connected() ? format_number(zones_[index].current, 1, "°") : "—";
   });
-  value_label(screen_,68,137,184,fsmall(),theme().muted,[this]{
-    const auto &z=zones_[selected_zone_];
-    if (z.boiler) return std::string("ВОДА В БОЙЛЕРЕ");
-    if (connected() && std::isfinite(z.floor) && std::abs(z.current-z.floor)<0.3f) return std::string("ПО ДАТЧИКУ ПОЛА");
-    return std::string("В ЗОНЕ");
-  },LV_TEXT_ALIGN_CENTER);
-  value_label(screen_, 50, 165, 220, fclock(), theme().ink, [this] {
-    const auto &z = zones_[selected_zone_];
-    return connected() ? format_number(z.current,1,"°") : "—";
-  }, LV_TEXT_ALIGN_CENTER);
-  value_label(screen_, 55, 237, 210, fnormal(), theme().accent, [this] {
-    const auto &z = zones_[selected_zone_];
-    return "Цель " + (connected() ? format_number(std::isfinite(z.pending) ? z.pending : z.target,1,"°") : "—");
-  }, LV_TEXT_ALIGN_CENTER);
-  button(screen_, "−", 28, 294, 80, 57, TARGET_DOWN);
-  button(screen_, "+", 212, 294, 80, 57, TARGET_UP);
-  value_label(screen_, 111, 305, 98, fmedium(), theme().ink, [this]{
-    const auto &z = zones_[selected_zone_];
-    return connected() ? format_number(std::isfinite(z.pending) ? z.pending : z.target,1,"°") : "—";
-  }, LV_TEXT_ALIGN_CENTER);
-  value_label(screen_, 110, 334, 100, fsmall(), theme().muted, [this] {
-    return std::isfinite(zones_[selected_zone_].pending) ? "Отправка..." : "Уставка";
-  }, LV_TEXT_ALIGN_CENTER);
-  auto *details = card(screen_, 12, 361, 296, 58);
-  value_label(details,10,8,133,fsmall(),theme().muted,[this]{
-    const auto &z=zones_[selected_zone_];
-    if (connected() && std::isfinite(z.air) && std::isfinite(z.floor))
-      return "Воздух "+format_number(z.air,1,"°");
-    return std::string("Мощность");
+  value_label(box, 14, 92, 122, fsmall(), theme().muted, [this, index] {
+    const auto &z = zones_[index];
+    if (!connected() || z.mode == "off" || !std::isfinite(z.current) || !std::isfinite(z.target))
+      return std::string();
+    const float difference = z.current - z.target;
+    if (std::abs(difference) < z.step * 1.5f) return std::string("В норме");
+    return (difference > 0 ? "+" : "") + format_number(difference, 1, "° к цели");
   });
-  value_label(details, 10, 28, 133, fnormal(), theme().heat,[this] {
-    const auto &z=zones_[selected_zone_];
-    if (connected() && std::isfinite(z.air) && std::isfinite(z.floor))
-      return "Пол "+format_number(z.floor,1,"°");
-    return connected() ? format_number(z.power,0,"%") : "—";
+  title(box, "Уставка", 139, 43, 143);
+  auto *stepper = card(box, 134, 64, 150, 44, 12);
+  button(stepper, "−", 3, 3, 38, 38, TARGET_DOWN);
+  button(stepper, "+", 109, 3, 38, 38, TARGET_UP);
+  value_label(stepper, 43, 10, 64, fnormal(), theme().ink, [this, index] {
+    const auto &z = zones_[index];
+    return connected() ? format_number(std::isfinite(z.pending) ? z.pending : z.target, 1, "°") : "—";
+  }, LV_TEXT_ALIGN_CENTER);
+
+  title(box, "История температуры", 13, 126, 181);
+  value_label(box, 194, 126, 89, fsmall(), theme().muted, [this, index] {
+    return std::isfinite(zones_[index].pending) ? std::string("Отправка...") : std::string("Уставка");
+  }, LV_TEXT_ALIGN_RIGHT);
+  sparkline(box, &zone.temperature_history, 13, 150, 270, 91, color, &zone);
+
+  value_label(box, 13, 250, 270, fsmall(), theme().muted, [this, index] {
+    const auto &z = zones_[index];
+    if (z.boiler) {
+      const float remaining = connected() && std::isfinite(z.target) && std::isfinite(z.current) ?
+          std::max(0.0f, z.target - z.current) : NAN;
+      return "До уставки " + format_number(remaining, 1, "°");
+    }
+    return "Воздух " + format_number(connected() ? z.air : NAN, 1, "°") +
+        " · Пол " + format_number(connected() ? z.floor : NAN, 1, "°");
   });
-  auto *mode = button(details, "Режим", 146, 8, 138, 40, ZONE_POWER);
-  value_label(mode, 5, 9, 128, fsmall(), theme().ink,
-      [this] { return zones_[selected_zone_].mode == "off" ? "Включить" : "Выключить"; },
-      LV_TEXT_ALIGN_CENTER);
-  lv_obj_set_hidden(lv_obj_get_child(mode, 0), true);
+  if (!zone.boiler) {
+    value_label(box, 13, 269, 270, fsmall(), theme().muted, [this, index] {
+      return "Мощность " + format_number(connected() ? zones_[index].power : NAN, 0, "%");
+    });
+  }
+  bar(box, 13, 290, 270, 5, color, [this, index] {
+    const auto &z = zones_[index];
+    if (!connected()) return float(NAN);
+    if (!z.boiler) return z.power;
+    return std::isfinite(z.target) && z.target > 0 ? 100 * z.current / z.target : NAN;
+  });
+  auto *mode = button(box, "", 13, 304, 270, 36, ZONE_POWER);
+  value_label(mode, 4, 9, 262, fnormal(), theme().ink, [this, index] {
+    const auto &mode = zones_[index].mode;
+    if (!connected() || mode.empty() || mode == "unknown" || mode == "unavailable") return "Нет связи";
+    return mode == "off" ? "Включить нагрев" : "Выключить нагрев";
+  }, LV_TEXT_ALIGN_CENTER);
   build_nav();
+  button(screen_, "Все зоны", 204, 430, 104, 38, ZONES);
 }
 
 void Panel::build_water() {
@@ -541,33 +646,100 @@ void Panel::build_vent() {
   build_nav();
 }
 
+void Panel::setting_row(int y, const char *caption, std::function<std::string()> text, int down, int up) {
+  auto *row = card(screen_, 12, y, 296, 63, 12);
+  title(row, caption, 10, 5, 272);
+  button(row, "<", 9, 25, 39, 31, down);
+  value_label(row, 53, 31, 190, fnormal(), theme().ink, std::move(text), LV_TEXT_ALIGN_CENTER);
+  button(row, ">", 248, 25, 39, 31, up);
+}
+
 void Panel::build_settings() {
-  build_header("Панель",false);
-  title(screen_,"ОФОРМЛЕНИЕ",13,60,285);
-  button(screen_,"Графит",12,80,144,37,THEME_DARK,settings_.theme==0);
-  button(screen_,"Тёплая",164,80,144,37,THEME_LIGHT,settings_.theme==1);
-  title(screen_,"ДОМАШНИЙ ЭКРАН",13,127,290);
-  button(screen_,"Сводка",12,147,94,34,SETTINGS_HOME0,settings_.home==0);
-  button(screen_,"Обзор",113,147,94,34,SETTINGS_HOME1,settings_.home==1);
-  button(screen_,"Крупно",214,147,94,34,SETTINGS_HOME2,settings_.home==2);
-  auto step_setting=[this](int y,const char *caption,std::function<std::string()> text,int down,int up) {
-    auto *row=card(screen_,12,y,296,49,12);
-    title(row,caption,10,16,130);
-    button(row,"−",147,7,38,34,down);
-    value_label(row,188,12,57,fnormal(),theme().ink,std::move(text),LV_TEXT_ALIGN_CENTER);
-    button(row,"+",250,7,38,34,up);
-  };
-  step_setting(191,"Яркость",[this]{return std::to_string(settings_.brightness)+"%";},BRIGHTNESS_DOWN,BRIGHTNESS_UP);
-  step_setting(247,"Яркость часов",[this]{return std::to_string(settings_.dim)+"%";},DIM_DOWN,DIM_UP);
-  step_setting(303,"Время простоя",[this]{
-    if (!settings_.timeout) return std::string("Нет");
-    if (settings_.timeout < 60) return std::to_string(settings_.timeout)+" с";
-    return std::to_string(settings_.timeout/60)+" мин";
-  },TIMEOUT_DOWN,TIMEOUT_UP);
-  button(screen_,settings_.standby_mode ? "Экран гаснет" : "В ожидании часы",
-         12,360,144,54,TOGGLE_STANDBY);
-  button(screen_,"Настройка кнопок",164,360,144,54,BUTTON_SETTINGS);
+  build_header("Настройки", false);
+  button(screen_, "Графит", 12, 49, 144, 37, THEME_DARK, settings_.theme == 0);
+  button(screen_, "Тёплая", 164, 49, 144, 37, THEME_LIGHT, settings_.theme == 1);
+  setting_row(96, "Домашняя страница", [this] { return std::string(DASHBOARD_NAMES[settings_.home]); },
+              HOME_PREV, HOME_NEXT);
+  setting_row(167, "Термостат по свайпу вправо", [this] {
+    return zones_.empty() ? std::string("Нет зон") : zones_[settings_.favorite].name;
+  }, FAVORITE_PREV, FAVORITE_NEXT);
+  button(screen_, "Экран и часы", 12, 252, 144, 48, DISPLAY_OPTIONS);
+  button(screen_, "Выключатели", 164, 252, 144, 48, QUICK_OPTIONS);
+  button(screen_, "Физические кнопки", 12, 309, 144, 48, BUTTON_SETTINGS);
+  button(screen_, "Экран блокировки", 164, 309, 144, 48, LOCK_OPTIONS);
   build_nav();
+}
+
+void Panel::build_display_settings() {
+  build_header("Экран и часы", false);
+  setting_row(49, "Яркость экрана", [this] { return std::to_string(settings_.brightness) + "%"; },
+              BRIGHTNESS_DOWN, BRIGHTNESS_UP);
+  setting_row(119, "Яркость в ожидании", [this] { return std::to_string(settings_.dim) + "%"; }, DIM_DOWN, DIM_UP);
+  setting_row(189, "Время простоя", [this] {
+    if (!settings_.timeout) return std::string("Нет");
+    if (settings_.timeout < 60) return std::to_string(settings_.timeout) + " с";
+    return std::to_string(settings_.timeout / 60) + " мин";
+  }, TIMEOUT_DOWN, TIMEOUT_UP);
+  button(screen_, settings_.standby_mode ? "Экран гаснет" : "В ожидании часы",
+         12, 261, 296, 44, TOGGLE_STANDBY);
+  button(screen_, settings_.show_date ? "Дата: вкл." : "Дата: выкл.", 12, 314, 144, 49, TOGGLE_DATE);
+  button(screen_, settings_.animations ? "Анимации: вкл." : "Анимации: выкл.",
+         164, 314, 144, 49, TOGGLE_ANIMATION);
+  button(screen_, "Назад", 12, 430, 94, 38, BACK);
+}
+
+void Panel::build_lock_settings() {
+  build_header("Блокировка", false);
+  static_assert(LOCK_CHARTS.size() == LOCK_CHART_COUNT);
+  setting_row(57, "Верхний график", [this] { return std::string(LOCK_CHARTS[settings_.chart].name); },
+              CHART_PREV, CHART_NEXT);
+  setting_row(128, "Нижний график", [this] { return std::string(LOCK_CHARTS[settings_.second_chart].name); },
+              SECOND_CHART_PREV, SECOND_CHART_NEXT);
+  button(screen_, "Заблокировать сейчас", 12, 218, 296, 47, STANDBY_NOW);
+  button(screen_, "Назад", 12, 430, 94, 38, BACK);
+}
+
+void Panel::build_quick_settings() {
+  build_header("Выключатели", false);
+  for (int i = 0; i < 3; ++i) {
+    const auto caption = "Позиция " + std::to_string(i + 1);
+    setting_row(56 + i * 75, caption.c_str(), [this, i] { return target_name(settings_.quick[i], i, true); },
+                QUICK_PREV_BASE + i, QUICK_NEXT_BASE + i);
+  }
+  title(screen_, "Для своего выключателя выберите HA", 14, 293, 290);
+  label(screen_, "Задайте ID в поле «Центр · сущность»\nс тем же номером в Home Assistant.",
+        14, 320, 292, fsmall(), theme().muted);
+  button(screen_, "Назад", 12, 430, 94, 38, BACK);
+}
+
+void Panel::build_quick() {
+  title(screen_, "ВЫКЛЮЧАТЕЛИ", 14, 16, 200);
+  value_label(screen_, 218, 11, 87, fnormal(), theme().ink,
+              [this] { return read_clock(); }, LV_TEXT_ALIGN_RIGHT);
+  for (size_t i = 0; i < settings_.quick.size(); ++i) {
+    auto *box = button(screen_, "", 12, 42 + i * 52, 296, 45, QUICK_TOGGLE_BASE + i);
+    value_label(box, 12, 6, 270, fnormal(), theme().ink,
+                [this, i] { return target_name(settings_.quick[i], i, true); });
+    value_label(box, 12, 25, 270, fsmall(), theme().muted, [this, i] { return quick_state(i); });
+  }
+  title(screen_, "УВЕДОМЛЕНИЯ", 14, 219, 286);
+  auto *feed = card(screen_, 12, 244, 296, 151);
+  value_label(feed, 12, 10, 270, fnormal(), theme().ink, [this] {
+    if (!connected()) return std::string("Нет связи с Home Assistant");
+    if (state("fault") == "on") return std::string("Бойлерная требует внимания");
+    return state("fault") == "off" ? std::string("Нет активных тревог") : std::string("Статус тревог недоступен");
+  });
+  value_label(feed, 12, 41, 270, fsmall(), theme().muted, [this] {
+    return "Соль " + value("salt", 0, "%") + " · " +
+        (state("ox_regen") == "on" || state("so_regen") == "on" ? "Регенерация" : "Водоочистка");
+  });
+  for (size_t i = 0; i < notifications_.size(); ++i) {
+    value_label(feed, 12, 72 + 24 * i, 270, fsmall(), theme().warning, [this, i] {
+      return i == 0 && notifications_[i].empty() ? std::string("Нет недавних событий") : notifications_[i];
+    });
+  }
+  button(screen_, "Закрыть", 12, 428, 144, 39, CLOSE_QUICK);
+  button(screen_, "Настроить", 164, 428, 144, 39, QUICK_OPTIONS);
 }
 
 void Panel::build_buttons() {
@@ -592,16 +764,94 @@ void Panel::build_buttons() {
   build_nav();
 }
 
+void Panel::lock_chart(int y, int height, const char *caption, const Metric *source, uint32_t color,
+                       std::function<std::string()> current, std::function<std::string()> context) {
+  auto *box = card(screen_, 12, y, 296, height, 16);
+  sparkline(box, source, 119, 33, 165, height - 43, color);
+  title(box, caption, 12, 10, 271);
+  value_label(box, 12, 41, 103, fmedium(), theme().ink, std::move(current));
+  value_label(box, 12, 77, 103, fsmall(), theme().muted, std::move(context));
+}
+
 void Panel::build_standby() {
-  value_label(screen_,20,119,280,fclock(),theme().ink,[this]{return read_clock();},LV_TEXT_ALIGN_CENTER);
-  value_label(screen_,20,198,280,fnormal(),theme().muted,[this]{return read_date();},LV_TEXT_ALIGN_CENTER);
-  auto *info=card(screen_,32,266,256,80,16);
-  title(info,"В доме",15,10,112);
-  title(info,"На улице",141,10,100);
-  value_label(info,15,34,110,fmedium(),theme().ink,[this]{return value("indoor",1,"°");});
-  value_label(info,141,34,105,fmedium(),theme().cold,[this]{return value("outdoor",1,"°");});
-  label(screen_,"Коснитесь экрана",20,421,280,fsmall(),theme().muted,LV_TEXT_ALIGN_CENTER);
-  bind(screen_,WAKE);
+  value_label(screen_, 20, 12, 280, fclock(), theme().ink, [this] { return read_clock(); }, LV_TEXT_ALIGN_CENTER);
+  if (settings_.show_date)
+    value_label(screen_, 20, 89, 280, fnormal(), theme().muted, [this] { return read_date(); }, LV_TEXT_ALIGN_CENTER);
+  const int top = settings_.show_date ? 120 : 100;
+  const auto build_graph = [this](int y, int selection) {
+    const auto &chart = LOCK_CHARTS[selection];
+    if (*chart.key) {
+      lock_chart(y, 140, chart.name, metric(chart.key), selection == 0 ? theme().cold : theme().heat,
+          [this, chart] { return value(chart.key, chart.decimals, chart.unit); },
+          [this, selection] {
+            if (selection == 0) {
+              const auto condition = weather_caption();
+              if (!condition.empty()) return condition;
+            }
+            return std::string("История");
+          });
+      return;
+    }
+    lock_chart(y, 140, "Почасовой прогноз", &hourly_forecast_, theme().accent,
+        [this] {
+          const auto &forecast = hourly_forecast_;
+          const auto oldest = (forecast.history_next + forecast.history.size() - forecast.history_size) % forecast.history.size();
+          for (size_t i = 0; i < forecast.history_size; ++i) {
+            const float temperature = forecast.history[(oldest + i) % forecast.history.size()];
+            if (std::isfinite(temperature)) return format_number(temperature, 1, "°");
+          }
+          return std::string("—");
+        },
+        [this] {
+          if (hourly_forecast_.history_size) return std::string("На ближайшие часы");
+          return weather_entity_.empty() ? std::string("Задайте ID в HA") : std::string("Нет прогноза");
+        });
+  };
+  build_graph(top, settings_.chart);
+  build_graph(top + 150, settings_.second_chart);
+  label(screen_, "Коснитесь экрана", 20, 442, 280, fsmall(), theme().muted, LV_TEXT_ALIGN_CENTER);
+}
+
+void Panel::handle_swipe(Swipe swipe) {
+  const Page home = DASHBOARDS[settings_.home];
+  const auto current = std::find(DASHBOARDS.begin(), DASHBOARDS.end(), page_);
+  Page next = page_;
+  switch (swipe) {
+    case Swipe::LEFT:
+      if (current != DASHBOARDS.end()) next = DASHBOARDS[(current - DASHBOARDS.begin() + 1) % DASHBOARDS.size()];
+      else if (page_ == Page::THERMOSTAT) next = home;
+      break;
+    case Swipe::RIGHT:
+      if (page_ == home && !zones_.empty()) {
+        selected_zone_ = settings_.favorite;
+        next = Page::THERMOSTAT;
+      } else if (current != DASHBOARDS.end()) {
+        next = DASHBOARDS[(current - DASHBOARDS.begin() + DASHBOARDS.size() - 1) % DASHBOARDS.size()];
+      } else if (page_ == Page::THERMOSTAT) next = home;
+      break;
+    case Swipe::UP:
+      if (page_ == Page::QUICK) next = overlay_return_;
+      else if (current != DASHBOARDS.end() || page_ == Page::THERMOSTAT) {
+        overlay_return_ = page_;
+        next = Page::SETTINGS;
+      }
+      break;
+    case Swipe::DOWN:
+      if (page_ == Page::SETTINGS) next = overlay_return_;
+      else if (page_ == Page::QUICK_SETTINGS || page_ == Page::DISPLAY_SETTINGS ||
+               page_ == Page::LOCK_SETTINGS || page_ == Page::BUTTONS)
+        next = page_ == Page::QUICK_SETTINGS ? quick_settings_return_ : Page::SETTINGS;
+      else if (current != DASHBOARDS.end() || page_ == Page::THERMOSTAT) {
+        overlay_return_ = page_;
+        next = Page::QUICK;
+      }
+      break;
+    case Swipe::NONE: break;
+  }
+  if (next != page_) {
+    transition_ = swipe;
+    navigate(next);
+  }
 }
 
 void Panel::navigate(Page page) {
@@ -626,18 +876,36 @@ void Panel::draw_page(Page next, bool animate) {
   switch (page_) {
     case Page::HOME:build_home();break;
     case Page::ZONES:build_zones();break;
+    case Page::OUTDOOR:build_outdoor();break;
+    case Page::BOILER:build_boiler();break;
+    case Page::ENERGY:build_energy();break;
     case Page::THERMOSTAT:build_thermostat();break;
     case Page::WATER:build_water();break;
     case Page::VENT:build_vent();break;
     case Page::SETTINGS:build_settings();break;
+    case Page::DISPLAY_SETTINGS:build_display_settings();break;
+    case Page::LOCK_SETTINGS:build_lock_settings();break;
+    case Page::QUICK:build_quick();break;
+    case Page::QUICK_SETTINGS:build_quick_settings();break;
     case Page::BUTTONS:build_buttons();break;
     case Page::STANDBY:build_standby();break;
   }
   lv_obj_update_layout(screen_);
   update_sparklines();
-  const bool fade=animate && page_!=Page::STANDBY;
-  lv_screen_load_anim(screen_,fade?LV_SCREEN_LOAD_ANIM_FADE_ON:LV_SCREEN_LOAD_ANIM_NONE,fade?150:0,0,true);
-  transition_until_=millis()+(fade?190:1);
+  lv_screen_load_anim_t motion = LV_SCREEN_LOAD_ANIM_NONE;
+  if (animate && settings_.animations && page_ != Page::STANDBY) {
+    switch (transition_) {
+      case Swipe::LEFT: motion = LV_SCREEN_LOAD_ANIM_MOVE_LEFT; break;
+      case Swipe::RIGHT: motion = LV_SCREEN_LOAD_ANIM_MOVE_RIGHT; break;
+      case Swipe::UP: motion = LV_SCREEN_LOAD_ANIM_OVER_TOP; break;
+      case Swipe::DOWN: motion = LV_SCREEN_LOAD_ANIM_OVER_BOTTOM; break;
+      case Swipe::NONE: break;
+    }
+  }
+  transition_ = Swipe::NONE;
+  const int duration = motion == LV_SCREEN_LOAD_ANIM_NONE ? 0 : 125;
+  lv_screen_load_anim(screen_, motion, duration, 0, true);
+  transition_until_ = millis() + duration + 1;
   if (page_==Page::STANDBY) apply_brightness(settings_.standby_mode?0:settings_.dim);
   else restore_brightness();
   dirty_=true;
@@ -646,6 +914,7 @@ void Panel::draw_page(Page next, bool animate) {
 void Panel::update_ui(uint32_t now,bool force) {
   last_ui_update_=now;
   dirty_=false;
+  if (page_ == Page::THERMOSTAT || page_ == Page::STANDBY) update_sparklines();
   for (auto &binding:texts_) {
     const std::string text=binding.render();
     if (force || text!=binding.last) {
@@ -656,7 +925,8 @@ void Panel::update_ui(uint32_t now,bool force) {
   for (auto &binding:progress_) {
     const int value=percent(binding.value());
     if (!force && binding.last==value) continue;
-    if (binding.arc) {
+    if (binding.arc && !settings_.animations) lv_arc_set_value(binding.object, value);
+    else if (binding.arc) {
       lv_anim_t animation;
       lv_anim_init(&animation);
       lv_anim_set_var(&animation,binding.object);
@@ -667,14 +937,14 @@ void Panel::update_ui(uint32_t now,bool force) {
       lv_anim_set_duration(&animation,250);
       lv_anim_set_path_cb(&animation,lv_anim_path_ease_out);
       lv_anim_start(&animation);
-    } else lv_bar_set_value(binding.object,value,LV_ANIM_ON);
+    } else lv_bar_set_value(binding.object, value, settings_.animations ? LV_ANIM_ON : LV_ANIM_OFF);
     binding.last=value;
   }
   for (auto &pulse:pulses_) {
     bool running=pulse.active();
     if (running!=pulse.running) {
       lv_anim_delete(pulse.object,nullptr);
-      if (running) {
+      if (running && settings_.animations) {
         lv_anim_t animation;
         lv_anim_init(&animation);
         lv_anim_set_var(&animation,pulse.object);
@@ -684,10 +954,12 @@ void Panel::update_ui(uint32_t now,bool force) {
         lv_anim_set_values(&animation,90,255);
         lv_anim_set_duration(&animation,850);
         lv_anim_set_playback_duration(&animation,850);
-        lv_anim_set_repeat_count(&animation,LV_ANIM_REPEAT_INFINITE);
         lv_anim_set_path_cb(&animation,lv_anim_path_ease_in_out);
+        lv_anim_set_completed_cb(&animation, [](lv_anim_t *finished) {
+          lv_obj_set_style_bg_opa(static_cast<lv_obj_t *>(finished->var), LV_OPA_COVER, 0);
+        });
         lv_anim_start(&animation);
-      } else lv_obj_set_style_bg_opa(pulse.object,75,0);
+      } else lv_obj_set_style_bg_opa(pulse.object, running ? LV_OPA_COVER : LV_OPA_30, 0);
       pulse.running=running;
     }
   }
@@ -711,6 +983,21 @@ void Panel::show_message(std::string text) {
 }
 
 void Panel::handle_action(int action) {
+  if (action >= QUICK_TOGGLE_BASE && action < QUICK_TOGGLE_BASE + 3) {
+    const int slot = action - QUICK_TOGGLE_BASE;
+    activate_assignment(settings_.quick[slot], slot, true);
+    dirty_ = true;
+    return;
+  }
+  if ((action >= QUICK_PREV_BASE && action < QUICK_PREV_BASE + 3) ||
+      (action >= QUICK_NEXT_BASE && action < QUICK_NEXT_BASE + 3)) {
+    const bool next = action >= QUICK_NEXT_BASE;
+    const int slot = action - (next ? QUICK_NEXT_BASE : QUICK_PREV_BASE);
+    const int count = targets_.size() + 7;
+    settings_.quick[slot] = (settings_.quick[slot] + (next ? 1 : count - 1)) % count;
+    settings_changed();
+    return;
+  }
   last_activity_=millis();
   if (page_==Page::STANDBY) {pointer_activity();return;}
   if (action>=ZONE_BASE && action<ZONE_BASE+int(zones_.size())) {
@@ -735,16 +1022,24 @@ void Panel::handle_action(int action) {
     return;
   }
   switch(action) {
-    case HOME:navigate(Page::HOME);break;
+    case HOME:navigate(DASHBOARDS[settings_.home]);break;
     case ZONES:navigate(Page::ZONES);break;
     case WATER:navigate(Page::WATER);break;
     case VENT:navigate(Page::VENT);break;
-    case SETTINGS:navigate(Page::SETTINGS);break;
+    case OUTDOOR_SCREEN:navigate(Page::OUTDOOR);break;
+    case BOILER_SCREEN:navigate(Page::BOILER);break;
+    case ENERGY_SCREEN:navigate(Page::ENERGY);break;
+    case SETTINGS:overlay_return_=page_;navigate(Page::SETTINGS);break;
+    case DISPLAY_OPTIONS:navigate(Page::DISPLAY_SETTINGS);break;
+    case LOCK_OPTIONS:navigate(Page::LOCK_SETTINGS);break;
+    case QUICK_OPTIONS:quick_settings_return_=page_;navigate(Page::QUICK_SETTINGS);break;
+    case CLOSE_QUICK:navigate(overlay_return_);break;
     case BUTTON_SETTINGS:navigate(Page::BUTTONS);break;
-    case BACK:navigate(Page::SETTINGS);break;
+    case BACK:navigate(page_ == Page::QUICK_SETTINGS ? quick_settings_return_ : Page::SETTINGS);break;
     case TARGET_DOWN:set_zone_target(-1);break;
     case TARGET_UP:set_zone_target(1);break;
     case ZONE_POWER:{
+      if (selected_zone_ >= zones_.size()) break;
       auto &zone=zones_[selected_zone_];
       if (zone.mode.empty()||zone.mode=="unavailable"||zone.mode=="unknown") {show_message("Зона недоступна");break;}
       std::string mode=zone.mode=="off"?"heat":"off";
@@ -758,13 +1053,38 @@ void Panel::handle_action(int action) {
       if(auto *heat=metric("heating_enabled");heat&&heat->available())
         service("switch.toggle",heat->entity);
       break;
-    case CHANGE_THEME:case THEME_DARK:case THEME_LIGHT:
-      settings_.theme=action==THEME_DARK?0:action==THEME_LIGHT?1:1-settings_.theme;
+    case THEME_DARK:case THEME_LIGHT:
+      settings_.theme=action==THEME_DARK?0:1;
       settings_changed();navigate(page_);break;
-    case SETTINGS_HOME0:case SETTINGS_HOME1:case SETTINGS_HOME2:
-      settings_.home=action-SETTINGS_HOME0;settings_changed();navigate(page_);break;
-    case HOME_PREV:case HOME_NEXT:
-      settings_.home=(settings_.home+(action==HOME_NEXT?1:2))%3;settings_changed();navigate(Page::HOME);break;
+    case HOME_PREV:case HOME_NEXT: {
+      const int count = DASHBOARDS.size();
+      settings_.home = (settings_.home + (action == HOME_NEXT ? 1 : count - 1)) % count;
+      overlay_return_ = DASHBOARDS[settings_.home];
+      settings_changed();
+      break;
+    }
+    case FAVORITE_PREV:case FAVORITE_NEXT: {
+      const int count = zones_.size();
+      if (count) {
+        settings_.favorite = (settings_.favorite + (action == FAVORITE_NEXT ? 1 : count - 1)) % count;
+        settings_changed();
+      }
+      break;
+    }
+    case CHART_PREV:case CHART_NEXT: {
+      const int count = LOCK_CHARTS.size();
+      settings_.chart = (settings_.chart + (action == CHART_NEXT ? 1 : count - 1)) % count;
+      settings_changed();
+      break;
+    }
+    case SECOND_CHART_PREV:case SECOND_CHART_NEXT: {
+      const int count = LOCK_CHARTS.size();
+      settings_.second_chart = (settings_.second_chart + (action == SECOND_CHART_NEXT ? 1 : count - 1)) % count;
+      settings_changed();
+      break;
+    }
+    case TOGGLE_DATE:settings_.show_date = !settings_.show_date;settings_changed();navigate(page_);break;
+    case TOGGLE_ANIMATION:settings_.animations = !settings_.animations;settings_changed();navigate(page_);break;
     case BRIGHTNESS_DOWN:case BRIGHTNESS_UP:
       settings_.brightness=std::clamp(settings_.brightness+(action==BRIGHTNESS_UP?5:-5),15,100);
       settings_.dim=std::min(settings_.dim,settings_.brightness);settings_changed();restore_brightness();break;
