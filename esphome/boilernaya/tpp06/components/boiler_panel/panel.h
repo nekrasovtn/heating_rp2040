@@ -76,7 +76,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void set_weather_entity(const std::string &entity);
   const std::string &weather_entity() const { return weather_entity_; }
   bool begin_forecast_update();
-  void receive_forecast(const std::string &entity, const std::vector<float> &temperatures);
+  void receive_forecast(const std::string &entity, const std::vector<float> &temperatures, std::string condition);
   void register_relay(PanelRelay *relay, int index);
   bool set_relay(int index, bool value);
   bool read_relay(int index, bool &value) const;
@@ -102,17 +102,19 @@ class Panel final : public Component, public api::CustomAPIDevice {
     TIMEOUT_DOWN, TIMEOUT_UP, TOGGLE_STANDBY, BUTTON_SETTINGS, WAKE,
     TARGET_DOWN, TARGET_UP, ZONE_POWER, HEAT_TOGGLE, SALT_CONFIRM, SALT_COMMIT,
     THEME_DARK, THEME_LIGHT, DISPLAY_OPTIONS, QUICK_OPTIONS, LOCK_OPTIONS,
-    FAVORITE_PREV, FAVORITE_NEXT, CHART_PREV, CHART_NEXT, SECOND_CHART_PREV, SECOND_CHART_NEXT, TOGGLE_DATE, TOGGLE_ANIMATION, CLOSE_QUICK,
+    FAVORITE_PREV, FAVORITE_NEXT, TOGGLE_DATE, TOGGLE_ANIMATION, CLOSE_QUICK,
     ZONE_BASE = 100, MODE_BASE = 200, BUTTON_PREV_BASE = 300,
-    BUTTON_NEXT_BASE = 310, RELAY_TOGGLE_BASE = 320, QUICK_TOGGLE_BASE = 330, QUICK_PREV_BASE = 340, QUICK_NEXT_BASE = 350
+    BUTTON_NEXT_BASE = 310, RELAY_TOGGLE_BASE = 320, QUICK_TOGGLE_BASE = 330, QUICK_PREV_BASE = 340, QUICK_NEXT_BASE = 350,
+    LOCK_CHART_BASE = 360
   };
   static constexpr int WIDTH = 320;
   static constexpr int HEIGHT = 480;
-  static constexpr uint32_t SETTINGS_VERSION = 3;
+  static constexpr uint32_t SETTINGS_VERSION = 4;
   static constexpr size_t LOCK_CHART_COUNT = 9;
   struct Settings {
     int theme{0}, home{0}, brightness{80}, dim{12}, timeout{60}, standby_mode{0};
-    int favorite{0}, chart{0}, show_date{1}, animations{1}, second_chart{8};
+    int favorite{0}, show_date{1}, animations{1};
+    std::array<int, 4> lock_charts{0, 8, 1, 2};
     std::array<int, 3> assignment{1, 2, 3};
     std::array<int, 3> quick{5, 6, 0};
   } settings_;
@@ -217,8 +219,9 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void build_settings();
   void build_buttons();
   void build_standby();
-  void lock_chart(int y, int height, const char *caption, const Metric *source, uint32_t color,
-                  std::function<std::string()> current, std::function<std::string()> context);
+  void draw_forecast_icon(lv_event_t *event) const;
+  std::string forecast_temperature() const;
+  int button_assignment(size_t index, bool quick = false) const;
   lv_obj_t *card(lv_obj_t *parent, int x, int y, int w, int h, int radius = 15);
   lv_obj_t *label(lv_obj_t *parent, std::string text, int x, int y, int w,
                   const lv_font_t *font, uint32_t color, lv_text_align_t align = LV_TEXT_ALIGN_LEFT);
@@ -273,7 +276,8 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::array<int, 3> led_state_{{-1, -1, -1}};
   std::array<uint32_t, 3> key_changed_{};
   std::array<std::string, 3> custom_targets_, quick_targets_;
-  std::string timezone_label_, salt_button_, weather_entity_;
+  std::string timezone_label_, salt_button_, weather_entity_, forecast_condition_;
+  lv_obj_t *forecast_icon_{nullptr};
   Metric hourly_forecast_;
   uint32_t forecast_requested_{0}, forecast_updated_{0};
   int touch_fd_{-1}, key_fd_{-1};

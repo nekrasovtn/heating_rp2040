@@ -3069,6 +3069,31 @@ async function saveAll(withDash) {
   busy = false; await refresh();
 }
 
+function secTpp06Entities() {
+  if (!S.ha.devices?.tpp06_device) return `<div class="hint">Подключите панель TPP06 в мастере устройств.</div>`;
+  if (!S.ha.tpp06_configurable) return `<div class="hint">Обновите прошивку TPP06 до 0.4.0 или новее.</div>`;
+  const targets = S.ha.candidates?.vent_entities || [];
+  const toggles = ["switch", "light", "fan", "input_boolean"];
+  const local = [{id: "off", name: "Отключено"}, ...[1, 2, 3].map(i => ({id: `relay:${i}`, name: `Реле панели ${i}`}))];
+  const row = (key, title, domains) => {
+    const eid = S.ha.tpp06_entities?.[key];
+    const raw = S.ha.states[eid]?.state;
+    if (raw == null || raw === "unknown" || raw === "unavailable")
+      return `<div class="brow"><span>${title}</span><small>Панель недоступна</small></div>`;
+    const weather = key === "weather";
+    const items = [...(weather ? [] : local), ...targets.filter(t => domains.includes(t.entity_id.split(".")[0]))];
+    const legacy = !weather && raw.includes(".") && !raw.startsWith("ha:");
+    const value = legacy ? `legacy:${raw}` : raw.replace(/^ha:/, "");
+    if (value && !items.some(item => (item.entity_id ?? item.id) === value))
+      items.unshift({id: value, name: legacy ? `Назначение на панели · ${raw}` : value});
+    return `<label class="brow"><span>${title}</span>${select(key, value, items, weather ? "Без прогноза" : "По настройке панели", "data-tpp06-entity")}</label>`;
+  };
+  const rows = (prefix, domains) => [1, 2, 3].map(i => row(prefix + i, `Позиция ${i}`, domains)).join("");
+  return `<h3>Физические кнопки</h3>${rows("button", [...toggles, "cover", "scene", "script"])}
+    <h3>Быстрые выключатели</h3>${rows("quick", toggles)}
+    <h3>Экран блокировки</h3>${row("weather", "Источник прогноза", ["weather"])}`;
+}
+
 function render() {
   const app = $("#app"), ha = S.ha, f = S.files;
   $("#sub").textContent = `версия ${(S.app?.running_beta ? S.app.beta_version : S.app?.version) || f.bundled || "?"} · отопление и водоочистка`;
@@ -3081,17 +3106,25 @@ function render() {
     if (!ha.entry || rewiz) h += wizard();
     else {
       const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
+      if (S.app?.channel === "developer") T.push(["tpp06Entities", "Сущности TPP06"]);
       if (!T.some(t => t[0] === tab)) tab = "overview";
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates}[tab];
+      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive || switchingChannel ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
-      const noSave = tab === "ctrlH" || tab === "ctrlW" || tab === "ctrlV" || tab === "upd" || tab === "dash" || tab === "devices";
+      const noSave = ["ctrlH", "ctrlW", "ctrlV", "upd", "dash", "devices", "tpp06Entities"].includes(tab);
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
   }
   app.innerHTML = h;
   bindInputs(app);
+  app.querySelectorAll("[data-tpp06-entity]").forEach(el => el.onchange = async () => {
+    const key = el.dataset.tpp06Entity, entity = S.ha.states[S.ha.tpp06_entities[key]];
+    el.disabled = true;
+    try { entity.state = await api("api/tpp06/entities", {key, value: el.value}); toast("Применено"); }
+    catch (e) { toast(e.message, true); }
+    if (tab === "tpp06Entities") render();
+  });
   app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
   app.querySelectorAll("[data-press]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api("api/press", {entity_id: b.dataset.press}); toast(/^update\./.test(b.dataset.press) ? "Обновление запущено — ход виден в этой строке" : "Отправлено"); setTimeout(refresh, 4000); } catch (e) { toast(e.message, true); b.disabled = false; } });
   const on = (id, fn) => { const el = $("#" + id); if (el) el.onclick = fn; };

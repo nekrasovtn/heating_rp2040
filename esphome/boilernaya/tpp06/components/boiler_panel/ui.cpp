@@ -691,11 +691,11 @@ void Panel::build_display_settings() {
 void Panel::build_lock_settings() {
   build_header("Блокировка", false);
   static_assert(LOCK_CHARTS.size() == LOCK_CHART_COUNT);
-  setting_row(57, "Верхний график", [this] { return std::string(LOCK_CHARTS[settings_.chart].name); },
-              CHART_PREV, CHART_NEXT);
-  setting_row(128, "Нижний график", [this] { return std::string(LOCK_CHARTS[settings_.second_chart].name); },
-              SECOND_CHART_PREV, SECOND_CHART_NEXT);
-  button(screen_, "Заблокировать сейчас", 12, 218, 296, 47, STANDBY_NOW);
+  static constexpr const char *labels[] = {"Верхний слева", "Верхний справа", "Нижний слева", "Нижний справа"};
+  for (size_t i = 0; i < settings_.lock_charts.size(); ++i)
+    setting_row(57 + i * 69, labels[i], [this, i] { return LOCK_CHARTS[settings_.lock_charts[i]].name; },
+                LOCK_CHART_BASE + i * 2, LOCK_CHART_BASE + i * 2 + 1);
+  button(screen_, "Заблокировать сейчас", 12, 340, 296, 47, STANDBY_NOW);
   button(screen_, "Назад", 12, 430, 94, 38, BACK);
 }
 
@@ -703,12 +703,11 @@ void Panel::build_quick_settings() {
   build_header("Выключатели", false);
   for (int i = 0; i < 3; ++i) {
     const auto caption = "Позиция " + std::to_string(i + 1);
-    setting_row(56 + i * 75, caption.c_str(), [this, i] { return target_name(settings_.quick[i], i, true); },
+    setting_row(56 + i * 75, caption.c_str(), [this, i] { return target_name(button_assignment(i, true), i, true); },
                 QUICK_PREV_BASE + i, QUICK_NEXT_BASE + i);
   }
-  title(screen_, "Для своего выключателя выберите HA", 14, 293, 290);
-  label(screen_, "Задайте ID в поле «Центр · сущность»\nс тем же номером в Home Assistant.",
-        14, 320, 292, fsmall(), theme().muted);
+  label(screen_, "Откройте вкладку «Сущности TPP06»\nв приложении «Бойлерная».",
+        14, 295, 292, fsmall(), theme().muted);
   button(screen_, "Назад", 12, 430, 94, 38, BACK);
 }
 
@@ -719,7 +718,7 @@ void Panel::build_quick() {
   for (size_t i = 0; i < settings_.quick.size(); ++i) {
     auto *box = button(screen_, "", 12, 42 + i * 52, 296, 45, QUICK_TOGGLE_BASE + i);
     value_label(box, 12, 6, 270, fnormal(), theme().ink,
-                [this, i] { return target_name(settings_.quick[i], i, true); });
+                [this, i] { return target_name(button_assignment(i, true), i, true); });
     value_label(box, 12, 25, 270, fsmall(), theme().muted, [this, i] { return quick_state(i); });
   }
   title(screen_, "УВЕДОМЛЕНИЯ", 14, 219, 286);
@@ -764,52 +763,95 @@ void Panel::build_buttons() {
   build_nav();
 }
 
-void Panel::lock_chart(int y, int height, const char *caption, const Metric *source, uint32_t color,
-                       std::function<std::string()> current, std::function<std::string()> context) {
-  auto *box = card(screen_, 12, y, 296, height, 16);
-  sparkline(box, source, 119, 33, 165, height - 43, color);
-  title(box, caption, 12, 10, 271);
-  value_label(box, 12, 41, 103, fmedium(), theme().ink, std::move(current));
-  value_label(box, 12, 77, 103, fsmall(), theme().muted, std::move(context));
+std::string Panel::forecast_temperature() const {
+  const auto &forecast = hourly_forecast_;
+  const auto oldest = (forecast.history_next + forecast.history.size() - forecast.history_size) % forecast.history.size();
+  for (size_t i = 0; i < forecast.history_size; ++i) {
+    const float temperature = forecast.history[(oldest + i) % forecast.history.size()];
+    if (std::isfinite(temperature)) return format_number(temperature, 1, "°");
+  }
+  return "—";
+}
+
+void Panel::draw_forecast_icon(lv_event_t *event) const {
+  const auto &condition = forecast_condition_;
+  if (condition.empty()) return;
+  auto *layer = lv_event_get_layer(event);
+  lv_area_t bounds;
+  lv_obj_get_coords(static_cast<lv_obj_t *>(lv_event_get_target(event)), &bounds);
+  const auto shape = [&](int x, int y, int w, int h, int radius, uint32_t color) {
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_color = lv_color_hex(color);
+    dsc.bg_opa = LV_OPA_COVER;
+    dsc.radius = radius;
+    const lv_area_t rect{bounds.x1 + x, bounds.y1 + y, bounds.x1 + x + w - 1, bounds.y1 + y + h - 1};
+    lv_draw_rect(layer, &dsc, &rect);
+  };
+  if (condition == "sunny" || condition == "clear-night") {
+    const auto color = condition == "sunny" ? theme().warning : theme().accent;
+    shape(12, 6, 25, 25, 13, color);
+    if (condition == "sunny") {
+      shape(22, 0, 4, 4, 2, color);
+      shape(22, 34, 4, 4, 2, color);
+      shape(5, 16, 5, 4, 2, color);
+      shape(39, 16, 5, 4, 2, color);
+    }
+    return;
+  }
+  if (condition == "partlycloudy") shape(26, 2, 17, 17, 9, theme().warning);
+  shape(14, 7, 19, 20, 10, theme().accent);
+  shape(7, 16, 36, 12, 6, theme().accent);
+  if (condition.starts_with("snow") || condition == "hail") {
+    for (int x : {12, 23, 34}) shape(x, 32, 4, 4, 2, theme().accent);
+  } else if (condition == "rainy" || condition == "pouring" || condition == "lightning-rainy") {
+    for (int x : {13, 23, 33}) shape(x, 30, 3, 8, 2, theme().cold);
+  } else if (condition == "fog" || condition.starts_with("wind")) {
+    shape(11, 33, 29, 3, 2, theme().muted);
+  } else if (condition == "lightning") {
+    shape(22, 29, 4, 8, 2, theme().warning);
+  }
 }
 
 void Panel::build_standby() {
-  value_label(screen_, 20, 12, 280, fclock(), theme().ink, [this] { return read_clock(); }, LV_TEXT_ALIGN_CENTER);
+  value_label(screen_, 14, 12, 217, fclock(), theme().ink, [this] { return read_clock(); });
   if (settings_.show_date)
-    value_label(screen_, 20, 89, 280, fnormal(), theme().muted, [this] { return read_date(); }, LV_TEXT_ALIGN_CENTER);
-  const int top = settings_.show_date ? 120 : 100;
-  const auto build_graph = [this](int y, int selection) {
-    const auto &chart = LOCK_CHARTS[selection];
-    if (*chart.key) {
-      lock_chart(y, 140, chart.name, metric(chart.key), selection == 0 ? theme().cold : theme().heat,
-          [this, chart] { return value(chart.key, chart.decimals, chart.unit); },
-          [this, selection] {
-            if (selection == 0) {
-              const auto condition = weather_caption();
-              if (!condition.empty()) return condition;
-            }
-            return std::string("История");
-          });
-      return;
-    }
-    lock_chart(y, 140, "Почасовой прогноз", &hourly_forecast_, theme().accent,
-        [this] {
-          const auto &forecast = hourly_forecast_;
-          const auto oldest = (forecast.history_next + forecast.history.size() - forecast.history_size) % forecast.history.size();
-          for (size_t i = 0; i < forecast.history_size; ++i) {
-            const float temperature = forecast.history[(oldest + i) % forecast.history.size()];
-            if (std::isfinite(temperature)) return format_number(temperature, 1, "°");
-          }
-          return std::string("—");
-        },
-        [this] {
-          if (hourly_forecast_.history_size) return std::string("На ближайшие часы");
-          return weather_entity_.empty() ? std::string("Задайте ID в HA") : std::string("Нет прогноза");
-        });
-  };
-  build_graph(top, settings_.chart);
-  build_graph(top + 150, settings_.second_chart);
-  label(screen_, "Коснитесь экрана", 20, 442, 280, fsmall(), theme().muted, LV_TEXT_ALIGN_CENTER);
+    value_label(screen_, 17, 86, 210, fnormal(), theme().muted, [this] { return read_date(); });
+  forecast_icon_ = lv_obj_create(screen_);
+  plain(forecast_icon_);
+  lv_obj_set_pos(forecast_icon_, 249, 19);
+  lv_obj_set_size(forecast_icon_, 49, 39);
+  lv_obj_add_event_cb(forecast_icon_, [](lv_event_t *event) {
+    static_cast<Panel *>(lv_event_get_user_data(event))->draw_forecast_icon(event);
+  }, LV_EVENT_DRAW_MAIN, this);
+  value_label(screen_, 233, 62, 78, fmedium(), theme().ink,
+              [this] { return forecast_temperature(); }, LV_TEXT_ALIGN_CENTER);
+
+  const int top = settings_.show_date ? 120 : 107;
+  for (size_t i = 0; i < settings_.lock_charts.size(); ++i) {
+    const int selection = settings_.lock_charts[i];
+    const auto chart = LOCK_CHARTS[selection];
+    auto *box = card(screen_, 12 + (i % 2) * 152, top + (i / 2) * 121, 144, 113, 13);
+    const auto color = *chart.key && selection != 0 ? theme().heat : theme().cold;
+    sparkline(box, *chart.key ? metric(chart.key) : &hourly_forecast_, 8, 49, 128, 54, color);
+    title(box, *chart.key ? chart.name : "Прогноз · часы", 10, 8, 124);
+    value_label(box, 10, 26, 124, fmedium(), theme().ink, [this, chart] {
+      return *chart.key ? value(chart.key, chart.decimals, chart.unit) : forecast_temperature();
+    });
+  }
+
+  auto *septic = card(screen_, 12, top + 242, 296, 69, 13);
+  title(septic, "Септик · 24 ч", 11, 12, 127);
+  value_label(septic, 130, 9, 155, fnormal(), theme().ink, [this] {
+    const float used = num("septic_24h"), limit = num("septic_limit");
+    if (!std::isfinite(used)) return std::string("—");
+    return limit > 0 ? format_number(used, 0) + " / " + format_number(limit, 0, " л")
+                     : format_number(used, 0, " л");
+  }, LV_TEXT_ALIGN_RIGHT);
+  bar(septic, 11, 44, 274, 8, theme().good, [this] {
+    const float used = num("septic_24h"), limit = num("septic_limit");
+    return std::isfinite(used) && limit > 0 ? std::clamp(used / limit, 0.0f, 1.0f) * 100 : 0.0f;
+  });
 }
 
 void Panel::handle_swipe(Swipe swipe) {
@@ -868,6 +910,7 @@ void Panel::draw_page(Page next, bool animate) {
   sparklines_.clear();
   pulses_.clear();
   message_=nullptr;
+  forecast_icon_ = nullptr;
   auto *new_screen=lv_obj_create(nullptr);
   screen_=new_screen;
   plain(screen_);
@@ -985,7 +1028,7 @@ void Panel::show_message(std::string text) {
 void Panel::handle_action(int action) {
   if (action >= QUICK_TOGGLE_BASE && action < QUICK_TOGGLE_BASE + 3) {
     const int slot = action - QUICK_TOGGLE_BASE;
-    activate_assignment(settings_.quick[slot], slot, true);
+    activate_assignment(button_assignment(slot, true), slot, true);
     dirty_ = true;
     return;
   }
@@ -1018,6 +1061,13 @@ void Panel::handle_action(int action) {
     const int index=action-(next?BUTTON_NEXT_BASE:BUTTON_PREV_BASE);
     const int count=5+targets_.size();
     settings_.assignment[index]=(settings_.assignment[index]+(next?1:count-1))%count;
+    settings_changed();
+    return;
+  }
+  if (action >= LOCK_CHART_BASE && action < LOCK_CHART_BASE + int(settings_.lock_charts.size() * 2)) {
+    const int code = action - LOCK_CHART_BASE;
+    auto &selection = settings_.lock_charts[code / 2];
+    selection = (selection + (code % 2 ? 1 : LOCK_CHART_COUNT - 1)) % LOCK_CHART_COUNT;
     settings_changed();
     return;
   }
@@ -1069,18 +1119,6 @@ void Panel::handle_action(int action) {
         settings_.favorite = (settings_.favorite + (action == FAVORITE_NEXT ? 1 : count - 1)) % count;
         settings_changed();
       }
-      break;
-    }
-    case CHART_PREV:case CHART_NEXT: {
-      const int count = LOCK_CHARTS.size();
-      settings_.chart = (settings_.chart + (action == CHART_NEXT ? 1 : count - 1)) % count;
-      settings_changed();
-      break;
-    }
-    case SECOND_CHART_PREV:case SECOND_CHART_NEXT: {
-      const int count = LOCK_CHARTS.size();
-      settings_.second_chart = (settings_.second_chart + (action == SECOND_CHART_NEXT ? 1 : count - 1)) % count;
-      settings_changed();
       break;
     }
     case TOGGLE_DATE:settings_.show_date = !settings_.show_date;settings_changed();navigate(page_);break;

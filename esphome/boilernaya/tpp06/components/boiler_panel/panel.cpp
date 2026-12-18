@@ -196,7 +196,8 @@ void Panel::seed_demo() {
       {"heating_enabled","on"},{"supply","40.8"},{"return","34.0"},{"energy","40.4"},
       {"cost","444"},{"fault","off"},{"water_today","0.14"},{"water_flow","0.0"},
       {"oxidizer","99"},{"softener","71"},{"salt","30"},{"filter_in","0"},{"filter_out","0"},
-      {"septic","140"},{"ox_regen","off"},{"so_regen","off"},{"vent_mode","Непрерывно"},
+      {"septic","140"},{"septic_24h","415"},{"septic_limit","950"},
+      {"ox_regen","off"},{"so_regen","off"},{"vent_mode","Непрерывно"},
       {"vent_request","on"},{"vent_flow","100"},{"vent_exchange","0.34"},{"vent_loss","784"}};
   for (auto &metric_value : metrics_) {
     auto it = values.find(metric_value.key);
@@ -215,6 +216,7 @@ void Panel::seed_demo() {
     }
   }
   for (auto &target : targets_) target.state = "off";
+  forecast_condition_ = "partlycloudy";
   for (const float temperature : {1.0f, 0.6f, 0.3f, -0.5f, -1.2f, -1.8f, -1.6f, -0.8f})
     hourly_forecast_.sample(temperature);
   const std::array<float, 6> actual{22.9f,24.9f,24.8f,35.5f,32.1f,55.4f};
@@ -304,16 +306,21 @@ void Panel::update_notifications(bool connection) {
 
 void Panel::set_custom_target(int index, const std::string &entity) {
   if (index >= 0 && index < 3) {
-    custom_targets_[index] = allowed_target(entity) ? entity : "";
+    const auto target = entity.starts_with("ha:") ? entity.substr(3) : entity;
+    const bool local = entity == "off" || entity == "relay:1" || entity == "relay:2" || entity == "relay:3";
+    custom_targets_[index] = local || allowed_target(target) ? entity : "";
+    if (started_) refresh_indicators();
     dirty_ = true;
   }
 }
 
 void Panel::set_quick_target(int index, const std::string &entity) {
   if (index < 0 || index >= int(quick_targets_.size())) return;
-  const auto domain = entity.substr(0, entity.find('.'));
+  const auto target = entity.starts_with("ha:") ? entity.substr(3) : entity;
+  const auto domain = target.substr(0, target.find('.'));
   const bool toggleable = domain == "switch" || domain == "light" || domain == "fan" || domain == "input_boolean";
-  quick_targets_[index] = toggleable && allowed_target(entity) ? entity : "";
+  const bool local = entity == "off" || entity == "relay:1" || entity == "relay:2" || entity == "relay:3";
+  quick_targets_[index] = local || (toggleable && allowed_target(target)) ? entity : "";
   dirty_ = true;
 }
 
@@ -328,6 +335,8 @@ void Panel::set_weather_entity(const std::string &entity) {
   if (simulation_) return;
   forecast_requested_ = forecast_updated_ = 0;
   hourly_forecast_.history_size = 0;
+  forecast_condition_.clear();
+  if (forecast_icon_) lv_obj_invalidate(forecast_icon_);
   dirty_ = true;
 }
 
@@ -339,12 +348,14 @@ bool Panel::begin_forecast_update() {
   return true;
 }
 
-void Panel::receive_forecast(const std::string &entity, const std::vector<float> &temperatures) {
+void Panel::receive_forecast(const std::string &entity, const std::vector<float> &temperatures, std::string condition) {
   if (entity != weather_entity_ ||
       std::none_of(temperatures.begin(), temperatures.end(), [](float value) { return std::isfinite(value); }))
     return;
   hourly_forecast_.history_size = 0;
   for (const float temperature : temperatures) hourly_forecast_.sample(temperature);
+  forecast_condition_ = std::move(condition);
+  if (forecast_icon_) lv_obj_invalidate(forecast_icon_);
   forecast_updated_ = millis();
   dirty_ = true;
 }
@@ -427,7 +438,15 @@ void Panel::choose_mode(size_t index) {
 }
 
 std::string Panel::assignment_name(int index) const {
-  return target_name(settings_.assignment[index], index);
+  return target_name(button_assignment(index), index);
+}
+
+int Panel::button_assignment(size_t index, bool quick) const {
+  const auto &target = quick ? quick_targets_[index] : custom_targets_[index];
+  if (target == "off") return 0;
+  if (target.starts_with("relay:")) return target.back() - '0';
+  if (target.starts_with("ha:")) return 4;
+  return quick ? settings_.quick[index] : settings_.assignment[index];
 }
 
 std::string Panel::target_name(int assignment, size_t index, bool quick) const {
@@ -437,7 +456,7 @@ std::string Panel::target_name(int assignment, size_t index, bool quick) const {
   if (assignment <= 3) return "Реле " + std::to_string(assignment);
   if (assignment == 4) {
     const auto &entity = quick ? quick_targets_[index] : custom_targets_[index];
-    return entity.empty() ? "HA: задайте сущность" : entity;
+    return entity.empty() ? "HA: задайте сущность" : entity.starts_with("ha:") ? entity.substr(3) : entity;
   }
   size_t target = assignment - 5;
   if (target < targets_.size()) return targets_[target].name;
@@ -446,11 +465,11 @@ std::string Panel::target_name(int assignment, size_t index, bool quick) const {
 
 void Panel::activate_button(size_t index) {
   if (index >= 3) return;
-  activate_assignment(settings_.assignment[index], index);
+  activate_assignment(button_assignment(index), index);
 }
 
 std::string Panel::quick_state(size_t index) const {
-  const int assignment = settings_.quick[index];
+  const int assignment = button_assignment(index, true);
   if (!assignment) return {};
   if (assignment <= 3) {
     return relay_valid_[assignment - 1] ? (relay_state_[assignment - 1] ? "Включено" : "Выключено") : "Недоступно";
@@ -489,6 +508,7 @@ void Panel::activate_assignment(int assignment, size_t index, bool quick) {
   std::string entity;
   if (assignment == 4) entity = quick ? quick_targets_[index] : custom_targets_[index];
   else if (size_t(assignment - 5) < targets_.size()) entity = targets_[assignment - 5].entity;
+  if (entity.starts_with("ha:")) entity.erase(0, 3);
   if (!allowed_target(entity)) { show_message("Назначьте устройство HA"); return; }
   const std::string domain = entity.substr(0, entity.find('.'));
   const std::string action = (domain == "scene" || domain == "script") ? domain + ".turn_on" : domain + ".toggle";
@@ -560,6 +580,8 @@ void Panel::loop() {
   if (forecast_updated_ && now - forecast_updated_ >= 45 * 60 * 1000) {
     forecast_updated_ = 0;
     hourly_forecast_.history_size = 0;
+    forecast_condition_.clear();
+    if (forecast_icon_) lv_obj_invalidate(forecast_icon_);
     dirty_ = true;
   }
   if (page_ != Page::STANDBY && settings_.timeout && now - last_activity_ >= uint32_t(settings_.timeout) * 1000)

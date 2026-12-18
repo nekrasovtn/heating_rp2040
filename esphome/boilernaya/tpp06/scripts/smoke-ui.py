@@ -104,22 +104,22 @@ def main() -> None:
                 capture("11-settings")
                 tap(232, 333)  # Lock screen settings
                 capture("11a-lock-settings")
-                tap(160, 239)
+                tap(160, 363)
                 capture("11b-lock-outdoor-and-forecast")
                 tap(160, 239)  # Wake over the lock action without invoking it.
                 assert headers["11a-lock-settings"] != headers["11b-lock-outdoor-and-forecast"]
-                tap(277, 96)  # Indoor history on top
-                tap(160, 239)
+                tap(277, 96)  # Indoor history on the first card
+                tap(160, 363)
                 capture("11c-lock-changed-top")
                 tap(160, 239)
-                tap(42, 166)  # Humidity below instead of the forecast
-                tap(160, 239)
+                tap(42, 166)  # Humidity on the second card instead of the forecast
+                tap(160, 363)
                 capture("11d-lock-changed-bottom")
                 with Image.open(screenshots / "11b-lock-outdoor-and-forecast.png") as original, \
                      Image.open(screenshots / "11c-lock-changed-top.png") as top, \
                      Image.open(screenshots / "11d-lock-changed-bottom.png") as bottom:
-                    upper = (12, 120, 308, 260)
-                    lower = (12, 270, 308, 410)
+                    upper = (12, 120, 156, 233)
+                    lower = (164, 120, 308, 233)
                     assert original.crop(upper).tobytes() != top.crop(upper).tobytes()
                     assert original.crop(lower).tobytes() == top.crop(lower).tobytes()
                     assert top.crop(upper).tobytes() == bottom.crop(upper).tobytes()
@@ -163,14 +163,14 @@ def main() -> None:
                 capture("20-warm-settings")
                 tap(232, 333)
                 capture("20a-warm-lock-settings")
-                tap(160, 239)
+                tap(160, 363)
                 capture("21-lock-indoor-and-humidity")
                 tap(160, 239)
                 capture("22-wake")
                 assert headers["20a-warm-lock-settings"] == headers["22-wake"]
                 time.sleep(1.3)
                 saved = [int(value) for value in settings.read_text().split()]
-                assert saved == [3, 1, 1, 80, 12, 60, 0, 1, 2, 3, 1, 1, 0, 0, 4, 6, 0, 7], saved
+                assert saved == [4, 1, 1, 80, 12, 60, 0, 1, 2, 3, 1, 1, 0, 0, 4, 6, 0, 7, 1, 2], saved
                 actions = log_path.read_text()
                 assert actions.count("Simulated action climate.set_temperature") == 1
                 assert actions.count("Simulated action switch.toggle") == 1

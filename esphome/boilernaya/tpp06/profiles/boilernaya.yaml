@@ -35,6 +35,8 @@ boiler_panel:
     - {key: filter_in, entity: sensor.bb20_vkhod_ostatok_resursa}
     - {key: filter_out, entity: sensor.bb20_vykhod_ostatok_resursa}
     - {key: septic, entity: sensor.vodoochistka_septik_sbros_za_segodnia}
+    - {key: septic_24h, entity: sensor.filtr_vody_septic_24h}
+    - {key: septic_limit, entity: number.filtr_vody_septic_24h_maximum}
     - {key: ox_regen, entity: binary_sensor.filtr_vody_regenerating}
     - {key: so_regen, entity: binary_sensor.umiagchitel_regenerating}
     - {key: vent_mode, entity: select.ventiliatsiia_v02_rezhim_ventiliatsii}

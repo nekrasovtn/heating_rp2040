@@ -52,14 +52,17 @@ void Panel::load_settings() {
     return;
   candidate.theme = std::clamp(candidate.theme, 0, 1);
   if (version == 1) candidate.home = 0;
-  else if (!(input >> candidate.favorite >> candidate.chart >> candidate.show_date >> candidate.animations >>
+  else if (!(input >> candidate.favorite >> candidate.lock_charts[0] >> candidate.show_date >> candidate.animations >>
              candidate.quick[0] >> candidate.quick[1] >> candidate.quick[2])) return;
-  if (version >= 3 && !(input >> candidate.second_chart)) return;
-  if (version == 2 && candidate.chart == 8) candidate.chart = 0;
+  if (version >= 3 && !(input >> candidate.lock_charts[1])) return;
+  if (version >= 4 && !(input >> candidate.lock_charts[2] >> candidate.lock_charts[3])) return;
+  if (version == 2 && candidate.lock_charts[0] == 8) candidate.lock_charts[0] = 0;
   candidate.home = std::clamp(candidate.home, 0, int(DASHBOARDS.size()) - 1);
   candidate.favorite = std::clamp(candidate.favorite, 0, std::max(0, int(zones_.size()) - 1));
-  if (candidate.chart < 0 || candidate.chart >= int(LOCK_CHART_COUNT)) candidate.chart = 0;
-  if (candidate.second_chart < 0 || candidate.second_chart >= int(LOCK_CHART_COUNT)) candidate.second_chart = 8;
+  const Settings defaults;
+  for (size_t i = 0; i < candidate.lock_charts.size(); ++i)
+    if (candidate.lock_charts[i] < 0 || candidate.lock_charts[i] >= int(LOCK_CHART_COUNT))
+      candidate.lock_charts[i] = defaults.lock_charts[i];
   candidate.show_date = candidate.show_date != 0;
   candidate.animations = candidate.animations != 0;
   for (int &mapping : candidate.quick) mapping = std::clamp(mapping, 0, int(targets_.size()) + 6);
@@ -76,12 +79,12 @@ void Panel::save_settings() {
   const std::string file = simulation_ ? "simulator-settings.ini" : SETTINGS_FILE;
   const std::string temp = file + ".tmp";
   char data[160];
-  int size = snprintf(data, sizeof(data), "%u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+  int size = snprintf(data, sizeof(data), "%u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
       SETTINGS_VERSION, settings_.theme, settings_.home, settings_.brightness, settings_.dim,
       settings_.timeout, settings_.standby_mode, settings_.assignment[0], settings_.assignment[1],
-      settings_.assignment[2], settings_.favorite, settings_.chart,
+      settings_.assignment[2], settings_.favorite, settings_.lock_charts[0],
       settings_.show_date, settings_.animations, settings_.quick[0], settings_.quick[1], settings_.quick[2],
-      settings_.second_chart);
+      settings_.lock_charts[1], settings_.lock_charts[2], settings_.lock_charts[3]);
   int fd = ::open(temp.c_str(), O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC, 0600);
   if (fd < 0) {
     ESP_LOGW(TAG, "Settings could not be opened");
@@ -171,7 +174,7 @@ void Panel::poll_relays() {
 
 void Panel::refresh_indicators() {
   for (size_t i = 0; i < 3; ++i) {
-    const int assignment = settings_.assignment[i];
+    const int assignment = button_assignment(i);
     bool on = false;
     if (assignment >= 1 && assignment <= 3)
       on = relay_valid_[assignment - 1] && relay_state_[assignment - 1];

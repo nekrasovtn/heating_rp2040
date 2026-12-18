@@ -59,6 +59,12 @@ MARKERS = {"ventilation_device": "binary_sensor/V11 Запрос вентиля�
            "softener_device": "binary_sensor/Oxidizer board link"}
 TPP06_DEVICE = "tpp06_device"
 TPP06_MARKER = "binary_sensor/Экран в ожидании"
+TPP06_ENTITY_FIELDS = {
+    **{f"button{i}": (f"Кнопка {i} — сущность HA", "button") for i in range(1, 4)},
+    **{f"quick{i}": (f"Центр · сущность {i}", "quick") for i in range(1, 4)},
+    "weather": ("Погода · источник прогноза", "weather"),
+}
+TPP06_TOGGLE_DOMAINS = {"switch", "light", "fan", "input_boolean"}
 VENT_PROXY_ENTITY_IDS = {
     "binary_sensor.boilernaya_ventilation_presence",
     "binary_sensor.boilernaya_ventilation_activity",
@@ -319,6 +325,11 @@ async def collect() -> dict:
     if vent:
         groups["vent"] = vent
     want = set(own.values()) | {i["entity_id"] for g in groups.values() for gr in g for i in gr["items"]}
+    panel_map = by_dev.get(devices.get(TPP06_DEVICE), {})
+    panel_entities = {key: panel_map.get(f"text/{name}") for key, (name, _) in TPP06_ENTITY_FIELDS.items()}
+    panel_version = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:\s|$)", dev_sw.get(devices.get(TPP06_DEVICE)) or "")
+    panel_configurable = bool(panel_version and tuple(map(int, panel_version.groups())) >= (0, 4, 0))
+    want.update(eid for eid in panel_entities.values() if eid)
     our_devs = {d for d in devices.values() if d}
     updates = [e["entity_id"] for e in ents if e["entity_id"].startswith("update.")
                and e.get("disabled_by") is None
@@ -372,6 +383,8 @@ async def collect() -> dict:
         "devices": {r: ({"id": d, "name": esphome_devs.get(d, d)} if d else None) for r, d in devices.items()},
         "esphome_devices": [{"id": k, "name": v} for k, v in sorted(esphome_devs.items(), key=lambda x: x[1])],
         "maps": maps,
+        "tpp06_entities": panel_entities,
+        "tpp06_configurable": panel_configurable,
         "groups": groups,
         "esp": {role: {"device_id": d, "name": esphome_devs.get(d), "orig": dev_orig.get(d), "sw": dev_sw.get(d)}
                 for role, d in devices.items() if d},
@@ -1068,6 +1081,8 @@ TPP06_METRIC_MAP = {
     "filter_in": ("W", "sensor/BB20 in resource"),
     "filter_out": ("W", "sensor/BB20 out resource"),
     "septic": ("B", "septic_day"),
+    "septic_24h": ("W", "sensor/Septic 24h"),
+    "septic_limit": ("W", "number/Septic 24h maximum"),
     "ox_regen": ("W", "binary_sensor/Regenerating"),
     "so_regen": ("S", "binary_sensor/Regenerating"),
     "vent_mode": ("V", "select/V02 Режим вентиляции"),
@@ -1598,6 +1613,40 @@ async def api_ventilation_sources(req):
     except (HAError, ValueError) as err:
         return fail(getattr(err, "message", str(err)))
     return ok(sources)
+
+
+@routes.post("/api/tpp06/entities")
+async def api_tpp06_entities(req):
+    if update_channel() != "developer":
+        return fail("Настройки TPP06 доступны в канале для разработчиков")
+    body = await req.json()
+    key, value = body.get("key"), body.get("value")
+    if not isinstance(key, str) or key not in TPP06_ENTITY_FIELDS or not isinstance(value, str):
+        return fail("Неизвестная настройка панели")
+    try:
+        info = await collect()
+        if not info["tpp06_configurable"]:
+            return fail("Обновите прошивку TPP06 до 0.4.0 или новее")
+        entity_id = info["tpp06_entities"].get(key)
+        if not entity_id or info["states"].get(entity_id, {}).get("state", "unavailable") in {"unknown", "unavailable"}:
+            return fail("Настройка панели недоступна")
+        kind = TPP06_ENTITY_FIELDS[key][1]
+        domains = {"weather"} if kind == "weather" else TPP06_TOGGLE_DOMAINS
+        if kind == "button":
+            domains = domains | {"cover", "scene", "script"}
+        local = kind != "weather" and value in {"off", "relay:1", "relay:2", "relay:3"}
+        if value and not local:
+            if (len(value) > 97 or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value)
+                    or value.split(".", 1)[0] not in domains
+                    or not any(row["entity_id"] == value for row in info["candidates"]["vent_entities"])):
+                return fail("Выберите подходящую сущность Home Assistant")
+            if kind != "weather":
+                value = "ha:" + value
+        await ha.call({"type": "call_service", "domain": "text", "service": "set_value",
+                       "target": {"entity_id": entity_id}, "service_data": {"value": value}})
+    except HAError as err:
+        return fail(err.message)
+    return ok(value)
 
 
 WATER_SCHEMES = {"two": "Два клапана", "salt": "Один клапан с солью", "plain": "Один клапан без соли"}
