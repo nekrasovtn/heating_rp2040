@@ -56,6 +56,7 @@ CONFIG_SCHEMA = cv.All(
         cv.Required("font_large"): cv.use_id(font.Font),
         cv.Required("font_clock"): cv.use_id(font.Font),
         cv.Optional("simulation", default=False): cv.boolean,
+        cv.Optional("arm_toolchain", default=False): cv.boolean,
         cv.Optional("relay_control", default=False): cv.boolean,
         cv.Optional("timezone_label", default=""): cv.string,
         cv.Required("metrics"): cv.ensure_list(METRIC),
@@ -70,7 +71,11 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    cg.add_build_flag("-latomic")
+    if config["arm_toolchain"]:
+        from .arm_toolchain import configure_arm_toolchain
+        configure_arm_toolchain()
+    else:
+        cg.add_build_flag("-latomic")
     panel = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(panel, config)
     for key in ("lvgl_id", "display_id", "clock_id", "font_small", "font_normal",

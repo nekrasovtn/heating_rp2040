@@ -4,7 +4,7 @@ set -euo pipefail
 # Linux compiler, not the ESP32/ESP8266 PlatformIO targets.
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ESPHOME_BIN="${ESPHOME_BIN:-esphome}"
-ssl_prefix="${TPP06_OPENSSL_PREFIX:-$HOME/.local/tpp06-openssl-arm}"
+ssl_prefix="${TPP06_OPENSSL_PREFIX:-$HOME/.local/tpp06-openssl-armv5}"
 if [[ ! -f "$ssl_prefix/lib/libcrypto.a" ]]; then
     bash scripts/build-openssl-arm.sh
 fi
@@ -22,6 +22,10 @@ readelf -h artifacts/program
 readelf -A artifacts/program
 if readelf -l artifacts/program | grep -q INTERP; then
     echo "The target requires a static executable." >&2
+    exit 1
+fi
+if ! readelf -A artifacts/program | grep -Eq 'Tag_CPU_arch: v5TE$'; then
+    echo "The target requires an ARMv5TE executable. Check the cross-compiler and OpenSSL build." >&2
     exit 1
 fi
 sha256sum artifacts/program

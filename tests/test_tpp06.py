@@ -132,6 +132,7 @@ packages:
         self.assertIn("panel_ip: !secret panel_ip", wrapper)
         self.assertIn("panel_components: \"boilernaya/tpp06/components\"", wrapper)
         self.assertIn("core: !include boilernaya/tpp06/panel-base.yaml", wrapper)
+        self.assertIn("boiler_panel:\n  arm_toolchain: true\n", wrapper)
         self.assertNotIn(API_KEY, wrapper)
         self.assertNotIn(MAC, wrapper)
         self.assertNotIn("192.0.2.188", wrapper)

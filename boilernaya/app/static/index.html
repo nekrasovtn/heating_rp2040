@@ -2504,13 +2504,71 @@ function ebCommand(command, args) {
     ws.onerror = () => { clearTimeout(t); rej(new Error("нет связи с ESPHome")); };
   });
 }
-async function fetchFirmware(config) {
+async function fetchFirmware(config, expectedFile) {
   const bins = await ebCommand("firmware/get_binaries", {configuration: config});
-  const f = (bins.find(b => /factory/.test(b.file)) || bins.find(b => b.file === "firmware.bin") || bins[0]).file;
+  const binary = expectedFile ? bins.find(b => b.file === expectedFile)
+    : (bins.find(b => /factory/.test(b.file)) || bins.find(b => b.file === "firmware.bin") || bins[0]);
+  if (!binary) throw new Error(expectedFile ? `ESPHome не вернул скомпилированный файл ${expectedFile}` : "ESPHome не вернул файл прошивки");
+  const f = binary.file;
   const tok = await ebCommand("firmware/download_token", {configuration: config, file: f});
   const r = await fetch(ESP.addon.ingress_url + "api/firmware/download?token=" + encodeURIComponent(tok.token));
   if (!r.ok) throw new Error("не удалось скачать прошивку (" + r.status + ")");
   return {buf: await r.arrayBuffer(), name: tok.filename || config.replace(".yaml", "") + "-" + f};
+}
+function checkTpp06Elf(buffer) {
+  const elf = new DataView(buffer);
+  if (elf.byteLength < 52 || elf.getUint32(0) !== 0x7f454c46) {
+    throw new Error("ESPHome собрал файл другого формата. Для TPP06 нужен Linux ELF.");
+  }
+  const elfClass = elf.getUint8(4), littleEndian = elf.getUint8(5) === 1;
+  const machine = elf.getUint16(18, littleEndian);
+  const target = {3: "x86", 40: "ARM", 62: "x86-64", 183: "ARM64"}[machine] || `e_machine=${machine}`;
+  if (elfClass !== 1 || !littleEndian || machine !== 40) {
+    throw new Error(`Device Builder собрал ${target}, панель TPP06 требует ARMv5TE. Соберите program скриптом scripts/build-arm.sh.`);
+  }
+  const flags = elf.getUint32(36, true);
+  if (elf.getUint16(16, true) !== 2 || flags >>> 24 !== 5 || (flags & 0x600) !== 0x200) {
+    throw new Error("Панели TPP06 нужен исполняемый Linux ELF32 EABI5 soft-float.");
+  }
+  const offset = elf.getUint32(28, true), entrySize = elf.getUint16(42, true), count = elf.getUint16(44, true);
+  if (!count || offset < 52 || entrySize !== 32 || offset + count * entrySize > elf.byteLength) {
+    throw new Error("Таблица сегментов ELF повреждена.");
+  }
+  let loadable = false;
+  for (let i = 0; i < count; i++) {
+    const type = elf.getUint32(offset + i * entrySize, true);
+    if (type === 1) loadable = true;
+    if (type === 2 || type === 3) throw new Error("Панели TPP06 нужен статический Linux ELF.");
+  }
+  if (!loadable) throw new Error("В ELF отсутствуют загружаемые сегменты.");
+  if (readTpp06ArmArch(elf) !== 4) {
+    throw new Error("Атрибуты ELF не подтверждают ARMv5TE. Соберите program скриптом scripts/build-arm.sh.");
+  }
+}
+function readTpp06ArmArch(elf) {
+  const sectionOffset = elf.getUint32(32, true), sectionCount = elf.getUint16(48, true);
+  if (elf.getUint16(46, true) !== 40 || sectionOffset + sectionCount * 40 > elf.byteLength) return null;
+  for (let i = 1; i < sectionCount; i++) {
+    const section = sectionOffset + i * 40;
+    if (elf.getUint32(section + 4, true) !== 0x70000003) continue;  // SHT_ARM_ATTRIBUTES
+    const base = elf.getUint32(section + 16, true), limit = base + elf.getUint32(section + 20, true);
+    if (limit > elf.byteLength || limit < base + 16 || elf.getUint8(base) !== 65) return null;
+    const vendorEnd = base + 1 + elf.getUint32(base + 1, true);
+    if (vendorEnd > limit || vendorEnd < base + 16) return null;
+    const vendor = new Uint8Array(elf.buffer, base + 5, 6);
+    if (String.fromCharCode(...vendor) !== "aeabi\0" || elf.getUint8(base + 11) !== 1) return null;
+    const fileEnd = base + 11 + elf.getUint32(base + 12, true);
+    if (fileEnd > vendorEnd || fileEnd < base + 16) return null;
+    let pos = base + 16;
+    // GCC and Clang emit the CPU name attributes (4 and 5) before CPU arch (6).
+    while (pos < fileEnd) {
+      const tag = elf.getUint8(pos++);
+      if (tag === 6) return pos < fileEnd ? elf.getUint8(pos) : null;
+      if (tag !== 4 && tag !== 5) return null;
+      while (pos < fileEnd && elf.getUint8(pos++) !== 0) { /* skip CPU name */ }
+    }
+  }
+  return null;
 }
 // Web Serial: в окне приложения (iframe) некоторые браузеры (Firefox) его не дают - берём у главного окна HA
 function serialApi() { if (navigator.serial) return navigator.serial; try { return window.top.navigator.serial || null; } catch (e) { return null; } }
@@ -2551,6 +2609,10 @@ async function flashEsp(role, opts = {}) {
   try {
     const p = await buildEsp(role, opts, m);
     if (method === "ha") {
+      if (role === "tpp06") {
+        m.status("Проверяю архитектуру собранного ELF…");
+        checkTpp06Elf((await fetchFirmware(p.config, "program")).buf);
+      }
       m.status("Собрано. Загружаю прошивку в контроллер…");
       if (!await esphomeCmd("upload", {configuration: p.config, port: opts.port}, m)) { m.status("Не получилось загрузить. Подробности в журнале; старая прошивка в контроллере осталась.", "bad"); m.log(true); m.done(); return false; }
       if (opts.port === "OTA") m.status(`✓ Готово: контроллер обновлён до ${p.version}.`, "ok"); else await adoptEsp(p, m);

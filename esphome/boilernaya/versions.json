@@ -122,6 +122,7 @@
     "tpp06/THIRD_PARTY.md",
     "tpp06/profiles/boilernaya.yaml",
     "tpp06/components/boiler_panel/__init__.py",
+    "tpp06/components/boiler_panel/arm_toolchain.py",
     "tpp06/components/boiler_panel/display.py",
     "tpp06/components/boiler_panel/switch.py",
     "tpp06/components/boiler_panel/panel.h",

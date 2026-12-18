@@ -1142,7 +1142,9 @@ def tpp06_wrapper_text(device_name: str, friendly_name: str, profile_rel: str) -
             "  panel_components: \"boilernaya/tpp06/components\"\n"
             "packages:\n"
             "  core: !include boilernaya/tpp06/panel-base.yaml\n"
-            f"  devices: !include {profile_rel}\n")
+            f"  devices: !include {profile_rel}\n"
+            "boiler_panel:\n"
+            "  arm_toolchain: true\n")
 
 
 def _tpp06_secret_value(value: str | None, secrets_map: dict[str, str]) -> str | None:
