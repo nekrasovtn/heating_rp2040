@@ -286,6 +286,7 @@ async def collect() -> dict:
     found: dict[str, str] = {}
     by_dev: dict[str, dict[str, str]] = {}
     esphome_devs: dict[str, str] = {}
+    esphome_entries: dict[str, set[str]] = {}
     markers = dict(MARKERS)
     update_channel_value = update_channel()
     if update_channel_value == "developer":
@@ -294,6 +295,8 @@ async def collect() -> dict:
         if e.get("platform") != "esphome" or not e.get("device_id"):
             continue
         esphome_devs[e["device_id"]] = dev_name.get(e["device_id"]) or e["device_id"]
+        if update_channel_value == "developer" and e.get("config_entry_id"):
+            esphome_entries.setdefault(e["device_id"], set()).add(e["config_entry_id"])
         k = esp_key(e.get("unique_id"))
         if not k:
             continue
@@ -404,7 +407,11 @@ async def collect() -> dict:
     return {
         "entry": entry, "info": info, "options": opts, "data": data,
         "devices": {r: ({"id": d, "name": esphome_devs.get(d, d)} if d else None) for r, d in devices.items()},
-        "esphome_devices": [{"id": k, "name": v} for k, v in sorted(esphome_devs.items(), key=lambda x: x[1])],
+        "esphome_devices": [
+            {"id": k, "name": v, **({"entry_id": next(iter(esphome_entries[k]))}
+                                    if len(esphome_entries.get(k, ())) == 1 else {})}
+            for k, v in sorted(esphome_devs.items(), key=lambda x: x[1])
+        ],
         "maps": maps,
         "tpp06_entities": panel_entities,
         "tpp06_configurable": panel_configurable,

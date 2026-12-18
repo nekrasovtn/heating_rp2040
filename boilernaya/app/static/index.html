@@ -403,7 +403,10 @@ function bindInputs(root) {
     if (el.type === "time") v = (v || "00:00") + ":00";
     draft.options[k] = v; if (el.dataset.rerender !== undefined) render();
   }));
-  root.querySelectorAll("[data-dev]").forEach(el => el.addEventListener("change", () => { draft.devices[el.dataset.dev] = el.value; }));
+  root.querySelectorAll("[data-dev]").forEach(el => el.addEventListener("change", () => {
+    draft.devices[el.dataset.dev] = el.value;
+    if (el.dataset.dev === "tpp06_device") { skippedTpp06Access = ""; render(); }
+  }));
   root.querySelectorAll("[data-pick]").forEach(el => el.addEventListener("change", () => {
     const k = el.dataset.pick; const all = [...root.querySelectorAll(`[data-pick="${k}"]:checked`)].map(x => x.value);
     draft.options[k] = el.type === "radio" ? (all[0] || "") : all;
@@ -771,6 +774,69 @@ function busState(title) {   // модуль на шине: версия из з
   if (!st || st.state === "unavailable") return null;
   return st.attr?.installed_version || "на связи";
 }
+const TPP06_OPTIONS_FLOW = "config/config_entries/options/flow";
+const tpp06Access = new Map();
+let skippedTpp06Access = "";
+
+// Use the signed-in HA user's session so HA enforces its own admin permission.
+async function tpp06ActionPermission(entryId, enable = false) {
+  const hass = window.top.document.querySelector("home-assistant")?.hass;
+  if (!entryId || !hass?.user?.is_admin) throw new Error("Требуется администратор Home Assistant");
+  const form = await hass.callApi("POST", TPP06_OPTIONS_FLOW, {handler: entryId});
+  const path = form.flow_id && `${TPP06_OPTIONS_FLOW}/${encodeURIComponent(form.flow_id)}`;
+  let saved = false;
+  try {
+    const fields = form.data_schema;
+    const permission = Array.isArray(fields) && fields.find(field => field.name === "allow_service_calls");
+    if (!path || form.type !== "form" || typeof permission?.default !== "boolean")
+      throw new Error("Не удалось прочитать разрешение ESPHome");
+    if (!enable || permission.default) return permission.default;
+    // Keep every existing option supplied by the ESPHome form, including optional settings.
+    const values = {};
+    for (const field of fields) {
+      if (field.default === undefined) throw new Error("Откройте настройки ESPHome для этой версии Home Assistant");
+      values[field.name] = field.default;
+    }
+    values.allow_service_calls = true;
+    const result = await hass.callApi("POST", path, values);
+    if (result.type !== "create_entry") throw new Error("Home Assistant не сохранил разрешение");
+    saved = true;
+    return true;
+  } finally {
+    if (path && !saved) await hass.callApi("DELETE", path).catch(() => {});
+  }
+}
+
+async function checkTpp06Access(deviceId, enable = false) {
+  const device = S.ha.esphome_devices.find(d => d.id === deviceId);
+  if (!device || tpp06Access.get(deviceId)?.loading) return;
+  tpp06Access.set(deviceId, {loading: true});
+  try {
+    tpp06Access.set(deviceId, {allowed: await tpp06ActionPermission(device.entry_id, enable)});
+  } catch {
+    tpp06Access.set(deviceId, {unverified: true});
+  }
+  render();
+}
+
+function tpp06AccessCard(deviceId, wizard = false) {
+  if (!deviceId) return "";
+  const status = tpp06Access.get(deviceId);
+  if (status?.allowed) return `<div class="hint" role="status">Управление с TPP06 разрешено в Home Assistant.</div>`;
+  const checking = !status || status.loading;
+  const message = checking ? "Проверяем разрешение ESPHome…" : status.unverified
+    ? "Не удалось проверить разрешение. Откройте настройки ESPHome под администратором и включите вызов действий для этой панели."
+    : "Home Assistant блокирует уставки, кнопки и запрос прогноза от этой панели. Разрешение позволит панели вызывать действия Home Assistant. Включайте его только для доверенного устройства.";
+  return `<section class="help" data-tpp06-access="${esc(deviceId)}" ${status ? "" : "data-tpp06-auto"}><b>Управление с TPP06</b>
+    <div class="hint" role="status">${message}</div>
+    ${checking ? "" : `<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+      ${status.unverified ? `<a href="/config/integrations/integration/esphome" target="_blank" rel="noopener">Открыть ESPHome</a>
+        <button type="button" class="secondary" data-tpp06-recheck>Проверить снова</button>`
+        : `<button type="button" data-tpp06-enable>Разрешить действия для этой панели</button>`}
+      ${wizard && skippedTpp06Access !== deviceId ? `<button type="button" class="ghost" data-tpp06-skip>Продолжить без управления</button>` : ""}</div>`}
+  </section>`;
+}
+
 function secLink() {
   linkAuto();
   const used = rolesAll().filter(([k]) => draft.use[k]);
@@ -783,6 +849,7 @@ function secLink() {
   const miss = used.filter(([k]) => !draft.devices[slot(k)]);
   let h = `<div class="wzhead"><h2>Поиск плат</h2><div class="hint">Приложение само ищет платы «Бойлерной» в Home Assistant — выбирать ничего не нужно.</div></div>
     <div class="dash" style="padding:6px 14px"><div class="lbl2" style="margin-top:6px">Платы с Wi-Fi — связь с Home Assistant</div>${used.map(espRow).join("")}</div>`;
+  if (draft.use.tpp06_device) h += tpp06AccessCard(draft.devices.tpp06_device, true);
   if (miss.length) h += `<div class="help"><b>Не нашлась плата: ${miss.map(m => m[0] === "softener_device" && soloSoft() ? "Умягчитель" : m[2]).join(", ")}</b>
     <div class="hint" style="margin:6px 0 10px">Проверьте, что плата прошита прошивкой «Бойлерной», включена и видит Wi-Fi. Новая плата в сети появляется в списке ниже — нажмите «Добавить». Если платы ещё нет, можно продолжить: найдётся потом.</div>
     <button type="button" class="secondary" data-research>Искать снова</button></div>`;
@@ -3182,7 +3249,8 @@ function secTpp06Appearance() {
 
 function secTpp06Entities() {
   if (!S.ha.devices?.tpp06_device) return `<div class="hint">Подключите панель TPP06 в мастере устройств.</div>`;
-  if (!S.ha.tpp06_configurable) return `<div class="hint">Обновите прошивку TPP06 до 0.4.0 или новее.</div>`;
+  const access = tpp06AccessCard(S.ha.devices.tpp06_device.id);
+  if (!S.ha.tpp06_configurable) return `${access}<div class="hint">Обновите прошивку TPP06 до 0.4.0 или новее.</div>`;
   const targets = S.ha.candidates?.vent_entities || [];
   const toggles = ["switch", "light", "fan", "input_boolean", "button"];
   const local = [{id: "off", name: "Отключено"}, ...[1, 2, 3].map(i => ({id: `relay:${i}`, name: `Реле панели ${i}`}))];
@@ -3207,7 +3275,7 @@ function secTpp06Entities() {
     if (current && !items.some(sensor=>sensor.entity_id===current)) items.unshift({entity_id:current,name:current});
     return `<label class="brow"><span>График ${i}</span>${select(key,current,items,"Стандартный график","data-tpp06-entity")}</label>`;
   }).join("");
-  return `${secTpp06Appearance()}<div class="bigopts" style="align-items:start">
+  return `${access}${secTpp06Appearance()}<div class="bigopts" style="align-items:start">
     ${charts ? `<section class="ccard"><h3>Датчики на блокировке</h3>${charts}</section>` : ""}
     <section class="ccard"><h3>Физические кнопки</h3>${rows("button",3,[...toggles,"cover","scene","script"])}</section>
     <section class="ccard"><h3>Плитки управления</h3>${rows("quick",S.ha.tpp06_entities?.quick6?6:3,toggles)}</section>
@@ -3238,6 +3306,17 @@ function render() {
   }
   app.innerHTML = h;
   bindInputs(app);
+  const panelAccess = app.querySelector("[data-tpp06-access]");
+  if (panelAccess) {
+    const id = panelAccess.dataset.tpp06Access;
+    if (panelAccess.hasAttribute("data-tpp06-auto")) void checkTpp06Access(id);
+    const enable = panelAccess.querySelector("[data-tpp06-enable]");
+    if (enable) enable.onclick = () => { void checkTpp06Access(id, true); render(); };
+    const recheck = panelAccess.querySelector("[data-tpp06-recheck]");
+    if (recheck) recheck.onclick = () => { void checkTpp06Access(id); render(); };
+    const skip = panelAccess.querySelector("[data-tpp06-skip]");
+    if (skip) skip.onclick = () => { skippedTpp06Access = id; $("#next").click(); };
+  }
   const appearance = $("#tpp06-appearance-form");
   if (appearance) {
     const fields = [...appearance.querySelectorAll("[data-tpp06-appearance]")];
@@ -3279,7 +3358,10 @@ function render() {
   on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
   on("next", () => {
     if (step === 0) { const u = draft.use || {}; if (!rolesAll().some(([k]) => u[k])) return toast("Нажмите хотя бы на одно устройство", true); }
-    if (step === 1) { const miss = rolesAll().filter(([k]) => draft.use?.[k] && !draft.devices[slot(k)]);
+    if (step === 1) { const panel = draft.use?.tpp06_device && draft.devices.tpp06_device;
+      if (panel && skippedTpp06Access !== panel && !tpp06Access.get(panel)?.allowed)
+        return toast("Проверьте разрешение TPP06 или выберите «Продолжить без управления»", true);
+      const miss = rolesAll().filter(([k]) => draft.use?.[k] && !draft.devices[slot(k)]);
       if (miss.length && !confirm(`Не нашлась плата: ${miss.map(m => m[2]).join(", ")}. Продолжить без неё? Когда она появится в сети, запустите мастер ещё раз.`)) return; }
     if (step === 4 && energyBad()) return toast(energyBad(), true);
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
