@@ -61,8 +61,9 @@ TPP06_DEVICE = "tpp06_device"
 TPP06_MARKER = "binary_sensor/Экран в ожидании"
 TPP06_ENTITY_FIELDS = {
     **{f"button{i}": (f"Кнопка {i} — сущность HA", "button") for i in range(1, 4)},
-    **{f"quick{i}": (f"Центр · сущность {i}", "quick") for i in range(1, 4)},
+    **{f"quick{i}": (f"Центр · сущность {i}", "quick") for i in range(1, 7)},
     "weather": ("Погода · источник прогноза", "weather"),
+    "appearance": ("Внешний вид TPP06", "appearance"),
 }
 TPP06_TOGGLE_DOMAINS = {"switch", "light", "fan", "input_boolean"}
 VENT_PROXY_ENTITY_IDS = {
@@ -251,6 +252,24 @@ def esp_key(uid: str | None) -> str | None:
     return parts[2] + "/" + "/".join(parts[3:]) if len(parts) >= 4 else None
 
 
+def tpp06_entity_ids(registry: list, device_id: str | None) -> dict:
+    if not device_id:
+        return {}
+    text_entries = [entry for entry in registry if entry.get("device_id") == device_id
+                    and entry.get("platform") == "esphome" and entry.get("disabled_by") is None
+                    and entry["entity_id"].startswith("text.")]
+    ids = {}
+    for key, (name, _) in TPP06_ENTITY_FIELDS.items():
+        for entry in text_entries:
+            original = entry.get("original_name") or ""
+            uid = entry.get("unique_id") or ""
+            if (esp_key(uid) == f"text/{name}" or original == name
+                    or original.endswith(" " + name) or uid.endswith("-text-" + name)):
+                ids[key] = entry["entity_id"]
+                break
+    return ids
+
+
 async def collect() -> dict:
     """Всё, что нужно интерфейсу: устройства, сущности, запись интеграции, кандидаты."""
     ents, devs, states = await asyncio.gather(
@@ -325,8 +344,7 @@ async def collect() -> dict:
     if vent:
         groups["vent"] = vent
     want = set(own.values()) | {i["entity_id"] for g in groups.values() for gr in g for i in gr["items"]}
-    panel_map = by_dev.get(devices.get(TPP06_DEVICE), {})
-    panel_entities = {key: panel_map.get(f"text/{name}") for key, (name, _) in TPP06_ENTITY_FIELDS.items()}
+    panel_entities = tpp06_entity_ids(ents, devices.get(TPP06_DEVICE))
     panel_version = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:\s|$)", dev_sw.get(devices.get(TPP06_DEVICE)) or "")
     panel_configurable = bool(panel_version and tuple(map(int, panel_version.groups())) >= (0, 4, 0))
     want.update(eid for eid in panel_entities.values() if eid)
@@ -1628,14 +1646,22 @@ async def api_tpp06_entities(req):
         if not info["tpp06_configurable"]:
             return fail("Обновите прошивку TPP06 до 0.4.0 или новее")
         entity_id = info["tpp06_entities"].get(key)
-        if not entity_id or info["states"].get(entity_id, {}).get("state", "unavailable") in {"unknown", "unavailable"}:
+        if not entity_id or info["states"].get(entity_id, {}).get("state", "unavailable") == "unavailable":
             return fail("Настройка панели недоступна")
         kind = TPP06_ENTITY_FIELDS[key][1]
+        if kind == "appearance":
+            if not re.fullmatch(r"\d{1,4}(?:,\d{1,4}){15}", value):
+                return fail("Проверьте параметры оформления")
+            parts = [int(part) for part in value.split(",")]
+            limits = (1, 2, 2, 2, 1, 1, 8, 8, 8, 8, 6, 7, 100, 100, 1800, 1)
+            if (any(part > limit for part, limit in zip(parts, limits)) or parts[12] < 15
+                    or not 1 <= parts[13] <= parts[12] or parts[14] not in {0, 15, 30, 60, 120, 300, 600, 900, 1800}):
+                return fail("Проверьте параметры оформления")
         domains = {"weather"} if kind == "weather" else TPP06_TOGGLE_DOMAINS
         if kind == "button":
             domains = domains | {"cover", "scene", "script"}
         local = kind != "weather" and value in {"off", "relay:1", "relay:2", "relay:3"}
-        if value and not local:
+        if kind != "appearance" and value and not local:
             if (len(value) > 97 or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value)
                     or value.split(".", 1)[0] not in domains
                     or not any(row["entity_id"] == value for row in info["candidates"]["vent_entities"])):

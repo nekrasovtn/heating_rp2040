@@ -9,11 +9,15 @@ esphome:
   compile_process_limit: 4
   project:
     name: nekrasovtn.tpp06-boilernaya
-    version: 0.4.0
+    version: 0.5.0
   on_boot:
     priority: -100
     then:
       - lambda: |-
+          id(panel).bind_appearance(id(panel_appearance));
+          id(panel).set_temperature_sender([](int zone, int revision, std::string entity, float temperature) {
+            id(set_panel_temperature).execute(zone, revision, std::move(entity), temperature);
+          });
           id(panel).start();
 
 host:
@@ -44,6 +48,25 @@ interval:
                 weather_entity: !lambda return id(panel).weather_entity();
 
 script:
+  - id: set_panel_temperature
+    mode: parallel
+    max_runs: 8
+    parameters:
+      zone: int
+      revision: int
+      entity: string
+      temperature: float
+    then:
+      - homeassistant.action:
+          action: climate.set_temperature
+          data:
+            entity_id: !lambda return entity;
+            temperature: !lambda return std::to_string(temperature);
+          on_success:
+            - lambda: id(panel).temperature_accepted(zone, revision);
+          on_error:
+            - lambda: id(panel).temperature_failed(zone, revision, error);
+
   - id: fetch_hourly_forecast
     mode: single
     parameters:
@@ -122,11 +145,11 @@ display:
 lvgl:
   id: panel_lvgl
   displays: [panel_display]
-  buffer_size: 20%
+  buffer_size: 34%
   byte_order: little_endian
   draw_rounding: 1
   default_font: text_small
-  refresh_interval: 25ms
+  refresh_interval: 16ms
   widgets:
     - label:
         text: ""
@@ -154,6 +177,13 @@ switch:
     name: Relais 3
 
 text:
+  - platform: template
+    id: panel_appearance
+    name: "Внешний вид TPP06"
+    mode: text
+    max_length: 100
+    set_action:
+      - lambda: id(panel).set_appearance(x);
   - platform: template
     id: weather_source
     name: "Погода · источник прогноза"
@@ -225,6 +255,34 @@ text:
     max_length: 100
     on_value:
       - lambda: id(panel).set_quick_target(2, x);
+
+  - platform: template
+    id: quick_entity_4
+    name: "Центр · сущность 4"
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 100
+    on_value:
+      - lambda: id(panel).set_quick_target(3, x);
+  - platform: template
+    id: quick_entity_5
+    name: "Центр · сущность 5"
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 100
+    on_value:
+      - lambda: id(panel).set_quick_target(4, x);
+  - platform: template
+    id: quick_entity_6
+    name: "Центр · сущность 6"
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 100
+    on_value:
+      - lambda: id(panel).set_quick_target(5, x);
 
 binary_sensor:
   - platform: template

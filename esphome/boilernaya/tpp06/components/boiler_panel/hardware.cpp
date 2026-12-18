@@ -19,7 +19,7 @@ static const char *const TAG = "boiler_panel.hw";
 static const char *const RELAY_ROOTS[] = {
     "/sys/class/gpio/KC_CTL1/", "/sys/class/gpio/KC_CTL2/", "/sys/class/gpio/KC_CTL3/"};
 static const char *const LED_ROOTS[] = {
-    "/sys/class/leds/button1_led/", "/sys/class/leds/button2_led/", "/sys/class/leds/button3_led/"};
+    "/sys/class/leds/button3_led/", "/sys/class/leds/button2_led/", "/sys/class/leds/button1_led/"};
 static const char *const BACKLIGHT = "/sys/class/backlight/backlight/";
 static const char *const SETTINGS_FILE = "/data/tpp06-cutter/esphome/boilernaya-panel.ini";
 static constexpr std::array<int, 9> WAIT_SECONDS{15, 30, 60, 120, 300, 600, 900, 1800, 0};
@@ -56,6 +56,7 @@ void Panel::load_settings() {
              candidate.quick[0] >> candidate.quick[1] >> candidate.quick[2])) return;
   if (version >= 3 && !(input >> candidate.lock_charts[1])) return;
   if (version >= 4 && !(input >> candidate.lock_charts[2] >> candidate.lock_charts[3])) return;
+  if (version >= 5 && !(input >> candidate.background >> candidate.home_layout >> candidate.lock_layout)) return;
   if (version == 2 && candidate.lock_charts[0] == 8) candidate.lock_charts[0] = 0;
   candidate.home = std::clamp(candidate.home, 0, int(DASHBOARDS.size()) - 1);
   candidate.favorite = std::clamp(candidate.favorite, 0, std::max(0, int(zones_.size()) - 1));
@@ -65,6 +66,9 @@ void Panel::load_settings() {
       candidate.lock_charts[i] = defaults.lock_charts[i];
   candidate.show_date = candidate.show_date != 0;
   candidate.animations = candidate.animations != 0;
+  candidate.background = std::clamp(candidate.background, 0, 2);
+  candidate.home_layout = std::clamp(candidate.home_layout, 0, 2);
+  candidate.lock_layout = std::clamp(candidate.lock_layout, 0, 2);
   for (int &mapping : candidate.quick) mapping = std::clamp(mapping, 0, int(targets_.size()) + 6);
   candidate.brightness = std::clamp(candidate.brightness, 15, 100);
   candidate.dim = std::clamp(candidate.dim, 1, candidate.brightness);
@@ -79,12 +83,13 @@ void Panel::save_settings() {
   const std::string file = simulation_ ? "simulator-settings.ini" : SETTINGS_FILE;
   const std::string temp = file + ".tmp";
   char data[160];
-  int size = snprintf(data, sizeof(data), "%u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+  int size = snprintf(data, sizeof(data), "%u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
       SETTINGS_VERSION, settings_.theme, settings_.home, settings_.brightness, settings_.dim,
       settings_.timeout, settings_.standby_mode, settings_.assignment[0], settings_.assignment[1],
       settings_.assignment[2], settings_.favorite, settings_.lock_charts[0],
       settings_.show_date, settings_.animations, settings_.quick[0], settings_.quick[1], settings_.quick[2],
-      settings_.lock_charts[1], settings_.lock_charts[2], settings_.lock_charts[3]);
+      settings_.lock_charts[1], settings_.lock_charts[2], settings_.lock_charts[3],
+      settings_.background, settings_.home_layout, settings_.lock_layout);
   int fd = ::open(temp.c_str(), O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC, 0600);
   if (fd < 0) {
     ESP_LOGW(TAG, "Settings could not be opened");
@@ -102,6 +107,7 @@ void Panel::settings_changed() {
   save_at_ = millis() + 1200;
   dirty_ = true;
   refresh_indicators();
+  publish_appearance();
 }
 
 void Panel::apply_brightness(int percent) {

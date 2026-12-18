@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <sstream>
 #include <ctime>
 #include <sys/time.h>
 
@@ -164,12 +165,29 @@ void Panel::subscribe() {
         [this, i](StringRef text) {
           auto &zone = zones_[i];
           zone.target = parse_number(text.str());
-          if (std::isfinite(zone.pending) && zone.reply_by &&
-              std::isfinite(zone.target) && std::abs(zone.pending - zone.target) < zone.step * 0.6f) {
-            zone.reply_by = 0;
-            zone.pending = NAN;
+          if (std::isfinite(zone.pending) && zone.reply_by) {
+            if (std::isfinite(zone.target) && std::abs(zone.pending - zone.target) < 0.04f) {
+              if (!zone.confirmed_at) zone.confirmed_at = millis();
+            } else {
+              zone.confirmed_at = 0;
+            }
           }
           dirty_ = true;
+        });
+    api::global_api_server->subscribe_home_assistant_state(entity, std::string("target_temp_step"),
+        [this, i](StringRef text) {
+          const float step = parse_number(text.str());
+          if (std::isfinite(step) && step > 0) zones_[i].step = step;
+        });
+    api::global_api_server->subscribe_home_assistant_state(entity, std::string("min_temp"),
+        [this, i](StringRef text) {
+          const float bound = parse_number(text.str());
+          if (std::isfinite(bound) && bound < zones_[i].maximum) zones_[i].minimum = bound;
+        });
+    api::global_api_server->subscribe_home_assistant_state(entity, std::string("max_temp"),
+        [this, i](StringRef text) {
+          const float bound = parse_number(text.str());
+          if (std::isfinite(bound) && bound > zones_[i].minimum) zones_[i].maximum = bound;
         });
     if (!zones_[i].power_entity.empty()) {
       api::global_api_server->subscribe_home_assistant_state(zones_[i].power_entity, {},
@@ -297,7 +315,7 @@ void Panel::update_notifications(bool connection) {
       "Промывка оксидайзера", "Регенерация умягчителя"};
   for (size_t i = 0; i < active.size(); ++i) {
     if (active[i] && !active_alerts_[i]) {
-      notifications_[1] = std::move(notifications_[0]);
+      std::move_backward(notifications_.begin(), notifications_.end() - 1, notifications_.end());
       notifications_[0] = read_clock() + " · " + captions[i];
     }
   }
@@ -312,6 +330,55 @@ void Panel::set_custom_target(int index, const std::string &entity) {
     if (started_) refresh_indicators();
     dirty_ = true;
   }
+}
+
+void Panel::bind_appearance(text::Text *control) {
+  appearance_control_ = control;
+  publish_appearance();
+}
+
+void Panel::publish_appearance() {
+  if (!appearance_control_) return;
+  const auto &s = settings_;
+  const std::array<int, 16> values{s.theme, s.background, s.home_layout, s.lock_layout, s.show_date, s.animations,
+      s.lock_charts[0], s.lock_charts[1], s.lock_charts[2], s.lock_charts[3], s.home, s.favorite,
+      s.brightness, s.dim, s.timeout, s.standby_mode};
+  std::string encoded;
+  for (const int value : values) {
+    if (!encoded.empty()) encoded += ',';
+    encoded += std::to_string(value);
+  }
+  if (appearance_control_->state != encoded) appearance_control_->publish_state(encoded);
+}
+
+void Panel::set_appearance(const std::string &value) {
+  std::istringstream input(value);
+  std::array<int, 16> parts{};
+  for (size_t i = 0; i < parts.size(); ++i) {
+    char separator;
+    if ((i && (!(input >> separator) || separator != ',')) || !(input >> parts[i])) return;
+  }
+  if (input >> std::ws && !input.eof()) return;
+  auto &s = settings_;
+  s.theme = std::clamp(parts[0], 0, 1);
+  s.background = std::clamp(parts[1], 0, 2);
+  s.home_layout = std::clamp(parts[2], 0, 2);
+  s.lock_layout = std::clamp(parts[3], 0, 2);
+  s.show_date = parts[4] != 0;
+  s.animations = parts[5] != 0;
+  for (size_t i = 0; i < s.lock_charts.size(); ++i)
+    s.lock_charts[i] = std::clamp(parts[6 + i], 0, int(LOCK_CHART_COUNT) - 1);
+  const int home = std::clamp(parts[10], 0, int(DASHBOARDS.size()) - 1);
+  const bool show_new_home = page_ == DASHBOARDS[s.home] && home != s.home;
+  s.home = home;
+  s.favorite = std::clamp(parts[11], 0, std::max(0, int(zones_.size()) - 1));
+  s.brightness = std::clamp(parts[12], 15, 100);
+  s.dim = std::clamp(parts[13], 1, s.brightness);
+  const std::array<int, 9> timeouts{0, 15, 30, 60, 120, 300, 600, 900, 1800};
+  if (std::find(timeouts.begin(), timeouts.end(), parts[14]) != timeouts.end()) s.timeout = parts[14];
+  s.standby_mode = parts[15] != 0;
+  settings_changed();
+  if (started_) navigate(show_new_home ? DASHBOARDS[s.home] : page_);
 }
 
 void Panel::set_quick_target(int index, const std::string &entity) {
@@ -398,33 +465,61 @@ void Panel::set_zone_target(int delta) {
     return;
   }
   const float base = std::isfinite(zone.pending) ? zone.pending : zone.target;
-  zone.pending = std::clamp(std::round((base + zone.step * delta) / zone.step) * zone.step,
-                            zone.minimum, zone.maximum);
-  zone.send_at = millis() + 450;
-  zone.reply_by = 0;
+  const float next = std::clamp(base + zone.step * delta, zone.minimum, zone.maximum);
+  if (std::abs(next - base) < 0.01f) return;
+  zone.pending = next;
+  ++zone.request;
+  zone.acknowledged = false;
+  zone.send_at = millis() + 250;
+  zone.reply_by = zone.confirmed_at = 0;
   dirty_ = true;
 }
 
 void Panel::tick_pending(uint32_t now) {
-  for (auto &zone : zones_) {
+  for (size_t i = 0; i < zones_.size(); ++i) {
+    auto &zone = zones_[i];
     if (!std::isfinite(zone.pending)) continue;
     if (due(now, zone.send_at)) {
       zone.send_at = 0;
-      if (service("climate.set_temperature", zone.entity, "temperature", wire_float(zone.pending))) {
-        if (simulation_) { zone.target = zone.pending; zone.pending = NAN; }
-        else zone.reply_by = now + 8000;
+      if (simulation_) {
+        service("climate.set_temperature", zone.entity, "temperature", wire_float(zone.pending));
+        zone.target = zone.pending;
+        zone.pending = NAN;
+      } else if (connected() && temperature_sender_) {
+        zone.reply_by = now + 12000;
+        temperature_sender_(i, zone.request, zone.entity, zone.pending);
       } else {
         zone.pending = NAN;
       }
       dirty_ = true;
     }
-    if (due(now, zone.reply_by)) {
+    if (zone.confirmed_at && now - zone.confirmed_at >= 1500) {
+      zone.pending = NAN;
+      zone.reply_by = zone.confirmed_at = 0;
+      dirty_ = true;
+    } else if (due(now, zone.reply_by)) {
       zone.pending = NAN;
       zone.reply_by = 0;
-      show_message("Уставка не подтверждена");
+      show_message(zone.acknowledged ? "Уставка не подтверждена" : "Проверьте разрешение ESPHome");
       dirty_ = true;
     }
   }
+}
+
+void Panel::temperature_accepted(int index, int request) {
+  if (index >= 0 && size_t(index) < zones_.size() && zones_[index].request == request)
+    zones_[index].acknowledged = true;
+}
+
+void Panel::temperature_failed(int index, int request, const std::string &error) {
+  if (index < 0 || size_t(index) >= zones_.size()) return;
+  auto &zone = zones_[index];
+  if (zone.request != request || !zone.reply_by) return;
+  ESP_LOGW(TAG, "Home Assistant rejected thermostat command: %s", error.c_str());
+  zone.pending = NAN;
+  zone.reply_by = zone.confirmed_at = 0;
+  show_message(error.find("not allowed") != std::string::npos ? "Разрешите действия в ESPHome" : "HA отклонил уставку");
+  dirty_ = true;
 }
 
 void Panel::choose_mode(size_t index) {
@@ -435,10 +530,6 @@ void Panel::choose_mode(size_t index) {
     show_message("Режим отправлен");
     dirty_ = true;
   }
-}
-
-std::string Panel::assignment_name(int index) const {
-  return target_name(button_assignment(index), index);
 }
 
 int Panel::button_assignment(size_t index, bool quick) const {
@@ -565,7 +656,7 @@ void Panel::loop() {
         zone.mode.clear(); zone.action.clear();
         zone.current = zone.target = zone.power = zone.air = zone.floor = NAN;
         zone.pending = NAN;
-        zone.send_at = zone.reply_by = 0;
+        zone.send_at = zone.reply_by = zone.confirmed_at = 0;
       }
     }
   }

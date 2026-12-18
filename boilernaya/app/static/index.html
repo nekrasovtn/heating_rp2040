@@ -3069,6 +3069,112 @@ async function saveAll(withDash) {
   busy = false; await refresh();
 }
 
+const TPP06_CHARTS = ["Датчик улицы","В доме","Дом теряет","Вентиляция","Энергия","Вода сегодня","Ветер","Влажность","Прогноз погоды"];
+const TPP06_HOME = ["Сводка","Температуры","Уличный климат","Бойлер","Вентиляция","Водоочистка","Энергия"];
+const TPP06_LOCK_RECTS = [
+  [[12,112,144,112],[164,112,144,112],[12,231,144,112],[164,231,144,112]],
+  [[12,112,296,112],[12,231,94,112],[113,231,94,112],[214,231,94,112]],
+  [[12,112,296,53],[12,171,296,53],[12,230,296,53],[12,289,296,53]]
+];
+
+function drawTpp06Preview(canvas, v) {
+  const c = canvas.getContext("2d"), lock = canvas.dataset.tpp06Preview === "lock", light = v[0] === 1;
+  const [base, tile, ink, muted, accent, cold] = light
+    ? ["#f5f1eb","#fffdfa","#2b2622","#796f65","#d96e28","#337eaa"]
+    : ["#13161a","#20252b","#e9ecef","#a2adb8","#f39757","#67b4e8"];
+  const fill = (color,x,y,w,h,r=0) => {
+    c.fillStyle=color;
+    c.beginPath(); c.roundRect(x,y,w,h,r); c.fill();
+  };
+  const txt = (str,x,y,size,color=ink,weight=500) => {
+    c.fillStyle=color; c.font=`${weight} ${size}px system-ui`;
+    c.fillText(str,x,y);
+  };
+  let bg=base;
+  if (v[1] !== 1) {
+    bg=v[1] === 2 ? c.createLinearGradient(0,0,0,480) : c.createRadialGradient(242,146,5,157,251,298);
+    bg.addColorStop(0, v[1] === 2 ? base : light ? "#f3d9c2" : "#283c52");
+    bg.addColorStop(1, v[1] === 2 ? light ? "#e6dff0" : "#382c46" : base);
+  }
+  fill(bg,0,0,320,480,12);
+  const plot=(x,y,w,h,seed,color) => {
+    const points=Array.from({length:12},(_,i)=>[x+i*w/11,y+h*(.62-.17*Math.sin(i*.72+seed)-.14*Math.sin(i*2+seed)-i*.018)]);
+    c.beginPath(); points.forEach(([px,py],i)=>i ? c.lineTo(px,py) : c.moveTo(px,py));
+    c.strokeStyle=color; c.lineWidth=2; c.stroke();
+    c.lineTo(x+w,y+h); c.lineTo(x,y+h); c.closePath();
+    c.globalAlpha=.16; c.fillStyle=color; c.fill(); c.globalAlpha=1;
+  };
+  const card=(rect,title,value,i,graph=true) => {
+    const [x,y,w,h]=rect, wide=w===296;
+    fill(tile,x,y,w,h,12);
+    if (graph && h>45) plot(x+(wide?144:8),y+(wide?9:54),w-(wide?153:16),h-(wide?17:62),i,i%2?accent:cold);
+    txt(title,x+9,y+19,w<100?10:13,muted);
+    txt(value,x+9,y+(h<65?43:48),w<100||h<65?16:23,ink,700);
+  };
+  if (lock) {
+    txt("07:42",14,72,65,ink,700);
+    if (v[4]) txt("18 декабря",17,103,16,muted);
+    fill("#edb96a",269,22,18,18,9); fill(cold,254,31,34,11,6); fill(cold,260,25,15,12,8);
+    txt("1,0°",254,78,22,ink,700);
+    const values=["1,0°","24,4°","2,9 кВт","100 м³/ч","12,8 кВт·ч","0,46 м³","3,2 м/с","71%","1,0°"];
+    TPP06_LOCK_RECTS[v[3]].forEach((rect,i)=>card(rect,TPP06_CHARTS[v[6+i]],values[v[6+i]],v[6+i]));
+    fill(tile,12,351,296,63,12); txt("Септик · 24 ч",23,377,14,muted); txt("415 / 950 л",216,377,14);
+    fill(muted,23,395,274,8,4); fill("#66b991",23,395,120,8,4);
+    fill(tile,12,422,296,44,12); txt("07:42 · Мало соли",23,448,14,muted);
+  } else {
+    txt("Сводка",14,31,23,ink,700); txt("07:42",201,22,15,ink);
+    txt("⌄  ⌃",264,24,16,muted);
+    const names=["В доме","На улице","Дом теряет","Бойлер","Вентиляция","Вода"], vals=["24,4°","1,0°","2,9 кВт","55,4°","100 м³/ч","0,46 м³"];
+    if (v[2]===0) {
+      card([12,53,296,120],names[0],vals[0],0);
+      card([195,65,101,94],names[1],vals[1],1);
+      card([12,181,296,73],names[2],vals[2],2);
+      [[12,262],[164,262],[12,345],[164,345]].forEach(([x,y],i)=>card([x,y,144,75],
+        i===3?"Энергия":names[3+i],i===3?"12,8 кВт·ч":vals[3+i],i));
+    } else {
+      names.forEach((name,i)=>{
+        if (v[2]===1) card([12+i%2*152,49+Math.floor(i/2)*123,144,115],name,vals[i],i);
+        else { fill(tile,12,49+i*61,296,54,10); txt(name,24,81+i*61,14,muted); txt(vals[i],179,81+i*61,21,i%2?accent:cold,700); }
+      });
+    }
+  }
+  const shade=lock ? v[15] ? .84 : .28*(1-v[13]/100) : .45*(1-v[12]/100);
+  fill(`rgba(0,0,0,${shade})`,0,0,320,480,12);
+}
+
+function secTpp06Appearance() {
+  const entity = S.ha.tpp06_entities?.appearance, raw = S.ha.states[entity]?.state || "";
+  if (!/^\d+(,\d+){15}$/.test(raw))
+    return `<div class="hint">Для оформления нужна панель TPP06 с версией 0.5.0 на связи.</div>`;
+  const values = raw.split(",").map(Number);
+  const field = (i,title,options) => `<label class="brow"><span>${title}</span>${select(i,values[i],
+    options.map((name,id)=>typeof name==="object"?name:{id,name}),undefined,"data-tpp06-appearance")}</label>`;
+  const range = (i,title,min,max) => `<label class="brow"><span>${title}</span><input type="range" min="${min}" max="${max}" value="${values[i]}" data-tpp06-appearance="${i}"></label>`;
+  const canvas = kind => `<canvas width="320" height="480" data-tpp06-preview="${kind}" aria-label="Предпросмотр"
+    style="width:min(100%,240px);height:auto;display:block;margin:0 auto 12px;border-radius:12px"></canvas>`;
+  const zoneNames = S.ha.options?.zone_names || {}, inactive = new Set((S.ha.options?.inactive_zones || []).map(String));
+  const zones = Object.keys(S.ha.maps?.H || {}).sort().flatMap(k=>{
+    const z=k.match(/^climate\/Z(\d+) (.+)$/);
+    return z && !inactive.has(z[1]) ? [zoneNames[z[1]] || z[2]] : k==="climate/Boiler Бойлер"?["Бойлер ГВС"]:[];
+  });
+  const favorites = zones.length > values[11] ? zones : Array.from({length:8},(_,i)=>`Зона ${i+1}`);
+  const timeouts = [0,15,30,60,120,300,600,900,1800].map(id=>({id,name:id===0?"Выключен":id<60?`${id} с`:`${id/60} мин`}));
+  return `<form id="tpp06-appearance-form"><div class="bigopts" style="align-items:start">
+    <section class="ccard"><h3>Главный экран</h3>${canvas("home")}
+      ${field(2,"Компоновка сводки",["Сводка","Плитки","Список"])}${field(10,"Домашняя страница",TPP06_HOME)}
+      ${field(11,"Термостат по свайпу",favorites)}${field(0,"Цветовая тема",["Графит","Тёплая"])}
+      ${field(1,"Фон",["Свечение","Однотонный","Градиент"])}${range(12,"Яркость экрана",15,100)}
+    </section>
+    <section class="ccard"><h3>Экран блокировки</h3>${canvas("lock")}
+      ${field(3,"Компоновка",["Сетка","Выделенный график","Полосы"])}
+      ${[1,2,3,4].map((n,i)=>field(6+i,`График ${n}`,TPP06_CHARTS)).join("")}
+      ${field(4,"Дата",["Скрыта","Показана"])}${field(5,"Анимации",["Выключены","Включены"])}
+      ${range(13,"Яркость в ожидании",1,100)}${field(14,"Таймер блокировки",timeouts)}
+      ${field(15,"В ожидании",["Показывать часы","Гасить экран"])}
+    </section></div>
+    <div class="row"><button type="submit">Сохранить оформление</button></div></form>`;
+}
+
 function secTpp06Entities() {
   if (!S.ha.devices?.tpp06_device) return `<div class="hint">Подключите панель TPP06 в мастере устройств.</div>`;
   if (!S.ha.tpp06_configurable) return `<div class="hint">Обновите прошивку TPP06 до 0.4.0 или новее.</div>`;
@@ -3076,11 +3182,10 @@ function secTpp06Entities() {
   const toggles = ["switch", "light", "fan", "input_boolean"];
   const local = [{id: "off", name: "Отключено"}, ...[1, 2, 3].map(i => ({id: `relay:${i}`, name: `Реле панели ${i}`}))];
   const row = (key, title, domains) => {
-    const eid = S.ha.tpp06_entities?.[key];
-    const raw = S.ha.states[eid]?.state;
-    if (raw == null || raw === "unknown" || raw === "unavailable")
-      return `<div class="brow"><span>${title}</span><small>Панель недоступна</small></div>`;
-    const weather = key === "weather";
+    const eid = S.ha.tpp06_entities?.[key], state = S.ha.states[eid]?.state;
+    if (state == null || state === "unavailable")
+      return `<div class="brow"><span>${title}</span><small>${eid ? "Панель не на связи" : "Сущность отсутствует в HA"}</small></div>`;
+    const raw = state === "unknown" ? "" : state, weather = key === "weather";
     const items = [...(weather ? [] : local), ...targets.filter(t => domains.includes(t.entity_id.split(".")[0]))];
     const legacy = !weather && raw.includes(".") && !raw.startsWith("ha:");
     const value = legacy ? `legacy:${raw}` : raw.replace(/^ha:/, "");
@@ -3088,10 +3193,11 @@ function secTpp06Entities() {
       items.unshift({id: value, name: legacy ? `Назначение на панели · ${raw}` : value});
     return `<label class="brow"><span>${title}</span>${select(key, value, items, weather ? "Без прогноза" : "По настройке панели", "data-tpp06-entity")}</label>`;
   };
-  const rows = (prefix, domains) => [1, 2, 3].map(i => row(prefix + i, `Позиция ${i}`, domains)).join("");
-  return `<h3>Физические кнопки</h3>${rows("button", [...toggles, "cover", "scene", "script"])}
-    <h3>Быстрые выключатели</h3>${rows("quick", toggles)}
-    <h3>Экран блокировки</h3>${row("weather", "Источник прогноза", ["weather"])}`;
+  const rows = (prefix, count, domains) => Array.from({length:count},(_,i)=>row(prefix+(i+1), `Позиция ${i+1}`, domains)).join("");
+  return `${secTpp06Appearance()}<div class="bigopts" style="align-items:start">
+    <section class="ccard"><h3>Физические кнопки</h3>${rows("button",3,[...toggles,"cover","scene","script"])}</section>
+    <section class="ccard"><h3>Плитки управления</h3>${rows("quick",S.ha.tpp06_entities?.quick6?6:3,toggles)}</section>
+    <section class="ccard"><h3>Погода</h3>${row("weather","Источник прогноза",["weather"])}</section></div>`;
 }
 
 function render() {
@@ -3106,7 +3212,7 @@ function render() {
     if (!ha.entry || rewiz) h += wizard();
     else {
       const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
-      if (S.app?.channel === "developer") T.push(["tpp06Entities", "Сущности TPP06"]);
+      if (S.app?.channel === "developer") T.push(["tpp06Entities", "Настройки TPP06"]);
       if (!T.some(t => t[0] === tab)) tab = "overview";
       const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
@@ -3118,6 +3224,30 @@ function render() {
   }
   app.innerHTML = h;
   bindInputs(app);
+  const appearance = $("#tpp06-appearance-form");
+  if (appearance) {
+    const fields = [...appearance.querySelectorAll("[data-tpp06-appearance]")];
+    const values = () => {
+      const current = [];
+      fields.forEach(field => current[+field.dataset.tpp06Appearance] = +field.value);
+      current[13] = Math.min(current[13], current[12]);
+      return current;
+    };
+    const draw = () => appearance.querySelectorAll("[data-tpp06-preview]").forEach(canvas => drawTpp06Preview(canvas, values()));
+    appearance.oninput = draw;
+    appearance.onsubmit = async ev => {
+      ev.preventDefault();
+      const button = appearance.querySelector('button[type="submit"]');
+      button.disabled = true;
+      try {
+        const updated = await api("api/tpp06/entities", {key:"appearance", value:values().join(",")});
+        S.ha.states[S.ha.tpp06_entities.appearance].state = updated;
+        toast("Оформление сохранено");
+      } catch (e) { toast(e.message, true); }
+      finally { button.disabled = false; }
+    };
+    draw();
+  }
   app.querySelectorAll("[data-tpp06-entity]").forEach(el => el.onchange = async () => {
     const key = el.dataset.tpp06Entity, entity = S.ha.states[S.ha.tpp06_entities[key]];
     el.disabled = true;

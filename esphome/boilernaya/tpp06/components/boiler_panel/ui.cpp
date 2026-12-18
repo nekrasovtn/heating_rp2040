@@ -64,10 +64,18 @@ int percent(float value) {
 const ColorTheme &Panel::theme() const { return settings_.theme ? WARM : GRAPHITE; }
 
 void Panel::render_background() {
+  const auto &t = theme();
+  lv_obj_set_style_bg_color(screen_, lv_color_hex(t.background), 0);
+  lv_obj_set_style_bg_opa(screen_, LV_OPA_COVER, 0);
+  if (settings_.background == 1) return;
+  if (settings_.background == 2) {
+    lv_obj_set_style_bg_grad_color(screen_, lv_color_hex(t.glows[1]), 0);
+    lv_obj_set_style_bg_grad_dir(screen_, LV_GRAD_DIR_VER, 0);
+    return;
+  }
   const size_t index = settings_.theme;
   auto &pixels = background_pixels_[index];
   auto &image = background_images_[index];
-  const auto &t = theme();
   if (pixels.empty()) {
     pixels.resize(WIDTH * HEIGHT);
     const std::array<int, 3> center_x{38, 282, 200};
@@ -110,8 +118,6 @@ void Panel::render_background() {
     image.data_size = pixels.size() * sizeof(uint16_t);
     image.data = reinterpret_cast<const uint8_t *>(pixels.data());
   }
-  lv_obj_set_style_bg_color(screen_, lv_color_hex(t.background), 0);
-  lv_obj_set_style_bg_opa(screen_, LV_OPA_COVER, 0);
   lv_obj_set_style_bg_image_src(screen_, &image, 0);
 }
 
@@ -374,12 +380,37 @@ void Panel::small_metric(int x, int y, int w, int h, const std::string &caption,
       [this,key,decimals,unit] { return value(key, decimals, unit.c_str()); });
 }
 
-void Panel::build_header(const char *caption, bool gear) {
-  auto *heading = label(screen_, caption, 14, 8, 203, fmedium(), theme().ink);
-  lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
-  value_label(screen_, 218, 9, gear ? 55 : 87, fnormal(), theme().ink,
+void Panel::build_header(const char *caption, bool shortcuts) {
+  auto *heading = label(screen_, caption, 14, 8, shortcuts ? 182 : 210, fmedium(), theme().ink);
+  lv_label_set_long_mode(heading, LV_LABEL_LONG_CLIP);
+  value_label(screen_, shortcuts ? 198 : 218, 9, shortcuts ? 50 : 87, fnormal(), theme().ink,
               [this] { return read_clock(); }, LV_TEXT_ALIGN_RIGHT);
-  if (gear) button(screen_, "···", 280, 9, 29, 33, SETTINGS);
+  if (shortcuts) {
+    for (const bool up : {false, true}) {
+      auto *control = button(screen_, "", up ? 282 : 254, 5, 28, 29, up ? SETTINGS : OPEN_QUICK);
+      lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
+      lv_obj_set_style_border_width(control, 0, 0);
+      lv_obj_add_event_cb(control, [](lv_event_t *event) {
+        auto *object = static_cast<lv_obj_t *>(lv_event_get_target(event));
+        lv_area_t box;
+        lv_obj_get_coords(object, &box);
+        auto *layer = lv_event_get_layer(event);
+        const int x = box.x1 + 14, y = box.y1 + 14;
+        const bool points_up = lv_event_get_user_data(event) != nullptr;
+        const int edge = y + (points_up ? 3 : -3), tip = y + (points_up ? -3 : 3);
+        lv_draw_line_dsc_t line;
+        lv_draw_line_dsc_init(&line);
+        line.color = lv_color_hex(0x8996a3);
+        line.width = 2;
+        line.p1 = {x - 6, edge};
+        line.p2 = {x, tip};
+        lv_draw_line(layer, &line);
+        line.p1 = line.p2;
+        line.p2 = {x + 6, edge};
+        lv_draw_line(layer, &line);
+      }, LV_EVENT_DRAW_MAIN, up ? control : nullptr);
+    }
+  }
 }
 
 void Panel::build_nav() {
@@ -396,7 +427,32 @@ void Panel::build_nav() {
 
 void Panel::build_home() {
   build_header("Сводка");
-  build_summary();
+  if (settings_.home_layout == 0) {
+    build_summary();
+  } else {
+    struct Tile { const char *label, *key, *unit; int decimals, action; uint32_t color; };
+    const auto &t = theme();
+    const Tile tiles[] = {
+        {"В доме", "indoor", "°", 1, ZONES, t.accent}, {"На улице", "outdoor", "°", 1, OUTDOOR_SCREEN, t.cold},
+        {"Дом теряет", "loss", " кВт", 1, ENERGY_SCREEN, t.heat}, {"Бойлер", "dhw", "°", 1, BOILER_SCREEN, t.heat},
+        {"Вентиляция", "vent_flow", " м³/ч", 0, VENT, t.cold}, {"Вода", "water_today", " м³", 2, WATER, t.cold},
+    };
+    for (size_t i = 0; i < std::size(tiles); ++i) {
+      const auto &tile = tiles[i];
+      if (settings_.home_layout == 1) {
+        small_metric(12 + i % 2 * 152, 49 + i / 2 * 123, 144, 115,
+                     tile.label, tile.key, tile.decimals, tile.unit, tile.color, true);
+        bind(lv_obj_get_child(screen_, -1), tile.action);
+      } else {
+        auto *row = card(screen_, 12, 49 + i * 61, 296, 54, 11);
+        title(row, tile.label, 14, 17, 143);
+        value_label(row, 151, 14, 129, fmedium(), tile.color, [this, tile] {
+          return value(tile.key, tile.decimals, tile.unit);
+        }, LV_TEXT_ALIGN_RIGHT);
+        bind(row, tile.action);
+      }
+    }
+  }
   build_nav();
 }
 
@@ -516,7 +572,7 @@ void Panel::build_thermostat() {
   const auto index = selected_zone_;
   const auto &zone = zones_[index];
   const uint32_t color = zone.boiler ? theme().cold : theme().heat;
-  build_header(zone.name.c_str(), false);
+  build_header(zone.name.c_str());
 
   auto *box = card(screen_, 12, 55, 296, 350, 18);
   title(box, zone.boiler ? "Горячая вода" : "Температура зоны", 13, 13, 160);
@@ -656,17 +712,21 @@ void Panel::setting_row(int y, const char *caption, std::function<std::string()>
 
 void Panel::build_settings() {
   build_header("Настройки", false);
-  button(screen_, "Графит", 12, 49, 144, 37, THEME_DARK, settings_.theme == 0);
-  button(screen_, "Тёплая", 164, 49, 144, 37, THEME_LIGHT, settings_.theme == 1);
-  setting_row(96, "Домашняя страница", [this] { return std::string(DASHBOARD_NAMES[settings_.home]); },
-              HOME_PREV, HOME_NEXT);
-  setting_row(167, "Термостат по свайпу вправо", [this] {
+  button(screen_, "Графит", 12, 49, 144, 34, THEME_DARK, settings_.theme == 0);
+  button(screen_, "Тёплая", 164, 49, 144, 34, THEME_LIGHT, settings_.theme == 1);
+  setting_row(91, "Домашняя страница", [this] { return DASHBOARD_NAMES[settings_.home]; }, HOME_PREV, HOME_NEXT);
+  setting_row(160, "Термостат по свайпу вправо", [this] {
     return zones_.empty() ? std::string("Нет зон") : zones_[settings_.favorite].name;
   }, FAVORITE_PREV, FAVORITE_NEXT);
-  button(screen_, "Экран и часы", 12, 252, 144, 48, DISPLAY_OPTIONS);
-  button(screen_, "Выключатели", 164, 252, 144, 48, QUICK_OPTIONS);
-  button(screen_, "Физические кнопки", 12, 309, 144, 48, BUTTON_SETTINGS);
-  button(screen_, "Экран блокировки", 164, 309, 144, 48, LOCK_OPTIONS);
+  static constexpr const char *backgrounds[]{"Фон · Свечение", "Фон · Однотонный", "Фон · Градиент"};
+  static constexpr const char *layouts[]{"Сводка", "Плитки", "Список"};
+  static constexpr const char *locks[]{"Сетка", "Выделенный", "Полосы"};
+  button(screen_, backgrounds[settings_.background], 12, 232, 296, 37, NEXT_BACKGROUND);
+  button(screen_, std::string("Главная · ") + layouts[settings_.home_layout], 12, 277, 144, 38, NEXT_HOME_LAYOUT);
+  button(screen_, std::string("Блокировка · ") + locks[settings_.lock_layout], 164, 277, 144, 38, NEXT_LOCK_LAYOUT);
+  button(screen_, "Экран и часы", 12, 327, 144, 42, DISPLAY_OPTIONS);
+  button(screen_, "Графики блокировки", 164, 327, 144, 42, LOCK_OPTIONS);
+  button(screen_, "Реле", 164, 430, 144, 38, BUTTON_SETTINGS);
   build_nav();
 }
 
@@ -699,27 +759,16 @@ void Panel::build_lock_settings() {
   button(screen_, "Назад", 12, 430, 94, 38, BACK);
 }
 
-void Panel::build_quick_settings() {
-  build_header("Выключатели", false);
-  for (int i = 0; i < 3; ++i) {
-    const auto caption = "Позиция " + std::to_string(i + 1);
-    setting_row(56 + i * 75, caption.c_str(), [this, i] { return target_name(button_assignment(i, true), i, true); },
-                QUICK_PREV_BASE + i, QUICK_NEXT_BASE + i);
-  }
-  label(screen_, "Откройте вкладку «Сущности TPP06»\nв приложении «Бойлерная».",
-        14, 295, 292, fsmall(), theme().muted);
-  button(screen_, "Назад", 12, 430, 94, 38, BACK);
-}
-
 void Panel::build_quick() {
   title(screen_, "ВЫКЛЮЧАТЕЛИ", 14, 16, 200);
   value_label(screen_, 218, 11, 87, fnormal(), theme().ink,
               [this] { return read_clock(); }, LV_TEXT_ALIGN_RIGHT);
   for (size_t i = 0; i < settings_.quick.size(); ++i) {
-    auto *box = button(screen_, "", 12, 42 + i * 52, 296, 45, QUICK_TOGGLE_BASE + i);
-    value_label(box, 12, 6, 270, fnormal(), theme().ink,
-                [this, i] { return target_name(button_assignment(i, true), i, true); });
-    value_label(box, 12, 25, 270, fsmall(), theme().muted, [this, i] { return quick_state(i); });
+    auto *box = button(screen_, "", 12 + i % 2 * 152, 42 + i / 2 * 58, 144, 52, QUICK_TOGGLE_BASE + i);
+    auto *name = value_label(box, 8, 8, 128, fsmall(), theme().ink,
+                            [this, i] { return target_name(button_assignment(i, true), i, true); });
+    lv_label_set_long_mode(name, LV_LABEL_LONG_CLIP);
+    value_label(box, 8, 29, 128, fsmall(), theme().muted, [this, i] { return quick_state(i); });
   }
   title(screen_, "УВЕДОМЛЕНИЯ", 14, 219, 286);
   auto *feed = card(screen_, 12, 244, 296, 151);
@@ -732,35 +781,26 @@ void Panel::build_quick() {
     return "Соль " + value("salt", 0, "%") + " · " +
         (state("ox_regen") == "on" || state("so_regen") == "on" ? "Регенерация" : "Водоочистка");
   });
-  for (size_t i = 0; i < notifications_.size(); ++i) {
+  for (size_t i = 0; i < 3; ++i) {
     value_label(feed, 12, 72 + 24 * i, 270, fsmall(), theme().warning, [this, i] {
       return i == 0 && notifications_[i].empty() ? std::string("Нет недавних событий") : notifications_[i];
     });
   }
-  button(screen_, "Закрыть", 12, 428, 144, 39, CLOSE_QUICK);
-  button(screen_, "Настроить", 164, 428, 144, 39, QUICK_OPTIONS);
+  button(screen_, "Закрыть", 12, 428, 296, 39, CLOSE_QUICK);
 }
 
 void Panel::build_buttons() {
-  build_header("Кнопки",false);
-  title(screen_,"Назначение каждой кнопки отдельно",12,60,296);
-  button(screen_,"Назад",248,33,60,25,BACK);
-  for (int i=0;i<3;++i) {
-    auto *row=card(screen_,12,85+i*80,296,73);
-    label(row,"Кнопка "+std::to_string(i+1),11,7,268,fnormal(),theme().ink);
-    button(row,"<",8,35,39,30,BUTTON_PREV_BASE+i);
-    value_label(row,50,42,196,fsmall(),theme().muted,[this,i]{return assignment_name(i);},LV_TEXT_ALIGN_CENTER);
-    button(row,">",249,35,39,30,BUTTON_NEXT_BASE+i);
+  build_header("Реле панели", false);
+  for (int i = 0; i < 3; ++i) {
+    auto *tile = button(screen_, "", 12, 57 + i * 91, 296, 78, RELAY_TOGGLE_BASE + i);
+    title(tile, "Реле " + std::to_string(i + 1), 14, 12, 269);
+    value_label(tile, 14, 36, 269, fnormal(), theme().ink, [this, i] {
+      return relay_valid_[i] ? (relay_state_[i] ? "Включено" : "Выключено") : "Недоступно";
+    });
   }
-  title(screen_,"ФИЗИЧЕСКИЕ РЕЛЕ",13,333,290);
-  for (int i=0;i<3;++i) {
-    auto *b=button(screen_,"",12+i*101,354,94,52,RELAY_TOGGLE_BASE+i);
-    value_label(b,4,8,86,fsmall(),theme().ink,[i]{return "Реле "+std::to_string(i+1);},LV_TEXT_ALIGN_CENTER);
-    value_label(b,4,29,86,fsmall(),theme().muted,[this,i]{
-      return relay_valid_[i] ? (relay_state_[i] ? "Вкл" : "Выкл") : "Недоступно";
-    },LV_TEXT_ALIGN_CENTER);
-  }
-  build_nav();
+  label(screen_, "Назначения физических кнопок\nменяются в приложении «Бойлерная».",
+        14, 339, 287, fsmall(), theme().muted);
+  button(screen_, "Назад", 12, 430, 94, 38, BACK);
 }
 
 std::string Panel::forecast_temperature() const {
@@ -827,20 +867,32 @@ void Panel::build_standby() {
   value_label(screen_, 233, 62, 78, fmedium(), theme().ink,
               [this] { return forecast_temperature(); }, LV_TEXT_ALIGN_CENTER);
 
-  const int top = settings_.show_date ? 120 : 107;
+  struct Rect { int x, y, w, h; };
+  static constexpr Rect layouts[3][4]{
+      {{12, 0, 144, 112}, {164, 0, 144, 112}, {12, 119, 144, 112}, {164, 119, 144, 112}},
+      {{12, 0, 296, 112}, {12, 119, 94, 112}, {113, 119, 94, 112}, {214, 119, 94, 112}},
+      {{12, 0, 296, 53}, {12, 59, 296, 53}, {12, 118, 296, 53}, {12, 177, 296, 53}},
+  };
+  const int top = 112;
   for (size_t i = 0; i < settings_.lock_charts.size(); ++i) {
+    const auto [x, y, w, h] = layouts[settings_.lock_layout][i];
     const int selection = settings_.lock_charts[i];
     const auto chart = LOCK_CHARTS[selection];
-    auto *box = card(screen_, 12 + (i % 2) * 152, top + (i / 2) * 121, 144, 113, 13);
+    auto *box = card(screen_, x, top + y, w, h, 11);
     const auto color = *chart.key && selection != 0 ? theme().heat : theme().cold;
-    sparkline(box, *chart.key ? metric(chart.key) : &hourly_forecast_, 8, 49, 128, 54, color);
-    title(box, *chart.key ? chart.name : "Прогноз · часы", 10, 8, 124);
-    value_label(box, 10, 26, 124, fmedium(), theme().ink, [this, chart] {
+    const bool wide = w == 296;
+    const int graph_x = wide ? 148 : 7;
+    const int graph_y = wide ? 8 : 54;
+    sparkline(box, *chart.key ? metric(chart.key) : &hourly_forecast_,
+              graph_x, graph_y, w - graph_x - 8, h - graph_y - 8, color);
+    title(box, *chart.key ? chart.name : "Прогноз", 8, 6, wide ? 138 : w - 16);
+    value_label(box, 8, wide ? 23 : 29, wide ? 138 : w - 16, w < 100 || h < 60 ? fnormal() : fmedium(),
+                theme().ink, [this, chart] {
       return *chart.key ? value(chart.key, chart.decimals, chart.unit) : forecast_temperature();
     });
   }
 
-  auto *septic = card(screen_, 12, top + 242, 296, 69, 13);
+  auto *septic = card(screen_, 12, 351, 296, 63, 13);
   title(septic, "Септик · 24 ч", 11, 12, 127);
   value_label(septic, 130, 9, 155, fnormal(), theme().ink, [this] {
     const float used = num("septic_24h"), limit = num("septic_limit");
@@ -852,6 +904,35 @@ void Panel::build_standby() {
     const float used = num("septic_24h"), limit = num("septic_limit");
     return std::isfinite(used) && limit > 0 ? std::clamp(used / limit, 0.0f, 1.0f) * 100 : 0.0f;
   });
+  auto *notice = card(screen_, 12, 422, 296, 44, 11);
+  lock_notice_ = label(notice, "", 10, 13, 276, fsmall(), theme().muted);
+  lv_label_set_long_mode(lock_notice_, LV_LABEL_LONG_CLIP);
+  shown_notice_.clear();
+  lock_notice_start_ = millis();
+  update_lock_notice(lock_notice_start_);
+
+}
+
+void Panel::update_lock_notice(uint32_t now) {
+  if (!lock_notice_) return;
+  const auto count = std::count_if(notifications_.begin(), notifications_.end(),
+                                    [](const std::string &text) { return !text.empty(); });
+  const std::string message = count ? notifications_[((now - lock_notice_start_) / 5000) % count] : "Нет уведомлений";
+  if (message == shown_notice_) return;
+  const bool animate = settings_.animations && !shown_notice_.empty();
+  shown_notice_ = message;
+  lv_label_set_text(lock_notice_, message.c_str());
+  if (animate) {
+    lv_anim_t fade;
+    lv_anim_init(&fade);
+    lv_anim_set_var(&fade, lock_notice_);
+    lv_anim_set_values(&fade, LV_OPA_30, LV_OPA_COVER);
+    lv_anim_set_duration(&fade, 180);
+    lv_anim_set_exec_cb(&fade, [](void *object, int32_t opacity) {
+      lv_obj_set_style_text_opa(static_cast<lv_obj_t *>(object), opacity, 0);
+    });
+    lv_anim_start(&fade);
+  }
 }
 
 void Panel::handle_swipe(Swipe swipe) {
@@ -880,9 +961,8 @@ void Panel::handle_swipe(Swipe swipe) {
       break;
     case Swipe::DOWN:
       if (page_ == Page::SETTINGS) next = overlay_return_;
-      else if (page_ == Page::QUICK_SETTINGS || page_ == Page::DISPLAY_SETTINGS ||
-               page_ == Page::LOCK_SETTINGS || page_ == Page::BUTTONS)
-        next = page_ == Page::QUICK_SETTINGS ? quick_settings_return_ : Page::SETTINGS;
+      else if (page_ == Page::DISPLAY_SETTINGS || page_ == Page::LOCK_SETTINGS || page_ == Page::BUTTONS)
+        next = Page::SETTINGS;
       else if (current != DASHBOARDS.end() || page_ == Page::THERMOSTAT) {
         overlay_return_ = page_;
         next = Page::QUICK;
@@ -904,6 +984,7 @@ void Panel::navigate(Page page) {
 
 void Panel::draw_page(Page next, bool animate) {
   if (next==Page::STANDBY && page_!=Page::STANDBY) last_page_=page_;
+  const bool waking = page_ == Page::STANDBY && next != Page::STANDBY;
   page_=next;
   texts_.clear();
   progress_.clear();
@@ -911,6 +992,7 @@ void Panel::draw_page(Page next, bool animate) {
   pulses_.clear();
   message_=nullptr;
   forecast_icon_ = nullptr;
+  lock_notice_ = nullptr;
   auto *new_screen=lv_obj_create(nullptr);
   screen_=new_screen;
   plain(screen_);
@@ -929,7 +1011,6 @@ void Panel::draw_page(Page next, bool animate) {
     case Page::DISPLAY_SETTINGS:build_display_settings();break;
     case Page::LOCK_SETTINGS:build_lock_settings();break;
     case Page::QUICK:build_quick();break;
-    case Page::QUICK_SETTINGS:build_quick_settings();break;
     case Page::BUTTONS:build_buttons();break;
     case Page::STANDBY:build_standby();break;
   }
@@ -938,15 +1019,15 @@ void Panel::draw_page(Page next, bool animate) {
   lv_screen_load_anim_t motion = LV_SCREEN_LOAD_ANIM_NONE;
   if (animate && settings_.animations && page_ != Page::STANDBY) {
     switch (transition_) {
-      case Swipe::LEFT: motion = LV_SCREEN_LOAD_ANIM_MOVE_LEFT; break;
-      case Swipe::RIGHT: motion = LV_SCREEN_LOAD_ANIM_MOVE_RIGHT; break;
+      case Swipe::LEFT: motion = LV_SCREEN_LOAD_ANIM_OVER_LEFT; break;
+      case Swipe::RIGHT: motion = LV_SCREEN_LOAD_ANIM_OVER_RIGHT; break;
       case Swipe::UP: motion = LV_SCREEN_LOAD_ANIM_OVER_TOP; break;
       case Swipe::DOWN: motion = LV_SCREEN_LOAD_ANIM_OVER_BOTTOM; break;
-      case Swipe::NONE: break;
+      case Swipe::NONE: if (waking) motion = LV_SCREEN_LOAD_ANIM_FADE_ON; break;
     }
   }
   transition_ = Swipe::NONE;
-  const int duration = motion == LV_SCREEN_LOAD_ANIM_NONE ? 0 : 125;
+  const int duration = motion == LV_SCREEN_LOAD_ANIM_NONE ? 0 : waking ? 160 : 135;
   lv_screen_load_anim(screen_, motion, duration, 0, true);
   transition_until_ = millis() + duration + 1;
   if (page_==Page::STANDBY) apply_brightness(settings_.standby_mode?0:settings_.dim);
@@ -958,6 +1039,7 @@ void Panel::update_ui(uint32_t now,bool force) {
   last_ui_update_=now;
   dirty_=false;
   if (page_ == Page::THERMOSTAT || page_ == Page::STANDBY) update_sparklines();
+  if (page_ == Page::STANDBY) update_lock_notice(now);
   for (auto &binding:texts_) {
     const std::string text=binding.render();
     if (force || text!=binding.last) {
@@ -1026,19 +1108,10 @@ void Panel::show_message(std::string text) {
 }
 
 void Panel::handle_action(int action) {
-  if (action >= QUICK_TOGGLE_BASE && action < QUICK_TOGGLE_BASE + 3) {
+  if (action >= QUICK_TOGGLE_BASE && action < QUICK_TOGGLE_BASE + int(settings_.quick.size())) {
     const int slot = action - QUICK_TOGGLE_BASE;
     activate_assignment(button_assignment(slot, true), slot, true);
     dirty_ = true;
-    return;
-  }
-  if ((action >= QUICK_PREV_BASE && action < QUICK_PREV_BASE + 3) ||
-      (action >= QUICK_NEXT_BASE && action < QUICK_NEXT_BASE + 3)) {
-    const bool next = action >= QUICK_NEXT_BASE;
-    const int slot = action - (next ? QUICK_NEXT_BASE : QUICK_PREV_BASE);
-    const int count = targets_.size() + 7;
-    settings_.quick[slot] = (settings_.quick[slot] + (next ? 1 : count - 1)) % count;
-    settings_changed();
     return;
   }
   last_activity_=millis();
@@ -1053,15 +1126,6 @@ void Panel::handle_action(int action) {
     int index=action-RELAY_TOGGLE_BASE;
     bool state=false;
     if (!read_relay(index,state) || !set_relay(index,!state)) show_message("Реле недоступно");
-    return;
-  }
-  if ((action>=BUTTON_PREV_BASE&&action<BUTTON_PREV_BASE+3) ||
-      (action>=BUTTON_NEXT_BASE&&action<BUTTON_NEXT_BASE+3)) {
-    const bool next=action>=BUTTON_NEXT_BASE;
-    const int index=action-(next?BUTTON_NEXT_BASE:BUTTON_PREV_BASE);
-    const int count=5+targets_.size();
-    settings_.assignment[index]=(settings_.assignment[index]+(next?1:count-1))%count;
-    settings_changed();
     return;
   }
   if (action >= LOCK_CHART_BASE && action < LOCK_CHART_BASE + int(settings_.lock_charts.size() * 2)) {
@@ -1082,10 +1146,13 @@ void Panel::handle_action(int action) {
     case SETTINGS:overlay_return_=page_;navigate(Page::SETTINGS);break;
     case DISPLAY_OPTIONS:navigate(Page::DISPLAY_SETTINGS);break;
     case LOCK_OPTIONS:navigate(Page::LOCK_SETTINGS);break;
-    case QUICK_OPTIONS:quick_settings_return_=page_;navigate(Page::QUICK_SETTINGS);break;
     case CLOSE_QUICK:navigate(overlay_return_);break;
+    case OPEN_QUICK:overlay_return_=page_;navigate(Page::QUICK);break;
+    case NEXT_BACKGROUND:settings_.background=(settings_.background+1)%3;settings_changed();navigate(page_);break;
+    case NEXT_HOME_LAYOUT:settings_.home_layout=(settings_.home_layout+1)%3;settings_changed();navigate(page_);break;
+    case NEXT_LOCK_LAYOUT:settings_.lock_layout=(settings_.lock_layout+1)%3;settings_changed();navigate(page_);break;
     case BUTTON_SETTINGS:navigate(Page::BUTTONS);break;
-    case BACK:navigate(page_ == Page::QUICK_SETTINGS ? quick_settings_return_ : Page::SETTINGS);break;
+    case BACK:navigate(Page::SETTINGS);break;
     case TARGET_DOWN:set_zone_target(-1);break;
     case TARGET_UP:set_zone_target(1);break;
     case ZONE_POWER:{

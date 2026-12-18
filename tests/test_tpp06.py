@@ -293,6 +293,29 @@ api:
         self.assertEqual(await scope["api_esp_prepare"](request), {"config": "old-panel.yaml"})
         self.assertEqual(prepare.await_args.args[-1], "device-1")
 
+    async def test_blank_text_entity_can_be_assigned_on_the_selected_panel(self):
+        call = AsyncMock()
+        scope = {
+            "re": re, "update_channel": lambda: "developer", "ha": SimpleNamespace(call=call),
+            "HAError": HAError, "ok": lambda value: value, "fail": lambda message: {"error": message},
+        }
+        nodes = selected_nodes(("esp_key", "tpp06_entity_ids", "api_tpp06_entities"),
+                               ("TPP06_ENTITY_FIELDS", "TPP06_TOGGLE_DOMAINS"))
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SERVER), "exec"), scope)
+        row = {"platform": "esphome", "device_id": "panel", "entity_id": "text.renamed",
+               "unique_id": "aabbccddeeff-text-old", "original_name": "Центр · сущность 1"}
+        ids = scope["tpp06_entity_ids"]([{**row, "device_id": "other", "entity_id": "text.other"}, row], "panel")
+        self.assertEqual(ids, {"quick1": "text.renamed"})
+        info = {"tpp06_configurable": True, "tpp06_entities": ids, "states": {"text.renamed": {"state": "unknown"}},
+                "candidates": {"vent_entities": [{"entity_id": "switch.pump"}]}}
+        scope["collect"] = AsyncMock(return_value=info)
+        request = SimpleNamespace(json=AsyncMock(return_value={"key": "quick1", "value": "switch.pump"}))
+        self.assertEqual(await scope["api_tpp06_entities"](request), "ha:switch.pump")
+        self.assertEqual(call.await_args.args[0]["target"], {"entity_id": "text.renamed"})
+        info["states"]["text.renamed"]["state"] = "unavailable"
+        self.assertIn("error", await scope["api_tpp06_entities"](request))
+        self.assertEqual(call.await_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

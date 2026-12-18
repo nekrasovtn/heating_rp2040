@@ -71,7 +71,7 @@ def main() -> None:
                         assert len(image.getcolors(320*480) or []) > 20, "Blank screen"
                         image.save(screenshots / f"{name}.png")
                         hashes[name] = hashlib.sha256(image.tobytes()).hexdigest()
-                        headers[name] = hashlib.sha256(image.crop((8, 3, 210, 45)).tobytes()).hexdigest()
+                        headers[name] = hashlib.sha256(image.crop((8, 3, 196, 45)).tobytes()).hexdigest()
 
                 for _ in range(100):
                     check_alive()
@@ -102,7 +102,7 @@ def main() -> None:
 
                 swipe((155, 456), (155, 135))
                 capture("11-settings")
-                tap(232, 333)  # Lock screen settings
+                tap(232, 348)  # Lock screen settings
                 capture("11a-lock-settings")
                 tap(160, 363)
                 capture("11b-lock-outdoor-and-forecast")
@@ -118,8 +118,8 @@ def main() -> None:
                 with Image.open(screenshots / "11b-lock-outdoor-and-forecast.png") as original, \
                      Image.open(screenshots / "11c-lock-changed-top.png") as top, \
                      Image.open(screenshots / "11d-lock-changed-bottom.png") as bottom:
-                    upper = (12, 120, 156, 233)
-                    lower = (164, 120, 308, 233)
+                    upper = (12, 112, 156, 224)
+                    lower = (164, 112, 308, 224)
                     assert original.crop(upper).tobytes() != top.crop(upper).tobytes()
                     assert original.crop(lower).tobytes() == top.crop(lower).tobytes()
                     assert top.crop(upper).tobytes() == bottom.crop(upper).tobytes()
@@ -141,27 +141,22 @@ def main() -> None:
 
                 swipe((155, 20), (155, 235))
                 capture("15-quick-center")
-                tap(105, 63)
+                tap(60, 63)
                 capture("16-quick-toggle")
-                tap(242, 445)
-                capture("17-quick-settings")
-                tap(42, 97)  # Custom HA entity in slot 1
-                tap(57, 451)
-                capture("18-custom-quick-slot")
-                assert hashes["16-quick-toggle"] != hashes["18-custom-quick-slot"]
-                swipe((155, 458), (155, 162))
+                assert hashes["15-quick-center"] != hashes["16-quick-toggle"]
+                tap(155, 448)
                 capture("19-return-to-thermostat")
                 assert headers["13-bedroom-thermostat"] == headers["19-return-to-thermostat"]
 
                 swipe((155, 456), (155, 149))
                 tap(229, 66)   # Warm theme
-                tap(77, 276)   # Display options
+                tap(77, 348)   # Display options
                 tap(217, 336)  # Disable transitions
                 tap(83, 336)   # Hide date
                 capture("20b-display-options")
                 tap(65, 451)
                 capture("20-warm-settings")
-                tap(232, 333)
+                tap(232, 348)
                 capture("20a-warm-lock-settings")
                 tap(160, 363)
                 capture("21-lock-indoor-and-humidity")
@@ -170,7 +165,7 @@ def main() -> None:
                 assert headers["20a-warm-lock-settings"] == headers["22-wake"]
                 time.sleep(1.3)
                 saved = [int(value) for value in settings.read_text().split()]
-                assert saved == [4, 1, 1, 80, 12, 60, 0, 1, 2, 3, 1, 1, 0, 0, 4, 6, 0, 7, 1, 2], saved
+                assert saved == [5, 1, 1, 80, 12, 60, 0, 1, 2, 3, 1, 1, 0, 0, 5, 6, 0, 7, 1, 2, 0, 0, 0], saved
                 actions = log_path.read_text()
                 assert actions.count("Simulated action climate.set_temperature") == 1
                 assert actions.count("Simulated action switch.toggle") == 1
