@@ -109,12 +109,12 @@ class Panel final : public Component, public api::CustomAPIDevice {
       "Сводка", "Температуры дома", "Уличный климат", "Бойлер", "Вентиляция", "Вода", "Энергия"};
   enum class Swipe { NONE, LEFT, RIGHT, UP, DOWN };
   enum Action {
-    HOME = 1, ZONES, WATER, VENT, OUTDOOR_SCREEN, BOILER_SCREEN, ENERGY_SCREEN, SETTINGS, BACK, HOME_PREV, HOME_NEXT,
+    HOME = 1, ZONES, WATER, VENT, OUTDOOR_SCREEN, BOILER_SCREEN, ENERGY_SCREEN, BACK, HOME_PREV, HOME_NEXT,
     STANDBY_NOW, BRIGHTNESS_DOWN, BRIGHTNESS_UP, DIM_DOWN, DIM_UP,
     TIMEOUT_DOWN, TIMEOUT_UP, TOGGLE_STANDBY, BUTTON_SETTINGS, WAKE,
     TARGET_DOWN, TARGET_UP, ZONE_POWER, HEAT_TOGGLE, SALT_CONFIRM, SALT_COMMIT,
     THEME_DARK, THEME_LIGHT, DISPLAY_OPTIONS, LOCK_OPTIONS,
-    FAVORITE_PREV, FAVORITE_NEXT, TOGGLE_DATE, TOGGLE_ANIMATION, CLOSE_QUICK, OPEN_QUICK, NEXT_BACKGROUND, NEXT_HOME_LAYOUT, NEXT_LOCK_LAYOUT,
+    FAVORITE_PREV, FAVORITE_NEXT, TOGGLE_DATE, TOGGLE_ANIMATION, CLOSE_QUICK, NEXT_BACKGROUND, NEXT_HOME_LAYOUT, NEXT_LOCK_LAYOUT,
     ZONE_BASE = 100, MODE_BASE = 200, RELAY_TOGGLE_BASE = 320, QUICK_TOGGLE_BASE = 330,
     LOCK_CHART_BASE = 360
   };
@@ -172,10 +172,11 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::string read_clock() const;
   std::string read_date() const;
   std::string weather_caption() const;
-  void update_notifications(bool connection);
+  void update_notifications(bool connection, uint32_t now);
   void update_lock_notice(uint32_t now);
   void publish_appearance();
   void subscribe();
+  void subscribe_button_state(size_t index);
   void bind_live_source(Metric &metric, std::array<char, 101> &storage, const char *attribute);
   void refresh_live_source(const char *entity_id, const char *attribute);
   void seed_demo();
@@ -213,7 +214,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void bind(lv_obj_t *object, int action);
   static void on_click(lv_event_t *event);
   void show_message(std::string message);
-  void build_header(const char *title, bool gear = true);
+  void build_header(const char *title);
   void build_nav();
   void build_home();
   void build_summary();
@@ -288,7 +289,6 @@ class Panel final : public Component, public api::CustomAPIDevice {
   lv_obj_t *lock_notice_{nullptr};
   std::string shown_notice_;
   uint32_t lock_notice_start_{0};
-  std::array<bool, 5> active_alerts_{};
   std::array<PanelRelay *, 3> relays_{};
   std::array<bool, 3> relay_state_{};
   std::array<bool, 3> relay_valid_{};
@@ -296,6 +296,9 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::array<int, 3> led_state_{{-1, -1, -1}};
   std::array<uint32_t, 3> key_changed_{};
   std::array<std::string, 3> custom_targets_;
+  std::array<std::string, 3> custom_states_;
+  std::array<std::array<char, 101>, 3> custom_state_ids_{};
+  std::array<bool, 3> custom_state_bound_{};
   std::array<std::string, 6> quick_targets_;
   std::string timezone_label_, salt_button_, weather_entity_, forecast_condition_;
   std::array<Metric, 4> chart_sources_;

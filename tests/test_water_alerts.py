@@ -45,8 +45,12 @@ def load_notifier():
         "callback": lambda fn: fn,
         "DOMAIN": "boilernaya",
         "CONF_NOTIFY_WATER": "notify_water",
+        "CONF_NOTIFY_TARGETS": "notify_targets",
+        "CONF_NOTIFY_PERSISTENT": "notify_persistent",
+        "CONF_ALICE_SPEAKER": "alice_speaker",
         "timedelta": timedelta,
-        "dt_util": SimpleNamespace(utcnow=lambda: datetime.now(timezone.utc)),
+        "dt_util": SimpleNamespace(utcnow=lambda: datetime.now(timezone.utc),
+                                    now=lambda: datetime(2026, 12, 19, 7, 42, tzinfo=timezone.utc)),
         "_LOGGER": logging.getLogger(__name__),
         "async_track_state_change_event": track_state_changes,
     }
@@ -60,6 +64,17 @@ class WaterAlertReconnectTest(unittest.IsolatedAsyncioTestCase):
         self.storage = {}
         self.sent = []
         self.notifier_type = load_notifier()
+
+    async def test_recent_panel_notifications_without_external_receivers(self):
+        hass = SimpleNamespace(storage={})
+        notifier = self.notifier_type(SimpleNamespace(hass=hass, entry=SimpleNamespace(entry_id="test"), opts={}))
+        pushed = []
+        notifier.panel_updates.append(lambda: pushed.append(tuple(notifier.panel_notices)))
+        for i in range(6):
+            await notifier.send(f"Тревога {i}", "Подробности")
+        await notifier.send("Тревога 5", "Повтор")
+        self.assertEqual(len(pushed), 6)
+        self.assertEqual(pushed[-1], tuple(f"07:42 · Тревога {i}" for i in range(5, 0, -1)))
 
     async def start(self):
         tasks = []

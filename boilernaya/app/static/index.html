@@ -3145,9 +3145,9 @@ async function saveAll(withDash) {
 const TPP06_CHARTS = ["Датчик улицы","В доме","Дом теряет","Вентиляция","Энергия","Вода сегодня","Ветер","Влажность","Прогноз погоды"];
 const TPP06_HOME = ["Сводка","Температуры","Уличный климат","Бойлер","Вентиляция","Водоочистка","Энергия"];
 const TPP06_LOCK_RECTS = [
-  [[12,112,144,112],[164,112,144,112],[12,231,144,112],[164,231,144,112]],
+  [[12,112,166,135],[186,112,122,89],[12,255,166,88],[186,209,122,134]],
   [[12,112,296,112],[12,231,94,112],[113,231,94,112],[214,231,94,112]],
-  [[12,112,296,53],[12,171,296,53],[12,230,296,53],[12,289,296,53]]
+  [[12,112,296,57],[12,170,296,57],[12,228,296,57],[12,286,296,57]]
 ];
 
 function tpp06ChartSource(slot) {
@@ -3176,9 +3176,10 @@ function drawTpp06Preview(canvas, v, charts) {
     c.fillStyle=color;
     c.beginPath(); c.roundRect(x,y,w,h,r); c.fill();
   };
-  const txt = (str,x,y,size,color=ink,weight=500) => {
+  const txt = (str,x,y,size,color=ink,weight=500,maxWidth) => {
     c.fillStyle=color; c.font=`${weight} ${size}px system-ui`;
-    c.fillText(str,x,y);
+    if (maxWidth === undefined) c.fillText(str,x,y);
+    else c.fillText(str,x,y,maxWidth);
   };
   let bg=base;
   if (v[1] !== 1) {
@@ -3194,12 +3195,12 @@ function drawTpp06Preview(canvas, v, charts) {
     c.lineTo(x+w,y+h); c.lineTo(x,y+h); c.closePath();
     c.globalAlpha=.16; c.fillStyle=color; c.fill(); c.globalAlpha=1;
   };
-  const card=(rect,title,value,i,graph=true) => {
+  const card=(rect,title,value,i,inTape=false) => {
     const [x,y,w,h]=rect, wide=w===296;
-    fill(tile,x,y,w,h,12);
-    if (graph && h>45) plot(x+(wide?144:8),y+(wide?9:54),w-(wide?153:16),h-(wide?17:62),i,i%2?accent:cold);
-    txt(title,x+9,y+19,w<100?10:13,muted);
-    txt(value,x+9,y+(h<65?43:48),w<100||h<65?16:23,ink,700);
+    if (!inTape) fill(tile,x,y,w,h,12);
+    plot(x+(wide?148:8),y+(wide?8:54),w-(wide?156:16),h-(wide?16:62),i,i%2?accent:cold);
+    txt(title,x+9,y+19,w<100?10:13,muted,500,wide?138:w-18);
+    txt(value,x+9,y+(h<65?40:48),w<115||h<65?16:23,ink,700,wide?138:w-18);
   };
   if (lock) {
     txt("07:42",14,72,65,ink,700);
@@ -3207,17 +3208,20 @@ function drawTpp06Preview(canvas, v, charts) {
     fill("#edb96a",269,22,18,18,9); fill(cold,254,31,34,11,6); fill(cold,260,25,15,12,8);
     txt("1,0°",254,78,22,ink,700);
     const values=["1,0°","24,4°","2,9 кВт","100 м³/ч","12,8 кВт·ч","0,46 м³","3,2 м/с","71%","1,0°"];
+    if (v[3]===2) {
+      fill(tile,12,112,296,231,15);
+      [170,228,286].forEach(y=>fill(muted,22,y,276,1));
+    }
     TPP06_LOCK_RECTS[v[3]].forEach((rect,i)=>{
       const {id, name, unit} = charts[i];
       card(rect,name || id || TPP06_CHARTS[v[6+i]],
-        id ? [tpp06ChartReading(charts[i]), unit].filter(Boolean).join(" ") : values[v[6+i]],v[6+i]);
+        id ? [tpp06ChartReading(charts[i]), unit].filter(Boolean).join(" ") : values[v[6+i]],v[6+i],v[3]===2);
     });
     fill(tile,12,351,296,63,12); txt("Септик · сегодня",23,377,14,muted); txt("415 / 950 л",216,377,14);
     fill(muted,23,395,274,8,4); fill("#66b991",23,395,120,8,4);
     fill(tile,12,422,296,44,12); txt("07:42 · Мало соли",23,448,14,muted);
   } else {
-    txt("Сводка",14,31,23,ink,700); txt("07:42",201,22,15,ink);
-    txt("⌄  ⌃",264,24,16,muted);
+    txt("Сводка",14,31,23,ink,700); txt("07:42",264,23,15,ink);
     const names=["В доме","На улице","Дом теряет","Бойлер","Вентиляция","Вода"], vals=["24,4°","1,0°","2,9 кВт","55,4°","100 м³/ч","0,46 м³"];
     if (v[2]===0) {
       card([12,53,296,120],names[0],vals[0],0);
@@ -3225,10 +3229,36 @@ function drawTpp06Preview(canvas, v, charts) {
       card([12,181,296,73],names[2],vals[2],2);
       [[12,262],[164,262],[12,345],[164,345]].forEach(([x,y],i)=>card([x,y,144,75],
         i===3?"Энергия":names[3+i],i===3?"12,8 кВт·ч":vals[3+i],i));
+    } else if (v[2]===1) {
+      fill(tile,12,53,296,161,17);
+      [0,1].forEach(i=>{
+        const x=20+i*140;
+        plot(x+5,126,122,74,i,i?cold:accent);
+        txt(names[i],x+9,82,13,muted);
+        txt(vals[i],x+8,114,34,ink,700);
+      });
+      card([12,222,144,78],names[2],vals[2],2);
+      card([164,222,144,78],"Энергия","12,8 кВт·ч",3);
+      [["ГВС","55,4°"],["Вытяжка","100 м³/ч"],["Вода","460 л"]].forEach(([name,value],i)=>
+        card([12+i*101,308,94,114],name,value,i));
     } else {
-      names.forEach((name,i)=>{
-        if (v[2]===1) card([12+i%2*152,49+Math.floor(i/2)*123,144,115],name,vals[i],i);
-        else { fill(tile,12,49+i*61,296,54,10); txt(name,24,81+i*61,14,muted); txt(vals[i],179,81+i*61,21,i%2?accent:cold,700); }
+      fill(tile,12,53,296,62,16);
+      [0,1].forEach(i=>{
+        txt(names[i],25+i*142,74,13,muted);
+        txt(vals[i],25+i*142,101,23,i?cold:accent,700);
+      });
+      const systems=[
+        ["Отопление","ГВС 55,4°",vals[2],accent],["Вентиляция","Непрерывно",vals[4],cold],
+        ["Водоочистка","Соль 30%",vals[5],"#66b991"],["Энергия","444 ₽","12,8 кВт·ч","#edb96a"]
+      ];
+      systems.forEach(([name,detail,value,color],i)=>{
+        const y=123+i*75;
+        fill(tile,12,y,296,67,13);
+        fill(color,24,y+14,7,7,4);
+        txt(name,37,y+22,13,muted);
+        txt(detail,24,y+49,13,muted);
+        plot(181,y+30,114,32,i,color);
+        txt(value,179,y+25,17,color,700,117);
       });
     }
   }
@@ -3275,12 +3305,12 @@ function secTpp06Appearance() {
   const timeouts = [0,15,30,60,120,300,600,900,1800].map(id=>({id,name:id===0?"Выключен":id<60?`${id} с`:`${id/60} мин`}));
   return `<form id="tpp06-appearance-form"><div class="bigopts" style="align-items:start">
     <section class="ccard"><h3>Главный экран</h3>${canvas("home")}
-      ${field(2,"Компоновка сводки",["Сводка","Плитки","Список"])}${field(10,"Домашняя страница",TPP06_HOME)}
+      ${field(2,"Компоновка сводки",["Сводка","Климат","Системы"])}${field(10,"Домашняя страница",TPP06_HOME)}
       ${field(11,"Термостат по свайпу",favorites)}${field(0,"Цветовая тема",["Графит","Тёплая"])}
       ${field(1,"Фон",["Свечение","Однотонный","Градиент"])}${range(12,"Яркость экрана",15,100)}
     </section>
     <section class="ccard"><h3>Экран блокировки</h3>${canvas("lock")}
-      ${field(3,"Компоновка",["Сетка","Выделенный график","Полосы"])}
+      ${field(3,"Компоновка",["Мозаика","Выделенный график","Лента"])}
       ${[1,2,3,4].map(chartField).join("")}
       ${field(4,"Дата",["Скрыта","Показана"])}${field(5,"Анимации",["Выключены","Включены"])}
       ${range(13,"Яркость в ожидании",1,100)}${field(14,"Таймер блокировки",timeouts)}

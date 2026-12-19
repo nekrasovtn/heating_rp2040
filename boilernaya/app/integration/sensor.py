@@ -416,7 +416,14 @@ def _water_sensors(hub: Hub) -> list[SensorEntity]:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     hub: Hub = entry.runtime_data
-    ents: list[SensorEntity] = []
+    notifier = hub.services["notifier"]
+    panel_notices = ValueSensor(
+        hub, "panel_notices", "Уведомления TPP06", "hub",
+        lambda: len(notifier.panel_notices), [notifier.panel_updates],
+        state_class=None, attrs_fn=lambda: {"feed": "\n".join(notifier.panel_notices)},
+    )
+    panel_notices.entity_id = "sensor.boilernaya_panel_notices"
+    ents: list[SensorEntity] = [panel_notices]
     if hub.has_ventilation:
         T = SensorDeviceClass.TEMPERATURE
         W = SensorDeviceClass.WIND_SPEED

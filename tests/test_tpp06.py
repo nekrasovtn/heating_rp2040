@@ -260,6 +260,15 @@ api:
         profile = yaml.safe_load(self.scope["tpp06_profile_text"](self.info))
         self.assertEqual(profile["substitutions"]["panel_weather_entity"], "weather.other")
 
+    def test_profile_resolves_panel_notification_feed(self):
+        for custom in (False, True):
+            entity_id = "sensor.custom_panel_feed" if custom else "sensor.boilernaya_panel_notices"
+            if custom:
+                self.info["maps"]["B"]["panel_notices"] = entity_id
+            profile = yaml.safe_load(self.scope["tpp06_profile_text"](self.info))
+            feed = next(row for row in profile["boiler_panel"]["metrics"] if row["key"] == "notices")
+            self.assertEqual(feed, {"key": "notices", "entity": entity_id, "attribute": "feed"})
+
     def test_profile_includes_all_active_thermostats(self):
         self.info["options"]["inactive_zones"] = [1]
         self.info["maps"]["H"]["climate/Z3 Вторая спальня"] = "climate.bedroom"

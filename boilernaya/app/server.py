@@ -1138,6 +1138,10 @@ def tpp06_profile_text(info: dict) -> str:
                     and re.fullmatch(r"weather\.[a-z0-9_]+", entity)), "")
     profile.setdefault("substitutions", {})["panel_weather_entity"] = weather
     panel["metrics"] = [metric for metric in panel.get("metrics", []) if metric.get("key") != "weather_condition"]
+    notice_feed = (maps.get("B") or {}).get("panel_notices")
+    for metric in panel["metrics"]:
+        if metric["key"] == "notices" and notice_feed:
+            metric["entity"] = notice_feed
     if weather:
         panel["metrics"].append({"key": "weather_condition", "entity": weather})
     resolved = set()

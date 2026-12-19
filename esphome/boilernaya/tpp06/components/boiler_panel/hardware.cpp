@@ -179,12 +179,15 @@ void Panel::poll_relays() {
 }
 
 void Panel::refresh_indicators() {
+  const bool connection = connected();
   for (size_t i = 0; i < 3; ++i) {
     const int assignment = button_assignment(i);
     bool on = false;
     if (assignment >= 1 && assignment <= 3)
       on = relay_valid_[assignment - 1] && relay_state_[assignment - 1];
-    else if (assignment >= 5 && size_t(assignment - 5) < targets_.size() && connected())
+    else if (assignment == 4 && connection)
+      on = custom_states_[i] == "on" || custom_states_[i] == "open";
+    else if (assignment >= 5 && size_t(assignment - 5) < targets_.size() && connection)
       on = targets_[assignment - 5].state == "on";
     if (led_state_[i] != int(on)) {
       set_led(i, on);

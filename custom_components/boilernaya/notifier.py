@@ -1,6 +1,7 @@
 """Уведомления: неисправности, тревоги, водоочистка, загрузка котла. Заменяет автоматизации."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 import logging
 import time
@@ -48,10 +49,19 @@ class Notifier:
         self._timers: dict[str, Any] = {}
         self._last_load_note = 0.0
         self._last_water_events: dict[str, str] = {}
+        self.panel_notices: list[str] = []
+        self.panel_updates: list[Callable[[], None]] = []
         self._water_store = Store(self.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.water_titles", atomic_writes=True)
 
     # ---------------- отправка ----------------
     async def send(self, title: str, message: str, speak: bool = True) -> None:
+        caption = " ".join((title.strip() or message).split())[:100]
+        if caption:
+            notice = f"{dt_util.now():%H:%M} · {caption}"
+            if not self.panel_notices or self.panel_notices[0] != notice:
+                self.panel_notices[:] = [notice, *[line for line in self.panel_notices if line != notice][:4]]
+                for update in self.panel_updates:
+                    update()
         o = self.hub.opts
         for target in o.get(CONF_NOTIFY_TARGETS) or []:
             svc = target.split(".", 1)[-1]

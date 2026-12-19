@@ -229,6 +229,7 @@ void Panel::seed_demo() {
   const std::map<std::string, std::string> values = {
       {"outdoor","1.0"},{"weather_condition","partlycloudy"},{"outdoor_ahead","-1.2"},{"wind","2.8"},{"humidity","71"},{"indoor","24.4"},{"dhw","55.4"},{"loss","2.9"},{"heat","on"},
       {"heating_enabled","on"},{"supply","40.8"},{"return","34.0"},{"energy","40.4"},
+      {"notices","07:42 · Мало соли\n07:40 · Водоочистка"},
       {"cost","444"},{"fault","off"},{"water_today","0.14"},{"water_flow","0.0"},
       {"oxidizer","99"},{"softener","71"},{"salt","30"},{"filter_in","0"},{"filter_out","0"},
       {"septic","140"},{"septic_limit","950"},
@@ -322,31 +323,64 @@ std::string Panel::weather_caption() const {
   return found == names.end() ? std::string() : found->second;
 }
 
-void Panel::update_notifications(bool connection) {
-  const float salt = num("salt");
-  const std::array<bool, 5> active{
-      !connection, state("fault") == "on", std::isfinite(salt) && salt <= 20,
-      state("ox_regen") == "on", state("so_regen") == "on"};
-  static constexpr std::array<const char *, 5> captions{
-      "Связь с HA потеряна", "Бойлерная требует внимания", "Мало соли",
-      "Промывка оксидайзера", "Регенерация умягчителя"};
-  for (size_t i = 0; i < active.size(); ++i) {
-    if (active[i] && !active_alerts_[i]) {
-      std::move_backward(notifications_.begin(), notifications_.end() - 1, notifications_.end());
-      notifications_[0] = read_clock() + " · " + captions[i];
+void Panel::update_notifications(bool connection, uint32_t now) {
+  std::array<std::string, 5> next;
+  size_t count = 0;
+  if (!connection) {
+    next[count++] = "Нет связи с Home Assistant";
+  } else {
+    std::istringstream feed(state("notices"));
+    std::string line;
+    while (count < next.size() && std::getline(feed, line)) {
+      if (!line.empty()) next[count++] = std::move(line);
+    }
+    if (!count) {
+      const float salt = num("salt");
+      if (state("fault") == "on") next[count++] = "Бойлерная требует внимания";
+      if (std::isfinite(salt) && salt <= 20) next[count++] = "Мало соли";
+      if (state("ox_regen") == "on") next[count++] = "Промывка оксидайзера";
+      if (state("so_regen") == "on") next[count++] = "Регенерация умягчителя";
     }
   }
-  active_alerts_ = active;
+  if (next != notifications_) {
+    notifications_ = std::move(next);
+    lock_notice_start_ = now;
+  }
 }
 
 void Panel::set_custom_target(int index, const std::string &entity) {
   if (index >= 0 && index < 3) {
     const auto target = entity.starts_with("ha:") ? entity.substr(3) : entity;
     const bool local = entity == "off" || entity == "relay:1" || entity == "relay:2" || entity == "relay:3";
-    custom_targets_[index] = local || allowed_target(target) ? entity : "";
+    const std::string next = local || allowed_target(target) ? entity : "";
+    if (custom_targets_[index] == next) return;
+    custom_targets_[index] = next;
+    subscribe_button_state(index);
     if (started_) refresh_indicators();
     dirty_ = true;
   }
+}
+
+void Panel::subscribe_button_state(size_t index) {
+  const auto &assignment = custom_targets_[index];
+  const std::string entity = assignment.starts_with("ha:") ? assignment.substr(3) : assignment;
+  auto &id = custom_state_ids_[index];
+  if (simulation_ || !api::global_api_server || !allowed_target(entity)) {
+    custom_states_[index].clear();
+    return;
+  }
+  if (entity == id.data() && custom_state_bound_[index]) return;
+  custom_states_[index].clear();
+  std::copy(entity.c_str(), entity.c_str() + entity.size() + 1, id.begin());
+  if (!custom_state_bound_[index]) {
+    api::global_api_server->subscribe_home_assistant_state(id.data(), nullptr, [this, index](StringRef text) {
+      if (button_assignment(index) != 4) return;
+      custom_states_[index] = text.str();
+      refresh_indicators();
+    });
+    custom_state_bound_[index] = true;
+  }
+  refresh_live_source(id.data(), nullptr);
 }
 
 void Panel::bind_appearance(text::Text *control) {
@@ -766,6 +800,7 @@ void Panel::start() {
   }, LV_EVENT_REFR_READY, display_);
   last_activity_ = millis();
   have_connection_ = connected();
+  for (size_t i = 0; i < custom_targets_.size(); ++i) subscribe_button_state(i);
   if (!simulation_ && !weather_bound_ && !weather_entity_.empty()) {
     bind_live_source(weather_now_, weather_id_, nullptr);
     bind_live_source(weather_now_temperature_, weather_id_, "temperature");
@@ -797,8 +832,9 @@ void Panel::loop() {
     have_connection_ = connection;
     forecast_requested_ = 0;
     dirty_ = true;
-    refresh_indicators();
     if (!connection) {
+      for (auto &value : custom_states_) value.clear();
+      for (auto &target : targets_) target.state.clear();
       for (auto &item : metrics_) item.state.clear();
       for (auto &item : chart_sources_) item.state.clear();
       weather_now_.state.clear();
@@ -810,6 +846,7 @@ void Panel::loop() {
         zone.send_at = zone.reply_by = zone.confirmed_at = 0;
       }
     }
+    refresh_indicators();
   }
   if (now - last_relay_poll_ >= 500) {
     last_relay_poll_ = now;
@@ -845,7 +882,7 @@ void Panel::loop() {
   }
   if (dirty_ || now - last_ui_update_ >= 900) {
     if (now - last_ui_update_ >= 90) {
-      update_notifications(connection);
+      update_notifications(connection, now);
       update_ui(now);
     }
   }

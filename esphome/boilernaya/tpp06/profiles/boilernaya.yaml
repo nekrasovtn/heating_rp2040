@@ -27,6 +27,7 @@ boiler_panel:
     - {key: energy, entity: sensor.otoplenie_energiia_za_segodnia}
     - {key: cost, entity: sensor.energiia_segodnia_rub}
     - {key: fault, entity: binary_sensor.boilernaia_est_problemy}
+    - {key: notices, entity: sensor.boilernaya_panel_notices, attribute: feed}
     - {key: water_today, entity: sensor.vodoochistka_voda_cherez_oksidaizer_za_segodnia}
     - {key: water_flow, entity: sensor.filtr_vody_flow_rate}
     - {key: oxidizer, entity: sensor.oksidaizer_resurs}
