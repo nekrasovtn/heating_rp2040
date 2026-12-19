@@ -3169,7 +3169,7 @@ function tpp06ChartReading({state, unit, device_class}) {
 }
 
 const tpp06PhotoCache = new Map();
-const tpp06PhotoUrl = id => "api/tpp06/background?device_id=" + encodeURIComponent(id);
+const tpp06PhotoUrl = (id,screen) => "api/tpp06/background?device_id=" + encodeURIComponent(id) + "&screen=" + screen;
 
 function tpp06PhotoCanvas() {
   const canvas = document.createElement("canvas");
@@ -3178,9 +3178,9 @@ function tpp06PhotoCanvas() {
   return canvas;
 }
 
-function readTpp06Photo(id) {
-  if (!tpp06PhotoCache.has(id)) tpp06PhotoCache.set(id, (async () => {
-    const response = await fetch(tpp06PhotoUrl(id));
+function readTpp06Photo(url) {
+  if (!tpp06PhotoCache.has(url)) tpp06PhotoCache.set(url, (async () => {
+    const response = await fetch(url);
     if (!response.ok) return null;
     const bytes = await response.arrayBuffer();
     if (bytes.byteLength !== 320 * 480 * 2) return null;
@@ -3197,7 +3197,7 @@ function readTpp06Photo(id) {
     ctx.putImageData(pixels,0,0);
     return canvas;
   })().catch(() => null));
-  return tpp06PhotoCache.get(id);
+  return tpp06PhotoCache.get(url);
 }
 
 async function prepareTpp06Photo(file) {
@@ -3235,20 +3235,31 @@ function drawTpp06Preview(canvas, v, charts, photo) {
     if (maxWidth === undefined) c.fillText(str,x,y);
     else c.fillText(str,x,y,maxWidth);
   };
+  const card = (x,y,w,h,r) => {
+    c.save();
+    c.globalAlpha = lock ? 1 - (v[18] ?? (light ? 10 : 18))/100 : light ? 230/255 : 210/255;
+    fill(tile,x,y,w,h,r);
+    c.restore();
+  };
+  const backdrop = lock && v[16] ? v[16] - 1 : v[1];
   let bg=base;
-  if (v[1] !== 1) {
-    bg=v[1] === 2 ? c.createLinearGradient(0,0,0,480) : c.createRadialGradient(242,146,5,157,251,298);
-    bg.addColorStop(0, v[1] === 2 ? base : light ? "#f3d9c2" : "#283c52");
-    bg.addColorStop(1, v[1] === 2 ? light ? "#e6dff0" : "#382c46" : base);
+  if (backdrop !== 1) {
+    bg=backdrop === 2 ? c.createLinearGradient(0,0,0,480) : c.createRadialGradient(242,146,5,157,251,298);
+    bg.addColorStop(0, backdrop === 2 ? base : light ? "#f3d9c2" : "#283c52");
+    bg.addColorStop(1, backdrop === 2 ? light ? "#e6dff0" : "#382c46" : base);
   }
   fill(bg,0,0,320,480,12);
-  if (v[1] === 3 && photo) {
+  if (backdrop === 3 && photo) {
     c.drawImage(photo,0,0);
     const veil = c.createLinearGradient(0,0,0,480);
     const veilColor = light ? "245,241,235" : "19,22,26";
-    veil.addColorStop(0,`rgba(${veilColor},.625)`);
-    veil.addColorStop(.5,`rgba(${veilColor},.41)`);
-    veil.addColorStop(1,`rgba(${veilColor},.625)`);
+    const transparency = lock ? v[17] ?? 40 : 40;
+    const alpha = original => transparency <= 40 ? (1-original)*transparency/40 :
+      1-original*(100-transparency)/60;
+    const edge = `rgba(${veilColor},${alpha(96/256)})`;
+    veil.addColorStop(0,edge);
+    veil.addColorStop(.5,`rgba(${veilColor},${alpha(150/256)})`);
+    veil.addColorStop(1,edge);
     fill(veil,0,0,320,480);
   }
   const plot=(x,y,w,h,seed,color) => {
@@ -3260,7 +3271,7 @@ function drawTpp06Preview(canvas, v, charts, photo) {
   };
   const historyCard=(rect,title,value,i) => {
     const [x,y,w,h]=rect, wide=w===296;
-    fill(tile,x,y,w,h,12);
+    card(x,y,w,h,12);
     plot(x+(wide?148:8),y+(wide?8:54),w-(wide?156:16),h-(wide?16:62),i,i%2?accent:cold);
     txt(title,x+9,y+19,w<100?10:13,muted,500,wide?138:w-18);
     txt(value,x+9,y+(h<65?40:48),w<115||h<65?16:23,ink,700,wide?138:w-18);
@@ -3281,7 +3292,7 @@ function drawTpp06Preview(canvas, v, charts, photo) {
     if (condition==="snowy") [12,23,34].forEach(a=>shape(a,32,4,4,2,cold));
   };
   const forecastStrip=y=>{
-    fill(tile,12,y,296,103,14);
+    card(12,y,296,103,14);
     txt("Ближайшие часы",24,y+19,13,muted);
     [["08:00","partlycloudy","1,0°"],["09:00","cloudy","0,3°"],
       ["10:00","snowy","−1,2°"],["11:00","cloudy","−1,6°"]].forEach(([time,condition,reading],i)=>{
@@ -3309,10 +3320,10 @@ function drawTpp06Preview(canvas, v, charts, photo) {
     } else {
       if (v[4]) txt("18 декабря",160,48,17,muted,500,undefined,"center");
       txt("07:42",160,123,65,ink,700,undefined,"center");
-      fill(tile,45,145,230,34,17);
+      card(45,145,230,34,17);
       fill(accent,61,158,8,8,4);
       txt("Котёл греет",77,169,14,ink);
-      fill(tile,12,195,296,148,18);
+      card(12,195,296,148,18);
     }
     const values=["1,0°","24,4°","2,9 кВт","100 м³/ч","12,8 кВт·ч","0,46 м³","3,2 м/с","71%","1,0°"];
     charts.forEach(({id,name,unit},i)=>{
@@ -3323,7 +3334,7 @@ function drawTpp06Preview(canvas, v, charts, photo) {
         historyCard(TPP06_FEATURED_RECTS[i],title,reading,source);
       } else if (weather) {
         const x=12+i%2*152, y=260+Math.floor(i/2)*45;
-        fill(tile,x,y,144,41,9);
+        card(x,y,144,41,9);
         txt(title,x+8,y+16,13,muted,500,128);
         txt(reading,x+136,y+35,14,color,700,128,"right");
       } else {
@@ -3333,9 +3344,9 @@ function drawTpp06Preview(canvas, v, charts, photo) {
         txt(reading,x+67,y+48,23,color,700,118,"center");
       }
     });
-    fill(tile,12,351,296,63,12); txt("Септик · сегодня",23,377,14,muted); txt("415 / 950 л",216,377,14);
+    card(12,351,296,63,12); txt("Септик · сегодня",23,377,14,muted); txt("415 / 950 л",216,377,14);
     fill(muted,23,395,274,8,4); fill("#66b991",23,395,120,8,4);
-    fill(tile,12,422,296,44,12); txt("07:42 · Мало соли",23,448,14,muted);
+    card(12,422,296,44,12); txt("07:42 · Мало соли",23,448,14,muted);
   } else {
     txt(["Сводка","Климат","Системы"][v[2]],14,31,23,ink,700); txt("07:42",264,23,15,ink);
     const names=["В доме","На улице","Дом теряет","Бойлер","Вентиляция","Вода"], vals=["24,4°","1,0°","2,9 кВт","55,4°","100 м³/ч","0,46 м³"];
@@ -3346,19 +3357,19 @@ function drawTpp06Preview(canvas, v, charts, photo) {
       [[12,262],[164,262],[12,345],[164,345]].forEach(([x,y],i)=>historyCard([x,y,144,75],
         i===3?"Энергия":names[3+i],i===3?"12,8 кВт·ч":vals[3+i],i));
     } else if (v[2]===1) {
-      fill(tile,12,53,296,136,18);
+      card(12,53,296,136,18);
       txt("В ДОМЕ",28,80,14,muted);
       txt(vals[0],27,140,65,ink,700);
       fill(accent,29,160,8,8,4);
       txt("Отопление работает",46,170,14,muted);
-      fill(tile,12,201,296,102,14);
+      card(12,201,296,102,14);
       txt("НА УЛИЦЕ",27,224,14,muted);
       txt(vals[1],26,265,36,ink,700);
       weatherIcon(221,212,64,51,"partlycloudy");
       txt("Ветер 2,8 м/с · Влажность 71%",27,289,14,muted);
       forecastStrip(315);
     } else {
-      fill(tile,12,53,296,365,18);
+      card(12,53,296,365,18);
       [["Отопление","Температура подачи","40,8°",accent],
         ["Горячая вода","Температура в бойлере",vals[3],"#edb96a"],["Вентиляция","Расход вытяжки",vals[4],cold],
         ["Водоснабжение","Расход за сегодня",vals[5],"#66b991"],["Энергия","Потребление за сегодня","12,8 кВт·ч",accent]]
@@ -3376,11 +3387,25 @@ function drawTpp06Preview(canvas, v, charts, photo) {
   fill(`rgba(0,0,0,${shade})`,0,0,320,480,12);
 }
 
+function tpp06PhotoField(screen, supported) {
+  const available = supported && S.ha.tpp06_photo_services?.[screen];
+  const minimum = screen === "lock" ? "0.5.8" : "0.5.7";
+  const hint = available ? "JPG, PNG или WebP. Изображение кадрируется по центру." :
+    !supported ? `Нужна панель TPP06 с прошивкой ${minimum} на связи.` :
+    "Загрузка пока недоступна. Проверьте подключение панели в ESPHome.";
+  return `<label class="field"><span>${screen === "lock" ? "Фото заставки" : "Фото главного экрана"}</span>
+    <input type="file" accept="image/jpeg,image/png,image/webp" data-tpp06-photo="${screen}" ${available?"":"disabled"}>
+    <small data-tpp06-photo-status="${screen}">${hint}</small>
+  </label>`;
+}
+
 function secTpp06Appearance() {
   const entity = S.ha.tpp06_entities?.appearance, raw = S.ha.states[entity]?.state || "";
-  if (!/^\d+(,\d+){15}$/.test(raw))
-    return `<div class="hint">Для оформления нужна панель TPP06 с версией 0.5.0 на связи.</div>`;
-  const values = raw.split(",").map(Number);
+  if (!/^\d+(,\d+){15}((,\d+){3})?$/.test(raw))
+    return `<section class="ccard"><h3>Фон заставки</h3>${tpp06PhotoField("lock", false)}
+      <p class="hint">Прозрачность станет доступна, когда панель передаст настройки оформления.</p>
+      <button type="button" class="secondary" data-tpp06-refresh>Обновить статус панели</button></section>`;
+  const values = raw.split(",").map(Number), lockSettings = values.length === 19;
   const sensors = (S.ha.candidates?.tpp06_sensors || []).map(item => ({...item,state:tpp06ChartReading(item)}));
   const field = (i,title,options) => `<label class="brow"><span>${title}</span>${select(i,values[i],
     options.map((name,id)=>typeof name==="object"?name:{id,name}),undefined,"data-tpp06-appearance")}</label>`;
@@ -3403,7 +3428,9 @@ function secTpp06Appearance() {
       ${source.available ? `<label class="field"><span>Название на экране</span><input type="text" maxlength="96" data-tpp06-chart-name
         value="${esc(name)}" placeholder="${esc(canName ? defaultName : "Для встроенного графика нужна прошивка 0.5.2")}" ${canName ? "" : "disabled"}></label>` : ""}</details>`;
   };
-  const range = (i,title,min,max) => `<label class="brow"><span>${title}</span><input type="range" min="${min}" max="${max}" value="${values[i]}" data-tpp06-appearance="${i}"></label>`;
+  const range = (i,title,min,max) => `<label class="brow"><span>${title}
+    ${i>=17?` <output data-tpp06-percent="${i}">${values[i]}%</output>`:""}</span>
+    <input type="range" min="${min}" max="${max}" value="${values[i]}" data-tpp06-appearance="${i}"></label>`;
   const canvas = kind => `<canvas width="320" height="480" data-tpp06-preview="${kind}" aria-label="Предпросмотр"
     style="width:min(100%,240px);height:auto;display:block;margin:0 auto 12px;border-radius:12px"></canvas>`;
   const zoneNames = S.ha.options?.zone_names || {}, inactive = new Set((S.ha.options?.inactive_zones || []).map(String));
@@ -3418,20 +3445,22 @@ function secTpp06Appearance() {
       ${field(2,"Компоновка сводки",["Сводка","Климат",S.ha.tpp06_photo_supported?"Системы":"Схема"])}${field(10,"Домашняя страница",TPP06_HOME)}
       ${field(11,"Термостат по свайпу",favorites)}${field(0,"Цветовая тема",["Графит","Тёплая"])}
       ${field(1,"Фон",["Свечение","Однотонный","Градиент",...(S.ha.tpp06_photo_supported?["Своё фото"]:[])])}
-      ${S.ha.tpp06_photo_supported ? `<label class="field"><span>Изображение для фона</span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" data-tpp06-photo ${S.ha.tpp06_photo_service?"":"disabled"}>
-        <small data-tpp06-photo-status>${S.ha.tpp06_photo_service?"JPG, PNG или WebP. Изображение кадрируется по центру.":"Для загрузки фото панель должна быть онлайн."}</small>
-      </label>` : ""}${range(12,"Яркость экрана",15,100)}
+      ${tpp06PhotoField("home",S.ha.tpp06_photo_supported)}${range(12,"Яркость экрана",15,100)}
     </section>
     <section class="ccard"><h3>Экран блокировки</h3>${canvas("lock")}
       ${field(3,"Компоновка",S.ha.tpp06_photo_supported ? ["Прогноз","Выделенный график","Статус дома"] :
         ["Погода","Выделенный график","Дом"])}
+      <h4>Фон заставки</h4>
+      ${lockSettings ? field(16,"Фон",["Как на главном экране","Свечение","Однотонный","Градиент","Своё фото"]) : ""}
+      ${tpp06PhotoField("lock",lockSettings)}
+      ${S.ha.tpp06_photo_services?.lock?"":'<button type="button" class="secondary" data-tpp06-refresh>Обновить статус панели</button>'}
+      ${lockSettings ? range(17,"Прозрачность фото",0,100) + range(18,"Прозрачность карточек",0,100) : ""}
       ${[1,2,3,4].map(chartField).join("")}
       ${field(4,"Дата",["Скрыта","Показана"])}${field(5,"Анимации",["Выключены","Включены"])}
       ${range(13,"Яркость в ожидании",1,100)}${field(14,"Таймер блокировки",timeouts)}
       ${field(15,"В ожидании",["Показывать часы","Гасить экран"])}
     </section></div>
-    ${S.ha.tpp06_photo_supported?"":'<div class="hint">Для новых компоновок, предпросмотра и загрузки фото обновите TPP06 до 0.5.7.</div>'}
+    ${S.ha.tpp06_photo_supported?"":'<div class="hint">Для новых компоновок и предпросмотра обновите TPP06.</div>'}
     <div class="row"><button type="submit">Сохранить оформление</button></div></form>`;
 }
 
@@ -3500,6 +3529,19 @@ function render() {
     const skip = panelAccess.querySelector("[data-tpp06-skip]");
     if (skip) skip.onclick = () => { skippedTpp06Access = id; $("#next").click(); };
   }
+  const statusRefresh = app.querySelector("[data-tpp06-refresh]");
+  if (statusRefresh) statusRefresh.onclick = async () => {
+    statusRefresh.disabled = true;
+    try {
+      const updated = await api("api/state?light=1");
+      if (updated.error) throw new Error(updated.error);
+      S.ha = updated.ha;
+      render();
+    } catch (e) {
+      toast(e.message, true);
+      statusRefresh.disabled = false;
+    }
+  };
   const appearance = $("#tpp06-appearance-form");
   if (appearance) {
     const fields = [...appearance.querySelectorAll("[data-tpp06-appearance]")];
@@ -3528,9 +3570,15 @@ function render() {
       }
       return {current, charts};
     };
-    const photoId = S.ha.devices.tpp06_device.id, upload = appearance.querySelector("[data-tpp06-photo]");
-    const photoStatus = appearance.querySelector("[data-tpp06-photo-status]");
-    let savedPhoto, pendingPhoto;
+    const photoId = S.ha.devices.tpp06_device.id;
+    const photos = Object.fromEntries([...appearance.querySelectorAll("[data-tpp06-photo]")].map(input => {
+      const screen = input.dataset.tpp06Photo;
+      return [screen,{input, url:tpp06PhotoUrl(photoId,screen), field:fields.find(field =>
+        Number(field.dataset.tpp06Appearance) === (screen === "lock" ? 16 : 1)),
+        choice:screen === "lock" ? 4 : 3, status:appearance.querySelector(`[data-tpp06-photo-status="${screen}"]`)}];
+    }));
+    const button = appearance.querySelector('button[type="submit"]');
+    let photosLoading = 0;
     const draw = () => {
       const {current, charts} = settings();
       for (const {row,slot,name} of chartRows) {
@@ -3544,49 +3592,66 @@ function render() {
       appearance.querySelectorAll("[data-tpp06-preview]").forEach(canvas => {
         const unchanged = canvas.dataset.tpp06Preview === "lock" ? current[3] === 1 : current[2] === 0;
         canvas.style.display = unchanged || S.ha.tpp06_photo_supported ? "block" : "none";
-        if (canvas.style.display !== "none") drawTpp06Preview(canvas, current, charts, pendingPhoto?.canvas || savedPhoto);
+        const photo = canvas.dataset.tpp06Preview === "lock" && current[16] === 4 ? photos.lock : photos.home;
+        if (canvas.style.display !== "none") drawTpp06Preview(canvas, current, charts, photo.pending?.canvas || photo.saved);
+      });
+      appearance.querySelectorAll("[data-tpp06-percent]").forEach(output => {
+        output.value = current[+output.dataset.tpp06Percent] + "%";
       });
     };
     appearance.oninput = ev => { if (!ev.target.hasAttribute("data-filter")) draw(); };
-    if (upload) {
-      readTpp06Photo(photoId).then(photo => { savedPhoto = photo; if (appearance.isConnected) draw(); });
-      upload.onchange = async () => {
-        if (!upload.files.length) return;
-        const button = appearance.querySelector('button[type="submit"]');
-        button.disabled = true;
+    for (const photo of Object.values(photos)) {
+      if (!photo.field) continue;
+      readTpp06Photo(photo.url).then(saved => {
+        photo.saved = saved;
+        if (appearance.isConnected) draw();
+      });
+      if (photo.input.disabled) continue;
+      photo.input.onchange = async () => {
+        if (!photo.input.files.length) return;
+        photosLoading++;
+        button.disabled = photo.input.disabled = true;
         try {
-          pendingPhoto = await prepareTpp06Photo(upload.files[0]);
-          appearance.querySelector('[data-tpp06-appearance="1"]').value = "3";
-          photoStatus.textContent = "Фото показано в предпросмотре. Нажмите «Сохранить оформление».";
+          photo.pending = await prepareTpp06Photo(photo.input.files[0]);
+          photo.field.value = photo.choice;
+          photo.status.textContent = "Фото показано в предпросмотре. Нажмите «Сохранить оформление».";
           draw();
         } catch (e) {
-          upload.value = "";
+          photo.input.value = "";
           toast(e.message || "Не удалось открыть изображение", true);
-        } finally { button.disabled = false; }
+        } finally {
+          photo.input.disabled = false;
+          button.disabled = --photosLoading > 0;
+        }
       };
     }
     appearance.onsubmit = async ev => {
       ev.preventDefault();
-      const button = appearance.querySelector('button[type="submit"]');
       if (button.disabled) return;
       const {current, charts} = settings();
       const controls = [...appearance.querySelectorAll("button:enabled,input:enabled,select:enabled")];
       controls.forEach(control => control.disabled = true);
       try {
-        if (pendingPhoto) {
-          photoStatus.textContent = "Загружаем фото на панель…";
-          const response = await fetch(tpp06PhotoUrl(photoId), {method:"POST",
-            headers:{"Content-Type":"application/octet-stream"}, body:pendingPhoto.bytes});
+        for (const photo of Object.values(photos)) {
+          if (!photo.field) continue;
+          const index = +photo.field.dataset.tpp06Appearance;
+          if (current[index] === photo.choice && !photo.pending && !photo.saved &&
+              +appearanceState.state.split(",")[index] !== photo.choice)
+            throw new Error(index === 16 ? "Сначала выберите фото заставки" : "Сначала выберите фото главного экрана");
+        }
+        for (const photo of Object.values(photos)) {
+          if (!photo.pending) continue;
+          photo.status.textContent = "Загружаем фото на панель…";
+          const response = await fetch(photo.url, {method:"POST",
+            headers:{"Content-Type":"application/octet-stream"}, body:photo.pending.bytes});
           const result = await response.json();
           if (!result.ok) throw new Error(result.error);
-          savedPhoto = pendingPhoto.canvas;
-          tpp06PhotoCache.set(photoId, Promise.resolve(savedPhoto));
-          pendingPhoto = null;
-          upload.value = "";
-          photoStatus.textContent = "Фото сохранено на панели.";
+          photo.saved = photo.pending.canvas;
+          tpp06PhotoCache.set(photo.url, Promise.resolve(photo.saved));
+          photo.pending = null;
+          photo.input.value = "";
+          photo.status.textContent = "Фото сохранено на панели.";
         }
-        if (current[1]===3 && !savedPhoto && appearanceState.state.split(",")[1]!=="3")
-          throw new Error("Сначала выберите изображение для фона");
         const value = current.join(",");
         if (value !== appearanceState.state)
           appearanceState.state = await api("api/tpp06/entities", {key:"appearance", value, device_id:photoId});
@@ -3601,7 +3666,9 @@ function render() {
         }
         toast("Настройки экрана сохранены");
       } catch (e) {
-        if (pendingPhoto) photoStatus.textContent = "Фото не загружено. Сохраните оформление ещё раз.";
+        for (const photo of Object.values(photos)) {
+          if (photo.pending) photo.status.textContent = "Фото ещё не сохранено на панели.";
+        }
         toast(e.message, true);
       } finally { controls.forEach(control => control.disabled = false); draw(); }
     };

@@ -41,19 +41,20 @@ bool Panel::write_integer(const std::string &path, int value) const {
   return ok;
 }
 
-std::string Panel::background_file() const {
-  return simulation_ ? "simulator-background.rgb565" : "/data/tpp06-cutter/esphome/boilernaya-background.rgb565";
+std::string Panel::background_file(bool lock) const {
+  std::string file = simulation_ ? "simulator-background" : "/data/tpp06-cutter/esphome/boilernaya-background";
+  return file + (lock ? "-lock.rgb565" : ".rgb565");
 }
 
-bool Panel::write_background(int offset, const std::string &data) {
+bool Panel::write_background(bool lock, int offset, const std::string &data) {
   constexpr size_t total = WIDTH * HEIGHT * sizeof(uint16_t);
   constexpr size_t chunk = 6144;
   if (offset < 0 || size_t(offset) >= total || offset % chunk != 0 ||
-      (offset != 0 && size_t(offset) != photo_written_) || data.size() != chunk * 4 / 3)
+      (offset != 0 && size_t(offset) != photo_written_[lock]) || data.size() != chunk * 4 / 3)
     return false;
   std::array<uint8_t, chunk> decoded;
   if (base64_decode(data, decoded.data(), decoded.size()) != decoded.size()) return false;
-  const auto file = background_file();
+  const auto file = background_file(lock);
   const auto temp = file + ".tmp";
   const int fd = ::open(temp.c_str(), O_WRONLY | O_CLOEXEC | (offset ? 0 : O_CREAT | O_TRUNC), 0600);
   if (fd < 0) return false;
@@ -63,14 +64,18 @@ bool Panel::write_background(int offset, const std::string &data) {
   if (::close(fd) != 0) ok = false;
   if (!ok) return false;
   if (!complete) {
-    photo_written_ = size_t(offset) + chunk;
+    photo_written_[lock] = size_t(offset) + chunk;
     return true;
   }
-  photo_written_ = 0;
+  photo_written_[lock] = 0;
   if (::rename(temp.c_str(), file.c_str()) != 0) return false;
-  photo_available_ = true;
-  photo_palette_ = -1;
-  if (started_ && settings_.background == 3) navigate(page_);
+  photo_available_[lock] = true;
+  for (auto &photo : photo_cache_)
+    if (photo.separate == lock) photo.theme = -1;
+  const bool standby = page_ == Page::STANDBY;
+  const bool visible = lock ? standby && settings_.lock_background == 4 :
+      settings_.background == 3 && (!standby || settings_.lock_background == 0);
+  if (started_ && visible) navigate(page_);
   return true;
 }
 
@@ -90,6 +95,11 @@ void Panel::load_settings() {
   if (version >= 3 && !(input >> candidate.lock_charts[1])) return;
   if (version >= 4 && !(input >> candidate.lock_charts[2] >> candidate.lock_charts[3])) return;
   if (version >= 5 && !(input >> candidate.background >> candidate.home_layout >> candidate.lock_layout)) return;
+  candidate.lock_card_transparency = candidate.theme ? 10 : 18;
+  // Version 5 readers ignore the optional trailing fields, including after a rollback.
+  if (version == 5 && input >> std::ws && !input.eof() &&
+      !(input >> candidate.lock_background >> candidate.lock_photo_transparency >> candidate.lock_card_transparency))
+    return;
   if (version == 2 && candidate.lock_charts[0] == 8) candidate.lock_charts[0] = 0;
   candidate.home = std::clamp(candidate.home, 0, int(DASHBOARDS.size()) - 1);
   candidate.favorite = std::clamp(candidate.favorite, 0, std::max(0, int(zones_.size()) - 1));
@@ -99,9 +109,13 @@ void Panel::load_settings() {
       candidate.lock_charts[i] = defaults.lock_charts[i];
   candidate.show_date = candidate.show_date != 0;
   candidate.animations = candidate.animations != 0;
-  candidate.background = std::clamp(candidate.background, 0, photo_available_ ? 3 : 2);
+  candidate.background = std::clamp(candidate.background, 0, photo_available_[0] ? 3 : 2);
   candidate.home_layout = std::clamp(candidate.home_layout, 0, 2);
   candidate.lock_layout = std::clamp(candidate.lock_layout, 0, 2);
+  candidate.lock_background = std::clamp(candidate.lock_background, 0, 4);
+  if (candidate.lock_background == 4 && !photo_available_[1]) candidate.lock_background = 0;
+  candidate.lock_photo_transparency = std::clamp(candidate.lock_photo_transparency, 0, 100);
+  candidate.lock_card_transparency = std::clamp(candidate.lock_card_transparency, 0, 100);
   for (int &mapping : candidate.quick) mapping = std::clamp(mapping, 0, int(targets_.size()) + 6);
   candidate.brightness = std::clamp(candidate.brightness, 15, 100);
   candidate.dim = std::clamp(candidate.dim, 1, candidate.brightness);
@@ -116,13 +130,14 @@ void Panel::save_settings() {
   const std::string file = simulation_ ? "simulator-settings.ini" : SETTINGS_FILE;
   const std::string temp = file + ".tmp";
   char data[160];
-  int size = snprintf(data, sizeof(data), "%u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+  int size = snprintf(data, sizeof(data), "%u %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
       SETTINGS_VERSION, settings_.theme, settings_.home, settings_.brightness, settings_.dim,
       settings_.timeout, settings_.standby_mode, settings_.assignment[0], settings_.assignment[1],
       settings_.assignment[2], settings_.favorite, settings_.lock_charts[0],
       settings_.show_date, settings_.animations, settings_.quick[0], settings_.quick[1], settings_.quick[2],
       settings_.lock_charts[1], settings_.lock_charts[2], settings_.lock_charts[3],
-      settings_.background, settings_.home_layout, settings_.lock_layout);
+      settings_.background, settings_.home_layout, settings_.lock_layout,
+      settings_.lock_background, settings_.lock_photo_transparency, settings_.lock_card_transparency);
   int fd = ::open(temp.c_str(), O_WRONLY | O_TRUNC | O_CREAT | O_CLOEXEC, 0600);
   if (fd < 0) {
     ESP_LOGW(TAG, "Settings could not be opened");

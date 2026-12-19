@@ -9,7 +9,7 @@ esphome:
   compile_process_limit: 4
   project:
     name: nekrasovtn.tpp06-boilernaya
-    version: 0.5.7
+    version: 0.5.8
   on_boot:
     priority: -100
     then:
@@ -21,7 +21,7 @@ esphome:
           id(panel).set_daily_forecast_sender([](std::string entity) {
             id(fetch_hourly_forecast).execute(std::move(entity), "daily");
           });
-          id(panel_node_name).publish_state("${panel_name}");
+          id(panel_node_name).publish_state(App.get_name());
           id(panel).start();
 
 host:
@@ -45,8 +45,16 @@ api:
         data: string
       then:
         - api.respond:
-            success: !lambda return id(panel).write_background(offset, data);
+            success: !lambda return id(panel).write_background(false, offset, data);
             error_message: "Не удалось записать фото на TPP06"
+    - action: panel_lock_background
+      variables:
+        offset: int
+        data: string
+      then:
+        - api.respond:
+            success: !lambda return id(panel).write_background(true, offset, data);
+            error_message: "Не удалось записать фото заставки на TPP06"
 
 text_sensor:
   - platform: template

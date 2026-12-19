@@ -358,12 +358,13 @@ async def collect() -> dict:
     panel_entities = tpp06_entity_ids(ents, devices.get(TPP06_DEVICE))
     panel_version = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:\s|$)", dev_sw.get(devices.get(TPP06_DEVICE)) or "")
     panel_version = tuple(map(int, panel_version.groups())) if panel_version else (0, 0, 0)
-    panel_configurable = panel_version >= (0, 4, 0)
-    panel_node_entity = by_dev.get(devices.get(TPP06_DEVICE) or "", {}).get(TPP06_NODE)
-    if not panel_node_entity:
+    panel_configurable = panel_version >= (0, 4, 0) or bool(panel_entities)
+    panel_id = devices.get(TPP06_DEVICE)
+    panel_node_entity = by_dev.get(panel_id or "", {}).get(TPP06_NODE)
+    if panel_id and not panel_node_entity:
         panel_node_entity = next((e["entity_id"] for e in ents
-                                 if e.get("device_id") == devices.get(TPP06_DEVICE)
-                                 and e.get("platform") == "esphome" and e.get("disabled_by") is None
+                                 if e.get("device_id") == panel_id and e.get("platform") == "esphome"
+                                 and e["entity_id"].startswith("sensor.") and e.get("disabled_by") is None
                                  and (e.get("original_name") or "").endswith("Узел TPP06")), None)
     if panel_node_entity:
         want.add(panel_node_entity)
@@ -414,11 +415,16 @@ async def collect() -> dict:
         elif dom in ("media_player", "weather"):
             cand[dom].append(row)
     services = await ha.call({"type": "get_services"})
-    panel_node = st.get(panel_node_entity, {}).get("state", "")
-    photo_service = panel_node.replace("-", "_") + "_panel_background"
-    if (panel_version < (0, 5, 7) or not re.fullmatch(r"[a-z0-9-]{1,63}", panel_node)
-            or photo_service not in services.get("esphome", {})):
-        photo_service = None
+    panel_node = st.get(panel_node_entity, {}).get("state") or ""
+    photo_services = {}
+    if re.fullmatch(r"[a-z0-9-]{1,63}", panel_node):
+        actions = services.get("esphome", {})
+        for screen, action in (("home", "panel_background"), ("lock", "panel_lock_background")):
+            name = panel_node.replace("-", "_") + "_" + action
+            if name in actions:
+                photo_services[screen] = name
+    appearance = st.get(panel_entities.get("appearance"), {}).get("state") or ""
+    lock_appearance = bool(re.fullmatch(r"[0-9]+(?:,[0-9]+){18}", appearance))
     cand["notify"] = [{"entity_id": n, "name": n} for n in sorted(services.get("notify", {}))
                       if n not in ("notify", "persistent_notification", "send_message")]
     for k in cand:
@@ -434,8 +440,9 @@ async def collect() -> dict:
         "maps": maps,
         "tpp06_entities": panel_entities,
         "tpp06_configurable": panel_configurable,
-        "tpp06_photo_supported": panel_version >= (0, 5, 7),
-        "tpp06_photo_service": photo_service,
+        "tpp06_photo_supported": panel_version >= (0, 5, 7) or bool(photo_services),
+        "tpp06_lock_appearance": lock_appearance or panel_version >= (0, 5, 8) or "lock" in photo_services,
+        "tpp06_photo_services": photo_services,
         "tpp06_builtin_chart_names": panel_version >= (0, 5, 2),
         "groups": groups,
         "esp": {role: {"device_id": d, "name": esphome_devs.get(d), "orig": dev_orig.get(d), "sw": dev_sw.get(d)}
@@ -1695,10 +1702,13 @@ async def api_tpp06_entities(req):
             return fail("Выбранная панель изменилась. Откройте настройки заново", 409)
         kind = TPP06_ENTITY_FIELDS[key][1]
         if kind == "appearance":
-            if not re.fullmatch(r"\d{1,4}(?:,\d{1,4}){15}", value):
+            if not re.fullmatch(r"[0-9]{1,4}(?:,[0-9]{1,4}){15}(?:(?:,[0-9]{1,4}){3})?", value):
                 return fail("Проверьте параметры оформления")
             parts = [int(part) for part in value.split(",")]
-            limits = (1, 3 if info["tpp06_photo_supported"] else 2, 2, 2, 1, 1, 8, 8, 8, 8, 6, 7, 100, 100, 1800, 1)
+            if len(parts) == 19 and not info.get("tpp06_lock_appearance"):
+                return fail("Для настройки заставки обновите TPP06 до 0.5.8")
+            limits = (1, 3 if info["tpp06_photo_supported"] else 2, 2, 2, 1, 1, 8, 8, 8, 8, 6, 7,
+                      100, 100, 1800, 1, 4, 100, 100)
             if (any(part > limit for part, limit in zip(parts, limits)) or parts[12] < 15
                     or not 1 <= parts[13] <= parts[12] or parts[14] not in {0, 15, 30, 60, 120, 300, 600, 900, 1800}):
                 return fail("Проверьте параметры оформления")
@@ -1748,7 +1758,11 @@ async def api_tpp06_background(req):
     device_id = req.query.get("device_id", "")
     if not re.fullmatch(r"[a-f0-9]{32}", device_id):
         return fail("Панель не выбрана")
-    path = f"/data/tpp06-background-{device_id}.rgb565"
+    screen = req.query.get("screen", "home")
+    if screen not in {"home", "lock"}:
+        return fail("Неизвестный экран")
+    suffix = "-lock" if screen == "lock" else ""
+    path = f"/data/tpp06-background-{device_id}{suffix}.rgb565"
     try:
         info = await collect()
         if (info["devices"].get(TPP06_DEVICE) or {}).get("id") != device_id:
@@ -1760,9 +1774,9 @@ async def api_tpp06_background(req):
         payload = await req.read()
         if len(payload) != TPP06_PHOTO_BYTES:
             return fail("Проверьте размер изображения")
-        service = info.get("tpp06_photo_service")
+        service = info["tpp06_photo_services"].get(screen)
         if not service:
-            return fail("Для загрузки фото нужна панель TPP06 с версией 0.5.7 на связи", 409)
+            return fail("Проверьте прошивку и подключение TPP06 в ESPHome. Для фото заставки нужна версия 0.5.8", 409)
         async with _tpp06_photo_lock:
             for offset in range(0, len(payload), TPP06_PHOTO_CHUNK):
                 chunk = payload[offset:offset + TPP06_PHOTO_CHUNK]

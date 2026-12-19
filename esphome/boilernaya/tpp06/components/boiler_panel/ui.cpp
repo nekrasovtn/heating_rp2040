@@ -64,45 +64,60 @@ int percent(float value) {
 
 const ColorTheme &Panel::theme() const { return settings_.theme ? WARM : GRAPHITE; }
 
-bool Panel::load_background_photo() {
-  if (!photo_available_) return false;
-  if (photo_palette_ == settings_.theme) return true;
-  std::ifstream input(background_file(), std::ios::binary);
-  background_photo_.resize(WIDTH * HEIGHT);
-  const auto size = background_photo_.size() * sizeof(uint16_t);
-  if (!input.read(reinterpret_cast<char *>(background_photo_.data()), size)) return false;
+const lv_image_dsc_t *Panel::load_background_photo(bool lock, bool separate) {
+  if (!photo_available_[separate]) return nullptr;
+  auto &photo = photo_cache_[lock];
+  const int transparency = lock ? settings_.lock_photo_transparency : 40;
+  if (photo.theme == settings_.theme && photo.transparency == transparency && photo.separate == separate)
+    return &photo.image;
+  std::ifstream input(background_file(separate), std::ios::binary);
+  photo.pixels.resize(WIDTH * HEIGHT);
+  const auto size = photo.pixels.size() * sizeof(uint16_t);
+  if (!input.read(reinterpret_cast<char *>(photo.pixels.data()), size)) {
+    photo.theme = -1;
+    return nullptr;
+  }
   const auto base = theme().background;
   for (int y = 0; y < HEIGHT; ++y) {
-    const int weight = 96 + std::min(y, HEIGHT - 1 - y) * 55 / (HEIGHT / 2);
+    const int original = 96 + std::min(y, HEIGHT - 1 - y) * 55 / (HEIGHT / 2);
+    const int weight = transparency <= 40 ? 256 - (256 - original) * transparency / 40 :
+                                          original * (100 - transparency) / 60;
     for (int x = 0; x < WIDTH; ++x) {
-      auto &pixel = background_photo_[y * WIDTH + x];
+      auto &pixel = photo.pixels[y * WIDTH + x];
       const uint32_t color = ((pixel & 0xf800) << 8) | ((pixel & 0x07e0) << 5) | ((pixel & 0x001f) << 3);
       const auto shaded = mix_color(base, color, weight);
       pixel = ((shaded >> 8) & 0xf800) | ((shaded >> 5) & 0x07e0) | ((shaded >> 3) & 0x001f);
     }
   }
-  photo_image_ = {};
-  photo_image_.header.magic = LV_IMAGE_HEADER_MAGIC;
-  photo_image_.header.cf = LV_COLOR_FORMAT_RGB565;
-  photo_image_.header.w = WIDTH;
-  photo_image_.header.h = HEIGHT;
-  photo_image_.header.stride = WIDTH * 2;
-  photo_image_.data_size = size;
-  photo_image_.data = reinterpret_cast<const uint8_t *>(background_photo_.data());
-  photo_palette_ = settings_.theme;
-  return true;
+  photo.image = {};
+  photo.image.header.magic = LV_IMAGE_HEADER_MAGIC;
+  photo.image.header.cf = LV_COLOR_FORMAT_RGB565;
+  photo.image.header.w = WIDTH;
+  photo.image.header.h = HEIGHT;
+  photo.image.header.stride = WIDTH * 2;
+  photo.image.data_size = size;
+  photo.image.data = reinterpret_cast<const uint8_t *>(photo.pixels.data());
+  photo.theme = settings_.theme;
+  photo.transparency = transparency;
+  photo.separate = separate;
+  return &photo.image;
 }
 
 void Panel::render_background() {
   const auto &t = theme();
+  const bool lock = page_ == Page::STANDBY;
+  const int background = lock && settings_.lock_background > 0 ? settings_.lock_background - 1 : settings_.background;
   lv_obj_set_style_bg_color(screen_, lv_color_hex(t.background), 0);
   lv_obj_set_style_bg_opa(screen_, LV_OPA_COVER, 0);
-  if (settings_.background == 1) return;
-  if (settings_.background == 3 && load_background_photo()) {
-    lv_obj_set_style_bg_image_src(screen_, &photo_image_, 0);
-    return;
+  if (background == 1) return;
+  if (background == 3) {
+    const auto *image = load_background_photo(lock, lock && settings_.lock_background == 4);
+    if (image) {
+      lv_obj_set_style_bg_image_src(screen_, image, 0);
+      return;
+    }
   }
-  if (settings_.background == 2) {
+  if (background == 2) {
     lv_obj_set_style_bg_grad_color(screen_, lv_color_hex(t.glows[1]), 0);
     lv_obj_set_style_bg_grad_dir(screen_, LV_GRAD_DIR_VER, 0);
     return;
@@ -162,7 +177,9 @@ lv_obj_t *Panel::card(lv_obj_t *parent, int x, int y, int w, int h, int radius) 
   lv_obj_set_size(object, w, h);
   lv_obj_set_style_radius(object, radius, 0);
   lv_obj_set_style_bg_color(object, lv_color_hex(theme().surface), 0);
-  lv_obj_set_style_bg_opa(object, settings_.theme ? 230 : 210, 0);
+  const auto opacity = page_ == Page::STANDBY ? (100 - settings_.lock_card_transparency) * LV_OPA_COVER / 100 :
+                                               settings_.theme ? 230 : 210;
+  lv_obj_set_style_bg_opa(object, opacity, 0);
   lv_obj_set_style_border_width(object, 1, 0);
   lv_obj_set_style_border_color(object, lv_color_hex(theme().edge), 0);
   lv_obj_set_style_border_opa(object, 185, 0);
@@ -1301,7 +1318,7 @@ void Panel::handle_action(int action) {
     case DISPLAY_OPTIONS:navigate(Page::DISPLAY_SETTINGS);break;
     case LOCK_OPTIONS:navigate(Page::LOCK_SETTINGS);break;
     case CLOSE_QUICK:navigate(overlay_return_);break;
-    case NEXT_BACKGROUND:settings_.background=(settings_.background+1)%(photo_available_ ? 4 : 3);settings_changed();navigate(page_);break;
+    case NEXT_BACKGROUND:settings_.background=(settings_.background+1)%(photo_available_[0] ? 4 : 3);settings_changed();navigate(page_);break;
     case NEXT_HOME_LAYOUT:settings_.home_layout=(settings_.home_layout+1)%3;settings_changed();navigate(page_);break;
     case NEXT_LOCK_LAYOUT:settings_.lock_layout=(settings_.lock_layout+1)%3;settings_changed();navigate(page_);break;
     case BUTTON_SETTINGS:navigate(Page::BUTTONS);break;

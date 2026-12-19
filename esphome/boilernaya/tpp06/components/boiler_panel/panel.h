@@ -86,7 +86,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void set_chart_entity(size_t slot, const std::string &value);
   void bind_appearance(text::Text *control);
   void set_appearance(const std::string &value);
-  bool write_background(int offset, const std::string &data);
+  bool write_background(bool lock, int offset, const std::string &data);
   void set_temperature_sender(std::function<void(int, int, std::string, float)> sender) { temperature_sender_ = std::move(sender); }
   void temperature_failed(int index, int request, const std::string &error);
   void temperature_accepted(int index, int request);
@@ -131,6 +131,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   struct Settings {
     int theme{0}, home{0}, brightness{80}, dim{12}, timeout{60}, standby_mode{0};
     int favorite{0}, show_date{1}, animations{1}, background{0}, home_layout{0}, lock_layout{0};
+    int lock_background{0}, lock_photo_transparency{40}, lock_card_transparency{18};
     std::array<int, 4> lock_charts{0, 8, 1, 2};
     std::array<int, 3> assignment{1, 2, 3};
     std::array<int, 6> quick{5, 6, 0};
@@ -213,8 +214,8 @@ class Panel final : public Component, public api::CustomAPIDevice {
 
   const ColorTheme &theme() const;
   void render_background();
-  std::string background_file() const;
-  bool load_background_photo();
+  std::string background_file(bool lock) const;
+  const lv_image_dsc_t *load_background_photo(bool lock, bool separate);
   void update_ui(uint32_t now, bool force = false);
   void draw_page(Page page, bool animate = true);
   void navigate(Page page);
@@ -292,11 +293,15 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::vector<Pulse> pulses_;
   std::array<std::vector<uint16_t>, 2> background_pixels_;
   std::array<lv_image_dsc_t, 2> background_images_{};
-  std::vector<uint16_t> background_photo_;
-  lv_image_dsc_t photo_image_{};
-  size_t photo_written_{0};
-  int photo_palette_{-1};
-  bool photo_available_{false};
+  struct BackgroundPhoto {
+    std::vector<uint16_t> pixels;
+    lv_image_dsc_t image{};
+    int theme{-1}, transparency{-1};
+    bool separate{false};
+  };
+  std::array<BackgroundPhoto, 2> photo_cache_;
+  std::array<size_t, 2> photo_written_{};
+  std::array<bool, 2> photo_available_{};
   text::Text *appearance_control_{nullptr};
   std::function<void(int, int, std::string, float)> temperature_sender_;
   std::function<void(std::string)> daily_forecast_sender_;

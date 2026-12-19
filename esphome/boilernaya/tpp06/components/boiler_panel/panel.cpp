@@ -416,9 +416,10 @@ void Panel::bind_appearance(text::Text *control) {
 void Panel::publish_appearance() {
   if (!appearance_control_) return;
   const auto &s = settings_;
-  const std::array<int, 16> values{s.theme, s.background, s.home_layout, s.lock_layout, s.show_date, s.animations,
+  const std::array<int, 19> values{s.theme, s.background, s.home_layout, s.lock_layout, s.show_date, s.animations,
       s.lock_charts[0], s.lock_charts[1], s.lock_charts[2], s.lock_charts[3], s.home, s.favorite,
-      s.brightness, s.dim, s.timeout, s.standby_mode};
+      s.brightness, s.dim, s.timeout, s.standby_mode,
+      s.lock_background, s.lock_photo_transparency, s.lock_card_transparency};
   std::string encoded;
   for (const int value : values) {
     if (!encoded.empty()) encoded += ',';
@@ -429,15 +430,17 @@ void Panel::publish_appearance() {
 
 void Panel::set_appearance(const std::string &value) {
   std::istringstream input(value);
-  std::array<int, 16> parts{};
-  for (size_t i = 0; i < parts.size(); ++i) {
+  std::array<int, 19> parts{};
+  const auto count = std::count(value.begin(), value.end(), ',') + 1;
+  if (count != 16 && count != 19) return;
+  for (size_t i = 0; i < size_t(count); ++i) {
     char separator;
     if ((i && (!(input >> separator) || separator != ',')) || !(input >> parts[i])) return;
   }
   if (input >> std::ws && !input.eof()) return;
   auto &s = settings_;
   s.theme = std::clamp(parts[0], 0, 1);
-  s.background = std::clamp(parts[1], 0, photo_available_ ? 3 : 2);
+  s.background = std::clamp(parts[1], 0, photo_available_[0] ? 3 : 2);
   s.home_layout = std::clamp(parts[2], 0, 2);
   s.lock_layout = std::clamp(parts[3], 0, 2);
   s.show_date = parts[4] != 0;
@@ -453,6 +456,12 @@ void Panel::set_appearance(const std::string &value) {
   const std::array<int, 9> timeouts{0, 15, 30, 60, 120, 300, 600, 900, 1800};
   if (std::find(timeouts.begin(), timeouts.end(), parts[14]) != timeouts.end()) s.timeout = parts[14];
   s.standby_mode = parts[15] != 0;
+  if (count == 19) {
+    s.lock_background = std::clamp(parts[16], 0, 4);
+    if (s.lock_background == 4 && !photo_available_[1]) s.lock_background = 0;
+    s.lock_photo_transparency = std::clamp(parts[17], 0, 100);
+    s.lock_card_transparency = std::clamp(parts[18], 0, 100);
+  }
   settings_changed();
   if (started_) navigate(show_new_home ? DASHBOARDS[s.home] : page_);
 }
@@ -805,9 +814,11 @@ void Panel::activate_assignment(int assignment, size_t index, bool quick) {
 }
 
 void Panel::setup() {
-  struct stat photo {};
-  photo_available_ = ::stat(background_file().c_str(), &photo) == 0 &&
-                     photo.st_size == WIDTH * HEIGHT * int(sizeof(uint16_t));
+  for (size_t i = 0; i < photo_available_.size(); ++i) {
+    struct stat photo {};
+    photo_available_[i] = ::stat(background_file(i != 0).c_str(), &photo) == 0 &&
+                         photo.st_size == WIDTH * HEIGHT * int(sizeof(uint16_t));
+  }
   load_settings();
   subscribe();
   if (simulation_) seed_demo();
