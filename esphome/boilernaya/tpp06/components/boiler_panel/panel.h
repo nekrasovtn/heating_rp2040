@@ -269,6 +269,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   time::RealTimeClock *clock_{nullptr};
   font::Font *small_{nullptr}, *normal_{nullptr}, *medium_{nullptr}, *large_{nullptr}, *clock_font_{nullptr};
   lv_indev_t *pointer_{nullptr};
+  bool transition_frozen_{false};
   lv_obj_t *screen_{nullptr}, *message_{nullptr};
   std::vector<TextBinding> texts_;
   std::vector<ProgressBinding> progress_;

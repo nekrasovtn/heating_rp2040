@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <new>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -84,15 +85,18 @@ void Framebuffer::dump_config() {
   ESP_LOGCONFIG(TAG, "  Anyka LCD presentation: %s", YESNO(needs_presentation_));
 }
 
+uint8_t *Framebuffer::draw_row(int y) {
+  return capturing_ ? incoming_.get() + y * WIDTH * 2 : pixels_ + pixel_offset_ + y * stride_;
+}
+
 void Framebuffer::draw_pixel_at(int x, int y, Color color) {
   if (!pixels_ || x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) return;
   const uint16_t red = color.r >> 3;
   const uint16_t green = color.g >> 2;
   const uint16_t blue = color.b >> 3;
   const uint16_t packed = ((bgr_ ? blue : red) << 11) | (green << 5) | (bgr_ ? red : blue);
-  std::memcpy(pixels_ + pixel_offset_ + y * stride_ + x * 2, &packed, 2);
-  dirty_ = true;
-  frame_dirty_ = true;
+  std::memcpy(draw_row(y) + x * 2, &packed, 2);
+  if (!capturing_) dirty_ = frame_dirty_ = true;
 }
 
 void Framebuffer::draw_pixels_internal(int x, int y, int w, int h, const uint8_t *data,
@@ -106,14 +110,81 @@ void Framebuffer::draw_pixels_internal(int x, int y, int w, int h, const uint8_t
   }
   const size_t source_stride = (x_offset + w + x_pad) * 2;
   const uint8_t *source = data + y_offset * source_stride + x_offset * 2;
-  uint8_t *destination = pixels_ + pixel_offset_ + y * stride_ + x * 2;
+  uint8_t *destination = draw_row(y) + x * 2;
+  const size_t destination_stride = capturing_ ? WIDTH * 2 : stride_;
   for (int row = 0; row < h; ++row) {
     std::memcpy(destination, source, w * 2);
     source += source_stride;
-    destination += stride_;
+    destination += destination_stride;
   }
-  dirty_ = true;
-  frame_dirty_ = true;
+  if (!capturing_) dirty_ = frame_dirty_ = true;
+}
+
+bool Framebuffer::capture_transition() {
+  if (!pixels_ || sliding_) return false;
+  constexpr size_t row_bytes = WIDTH * 2;
+  if (!outgoing_) outgoing_.reset(new (std::nothrow) uint8_t[row_bytes * HEIGHT]);
+  if (!incoming_) incoming_.reset(new (std::nothrow) uint8_t[row_bytes * HEIGHT]);
+  if (!outgoing_ || !incoming_) {
+    outgoing_.reset();
+    incoming_.reset();
+    return false;
+  }
+  for (int y = 0; y < HEIGHT; ++y)
+    std::memcpy(outgoing_.get() + y * row_bytes, draw_row(y), row_bytes);
+  capturing_ = true;
+  return true;
+}
+
+void Framebuffer::start_transition(Slide direction) {
+  capturing_ = false;
+  slide_ = direction;
+  slide_started_ = micros();
+  slide_frame_ = 0;
+  sliding_ = true;
+  transition_loop_.start();
+}
+
+void Framebuffer::advance_transition() {
+  constexpr uint32_t fps = 60;
+  constexpr uint32_t duration_us = 200000;
+  constexpr size_t row_bytes = WIDTH * 2;
+  const uint32_t elapsed = std::min(uint32_t(micros() - slide_started_), duration_us);
+  const uint32_t frame = elapsed * fps / 1000000;
+  if (frame == slide_frame_) return;
+  slide_frame_ = frame;
+  const bool horizontal = slide_ == Slide::LEFT || slide_ == Slide::RIGHT;
+  const bool forward = slide_ == Slide::LEFT || slide_ == Slide::UP;
+  const int span = horizontal ? WIDTH : HEIGHT;
+  const uint32_t remaining = duration_us - elapsed;
+  const int offset = span - uint64_t(span) * remaining * remaining / (uint64_t(duration_us) * duration_us);
+  for (int y = 0; y < HEIGHT; ++y) {
+    auto *destination = draw_row(y);
+    if (horizontal) {
+      const size_t shift = offset * 2;
+      const size_t rest = row_bytes - shift;
+      const auto *old_row = outgoing_.get() + y * row_bytes;
+      const auto *new_row = incoming_.get() + y * row_bytes;
+      if (forward) {
+        std::memcpy(destination, old_row + shift, rest);
+        std::memcpy(destination + rest, new_row, shift);
+      } else {
+        std::memcpy(destination, new_row + rest, shift);
+        std::memcpy(destination + shift, old_row, rest);
+      }
+    } else {
+      const int source_y = y + (forward ? offset : -offset);
+      const bool incoming = source_y < 0 || source_y >= HEIGHT;
+      const int row = (source_y + HEIGHT) % HEIGHT;
+      std::memcpy(destination, (incoming ? incoming_ : outgoing_).get() + row * row_bytes, row_bytes);
+    }
+  }
+  dirty_ = frame_dirty_ = true;
+  record_frame();
+  if (elapsed == duration_us) {
+    sliding_ = false;
+    transition_loop_.stop();
+  }
 }
 
 float Framebuffer::frame_rate() {
@@ -126,7 +197,7 @@ float Framebuffer::frame_rate() {
 }
 
 void Framebuffer::record_frame() {
-  if (!frame_dirty_) return;
+  if (capturing_ || !frame_dirty_) return;
   frame_dirty_ = false;
   if (needs_presentation_) presentation_pending_ = true;
   else ++frames_;
@@ -173,6 +244,7 @@ void Framebuffer::save_snapshot() {
 }
 
 void Framebuffer::loop() {
+  if (sliding_) advance_transition();
   if (!simulation_) {
     present();
     return;
@@ -184,6 +256,7 @@ void Framebuffer::loop() {
 }
 
 void Framebuffer::on_shutdown() {
+  transition_loop_.stop();
   if (!simulation_ && pixels_) munmap(pixels_, mapping_size_);
   if (fd_ >= 0) ::close(fd_);
   pixels_ = nullptr;

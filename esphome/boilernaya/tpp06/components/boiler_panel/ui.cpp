@@ -1029,25 +1029,20 @@ void Panel::draw_page(Page next, bool animate) {
   update_sparklines();
   const auto swipe = transition_;
   transition_ = Swipe::NONE;
+  auto *display = lvgl_->get_disp();
+  const bool slide = animate && settings_.animations &&
+      (waking || swipe != Swipe::NONE) && display_->capture_transition();
   lv_screen_load_anim(screen_, LV_SCREEN_LOAD_ANIM_NONE, 0, 0, true);
   transition_until_ = millis() + 1;
-  if (animate && settings_.animations && (waking || swipe != Swipe::NONE)) {
-    const bool horizontal = swipe == Swipe::LEFT || swipe == Swipe::RIGHT;
-    auto *edge = lv_obj_create(screen_);
-    plain(edge);
-    lv_obj_set_size(edge, horizontal ? 3 : WIDTH, horizontal ? HEIGHT : 3);
-    lv_obj_set_pos(edge, swipe == Swipe::LEFT ? WIDTH - 3 : 0, swipe == Swipe::UP ? HEIGHT - 3 : 0);
-    lv_obj_set_style_bg_color(edge, lv_color_hex(theme().accent), 0);
-    lv_anim_t fade;
-    lv_anim_init(&fade);
-    lv_anim_set_var(&fade, edge);
-    lv_anim_set_values(&fade, LV_OPA_70, LV_OPA_TRANSP);
-    lv_anim_set_duration(&fade, waking ? 185 : 125);
-    lv_anim_set_exec_cb(&fade, [](void *object, int32_t opacity) {
-      lv_obj_set_style_bg_opa(static_cast<lv_obj_t *>(object), opacity, 0);
-    });
-    lv_anim_set_completed_cb(&fade, [](lv_anim_t *finished) { lv_obj_delete(static_cast<lv_obj_t *>(finished->var)); });
-    lv_anim_start(&fade);
+  if (slide) {
+    update_ui(millis());
+    lv_refr_now(display);
+    lv_display_enable_invalidation(display, false);
+    transition_frozen_ = true;
+    using Slide = Framebuffer::Slide;
+    const auto direction = swipe == Swipe::LEFT ? Slide::LEFT : swipe == Swipe::RIGHT ? Slide::RIGHT :
+        swipe == Swipe::DOWN ? Slide::DOWN : Slide::UP;
+    display_->start_transition(direction);
   }
   if (page_==Page::STANDBY) apply_brightness(settings_.standby_mode?0:settings_.dim);
   else restore_brightness();

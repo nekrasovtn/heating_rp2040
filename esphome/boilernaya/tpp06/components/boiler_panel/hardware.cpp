@@ -302,6 +302,7 @@ void Panel::read_touch(lv_indev_data_t *data) {
   if (touching_ && !was_touching) {
     touch_start_ = data->point;
     pointer_wake_guard_ = page_ == Page::STANDBY || page_change_ ||
+        display_->transition_active() ||
         static_cast<int32_t>(millis() - transition_until_) < 0;
     touch_valid_ = !pointer_wake_guard_;
     suppress_click_ = pointer_wake_guard_;

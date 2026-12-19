@@ -785,6 +785,11 @@ bool Panel::in_standby() const { return page_ == Page::STANDBY; }
 void Panel::loop() {
   if (!started_) return;
   const uint32_t now = millis();
+  if (transition_frozen_ && !display_->transition_active()) {
+    lv_display_enable_invalidation(lvgl_->get_disp(), true);
+    lv_obj_invalidate(screen_);
+    transition_frozen_ = false;
+  }
   read_keys();
   tick_pending(now);
   const bool connection = connected();
@@ -823,7 +828,7 @@ void Panel::loop() {
   }
   if (page_ != Page::STANDBY && settings_.timeout && now - last_activity_ >= uint32_t(settings_.timeout) * 1000)
     navigate(Page::STANDBY);
-  if (page_change_ && due(now, transition_until_)) {
+  if (page_change_ && !display_->transition_active() && due(now, transition_until_)) {
     page_change_ = false;
     draw_page(pending_page_);
   }
