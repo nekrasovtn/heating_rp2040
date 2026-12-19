@@ -36,6 +36,12 @@ struct Metric {
   bool available() const;
 };
 
+struct ForecastPoint {
+  float temperature{NAN};
+  std::string condition;
+  std::string datetime;
+};
+
 struct Zone {
   std::string name, entity, power_entity, air_entity, floor_entity, mode, action;
   float current{NAN}, target{NAN}, power{NAN}, air{NAN}, floor{NAN};
@@ -85,8 +91,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void temperature_accepted(int index, int request);
   const std::string &weather_entity() const { return weather_entity_; }
   bool begin_forecast_update();
-  bool receive_forecast(const std::string &entity, const std::vector<float> &temperatures, std::string condition,
-                        bool daily);
+  bool receive_forecast(const std::string &entity, const std::vector<ForecastPoint> &points, bool daily);
   void fetch_daily_forecast(const std::string &entity);
   void set_daily_forecast_sender(std::function<void(std::string)> sender) { daily_forecast_sender_ = std::move(sender); }
   void register_relay(PanelRelay *relay, int index);
@@ -233,7 +238,14 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void build_settings();
   void build_buttons();
   void build_standby();
-  void draw_forecast_icon(lv_event_t *event) const;
+  void weather_icon(lv_obj_t *parent, int x, int y, int w, int h, size_t index);
+  void draw_forecast_icon(lv_event_t *event, const std::string &condition) const;
+  void invalidate_weather_icons();
+  void clear_forecast();
+  void build_weather_card(int y);
+  void build_forecast_strip(int y);
+  std::string forecast_period_label(size_t index) const;
+  std::string current_weather() const;
   std::string forecast_temperature() const;
   int button_assignment(size_t index, bool quick = false) const;
   lv_obj_t *card(lv_obj_t *parent, int x, int y, int w, int h, int radius = 15);
@@ -308,7 +320,13 @@ class Panel final : public Component, public api::CustomAPIDevice {
   bool weather_bound_{false}, daily_forecast_{false};
   std::array<bool, 4> chart_bound_{};
   uint32_t panel_action_id_{0x40000000}, pending_action_id_{0};
-  lv_obj_t *forecast_icon_{nullptr};
+  std::array<lv_obj_t *, 6> forecast_icons_{};
+  struct ForecastPeriod {
+    float temperature{NAN};
+    time_t timestamp{0};
+    std::string condition;
+  };
+  std::array<ForecastPeriod, 4> forecast_periods_{};
   Metric hourly_forecast_;
   uint32_t forecast_requested_{0}, forecast_updated_{0};
   int touch_fd_{-1}, key_fd_{-1};

@@ -2687,7 +2687,12 @@ async function flashEsp(role, opts = {}) {
         checkTpp06Elf((await fetchFirmware(p.config, "program")).buf);
       }
       m.status("Собрано. Загружаю прошивку в контроллер…");
-      if (!await esphomeCmd("upload", {configuration: p.config, port: opts.port}, m)) { m.status("Не получилось загрузить. Подробности в журнале; старая прошивка в контроллере осталась.", "bad"); m.log(true); m.done(); return false; }
+      if (!await esphomeCmd("upload", {configuration: p.config, port: opts.port}, m)) {
+        m.status(role === "tpp06"
+          ? "Не удалось обновить TPP06. Если панель в штатном режиме и порт OTA недоступен, сначала восстановите запуск ESPHome."
+          : "Не получилось загрузить. Подробности в журнале; старая прошивка в контроллере осталась.", "bad");
+        m.log(true); m.done(); return false;
+      }
       if (opts.port === "OTA") m.status(`✓ Готово: контроллер обновлён до ${p.version}.`, "ok"); else await adoptEsp(p, m);
       m.done(); return true;
     }
@@ -3198,18 +3203,58 @@ function drawTpp06Preview(canvas, v, charts) {
     txt(title,x+9,y+19,w<100?10:13,muted,500,wide?138:w-18);
     txt(value,x+9,y+(h<65?40:48),w<115||h<65?16:23,ink,700,wide?138:w-18);
   };
+  const weatherIcon=(x,y,w,h,condition) => {
+    const shape=(a,b,width,height,r,color)=>fill(color,x+a*w/49,y+b*h/39,width*w/49,height*h/39,r*h/39);
+    if (condition==="sunny" || condition==="night") {
+      shape(12,6,25,25,13,condition==="sunny"?"#edb96a":muted);
+      if (condition==="night") {
+        shape(22,4,19,20,10,tile);
+        shape(38,6,3,3,2,"#edb96a");
+      }
+      return;
+    }
+    if (condition==="partlycloudy") shape(26,2,17,17,9,"#edb96a");
+    const cloud=light?"#bdb3a8":"#7f909f";
+    shape(14,7,19,20,10,cloud); shape(7,16,36,12,6,cloud);
+    if (condition==="snowy") [12,23,34].forEach(a=>shape(a,32,4,4,2,cold));
+  };
+  const weatherCard=y=>{
+    fill(tile,12,y,296,106,17);
+    weatherIcon(24,y+13,87,69,"partlycloudy");
+    txt("1,0°",124,y+40,34,ink,700);
+    txt("Переменная облачность",125,y+63,13,muted,500,164);
+    txt("Ветер 2,8 м/с · Влажность 71%",26,y+97,13,muted);
+  };
+  const forecastStrip=y=>{
+    fill(tile,12,y,296,103,14);
+    txt("Ближайшие часы",24,y+19,13,muted);
+    [["08:00","partlycloudy","1,0°"],["10:00","cloudy","0,3°"],
+      ["12:00","snowy","−1,2°"],["14:00","night","−1,6°"]].forEach(([time,condition,reading],i)=>{
+      const x=19+i*71;
+      txt(time,x+34,y+39,13,muted,500,undefined,"center");
+      weatherIcon(x+17,y+44,35,28,condition);
+      txt(reading,x+34,y+94,17,ink,700,undefined,"center");
+    });
+  };
   if (lock) {
-    const centered=v[3]===2;
-    txt("07:42",centered?160:14,72,65,ink,700,undefined,centered?"center":"left");
-    if (v[4]) txt("18 декабря",centered?160:17,103,16,muted,500,undefined,centered?"center":"left");
-    const iconX=centered?98:254, iconY=centered?119:22;
-    fill("#edb96a",iconX+15,iconY,18,18,9);
-    fill(cold,iconX,iconY+9,34,11,6);
-    fill(cold,iconX+6,iconY+3,15,12,8);
-    txt("1,0°",centered?181:272,centered?133:83,22,ink,700,undefined,"center");
-    txt("По часам",centered?181:272,centered?152:102,12,muted,500,undefined,"center");
+    const weather=v[3]===0;
+    txt("07:42",14,weather?39:72,weather?36:65,ink,700);
+    if (v[4]) txt("18 декабря",weather?305:17,weather?32:103,16,muted,500,undefined,weather?"right":"left");
+    if (weather) {
+      weatherCard(52);
+      forecastStrip(166);
+    } else {
+      weatherIcon(249,19,49,39,"partlycloudy");
+      txt("1,0°",272,83,22,ink,700,undefined,"center");
+      txt("По часам",272,102,12,muted,500,undefined,"center");
+    }
     const values=["1,0°","24,4°","2,9 кВт","100 м³/ч","12,8 кВт·ч","0,46 м³","3,2 м/с","71%","1,0°"];
-    if (centered) fill(tile,12,175,296,168,15);
+    if (v[3]===2) {
+      fill(tile,12,112,296,231,17);
+      c.beginPath(); c.moveTo(53,166); c.lineTo(160,124); c.lineTo(267,166);
+      c.strokeStyle=accent; c.lineWidth=3; c.stroke();
+      txt("Котёл греет",160,168,13,ink,500,undefined,"center");
+    }
     charts.forEach(({id,name,unit},i)=>{
       const source=v[6+i];
       const title=name || id || TPP06_CHARTS[source];
@@ -3217,18 +3262,17 @@ function drawTpp06Preview(canvas, v, charts) {
       const color=source===0 || source===8 ? cold : accent;
       if (v[3]===1) {
         historyCard(TPP06_FEATURED_RECTS[i],title,reading,source);
-      } else if (centered) {
-        const y=175+i*42;
-        if (i) fill(muted,22,y,276,1);
-        fill(color,23,y+18,6,6,3);
-        txt(title,36,y+25,13,muted,500,147);
-        txt(reading,295,y+27,17,color,700,109,"right");
+      } else if (weather) {
+        const x=12+i%2*152, y=274+Math.floor(i/2)*38;
+        fill(tile,x,y,144,36,8);
+        txt(title,x+8,y+15,13,muted,500,128);
+        txt(reading,x+136,y+32,13,color,700,128,"right");
       } else {
-        const x=12+i%2*152, y=112+Math.floor(i/2)*119;
-        fill(tile,x,y,144,112,11);
-        fill(color,x+11,y+18,6,6,3);
-        txt(title,x+24,y+26,13,muted,500,111);
-        txt(reading,x+72,y+69,23,color,700,128,"center");
+        const x=22+i%2*142, y=182+Math.floor(i/2)*76;
+        fill(tile,x,y,134,68,11);
+        fill(color,x+10,y+15,6,6,3);
+        txt(title,x+22,y+23,13,muted,500,102);
+        txt(reading,x+67,y+55,23,color,700,118,"center");
       }
     });
     fill(tile,12,351,296,63,12); txt("Септик · сегодня",23,377,14,muted); txt("415 / 950 л",216,377,14);
@@ -3244,45 +3288,38 @@ function drawTpp06Preview(canvas, v, charts) {
       [[12,262],[164,262],[12,345],[164,345]].forEach(([x,y],i)=>historyCard([x,y,144,75],
         i===3?"Энергия":names[3+i],i===3?"12,8 кВт·ч":vals[3+i],i));
     } else if (v[2]===1) {
-      fill(tile,12,53,296,161,17);
-      [0,1].forEach(i=>{
-        const x=20+i*140;
-        fill(tile,x,61,132,96,12);
-        txt(names[i],x+9,82,13,muted);
-        txt(vals[i],x+8,123,34,i?cold:accent,700);
-      });
-      txt("Переменная облачность",24,180,17,ink);
-      txt("Ветер 2,8 м/с · Влажность 71%",24,202,13,muted);
-      [[12,names[2],vals[2],accent],[164,"Энергия","12,8 кВт·ч","#edb96a"]].forEach(([x,name,value,color])=>{
-        fill(tile,x,222,144,78,12);
-        fill(color,x+12,236,7,7,4);
-        txt(name,x+25,242,13,muted);
-        txt(value,x+12,276,x===12?23:17,color,700,121);
-      });
-      [["ГВС","55,4°"],["Вытяжка","100 м³/ч"],["Вода","460 л"]].forEach(([name,value],i)=>{
-        const x=12+i*101;
-        fill(tile,x,308,94,80,12);
-        txt(name,x+9,333,13,muted);
-        txt(value,x+9,363,17,i?cold:accent,700,76);
+      weatherCard(53);
+      forecastStrip(167);
+      [["В доме",vals[0],accent],["Дом теряет",vals[2],accent],
+        ["ГВС",vals[3],accent],["Вытяжка",vals[4],cold]].forEach(([name,reading,color],i)=>{
+        const x=12+i%2*152, y=i<2?278:355;
+        fill(tile,x,y,144,68,12);
+        fill(color,x+12,y+14,7,7,4);
+        txt(name,x+25,y+21,13,muted);
+        txt(reading,x+12,y+55,23,color,700,121);
       });
     } else {
-      fill(tile,12,53,296,62,16);
+      fill(tile,12,53,296,369,17);
+      fill(muted,158,141,4,223,2);
+      fill(accent,145,206,30,3,1);
+      fill(cold,145,316,30,3,1);
+      fill(accent,155,151,10,10,5);
+      fill(cold,156,258,8,8,4);
+      fill(tile,54,67,212,75,12);
       [0,1].forEach(i=>{
-        txt(names[i],25+i*142,74,13,muted);
-        txt(vals[i],25+i*142,101,23,i?cold:accent,700);
+        txt(names[i],68+i*96,91,13,muted);
+        txt(vals[i],68+i*96,124,23,i?cold:accent,700);
       });
-      const systems=[
-        ["Отопление","ГВС 55,4°",vals[2],accent],["Вентиляция","Непрерывно",vals[4],cold],
-        ["Водоочистка","Соль 30%",vals[5],"#66b991"],["Энергия","444 ₽","12,8 кВт·ч","#edb96a"]
-      ];
-      systems.forEach(([name,detail,value,color],i)=>{
-        const y=123+i*75;
-        fill(tile,12,y,296,67,13);
-        fill(color,24,y+14,7,7,4);
-        txt(name,37,y+22,13,muted);
-        txt(detail,24,y+49,13,muted);
-        txt(value,295,y+43,23,color,700,123,"right");
+      [["Отопление","40,8°",accent],["ГВС","55,4°","#edb96a"],
+        ["Вентиляция","100 м³/ч",cold],["Вода","0,14 м³","#66b991"]].forEach(([name,reading,color],i)=>{
+        const x=i%2?174:22, y=166+Math.floor(i/2)*110;
+        fill(tile,x,y,124,84,11);
+        txt(name,x+10,y+25,13,muted);
+        txt(reading,x+114,y+57,23,color,700,104,"right");
       });
+      fill(tile,36,364,248,48,11);
+      txt("Энергия сегодня",45,390,13,muted);
+      txt("12,8 кВт·ч",274,392,17,"#edb96a",700,108,"right");
     }
   }
   const shade=lock ? v[15] ? .84 : .28*(1-v[13]/100) : .45*(1-v[12]/100);
@@ -3328,12 +3365,12 @@ function secTpp06Appearance() {
   const timeouts = [0,15,30,60,120,300,600,900,1800].map(id=>({id,name:id===0?"Выключен":id<60?`${id} с`:`${id/60} мин`}));
   return `<form id="tpp06-appearance-form"><div class="bigopts" style="align-items:start">
     <section class="ccard"><h3>Главный экран</h3>${canvas("home")}
-      ${field(2,"Компоновка сводки",["Сводка","Климат","Системы"])}${field(10,"Домашняя страница",TPP06_HOME)}
+      ${field(2,"Компоновка сводки",["Сводка","Климат","Схема"])}${field(10,"Домашняя страница",TPP06_HOME)}
       ${field(11,"Термостат по свайпу",favorites)}${field(0,"Цветовая тема",["Графит","Тёплая"])}
       ${field(1,"Фон",["Свечение","Однотонный","Градиент"])}${range(12,"Яркость экрана",15,100)}
     </section>
     <section class="ccard"><h3>Экран блокировки</h3>${canvas("lock")}
-      ${field(3,"Компоновка",["Показания","Выделенный график","Часы"])}
+      ${field(3,"Компоновка",["Погода","Выделенный график","Дом"])}
       ${[1,2,3,4].map(chartField).join("")}
       ${field(4,"Дата",["Скрыта","Показана"])}${field(5,"Анимации",["Выключены","Включены"])}
       ${range(13,"Яркость в ожидании",1,100)}${field(14,"Таймер блокировки",timeouts)}

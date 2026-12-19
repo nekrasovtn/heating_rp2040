@@ -76,6 +76,20 @@ std::string wire_float(float number) {
 bool due(uint32_t now, uint32_t deadline) {
   return deadline != 0 && static_cast<int32_t>(now - deadline) >= 0;
 }
+
+time_t forecast_timestamp(const std::string &datetime) {
+  std::tm parsed{};
+  const char *zone = ::strptime(datetime.c_str(), "%Y-%m-%dT%H:%M:%S", &parsed);
+  if (!zone) return 0;
+  if (*zone == '.') {
+    ++zone;
+    while (std::isdigit(static_cast<unsigned char>(*zone))) ++zone;
+  }
+  const char *end = ::strptime(zone, "%z", &parsed);
+  if (!end || *end) return 0;
+  const long offset = parsed.tm_gmtoff;
+  return ::timegm(&parsed) - offset;
+}
 }  // namespace
 
 float Metric::number() const {
@@ -161,6 +175,7 @@ void Panel::subscribe() {
         [this, i](StringRef text) {
           metrics_[i].state = text.str();
           if (!metrics_[i].history_size) metrics_[i].sample();
+          if (metrics_[i].key == "weather_condition") invalidate_weather_icons();
           dirty_ = true;
         });
   }
@@ -255,6 +270,10 @@ void Panel::seed_demo() {
   forecast_condition_ = "partlycloudy";
   for (const float temperature : {1.0f, 0.6f, 0.3f, -0.5f, -1.2f, -1.8f, -1.6f, -0.8f})
     hourly_forecast_.sample(temperature);
+  const auto demo_hour = local_time();
+  const auto start = demo_hour.timestamp - demo_hour.minute * 60 - demo_hour.second + 3600;
+  forecast_periods_ = {{{1.0f, start, "partlycloudy"}, {0.3f, start + 7200, "cloudy"},
+                        {-1.2f, start + 14400, "snowy"}, {-1.6f, start + 21600, "clear-night"}}};
   const std::array<float, 6> actual{22.9f,24.9f,24.8f,35.5f,32.1f,55.4f};
   const std::array<float, 6> targets{21.5f,25.2f,24.5f,21.0f,29.4f,55.0f};
   for (size_t i = 0; i < zones_.size(); ++i) {
@@ -313,7 +332,7 @@ std::string Panel::read_date() const {
 }
 
 std::string Panel::weather_caption() const {
-  const auto condition = state("weather_condition");
+  const auto condition = current_weather();
   static const std::map<std::string, const char *> names{
       {"sunny", "Ясно"}, {"clear-night", "Ясно"}, {"partlycloudy", "Переменная облачность"},
       {"cloudy", "Облачно"}, {"fog", "Туман"}, {"rainy", "Дождь"}, {"pouring", "Ливень"},
@@ -321,6 +340,24 @@ std::string Panel::weather_caption() const {
       {"lightning-rainy", "Гроза с дождём"}, {"windy", "Ветрено"}, {"windy-variant", "Ветрено"}};
   const auto found = names.find(condition);
   return found == names.end() ? std::string() : found->second;
+}
+
+std::string Panel::current_weather() const {
+  if (weather_now_.available()) return weather_now_.state;
+  return state("weather_condition");
+}
+
+void Panel::invalidate_weather_icons() {
+  for (auto *icon : forecast_icons_)
+    if (icon) lv_obj_invalidate(icon);
+}
+
+void Panel::clear_forecast() {
+  forecast_updated_ = 0;
+  hourly_forecast_.history_size = 0;
+  forecast_periods_ = {};
+  forecast_condition_.clear();
+  invalidate_weather_icons();
 }
 
 void Panel::update_notifications(bool connection, uint32_t now) {
@@ -465,10 +502,8 @@ void Panel::set_weather_entity(const std::string &entity) {
       weather_bound_ = true;
     }
   }
-  forecast_requested_ = forecast_updated_ = 0;
-  hourly_forecast_.history_size = 0;
-  forecast_condition_.clear();
-  if (forecast_icon_) lv_obj_invalidate(forecast_icon_);
+  forecast_requested_ = 0;
+  clear_forecast();
   dirty_ = true;
 }
 
@@ -477,7 +512,7 @@ void Panel::bind_live_source(Metric &metric, std::array<char, 101> &storage, con
     if (metric.entity.empty()) return;
     metric.state = text.str();
     if (!metric.history_size && std::isfinite(metric.number())) metric.sample();
-    if (&metric == &weather_now_ && forecast_icon_ && forecast_condition_.empty()) lv_obj_invalidate(forecast_icon_);
+    if (&metric == &weather_now_) invalidate_weather_icons();
     dirty_ = true;
   });
   refresh_live_source(storage.data(), attribute);
@@ -539,15 +574,19 @@ bool Panel::begin_forecast_update() {
   return true;
 }
 
-bool Panel::receive_forecast(const std::string &entity, const std::vector<float> &temperatures, std::string condition, bool daily) {
-  if (entity != weather_entity_ ||
-      std::none_of(temperatures.begin(), temperatures.end(), [](float value) { return std::isfinite(value); }))
-    return false;
+bool Panel::receive_forecast(const std::string &entity, const std::vector<ForecastPoint> &points, bool daily) {
+  if (entity != weather_entity_ || points.empty()) return false;
   hourly_forecast_.history_size = 0;
-  for (const float temperature : temperatures) hourly_forecast_.sample(temperature);
-  forecast_condition_ = std::move(condition);
+  for (const auto &point : points) hourly_forecast_.sample(point.temperature);
+  forecast_condition_ = points.front().condition;
+  forecast_periods_ = {};
+  const size_t step = !daily && points.size() >= 7 ? 2 : 1;
+  for (size_t i = 0; i < forecast_periods_.size() && i * step < points.size(); ++i) {
+    const auto &point = points[i * step];
+    forecast_periods_[i] = {point.temperature, forecast_timestamp(point.datetime), point.condition};
+  }
   daily_forecast_ = daily;
-  if (forecast_icon_) lv_obj_invalidate(forecast_icon_);
+  invalidate_weather_icons();
   forecast_updated_ = millis();
   dirty_ = true;
   return true;
@@ -787,7 +826,11 @@ void Panel::setup() {
 }
 
 void Panel::start() {
-  if (started_ || !display_->ready() || lvgl_->get_disp() == nullptr) return;
+  if (started_) return;
+  if (!display_->ready() || lvgl_->get_disp() == nullptr) {
+    ESP_LOGW(TAG, "Panel UI did not start: framebuffer or LVGL display is unavailable");
+    return;
+  }
   started_ = true;
   restore_brightness();
   pointer_ = lv_indev_create();
@@ -839,6 +882,7 @@ void Panel::loop() {
       for (auto &item : chart_sources_) item.state.clear();
       weather_now_.state.clear();
       weather_now_temperature_.state.clear();
+      clear_forecast();
       for (auto &zone : zones_) {
         zone.mode.clear(); zone.action.clear();
         zone.current = zone.target = zone.power = zone.air = zone.floor = NAN;
@@ -857,10 +901,7 @@ void Panel::loop() {
     save_settings();
   }
   if (forecast_updated_ && now - forecast_updated_ >= 45 * 60 * 1000) {
-    forecast_updated_ = 0;
-    hourly_forecast_.history_size = 0;
-    forecast_condition_.clear();
-    if (forecast_icon_) lv_obj_invalidate(forecast_icon_);
+    clear_forecast();
     dirty_ = true;
   }
   if (page_ != Page::STANDBY && settings_.timeout && now - last_activity_ >= uint32_t(settings_.timeout) * 1000)
