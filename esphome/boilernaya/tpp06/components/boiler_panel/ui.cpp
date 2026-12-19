@@ -409,24 +409,28 @@ void Panel::build_home() {
     for (int i = 0; i < 2; ++i) {
       const auto *key = i ? "outdoor" : "indoor";
       const auto color = i ? t.cold : t.accent;
-      auto *column = card(climate, 8 + i * 140, 8, 132, 145, 12);
-      sparkline(column, key, 5, 66, 122, 74, color);
-      title(column, i ? "На улице" : "В доме", 9, 7, 114);
-      value_label(column, 8, 26, 116, flarge(), t.ink, [this, key] { return value(key, 1, "°"); });
+      auto *column = card(climate, 8 + i * 140, 8, 132, 96, 12);
+      title(column, i ? "На улице" : "В доме", 10, 9, 112);
+      value_label(column, 10, 32, 112, flarge(), color, [this, key] { return value(key, 1, "°"); });
       bind(column, i ? OUTDOOR_SCREEN : ZONES);
     }
-    small_metric(12, 222, 144, 78, "Дом теряет", "loss", 1, " кВт", t.heat, true);
+    value_label(climate, 12, 111, 272, fnormal(), t.ink, [this] { return weather_caption(); });
+    value_label(climate, 12, 135, 272, fsmall(), t.muted, [this] {
+      return "Ветер " + value("wind", 1, " м/с") + " · Влажность " + value("humidity", 0, "%");
+    });
+    small_metric(12, 222, 144, 78, "Дом теряет", "loss", 1, " кВт", t.heat);
     bind(lv_obj_get_child(screen_, -1), ENERGY_SCREEN);
-    small_metric(164, 222, 144, 78, "Энергия", "energy", 1, " кВт·ч", t.warning, true);
-    bind(lv_obj_get_child(screen_, -1), ENERGY_SCREEN);
+    auto *energy = card(screen_, 164, 222, 144, 78);
+    light_dot(energy, 12, 14, t.warning, 7);
+    title(energy, "Энергия", 25, 8, 110);
+    value_label(energy, 12, 34, 120, fnormal(), t.warning, [this] { return value("energy", 1, " кВт·ч"); });
+    bind(energy, ENERGY_SCREEN);
     for (int i = 0; i < 3; ++i) {
-      auto *box = card(screen_, 12 + i * 101, 308, 94, 114, 12);
+      auto *box = card(screen_, 12 + i * 101, 308, 94, 80, 12);
       static constexpr const char *names[]{"ГВС", "Вытяжка", "Вода"};
-      static constexpr const char *keys[]{"dhw", "vent_flow", "water_today"};
       static constexpr int actions[]{BOILER_SCREEN, VENT, WATER};
-      sparkline(box, keys[i], 6, 51, 82, 56, i ? t.cold : t.heat);
-      title(box, names[i], 8, 8, 78);
-      value_label(box, 8, 29, 78, fnormal(), t.ink, [this, i] {
+      title(box, names[i], 9, 10, 76);
+      value_label(box, 9, 37, 76, fnormal(), i ? t.cold : t.heat, [this, i] {
         if (i == 0) return value("dhw", 1, "°");
         if (i == 1) return value("vent_flow", 0, " м³/ч");
         return format_number(num("water_today") * 1000, 0, " л");
@@ -459,8 +463,7 @@ void Panel::build_home() {
         if (i == 2) return "Соль " + value("salt", 0, "%");
         return value("cost", 0, " ₽");
       });
-      sparkline(band, system.key, 169, 30, 114, 32, system.color);
-      value_label(band, 166, 9, 117, fnormal(), system.color, [this, system] {
+      value_label(band, 160, 19, 123, fmedium(), system.color, [this, system] {
         return value(system.key, system.decimals, system.unit);
       }, LV_TEXT_ALIGN_RIGHT);
       bind(band, system.action);
@@ -733,7 +736,7 @@ void Panel::build_settings() {
   }, FAVORITE_PREV, FAVORITE_NEXT);
   static constexpr const char *backgrounds[]{"Фон · Свечение", "Фон · Однотонный", "Фон · Градиент"};
   static constexpr const char *layouts[]{"Сводка", "Климат", "Системы"};
-  static constexpr const char *locks[]{"Мозаика", "Выделенный", "Лента"};
+  static constexpr const char *locks[]{"Показания", "Выделенный", "Часы"};
   button(screen_, backgrounds[settings_.background], 12, 232, 296, 37, NEXT_BACKGROUND);
   button(screen_, std::string("Главная · ") + layouts[settings_.home_layout], 12, 277, 144, 38, NEXT_HOME_LAYOUT);
   button(screen_, std::string("Блокировка · ") + locks[settings_.lock_layout], 164, 277, 144, 38, NEXT_LOCK_LAYOUT);
@@ -764,9 +767,12 @@ void Panel::build_display_settings() {
 void Panel::build_lock_settings() {
   build_header("Блокировка");
   static_assert(LOCK_CHARTS.size() == LOCK_CHART_COUNT);
-  static constexpr const char *labels[] = {"График 1", "График 2", "График 3", "График 4"};
+  static constexpr const char *labels[2][4]{
+      {"Показание 1", "Показание 2", "Показание 3", "Показание 4"},
+      {"График 1", "График 2", "График 3", "График 4"},
+  };
   for (size_t i = 0; i < settings_.lock_charts.size(); ++i)
-    setting_row(57 + i * 69, labels[i], [this, i] {
+    setting_row(57 + i * 69, labels[settings_.lock_layout == 1][i], [this, i] {
       return chart_sources_[i].entity.empty() ? std::string(LOCK_CHARTS[settings_.lock_charts[i]].name) : chart_sources_[i].key;
     },
                 LOCK_CHART_BASE + i * 2, LOCK_CHART_BASE + i * 2 + 1);
@@ -871,31 +877,35 @@ void Panel::draw_forecast_icon(lv_event_t *event) const {
 }
 
 void Panel::build_standby() {
-  value_label(screen_, 14, 12, 217, fclock(), theme().ink, [this] { return read_clock(); });
+  const bool show_graph = settings_.lock_layout == 1;
+  const bool centered = settings_.lock_layout == 2;
+  value_label(screen_, centered ? 12 : 14, 12, centered ? 296 : 217, fclock(), theme().ink,
+              [this] { return read_clock(); }, centered ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT);
   if (settings_.show_date)
-    value_label(screen_, 17, 86, 210, fnormal(), theme().muted, [this] { return read_date(); });
+    value_label(screen_, centered ? 12 : 17, 86, centered ? 296 : 210, fnormal(), theme().muted,
+                [this] { return read_date(); }, centered ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT);
   forecast_icon_ = lv_obj_create(screen_);
   plain(forecast_icon_);
-  lv_obj_set_pos(forecast_icon_, 249, 19);
+  lv_obj_set_pos(forecast_icon_, centered ? 93 : 249, centered ? 116 : 19);
   lv_obj_set_size(forecast_icon_, 49, 39);
   lv_obj_add_event_cb(forecast_icon_, [](lv_event_t *event) {
     static_cast<Panel *>(lv_event_get_user_data(event))->draw_forecast_icon(event);
   }, LV_EVENT_DRAW_MAIN, this);
-  value_label(screen_, 233, 62, 78, fmedium(), theme().ink,
+  value_label(screen_, centered ? 142 : 233, centered ? 112 : 62, 78, fmedium(), theme().ink,
               [this] { return forecast_temperature(); }, LV_TEXT_ALIGN_CENTER);
-  value_label(screen_, 233, 87, 78, fsmall(), theme().muted, [this] {
+  value_label(screen_, centered ? 142 : 233, centered ? 137 : 87, 78, fsmall(), theme().muted, [this] {
     if (hourly_forecast_.history_size) return daily_forecast_ ? "По дням" : "По часам";
     return std::isfinite(weather_now_temperature_.number()) ? "Сейчас" : "";
   }, LV_TEXT_ALIGN_CENTER);
 
   struct Rect { int x, y, w, h; };
   static constexpr Rect layouts[3][4]{
-      {{12, 0, 166, 135}, {186, 0, 122, 89}, {12, 143, 166, 88}, {186, 97, 122, 134}},
+      {{12, 0, 144, 112}, {164, 0, 144, 112}, {12, 119, 144, 112}, {164, 119, 144, 112}},
       {{12, 0, 296, 112}, {12, 119, 94, 112}, {113, 119, 94, 112}, {214, 119, 94, 112}},
-      {{0, 0, 296, 57}, {0, 58, 296, 57}, {0, 116, 296, 57}, {0, 174, 296, 57}},
+      {{0, 0, 296, 42}, {0, 42, 296, 42}, {0, 84, 296, 42}, {0, 126, 296, 42}},
   };
   const int top = 112;
-  auto *tape = settings_.lock_layout == 2 ? card(screen_, 12, top, 296, 231, 15) : nullptr;
+  auto *readings = centered ? card(screen_, 12, 175, 296, 168, 15) : nullptr;
   for (size_t i = 0; i < settings_.lock_charts.size(); ++i) {
     const auto [x, y, w, h] = layouts[settings_.lock_layout][i];
     const int selection = settings_.lock_charts[i];
@@ -903,10 +913,10 @@ void Panel::build_standby() {
     const auto &source = chart_sources_[i];
     const auto *custom = source.entity.empty() ? nullptr : &source;
     const auto color = *chart.key && selection != 0 ? theme().heat : theme().cold;
-    auto *box = tape ? tape : card(screen_, x, top + y, w, h, 11);
-    const int row_y = tape ? y : 0;
-    if (tape && i) {
-      auto *rule = lv_obj_create(tape);
+    auto *box = readings ? readings : card(screen_, x, top + y, w, h, 11);
+    const int row_y = centered ? y : 0;
+    if (centered && i) {
+      auto *rule = lv_obj_create(readings);
       plain(rule);
       lv_obj_set_pos(rule, 10, y);
       lv_obj_set_size(rule, 276, 1);
@@ -914,17 +924,26 @@ void Panel::build_standby() {
       lv_obj_set_style_bg_color(rule, lv_color_hex(theme().edge), 0);
     }
     const bool wide = w == 296;
-    const int graph_x = wide ? 148 : 7;
-    const int graph_y = wide ? 8 : 54;
-    sparkline(box, custom ? custom : *chart.key ? metric(chart.key) : &hourly_forecast_,
-              graph_x, row_y + graph_y, w - graph_x - 8, h - graph_y - 8, color);
-    title(box, !source.key.empty() ? source.key : *chart.key ? chart.name : "Прогноз", 8, row_y + 6, wide ? 138 : w - 16);
-    auto *reading = value_label(box, 8, row_y + (wide ? 23 : 29), wide ? 138 : w - 16, w < 115 || h < 60 ? fnormal() : fmedium(),
-                theme().ink, [this, chart, custom] {
+    if (show_graph) {
+      const int graph_x = wide ? 148 : 7;
+      const int graph_y = wide ? 8 : 54;
+      sparkline(box, custom ? custom : *chart.key ? metric(chart.key) : &hourly_forecast_,
+                graph_x, graph_y, w - graph_x - 8, h - graph_y - 8, color);
+    } else {
+      light_dot(box, 11, row_y + 18, color, 6);
+    }
+    const int label_width = show_graph && wide ? 138 : centered ? 147 : w - 33;
+    auto *caption = label(box, !source.key.empty() ? source.key : *chart.key ? chart.name : "Прогноз",
+                          show_graph ? 8 : 24, row_y + (centered ? 11 : show_graph ? 6 : 12),
+                          label_width, fsmall(), theme().muted);
+    lv_obj_set_height(caption, 18);
+    auto *reading = value_label(box, centered ? 174 : 8, row_y + (centered ? 9 : show_graph ? (wide ? 23 : 29) : 44),
+                centered ? 109 : wide ? 138 : w - 16, centered || w < 115 ? fnormal() : fmedium(),
+                show_graph ? theme().ink : color, [this, chart, custom] {
       if (custom) return format_number(custom->number(), custom->entity.starts_with("binary_sensor.") ? 0 : 1,
                                        (custom->attribute.empty() ? "" : " " + custom->attribute).c_str());
       return *chart.key ? value(chart.key, chart.decimals, chart.unit) : forecast_temperature();
-    });
+    }, centered ? LV_TEXT_ALIGN_RIGHT : show_graph ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER);
     lv_label_set_long_mode(reading, LV_LABEL_LONG_CLIP);
   }
 

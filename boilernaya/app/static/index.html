@@ -3144,11 +3144,7 @@ async function saveAll(withDash) {
 
 const TPP06_CHARTS = ["Датчик улицы","В доме","Дом теряет","Вентиляция","Энергия","Вода сегодня","Ветер","Влажность","Прогноз погоды"];
 const TPP06_HOME = ["Сводка","Температуры","Уличный климат","Бойлер","Вентиляция","Водоочистка","Энергия"];
-const TPP06_LOCK_RECTS = [
-  [[12,112,166,135],[186,112,122,89],[12,255,166,88],[186,209,122,134]],
-  [[12,112,296,112],[12,231,94,112],[113,231,94,112],[214,231,94,112]],
-  [[12,112,296,57],[12,170,296,57],[12,228,296,57],[12,286,296,57]]
-];
+const TPP06_FEATURED_RECTS = [[12,112,296,112],[12,231,94,112],[113,231,94,112],[214,231,94,112]];
 
 function tpp06ChartSource(slot) {
   const entity = S.ha.tpp06_entities?.["chart"+slot];
@@ -3176,8 +3172,8 @@ function drawTpp06Preview(canvas, v, charts) {
     c.fillStyle=color;
     c.beginPath(); c.roundRect(x,y,w,h,r); c.fill();
   };
-  const txt = (str,x,y,size,color=ink,weight=500,maxWidth) => {
-    c.fillStyle=color; c.font=`${weight} ${size}px system-ui`;
+  const txt = (str,x,y,size,color=ink,weight=500,maxWidth,align="left") => {
+    c.fillStyle=color; c.font=`${weight} ${size}px system-ui`; c.textAlign=align;
     if (maxWidth === undefined) c.fillText(str,x,y);
     else c.fillText(str,x,y,maxWidth);
   };
@@ -3195,27 +3191,45 @@ function drawTpp06Preview(canvas, v, charts) {
     c.lineTo(x+w,y+h); c.lineTo(x,y+h); c.closePath();
     c.globalAlpha=.16; c.fillStyle=color; c.fill(); c.globalAlpha=1;
   };
-  const card=(rect,title,value,i,inTape=false) => {
+  const historyCard=(rect,title,value,i) => {
     const [x,y,w,h]=rect, wide=w===296;
-    if (!inTape) fill(tile,x,y,w,h,12);
+    fill(tile,x,y,w,h,12);
     plot(x+(wide?148:8),y+(wide?8:54),w-(wide?156:16),h-(wide?16:62),i,i%2?accent:cold);
     txt(title,x+9,y+19,w<100?10:13,muted,500,wide?138:w-18);
     txt(value,x+9,y+(h<65?40:48),w<115||h<65?16:23,ink,700,wide?138:w-18);
   };
   if (lock) {
-    txt("07:42",14,72,65,ink,700);
-    if (v[4]) txt("18 декабря",17,103,16,muted);
-    fill("#edb96a",269,22,18,18,9); fill(cold,254,31,34,11,6); fill(cold,260,25,15,12,8);
-    txt("1,0°",254,78,22,ink,700);
+    const centered=v[3]===2;
+    txt("07:42",centered?160:14,72,65,ink,700,undefined,centered?"center":"left");
+    if (v[4]) txt("18 декабря",centered?160:17,103,16,muted,500,undefined,centered?"center":"left");
+    const iconX=centered?98:254, iconY=centered?119:22;
+    fill("#edb96a",iconX+15,iconY,18,18,9);
+    fill(cold,iconX,iconY+9,34,11,6);
+    fill(cold,iconX+6,iconY+3,15,12,8);
+    txt("1,0°",centered?181:272,centered?133:83,22,ink,700,undefined,"center");
+    txt("По часам",centered?181:272,centered?152:102,12,muted,500,undefined,"center");
     const values=["1,0°","24,4°","2,9 кВт","100 м³/ч","12,8 кВт·ч","0,46 м³","3,2 м/с","71%","1,0°"];
-    if (v[3]===2) {
-      fill(tile,12,112,296,231,15);
-      [170,228,286].forEach(y=>fill(muted,22,y,276,1));
-    }
-    TPP06_LOCK_RECTS[v[3]].forEach((rect,i)=>{
-      const {id, name, unit} = charts[i];
-      card(rect,name || id || TPP06_CHARTS[v[6+i]],
-        id ? [tpp06ChartReading(charts[i]), unit].filter(Boolean).join(" ") : values[v[6+i]],v[6+i],v[3]===2);
+    if (centered) fill(tile,12,175,296,168,15);
+    charts.forEach(({id,name,unit},i)=>{
+      const source=v[6+i];
+      const title=name || id || TPP06_CHARTS[source];
+      const reading=id ? [tpp06ChartReading(charts[i]),unit].filter(Boolean).join(" ") : values[source];
+      const color=source===0 || source===8 ? cold : accent;
+      if (v[3]===1) {
+        historyCard(TPP06_FEATURED_RECTS[i],title,reading,source);
+      } else if (centered) {
+        const y=175+i*42;
+        if (i) fill(muted,22,y,276,1);
+        fill(color,23,y+18,6,6,3);
+        txt(title,36,y+25,13,muted,500,147);
+        txt(reading,295,y+27,17,color,700,109,"right");
+      } else {
+        const x=12+i%2*152, y=112+Math.floor(i/2)*119;
+        fill(tile,x,y,144,112,11);
+        fill(color,x+11,y+18,6,6,3);
+        txt(title,x+24,y+26,13,muted,500,111);
+        txt(reading,x+72,y+69,23,color,700,128,"center");
+      }
     });
     fill(tile,12,351,296,63,12); txt("Септик · сегодня",23,377,14,muted); txt("415 / 950 л",216,377,14);
     fill(muted,23,395,274,8,4); fill("#66b991",23,395,120,8,4);
@@ -3224,23 +3238,33 @@ function drawTpp06Preview(canvas, v, charts) {
     txt("Сводка",14,31,23,ink,700); txt("07:42",264,23,15,ink);
     const names=["В доме","На улице","Дом теряет","Бойлер","Вентиляция","Вода"], vals=["24,4°","1,0°","2,9 кВт","55,4°","100 м³/ч","0,46 м³"];
     if (v[2]===0) {
-      card([12,53,296,120],names[0],vals[0],0);
-      card([195,65,101,94],names[1],vals[1],1);
-      card([12,181,296,73],names[2],vals[2],2);
-      [[12,262],[164,262],[12,345],[164,345]].forEach(([x,y],i)=>card([x,y,144,75],
+      historyCard([12,53,296,120],names[0],vals[0],0);
+      historyCard([195,65,101,94],names[1],vals[1],1);
+      historyCard([12,181,296,73],names[2],vals[2],2);
+      [[12,262],[164,262],[12,345],[164,345]].forEach(([x,y],i)=>historyCard([x,y,144,75],
         i===3?"Энергия":names[3+i],i===3?"12,8 кВт·ч":vals[3+i],i));
     } else if (v[2]===1) {
       fill(tile,12,53,296,161,17);
       [0,1].forEach(i=>{
         const x=20+i*140;
-        plot(x+5,126,122,74,i,i?cold:accent);
+        fill(tile,x,61,132,96,12);
         txt(names[i],x+9,82,13,muted);
-        txt(vals[i],x+8,114,34,ink,700);
+        txt(vals[i],x+8,123,34,i?cold:accent,700);
       });
-      card([12,222,144,78],names[2],vals[2],2);
-      card([164,222,144,78],"Энергия","12,8 кВт·ч",3);
-      [["ГВС","55,4°"],["Вытяжка","100 м³/ч"],["Вода","460 л"]].forEach(([name,value],i)=>
-        card([12+i*101,308,94,114],name,value,i));
+      txt("Переменная облачность",24,180,17,ink);
+      txt("Ветер 2,8 м/с · Влажность 71%",24,202,13,muted);
+      [[12,names[2],vals[2],accent],[164,"Энергия","12,8 кВт·ч","#edb96a"]].forEach(([x,name,value,color])=>{
+        fill(tile,x,222,144,78,12);
+        fill(color,x+12,236,7,7,4);
+        txt(name,x+25,242,13,muted);
+        txt(value,x+12,276,x===12?23:17,color,700,121);
+      });
+      [["ГВС","55,4°"],["Вытяжка","100 м³/ч"],["Вода","460 л"]].forEach(([name,value],i)=>{
+        const x=12+i*101;
+        fill(tile,x,308,94,80,12);
+        txt(name,x+9,333,13,muted);
+        txt(value,x+9,363,17,i?cold:accent,700,76);
+      });
     } else {
       fill(tile,12,53,296,62,16);
       [0,1].forEach(i=>{
@@ -3257,8 +3281,7 @@ function drawTpp06Preview(canvas, v, charts) {
         fill(color,24,y+14,7,7,4);
         txt(name,37,y+22,13,muted);
         txt(detail,24,y+49,13,muted);
-        plot(181,y+30,114,32,i,color);
-        txt(value,179,y+25,17,color,700,117);
+        txt(value,295,y+43,23,color,700,123,"right");
       });
     }
   }
@@ -3277,7 +3300,7 @@ function secTpp06Appearance() {
   const chartField = slot => {
     const source = tpp06ChartSource(slot);
     if (source.entity && !source.available)
-      return `<div class="brow"><span>График ${slot}</span><small>Панель не на связи</small></div>`;
+      return `<div class="brow"><span>Источник ${slot}</span><small>Панель не на связи</small></div>`;
     const options = TPP06_CHARTS.map((name,id) => ({entity_id:String(id), name, detail:""}));
     const selected = source.id || String(values[5+slot]);
     const sensor = sensors.find(item => item.entity_id === source.id);
@@ -3288,7 +3311,7 @@ function secTpp06Appearance() {
       options.push(...sensors);
       if (source.id && !sensor) options.push({entity_id:source.id,name:source.id});
     }
-    return `<details class="tpp06-chart" data-tpp06-chart-row="${slot}"><summary>График ${slot} · ${esc(source.name || defaultName)}</summary>
+    return `<details class="tpp06-chart" data-tpp06-chart-row="${slot}"><summary>${values[3]===1?"График":"Показание"} ${slot} · ${esc(source.name || defaultName)}</summary>
       ${picker("tpp06-chart-"+slot,[selected],options,false,"data-tpp06-chart")}
       ${source.available ? `<label class="field"><span>Название на экране</span><input type="text" maxlength="96" data-tpp06-chart-name
         value="${esc(name)}" placeholder="${esc(canName ? defaultName : "Для встроенного графика нужна прошивка 0.5.2")}" ${canName ? "" : "disabled"}></label>` : ""}</details>`;
@@ -3310,7 +3333,7 @@ function secTpp06Appearance() {
       ${field(1,"Фон",["Свечение","Однотонный","Градиент"])}${range(12,"Яркость экрана",15,100)}
     </section>
     <section class="ccard"><h3>Экран блокировки</h3>${canvas("lock")}
-      ${field(3,"Компоновка",["Мозаика","Выделенный график","Лента"])}
+      ${field(3,"Компоновка",["Показания","Выделенный график","Часы"])}
       ${[1,2,3,4].map(chartField).join("")}
       ${field(4,"Дата",["Скрыта","Показана"])}${field(5,"Анимации",["Выключены","Включены"])}
       ${range(13,"Яркость в ожидании",1,100)}${field(14,"Таймер блокировки",timeouts)}
@@ -3412,7 +3435,7 @@ function render() {
       const {current, charts} = settings();
       for (const {row,slot,name} of chartRows) {
         const chart = charts[slot-1];
-        row.querySelector("summary").textContent = `График ${slot} · ${chart.name}`;
+        row.querySelector("summary").textContent = `${current[3]===1?"График":"Показание"} ${slot} · ${chart.name}`;
         if (name) {
           name.disabled = !chart.canName;
           name.placeholder = chart.canName ? chart.defaultName : "Для встроенного графика нужна прошивка 0.5.2";
