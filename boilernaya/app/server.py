@@ -352,7 +352,8 @@ async def collect() -> dict:
     want = set(own.values()) | {i["entity_id"] for g in groups.values() for gr in g for i in gr["items"]}
     panel_entities = tpp06_entity_ids(ents, devices.get(TPP06_DEVICE))
     panel_version = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:\s|$)", dev_sw.get(devices.get(TPP06_DEVICE)) or "")
-    panel_configurable = bool(panel_version and tuple(map(int, panel_version.groups())) >= (0, 4, 0))
+    panel_version = tuple(map(int, panel_version.groups())) if panel_version else (0, 0, 0)
+    panel_configurable = panel_version >= (0, 4, 0)
     want.update(eid for eid in panel_entities.values() if eid)
     our_devs = {d for d in devices.values() if d}
     updates = [e["entity_id"] for e in ents if e["entity_id"].startswith("update.")
@@ -378,7 +379,7 @@ async def collect() -> dict:
         row = {"entity_id": s["entity_id"], "name": a.get("friendly_name", s["entity_id"]),
                "state": s.get("state"), "unit": a.get("unit_of_measurement")}
         if dom in TPP06_SENSOR_DOMAINS and update_channel_value == "developer":
-            cand["tpp06_sensors"].append(row)
+            cand["tpp06_sensors"].append({**row, "device_class": a.get("device_class")})
         if s["entity_id"] in vent_proxy_ids:
             continue
         cand["vent_entities"].append(row)
@@ -415,6 +416,7 @@ async def collect() -> dict:
         "maps": maps,
         "tpp06_entities": panel_entities,
         "tpp06_configurable": panel_configurable,
+        "tpp06_builtin_chart_names": panel_version >= (0, 5, 2),
         "groups": groups,
         "esp": {role: {"device_id": d, "name": esphome_devs.get(d), "orig": dev_orig.get(d), "sw": dev_sw.get(d)}
                 for role, d in devices.items() if d},
@@ -1674,13 +1676,26 @@ async def api_tpp06_entities(req):
         if kind == "button":
             domains = domains | {"cover", "scene", "script"}
         local = kind in {"button", "quick"} and value in {"off", "relay:1", "relay:2", "relay:3"}
-        if kind == "chart" and value:
-            row = next((row for row in info["candidates"]["tpp06_sensors"] if row["entity_id"] == value), None)
-            if not row or len(value) > 100 or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value):
-                return fail("Выберите датчик Home Assistant")
-            name = (row["name"] or value).replace("|", " ").encode()[:96].decode(errors="ignore")
-            unit = (row["unit"] or "").replace("|", " ").encode()[:32].decode(errors="ignore")
-            value = f"{value}|{name}|{unit}"
+        if kind == "chart":
+            name = body.get("name", "")
+            if not isinstance(name, str):
+                return fail("Проверьте название графика")
+            name = " ".join(name.replace("|", " ").split()).encode()[:96].decode(errors="ignore")
+            if value:
+                row = next((row for row in info["candidates"]["tpp06_sensors"] if row["entity_id"] == value), None)
+                previous = info["states"][entity_id]["state"].split("|")
+                if not row and len(previous) == 3 and previous[0] == value:
+                    row = {"name": value, "unit": previous[2]}
+                if (not row or len(value) > 100 or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value)
+                        or value.split(".", 1)[0] not in TPP06_SENSOR_DOMAINS):
+                    return fail("Выберите датчик Home Assistant")
+                name = name or (row["name"] or value).replace("|", " ").encode()[:96].decode(errors="ignore")
+                unit = (row["unit"] or "").replace("|", " ").encode()[:32].decode(errors="ignore")
+                value = f"{value}|{name}|{unit}"
+            elif name:
+                if not info.get("tpp06_builtin_chart_names"):
+                    return fail("Для названий встроенных графиков нужна прошивка TPP06 0.5.2 или новее")
+                value = f"|{name}|"
         elif kind not in {"appearance", "chart"} and value and not local:
             if (len(value) > 97 or not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", value)
                     or value.split(".", 1)[0] not in domains

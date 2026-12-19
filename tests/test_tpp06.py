@@ -302,7 +302,7 @@ api:
             "HAError": HAError, "ok": lambda value: value, "fail": lambda message: {"error": message},
         }
         nodes = selected_nodes(("esp_key", "tpp06_entity_ids", "api_tpp06_entities"),
-                               ("TPP06_ENTITY_FIELDS", "TPP06_TOGGLE_DOMAINS"))
+                               ("TPP06_ENTITY_FIELDS", "TPP06_TOGGLE_DOMAINS", "TPP06_SENSOR_DOMAINS"))
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SERVER), "exec"), scope)
         row = {"platform": "esphome", "device_id": "panel", "entity_id": "text.renamed",
                "unique_id": "aabbccddeeff-text-old", "original_name": "Центр · сущность 1"}
@@ -324,6 +324,20 @@ api:
         request.json.return_value = {"key": "chart1", "value": "sensor.air"}
         self.assertEqual(await scope["api_tpp06_entities"](request), "sensor.air|Воздух|°C")
         self.assertEqual(call.await_args.args[0]["target"], {"entity_id": "text.chart"})
+
+        request.json.return_value["name"] = "Котёл | подача"
+        self.assertEqual(await scope["api_tpp06_entities"](request), "sensor.air|Котёл подача|°C")
+        info["states"]["text.chart"]["state"] = "sensor.air|Котёл подача|°C"
+        info["candidates"]["tpp06_sensors"].clear()
+        request.json.return_value["name"] = "Котёл"
+        self.assertEqual(await scope["api_tpp06_entities"](request), "sensor.air|Котёл|°C")
+
+        request.json.return_value["value"] = ""
+        self.assertIn("error", await scope["api_tpp06_entities"](request))
+        info["tpp06_builtin_chart_names"] = True
+        self.assertEqual(await scope["api_tpp06_entities"](request), "|Котёл|")
+        request.json.return_value["name"] = ""
+        self.assertEqual(await scope["api_tpp06_entities"](request), "")
 
 
 if __name__ == "__main__":

@@ -884,7 +884,8 @@ void Panel::build_standby() {
     const auto [x, y, w, h] = layouts[settings_.lock_layout][i];
     const int selection = settings_.lock_charts[i];
     const auto chart = LOCK_CHARTS[selection];
-    const auto *custom = chart_sources_[i].entity.empty() ? nullptr : &chart_sources_[i];
+    const auto &source = chart_sources_[i];
+    const auto *custom = source.entity.empty() ? nullptr : &source;
     auto *box = card(screen_, x, top + y, w, h, 11);
     const auto color = *chart.key && selection != 0 ? theme().heat : theme().cold;
     const bool wide = w == 296;
@@ -892,7 +893,7 @@ void Panel::build_standby() {
     const int graph_y = wide ? 8 : 54;
     sparkline(box, custom ? custom : *chart.key ? metric(chart.key) : &hourly_forecast_,
               graph_x, graph_y, w - graph_x - 8, h - graph_y - 8, color);
-    title(box, custom ? custom->key : *chart.key ? chart.name : "Прогноз", 8, 6, wide ? 138 : w - 16);
+    title(box, !source.key.empty() ? source.key : *chart.key ? chart.name : "Прогноз", 8, 6, wide ? 138 : w - 16);
     auto *reading = value_label(box, 8, wide ? 23 : 29, wide ? 138 : w - 16, w < 100 || h < 60 ? fnormal() : fmedium(),
                 theme().ink, [this, chart, custom] {
       if (custom) return format_number(custom->number(), custom->entity.starts_with("binary_sensor.") ? 0 : 1,

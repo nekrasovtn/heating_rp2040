@@ -79,7 +79,7 @@
     ]
   },
   "tpp06": {
-    "version": "0.5.1",
+    "version": "0.5.2",
     "file": "tpp06/panel-base.yaml",
     "title": "Панель TPP06",
     "ota_only": true

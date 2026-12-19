@@ -464,6 +464,9 @@ void Panel::set_chart_entity(size_t slot, const std::string &value) {
   auto &metric = chart_sources_[slot];
   if (value.empty()) {
     metric = {};
+  } else if (value.front() == '|' && value.back() == '|' && value.size() > 2) {
+    metric = {};
+    metric.key = value.substr(1, value.size() - 2);
   } else {
     const auto first = value.find('|');
     const auto second = first == std::string::npos ? first : value.find('|', first + 1);

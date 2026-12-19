@@ -41,6 +41,9 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
 .picker .list{max-height:220px;overflow:auto}.picker .item{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
 .picker .item:last-child{border-bottom:0}.picker .item small{color:var(--muted)}.picker .item .val{margin-left:auto;color:var(--muted);font-size:13px;white-space:nowrap}
 .picker .empty{padding:10px;color:var(--muted)}
+.tpp06-chart{padding:10px 0;border-bottom:1px solid var(--line);min-width:0}
+.tpp06-chart summary{cursor:pointer;list-style-position:inside;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tpp06-chart .picker{margin-top:8px}
 .tabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 14px;border-bottom:1px solid var(--line)}
 .tab{background:none;color:var(--muted);border-radius:8px 8px 0 0;padding:10px 14px;font-weight:600}.tab.on{color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
 .steps{display:flex;gap:6px;margin:0 0 16px;flex-wrap:wrap}.step{font-size:13px;padding:5px 10px;border-radius:999px;background:var(--chip);color:var(--muted)}
@@ -393,7 +396,10 @@ function select(id, value, items, empty, attr = "data-opt") {
 }
 function picker(id, selected, items, multi = true, attr = "data-pick") {
   const sel = new Set(selected || []);
-  const rows = items.map(i => `<label class="item" data-name="${esc((i.name + " " + i.entity_id).toLowerCase())}"><input type="${multi ? "checkbox" : "radio"}" name="${id}" ${attr}="${id}" value="${esc(i.entity_id)}" ${sel.has(i.entity_id) ? "checked" : ""}><span>${esc(i.name)}<br><small>${esc(i.entity_id)}</small></span><span class="val">${esc(i.state ?? "")} ${esc(i.unit ?? "")}</span></label>`).join("");
+  const rows = items.map(i => {
+    const detail = i.detail ?? i.entity_id;
+    return `<label class="item" data-name="${esc((i.name + " " + detail).toLowerCase())}"><input type="${multi ? "checkbox" : "radio"}" name="${id}" ${attr}="${id}" value="${esc(i.entity_id)}" ${sel.has(i.entity_id) ? "checked" : ""}><span>${esc(i.name)}${detail ? `<br><small>${esc(detail)}</small>` : ""}</span><span class="val">${esc(i.state ?? "")} ${esc(i.unit ?? "")}</span></label>`;
+  }).join("");
   return `<div class="picker"><input type="search" placeholder="Поиск…" data-filter="${id}"><div class="list">${rows || `<div class="empty">Подходящих датчиков нет</div>`}</div></div>`;
 }
 function bindInputs(root) {
@@ -3152,6 +3158,15 @@ function tpp06ChartSource(slot) {
   return {entity, available, id, name, unit};
 }
 
+const TPP06_TEMPERATURE = new Intl.NumberFormat("ru-RU", {
+  minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false,
+});
+function tpp06ChartReading({state, unit, device_class}) {
+  if (state == null || state === "" || state === "unknown" || state === "unavailable") return "—";
+  const temperature = device_class === "temperature" || ["°C", "℃", "°F", "℉", "K"].includes(unit);
+  return temperature && Number.isFinite(Number(state)) ? TPP06_TEMPERATURE.format(Number(state)) : state;
+}
+
 function drawTpp06Preview(canvas, v, charts) {
   const c = canvas.getContext("2d"), lock = canvas.dataset.tpp06Preview === "lock", light = v[0] === 1;
   const [base, tile, ink, muted, accent, cold] = light
@@ -3193,9 +3208,9 @@ function drawTpp06Preview(canvas, v, charts) {
     txt("1,0°",254,78,22,ink,700);
     const values=["1,0°","24,4°","2,9 кВт","100 м³/ч","12,8 кВт·ч","0,46 м³","3,2 м/с","71%","1,0°"];
     TPP06_LOCK_RECTS[v[3]].forEach((rect,i)=>{
-      const {id, name, unit, state} = charts[i];
-      card(rect,id ? name || id : TPP06_CHARTS[v[6+i]],
-        id ? [state == null || state === "unknown" || state === "unavailable" ? "—" : state, unit].filter(Boolean).join(" ") : values[v[6+i]],v[6+i]);
+      const {id, name, unit} = charts[i];
+      card(rect,name || id || TPP06_CHARTS[v[6+i]],
+        id ? [tpp06ChartReading(charts[i]), unit].filter(Boolean).join(" ") : values[v[6+i]],v[6+i]);
     });
     fill(tile,12,351,296,63,12); txt("Септик · сегодня",23,377,14,muted); txt("415 / 950 л",216,377,14);
     fill(muted,23,395,274,8,4); fill("#66b991",23,395,120,8,4);
@@ -3226,21 +3241,27 @@ function secTpp06Appearance() {
   if (!/^\d+(,\d+){15}$/.test(raw))
     return `<div class="hint">Для оформления нужна панель TPP06 с версией 0.5.0 на связи.</div>`;
   const values = raw.split(",").map(Number);
+  const sensors = (S.ha.candidates?.tpp06_sensors || []).map(item => ({...item,state:tpp06ChartReading(item)}));
   const field = (i,title,options) => `<label class="brow"><span>${title}</span>${select(i,values[i],
     options.map((name,id)=>typeof name==="object"?name:{id,name}),undefined,"data-tpp06-appearance")}</label>`;
   const chartField = slot => {
     const source = tpp06ChartSource(slot);
     if (source.entity && !source.available)
       return `<div class="brow"><span>График ${slot}</span><small>Панель не на связи</small></div>`;
-    const options = TPP06_CHARTS.map((name,id) => ({id,name}));
+    const options = TPP06_CHARTS.map((name,id) => ({entity_id:String(id), name, detail:""}));
+    const selected = source.id || String(values[5+slot]);
+    const sensor = sensors.find(item => item.entity_id === source.id);
+    const defaultName = source.id ? sensor?.name || source.id : TPP06_CHARTS[values[5+slot]];
+    const name = source.name && source.name !== sensor?.name ? source.name : "";
+    const canName = source.available && (source.id || S.ha.tpp06_builtin_chart_names);
     if (source.available) {
-      const sensors = S.ha.candidates?.tpp06_sensors || [];
       options.push(...sensors);
-      if (source.id && !sensors.some(sensor => sensor.entity_id === source.id))
-        options.push({entity_id:source.id,name:source.name || source.id});
+      if (source.id && !sensor) options.push({entity_id:source.id,name:source.id});
     }
-    return `<label class="brow"><span>График ${slot}</span>${select(slot,source.id || values[5+slot],
-      options,undefined,"data-tpp06-chart")}</label>`;
+    return `<details class="tpp06-chart" data-tpp06-chart-row="${slot}"><summary>График ${slot} · ${esc(source.name || defaultName)}</summary>
+      ${picker("tpp06-chart-"+slot,[selected],options,false,"data-tpp06-chart")}
+      ${source.available ? `<label class="field"><span>Название на экране</span><input type="text" maxlength="96" data-tpp06-chart-name
+        value="${esc(name)}" placeholder="${esc(canName ? defaultName : "Для встроенного графика нужна прошивка 0.5.2")}" ${canName ? "" : "disabled"}></label>` : ""}</details>`;
   };
   const range = (i,title,min,max) => `<label class="brow"><span>${title}</span><input type="range" min="${min}" max="${max}" value="${values[i]}" data-tpp06-appearance="${i}"></label>`;
   const canvas = kind => `<canvas width="320" height="480" data-tpp06-preview="${kind}" aria-label="Предпросмотр"
@@ -3332,50 +3353,67 @@ function render() {
   const appearance = $("#tpp06-appearance-form");
   if (appearance) {
     const fields = [...appearance.querySelectorAll("[data-tpp06-appearance]")];
-    const chartFields = [...appearance.querySelectorAll("[data-tpp06-chart]")];
+    const chartRows = [...appearance.querySelectorAll("[data-tpp06-chart-row]")].map(row => ({
+      row, slot:Number(row.dataset.tpp06ChartRow), name:row.querySelector("[data-tpp06-chart-name]"),
+    }));
+    const sensors = new Map((S.ha.candidates?.tpp06_sensors || []).map(sensor => [sensor.entity_id,sensor]));
     const appearanceState = S.ha.states[S.ha.tpp06_entities.appearance];
-    const values = () => {
+    const settings = () => {
       const current = appearanceState.state.split(",").map(Number);
       fields.forEach(field => current[+field.dataset.tpp06Appearance] = +field.value);
-      chartFields.forEach(field => {
-        if (/^\d+$/.test(field.value)) current[5 + Number(field.dataset.tpp06Chart)] = Number(field.value);
-      });
       current[13] = Math.min(current[13], current[12]);
-      return current;
+      const charts = Array.from({length:4}, () => ({}));
+      for (const {row,slot,name} of chartRows) {
+        const selected = row.querySelector("[data-tpp06-chart]:checked").value;
+        const builtin = /^\d+$/.test(selected);
+        if (builtin) current[5+slot] = Number(selected);
+        const source = tpp06ChartSource(slot);
+        const sensor = sensors.get(selected);
+        const defaultName = builtin ? TPP06_CHARTS[Number(selected)] : sensor?.name || selected;
+        const canName = source.available && (!builtin || S.ha.tpp06_builtin_chart_names);
+        const alias = canName ? (name?.value || "").replace(/[|\s]+/g, " ").trim() : "";
+        charts[slot-1] = {id:builtin ? "" : selected, name:alias || defaultName, alias, canName, defaultName,
+          unit:sensor?.unit ?? (!builtin && selected === source.id ? source.unit : ""), state:sensor?.state,
+          device_class:sensor?.device_class};
+      }
+      return {current, charts};
     };
     const draw = () => {
-      const current = values();
-      const charts = Array.from({length:4}, () => ({}));
-      for (const field of chartFields) {
-        if (/^\d+$/.test(field.value)) continue;
-        const slot = Number(field.dataset.tpp06Chart);
-        const sensor = S.ha.candidates?.tpp06_sensors?.find(row => row.entity_id === field.value);
-        charts[slot-1] = sensor ? {id:sensor.entity_id,name:sensor.name,unit:sensor.unit,state:sensor.state}
-          : tpp06ChartSource(slot);
+      const {current, charts} = settings();
+      for (const {row,slot,name} of chartRows) {
+        const chart = charts[slot-1];
+        row.querySelector("summary").textContent = `График ${slot} · ${chart.name}`;
+        if (name) {
+          name.disabled = !chart.canName;
+          name.placeholder = chart.canName ? chart.defaultName : "Для встроенного графика нужна прошивка 0.5.2";
+        }
       }
       appearance.querySelectorAll("[data-tpp06-preview]").forEach(canvas => drawTpp06Preview(canvas, current, charts));
     };
-    appearance.oninput = draw;
+    appearance.oninput = ev => { if (!ev.target.hasAttribute("data-filter")) draw(); };
     appearance.onsubmit = async ev => {
       ev.preventDefault();
       const button = appearance.querySelector('button[type="submit"]');
       if (button.disabled) return;
-      const controls = [button, ...fields, ...chartFields];
+      const {current, charts} = settings();
+      const controls = [...appearance.querySelectorAll("button:enabled,input:enabled,select:enabled")];
       controls.forEach(control => control.disabled = true);
       try {
-        const value = values().join(",");
+        const value = current.join(",");
         if (value !== appearanceState.state)
           appearanceState.state = await api("api/tpp06/entities", {key:"appearance", value});
-        for (const field of chartFields) {
-          const slot = Number(field.dataset.tpp06Chart);
+        for (const {slot,name} of chartRows) {
           const source = tpp06ChartSource(slot);
-          const value = /^\d+$/.test(field.value) ? "" : field.value;
-          if (source.available && value !== source.id)
-            S.ha.states[source.entity].state = await api("api/tpp06/entities", {key:"chart"+slot, value});
+          const chart = charts[slot-1], savedName = chart.id ? chart.name : chart.alias;
+          if (source.available && (chart.id !== source.id || savedName !== (source.name || ""))) {
+            const updated = await api("api/tpp06/entities", {key:"chart"+slot, value:chart.id, name:chart.alias});
+            S.ha.states[source.entity].state = updated;
+            if (chart.alias && name) name.value = tpp06ChartSource(slot).name;
+          }
         }
         toast("Настройки экрана сохранены");
       } catch (e) { toast(e.message, true); }
-      finally { controls.forEach(control => control.disabled = false); }
+      finally { controls.forEach(control => control.disabled = false); draw(); }
     };
     draw();
   }
