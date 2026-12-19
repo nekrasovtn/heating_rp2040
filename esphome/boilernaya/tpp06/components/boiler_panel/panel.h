@@ -39,7 +39,7 @@ struct Metric {
 struct ForecastPoint {
   float temperature{NAN};
   std::string condition;
-  std::string datetime;
+  int64_t timestamp;
 };
 
 struct Zone {
@@ -86,6 +86,7 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void set_chart_entity(size_t slot, const std::string &value);
   void bind_appearance(text::Text *control);
   void set_appearance(const std::string &value);
+  bool write_background(int offset, const std::string &data);
   void set_temperature_sender(std::function<void(int, int, std::string, float)> sender) { temperature_sender_ = std::move(sender); }
   void temperature_failed(int index, int request, const std::string &error);
   void temperature_accepted(int index, int request);
@@ -212,6 +213,8 @@ class Panel final : public Component, public api::CustomAPIDevice {
 
   const ColorTheme &theme() const;
   void render_background();
+  std::string background_file() const;
+  bool load_background_photo();
   void update_ui(uint32_t now, bool force = false);
   void draw_page(Page page, bool animate = true);
   void navigate(Page page);
@@ -242,7 +245,6 @@ class Panel final : public Component, public api::CustomAPIDevice {
   void draw_forecast_icon(lv_event_t *event, const std::string &condition) const;
   void invalidate_weather_icons();
   void clear_forecast();
-  void build_weather_card(int y);
   void build_forecast_strip(int y);
   std::string forecast_period_label(size_t index) const;
   std::string current_weather() const;
@@ -290,6 +292,11 @@ class Panel final : public Component, public api::CustomAPIDevice {
   std::vector<Pulse> pulses_;
   std::array<std::vector<uint16_t>, 2> background_pixels_;
   std::array<lv_image_dsc_t, 2> background_images_{};
+  std::vector<uint16_t> background_photo_;
+  lv_image_dsc_t photo_image_{};
+  size_t photo_written_{0};
+  int photo_palette_{-1};
+  bool photo_available_{false};
   text::Text *appearance_control_{nullptr};
   std::function<void(int, int, std::string, float)> temperature_sender_;
   std::function<void(std::string)> daily_forecast_sender_;

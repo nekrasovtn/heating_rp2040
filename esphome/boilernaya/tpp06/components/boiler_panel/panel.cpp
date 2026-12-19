@@ -13,6 +13,7 @@
 #include <map>
 #include <sstream>
 #include <ctime>
+#include <sys/stat.h>
 #include <sys/time.h>
 
 namespace {
@@ -77,19 +78,6 @@ bool due(uint32_t now, uint32_t deadline) {
   return deadline != 0 && static_cast<int32_t>(now - deadline) >= 0;
 }
 
-time_t forecast_timestamp(const std::string &datetime) {
-  std::tm parsed{};
-  const char *zone = ::strptime(datetime.c_str(), "%Y-%m-%dT%H:%M:%S", &parsed);
-  if (!zone) return 0;
-  if (*zone == '.') {
-    ++zone;
-    while (std::isdigit(static_cast<unsigned char>(*zone))) ++zone;
-  }
-  const char *end = ::strptime(zone, "%z", &parsed);
-  if (!end || *end) return 0;
-  const long offset = parsed.tm_gmtoff;
-  return ::timegm(&parsed) - offset;
-}
 }  // namespace
 
 float Metric::number() const {
@@ -272,8 +260,8 @@ void Panel::seed_demo() {
     hourly_forecast_.sample(temperature);
   const auto demo_hour = local_time();
   const auto start = demo_hour.timestamp - demo_hour.minute * 60 - demo_hour.second + 3600;
-  forecast_periods_ = {{{1.0f, start, "partlycloudy"}, {0.3f, start + 7200, "cloudy"},
-                        {-1.2f, start + 14400, "snowy"}, {-1.6f, start + 21600, "clear-night"}}};
+  forecast_periods_ = {{{1.0f, start, "partlycloudy"}, {0.3f, start + 3600, "cloudy"},
+                        {-1.2f, start + 7200, "snowy"}, {-1.6f, start + 10800, "clear-night"}}};
   const std::array<float, 6> actual{22.9f,24.9f,24.8f,35.5f,32.1f,55.4f};
   const std::array<float, 6> targets{21.5f,25.2f,24.5f,21.0f,29.4f,55.0f};
   for (size_t i = 0; i < zones_.size(); ++i) {
@@ -449,7 +437,7 @@ void Panel::set_appearance(const std::string &value) {
   if (input >> std::ws && !input.eof()) return;
   auto &s = settings_;
   s.theme = std::clamp(parts[0], 0, 1);
-  s.background = std::clamp(parts[1], 0, 2);
+  s.background = std::clamp(parts[1], 0, photo_available_ ? 3 : 2);
   s.home_layout = std::clamp(parts[2], 0, 2);
   s.lock_layout = std::clamp(parts[3], 0, 2);
   s.show_date = parts[4] != 0;
@@ -580,10 +568,9 @@ bool Panel::receive_forecast(const std::string &entity, const std::vector<Foreca
   for (const auto &point : points) hourly_forecast_.sample(point.temperature);
   forecast_condition_ = points.front().condition;
   forecast_periods_ = {};
-  const size_t step = !daily && points.size() >= 7 ? 2 : 1;
-  for (size_t i = 0; i < forecast_periods_.size() && i * step < points.size(); ++i) {
-    const auto &point = points[i * step];
-    forecast_periods_[i] = {point.temperature, forecast_timestamp(point.datetime), point.condition};
+  for (size_t i = 0; i < forecast_periods_.size() && i < points.size(); ++i) {
+    const auto &point = points[i];
+    forecast_periods_[i] = {point.temperature, static_cast<time_t>(point.timestamp), point.condition};
   }
   daily_forecast_ = daily;
   invalidate_weather_icons();
@@ -818,6 +805,9 @@ void Panel::activate_assignment(int assignment, size_t index, bool quick) {
 }
 
 void Panel::setup() {
+  struct stat photo {};
+  photo_available_ = ::stat(background_file().c_str(), &photo) == 0 &&
+                     photo.st_size == WIDTH * HEIGHT * int(sizeof(uint16_t));
   load_settings();
   subscribe();
   if (simulation_) seed_demo();

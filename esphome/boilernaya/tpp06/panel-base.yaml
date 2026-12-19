@@ -9,7 +9,7 @@ esphome:
   compile_process_limit: 4
   project:
     name: nekrasovtn.tpp06-boilernaya
-    version: 0.5.6
+    version: 0.5.7
   on_boot:
     priority: -100
     then:
@@ -21,6 +21,7 @@ esphome:
           id(panel).set_daily_forecast_sender([](std::string entity) {
             id(fetch_hourly_forecast).execute(std::move(entity), "daily");
           });
+          id(panel_node_name).publish_state("${panel_name}");
           id(panel).start();
 
 host:
@@ -37,6 +38,22 @@ api:
   homeassistant_states: true
   homeassistant_services: true
   reboot_timeout: 0s
+  actions:
+    - action: panel_background
+      variables:
+        offset: int
+        data: string
+      then:
+        - api.respond:
+            success: !lambda return id(panel).write_background(offset, data);
+            error_message: "Не удалось записать фото на TPP06"
+
+text_sensor:
+  - platform: template
+    name: "Узел TPP06"
+    id: panel_node_name
+    entity_category: diagnostic
+    update_interval: never
 
 interval:
   - interval: 45s
@@ -84,21 +101,36 @@ script:
             entity_id: !lambda return weather_entity;
             type: !lambda return period;
           capture_response: true
+          response_template: !lambda |-
+            return std::string("{%- set daily = ") + (period == "daily" ? "true" : "false") + R"tpl( -%}
+
+            {%- set forecast = response.values() | first | default({}) -%}
+            {%- set rows = forecast.get('forecast') or [] -%}
+            {%- set ns = namespace(points=[]) -%}
+            {%- for row in rows if row.temperature is number and row.datetime -%}
+              {%- if ns.points | length < 8 and as_timestamp(row.datetime, 0) > 0
+                    and (daily or as_timestamp(row.datetime, 0) > as_timestamp(now())) -%}
+                {%- set ns.points = ns.points + [[row.temperature, row.condition | default('', true), as_timestamp(row.datetime, 0) | int]] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{- {'points': ns.points} -}})tpl";
           on_success:
             - lambda: |-
                 std::vector<boiler_panel::ForecastPoint> points;
                 points.reserve(8);
-                for (JsonObjectConst hour : response[weather_entity.c_str()]["forecast"].as<JsonArrayConst>()) {
-                  const auto temperature = hour["temperature"];
-                  if (temperature.is<float>()) {
-                    points.push_back({temperature.as<float>(), hour["condition"] | "", hour["datetime"] | ""});
-                    if (points.size() == 8) break;
-                  }
+                auto rows = response["points"].as<JsonArrayConst>();
+                if (rows.isNull()) rows = response["response"]["points"].as<JsonArrayConst>();
+                for (JsonArrayConst row : rows) {
+                  points.push_back({row[0].as<float>(), row[1] | "", row[2].as<int64_t>()});
+                  if (points.size() == 8) break;
                 }
-                if (!id(panel).receive_forecast(weather_entity, points, period == "daily") && period == "hourly")
-                  id(panel).fetch_daily_forecast(weather_entity);
+                if (!id(panel).receive_forecast(weather_entity, points, period == "daily")) {
+                  ESP_LOGW("boiler_panel.weather", "No %s forecast for %s", period.c_str(), weather_entity.c_str());
+                  if (period == "hourly") id(panel).fetch_daily_forecast(weather_entity);
+                }
           on_error:
             - lambda: |-
+                ESP_LOGW("boiler_panel.weather", "%s forecast for %s: %s", period.c_str(), weather_entity.c_str(), error.c_str());
                 if (period == "hourly") id(panel).fetch_daily_forecast(weather_entity);
 
 ota:

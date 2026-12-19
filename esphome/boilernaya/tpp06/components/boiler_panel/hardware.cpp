@@ -41,6 +41,39 @@ bool Panel::write_integer(const std::string &path, int value) const {
   return ok;
 }
 
+std::string Panel::background_file() const {
+  return simulation_ ? "simulator-background.rgb565" : "/data/tpp06-cutter/esphome/boilernaya-background.rgb565";
+}
+
+bool Panel::write_background(int offset, const std::string &data) {
+  constexpr size_t total = WIDTH * HEIGHT * sizeof(uint16_t);
+  constexpr size_t chunk = 6144;
+  if (offset < 0 || size_t(offset) >= total || offset % chunk != 0 ||
+      (offset != 0 && size_t(offset) != photo_written_) || data.size() != chunk * 4 / 3)
+    return false;
+  std::array<uint8_t, chunk> decoded;
+  if (base64_decode(data, decoded.data(), decoded.size()) != decoded.size()) return false;
+  const auto file = background_file();
+  const auto temp = file + ".tmp";
+  const int fd = ::open(temp.c_str(), O_WRONLY | O_CLOEXEC | (offset ? 0 : O_CREAT | O_TRUNC), 0600);
+  if (fd < 0) return false;
+  const bool complete = size_t(offset) + chunk == total;
+  bool ok = ::pwrite(fd, decoded.data(), chunk, offset) == ssize_t(chunk);
+  if (ok && complete) ok = ::fsync(fd) == 0;
+  if (::close(fd) != 0) ok = false;
+  if (!ok) return false;
+  if (!complete) {
+    photo_written_ = size_t(offset) + chunk;
+    return true;
+  }
+  photo_written_ = 0;
+  if (::rename(temp.c_str(), file.c_str()) != 0) return false;
+  photo_available_ = true;
+  photo_palette_ = -1;
+  if (started_ && settings_.background == 3) navigate(page_);
+  return true;
+}
+
 void Panel::load_settings() {
   std::string file = simulation_ ? "simulator-settings.ini" : SETTINGS_FILE;
   std::ifstream input(file);
@@ -66,7 +99,7 @@ void Panel::load_settings() {
       candidate.lock_charts[i] = defaults.lock_charts[i];
   candidate.show_date = candidate.show_date != 0;
   candidate.animations = candidate.animations != 0;
-  candidate.background = std::clamp(candidate.background, 0, 2);
+  candidate.background = std::clamp(candidate.background, 0, photo_available_ ? 3 : 2);
   candidate.home_layout = std::clamp(candidate.home_layout, 0, 2);
   candidate.lock_layout = std::clamp(candidate.lock_layout, 0, 2);
   for (int &mapping : candidate.quick) mapping = std::clamp(mapping, 0, int(targets_.size()) + 6);

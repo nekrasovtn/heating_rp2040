@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import filecmp
 import hashlib
 import io
@@ -59,6 +60,10 @@ MARKERS = {"ventilation_device": "binary_sensor/V11 Запрос вентиля�
            "softener_device": "binary_sensor/Oxidizer board link"}
 TPP06_DEVICE = "tpp06_device"
 TPP06_MARKER = "binary_sensor/Экран в ожидании"
+TPP06_NODE = "sensor/Узел TPP06"
+TPP06_PHOTO_BYTES = 320 * 480 * 2
+TPP06_PHOTO_CHUNK = 6144
+_tpp06_photo_lock = asyncio.Lock()
 TPP06_ENTITY_FIELDS = {
     **{f"button{i}": (f"Кнопка {i} — сущность HA", "button") for i in range(1, 4)},
     **{f"quick{i}": (f"Центр · сущность {i}", "quick") for i in range(1, 7)},
@@ -354,6 +359,14 @@ async def collect() -> dict:
     panel_version = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:\s|$)", dev_sw.get(devices.get(TPP06_DEVICE)) or "")
     panel_version = tuple(map(int, panel_version.groups())) if panel_version else (0, 0, 0)
     panel_configurable = panel_version >= (0, 4, 0)
+    panel_node_entity = by_dev.get(devices.get(TPP06_DEVICE) or "", {}).get(TPP06_NODE)
+    if not panel_node_entity:
+        panel_node_entity = next((e["entity_id"] for e in ents
+                                 if e.get("device_id") == devices.get(TPP06_DEVICE)
+                                 and e.get("platform") == "esphome" and e.get("disabled_by") is None
+                                 and (e.get("original_name") or "").endswith("Узел TPP06")), None)
+    if panel_node_entity:
+        want.add(panel_node_entity)
     want.update(eid for eid in panel_entities.values() if eid)
     our_devs = {d for d in devices.values() if d}
     updates = [e["entity_id"] for e in ents if e["entity_id"].startswith("update.")
@@ -369,7 +382,7 @@ async def collect() -> dict:
              "installed_version", "latest_version", "in_progress", "update_percentage", "title", "release_summary",
              "device_class", "release_url", "temperature", "humidity", "cloud_coverage", "wind_speed",
              "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution",
-             "current_temperature", "hvac_action", "target_temp_low")
+             "current_temperature", "hvac_action", "target_temp_low", "supported_features")
     cand = {"energy": [], "power": [], "media_player": [], "weather": [],
             "temperature": [], "illuminance": [], "wind": [], "percent": [], "voltage": [], "current": [],
             "vent_presence": [], "vent_activity": [], "vent_flow": [], "vent_entities": [], "tpp06_sensors": []}
@@ -401,6 +414,11 @@ async def collect() -> dict:
         elif dom in ("media_player", "weather"):
             cand[dom].append(row)
     services = await ha.call({"type": "get_services"})
+    panel_node = st.get(panel_node_entity, {}).get("state", "")
+    photo_service = panel_node.replace("-", "_") + "_panel_background"
+    if (panel_version < (0, 5, 7) or not re.fullmatch(r"[a-z0-9-]{1,63}", panel_node)
+            or photo_service not in services.get("esphome", {})):
+        photo_service = None
     cand["notify"] = [{"entity_id": n, "name": n} for n in sorted(services.get("notify", {}))
                       if n not in ("notify", "persistent_notification", "send_message")]
     for k in cand:
@@ -416,6 +434,8 @@ async def collect() -> dict:
         "maps": maps,
         "tpp06_entities": panel_entities,
         "tpp06_configurable": panel_configurable,
+        "tpp06_photo_supported": panel_version >= (0, 5, 7),
+        "tpp06_photo_service": photo_service,
         "tpp06_builtin_chart_names": panel_version >= (0, 5, 2),
         "groups": groups,
         "esp": {role: {"device_id": d, "name": esphome_devs.get(d), "orig": dev_orig.get(d), "sw": dev_sw.get(d)}
@@ -1133,9 +1153,13 @@ def tpp06_profile_text(info: dict) -> str:
     maps = info.get("maps") or {}
     options = info.get("options") or {}
     states = info.get("states") or {}
-    weather_entities = [options.get("weather_entity"), *states]
-    weather = next((entity for entity in weather_entities if isinstance(entity, str)
-                    and re.fullmatch(r"weather\.[a-z0-9_]+", entity)), "")
+    candidates = [entity for entity in states if re.fullmatch(r"weather\.[a-z0-9_]+", entity)]
+    hourly = next((entity for entity in candidates
+                   if (states[entity].get("attr", {}).get("supported_features") or 0) & 2
+                   and states[entity].get("state") not in {"unavailable", "unknown"}), "")
+    configured = options.get("weather_entity")
+    weather = configured if isinstance(configured, str) and re.fullmatch(r"weather\.[a-z0-9_]+", configured) else (
+        hourly or next(iter(candidates), ""))
     profile.setdefault("substitutions", {})["panel_weather_entity"] = weather
     panel["metrics"] = [metric for metric in panel.get("metrics", []) if metric.get("key") != "weather_condition"]
     notice_feed = (maps.get("B") or {}).get("panel_notices")
@@ -1667,12 +1691,14 @@ async def api_tpp06_entities(req):
         entity_id = info["tpp06_entities"].get(key)
         if not entity_id or info["states"].get(entity_id, {}).get("state", "unavailable") == "unavailable":
             return fail("Настройка панели недоступна")
+        if key == "appearance" and body.get("device_id") and body["device_id"] != (info["devices"][TPP06_DEVICE] or {}).get("id"):
+            return fail("Выбранная панель изменилась. Откройте настройки заново", 409)
         kind = TPP06_ENTITY_FIELDS[key][1]
         if kind == "appearance":
             if not re.fullmatch(r"\d{1,4}(?:,\d{1,4}){15}", value):
                 return fail("Проверьте параметры оформления")
             parts = [int(part) for part in value.split(",")]
-            limits = (1, 2, 2, 2, 1, 1, 8, 8, 8, 8, 6, 7, 100, 100, 1800, 1)
+            limits = (1, 3 if info["tpp06_photo_supported"] else 2, 2, 2, 1, 1, 8, 8, 8, 8, 6, 7, 100, 100, 1800, 1)
             if (any(part > limit for part, limit in zip(parts, limits)) or parts[12] < 15
                     or not 1 <= parts[13] <= parts[12] or parts[14] not in {0, 15, 30, 60, 120, 300, 600, 900, 1800}):
                 return fail("Проверьте параметры оформления")
@@ -1712,6 +1738,44 @@ async def api_tpp06_entities(req):
     except HAError as err:
         return fail(err.message)
     return ok(value)
+
+
+@routes.get("/api/tpp06/background")
+@routes.post("/api/tpp06/background")
+async def api_tpp06_background(req):
+    if update_channel() != "developer":
+        return fail("Настройки TPP06 доступны в канале для разработчиков", 404)
+    device_id = req.query.get("device_id", "")
+    if not re.fullmatch(r"[a-f0-9]{32}", device_id):
+        return fail("Панель не выбрана")
+    path = f"/data/tpp06-background-{device_id}.rgb565"
+    try:
+        info = await collect()
+        if (info["devices"].get(TPP06_DEVICE) or {}).get("id") != device_id:
+            return fail("Выбранная панель изменилась. Откройте настройки заново", 409)
+        if req.method == "GET":
+            if not os.path.isfile(path):
+                return fail("Фото пока не загружено", 404)
+            return web.FileResponse(path, headers={"Cache-Control": "no-store"})
+        payload = await req.read()
+        if len(payload) != TPP06_PHOTO_BYTES:
+            return fail("Проверьте размер изображения")
+        service = info.get("tpp06_photo_service")
+        if not service:
+            return fail("Для загрузки фото нужна панель TPP06 с версией 0.5.7 на связи", 409)
+        async with _tpp06_photo_lock:
+            for offset in range(0, len(payload), TPP06_PHOTO_CHUNK):
+                chunk = payload[offset:offset + TPP06_PHOTO_CHUNK]
+                await ha.call({"type": "call_service", "domain": "esphome", "service": service,
+                               "service_data": {"offset": offset, "data": base64.b64encode(chunk).decode("ascii")}},
+                              timeout=15)
+            temp = path + ".tmp"
+            with open(temp, "wb") as file:
+                file.write(payload)
+            os.replace(temp, path)
+        return ok()
+    except (HAError, OSError, TimeoutError) as err:
+        return fail(getattr(err, "message", str(err)) or "Панель не ответила при загрузке фото", 502)
 
 
 WATER_SCHEMES = {"two": "Два клапана", "salt": "Один клапан с солью", "plain": "Один клапан без соли"}
