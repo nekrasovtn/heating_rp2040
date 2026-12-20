@@ -59,7 +59,9 @@ function scene(lit,weather,hour) {
 }
 
 // Reusable miniature devices. Prefix paint servers per instance, including settings previews.
-function objectArt(type,status,a,id) {
+function objectArt(type,status,a,id,pm) {
+  const bulb=status==="on" && Array.isArray(a.rgb_color) && a.rgb_color.length===3?
+    `rgb(${a.rgb_color.map(v=>clamp(v,0,255)).join(",")})`:"#ffedbc";
   const on=["on","cleaning","playing","heat","cool","auto","open"].includes(status);
   const glass=`url(#${id}glass)`, dark=`url(#${id}dark)`, white=`url(#${id}white)`, light=`url(#${id}light)`;
   const percent=clamp(a.current_position??(on?100:0),0,100);
@@ -70,23 +72,33 @@ function objectArt(type,status,a,id) {
       <path d="M17 76 Q23 35 70 34T123 76Z" fill="${glass}"/>
       <path d="M24 64 Q42 32 89 39 Q44 29 24 64" fill="#fffb"/>
       <ellipse cx="70" cy="76" rx="53" ry="11" fill="#6d615b"/>
-      <ellipse cx="70" cy="77" rx="50" ry="8" fill="${on?"#ffedbc":"#ceccca"}"/>
+      <ellipse cx="70" cy="77" rx="50" ry="8" fill="${on?bulb:"#ceccca"}"/>
       <ellipse class="glow" cx="70" cy="78" rx="30" ry="7" fill="#fffce9" opacity="${on?1:0}"/>`,
-    vacuum:()=>`${shadow}<g class="sweep"><rect x="12" y="52" width="116" height="46" rx="22" fill="${dark}"/>
-      <ellipse cx="70" cy="79" rx="58" ry="29" fill="#343a44"/><path d="M12 61v14q55 50 116-1V60Z" fill="${white}"/>
-      <ellipse cx="70" cy="59" rx="58" ry="32" fill="#eff3f6" stroke="#acb3bc"/>
-      <ellipse cx="70" cy="58" rx="54" ry="30" fill="${white}" stroke="#fff"/>
-      <path d="M24 74q44-23 95-5M101 35l-1 28" stroke="#a3aab0" fill="none" stroke-width=".9"/>
-      <ellipse cx="65" cy="50" rx="20" ry="11" fill="#a2aab9"/><rect x="45" y="40" width="40" height="9" fill="#515864"/>
-      <ellipse cx="65" cy="40" rx="20" ry="10" fill="${white}" stroke="#fff"/>
-      <ellipse cx="65" cy="40" rx="15" ry="7" fill="none" stroke="#ff7b5c" stroke-width="2"/>
-      <path d="M53 76h20" stroke="#77848f" stroke-width="5" stroke-linecap="round"/>
-      <circle cx="58" cy="76" r="1.6" fill="#afffe4"/><path d="M44 97l22 2" stroke="#20252c" stroke-linecap="round" stroke-width="7"/></g>`,
+    vacuum:()=>`${shadow}<g class="sweep">
+      <g stroke="#667380" stroke-width="2.4" stroke-linecap="round"><path d="M37 89 15 100M37 89l-8 19M37 89 9 87M105 88l21 11M105 88l7 19M105 88l26-3"/></g>
+      <ellipse cx="70" cy="78" rx="56" ry="28" fill="#192531"/>
+      <path d="M11 55v20a59 29 0 0 0 118 0V55" fill="${white}"/>
+      <path d="M11 61v9a59 29 0 0 0 118 0v-9a59 29 0 0 1-118 0" fill="${dark}"/>
+      <path d="M43 91q27 7 54 0" stroke="#101c29" stroke-linecap="round" stroke-width="8" fill="none"/>
+      <circle cx="70" cy="94" r="2.5" fill="#647f94"/><circle cx="69" cy="93" r="1" fill="#fff"/>
+      <ellipse cx="70" cy="56" rx="59" ry="29" fill="#d0d6df"/>
+      <ellipse cx="70" cy="54" rx="59" ry="29" fill="${white}" stroke="#f8fcff"/>
+      <ellipse cx="70" cy="54" rx="54" ry="26" fill="#f3f6fa" stroke="#c6ced9"/>
+      <path d="M17 51Q70 63 123 51" fill="none" stroke="#c7cfda"/>
+      <ellipse cx="70" cy="45" rx="23" ry="12" fill="#b9c4d2"/>
+      <path d="M49 35v8a21 10 0 0 0 42 0v-8" fill="${dark}"/>
+      <path d="M51 40q19 16 38 0" fill="none" stroke="#ff7252" stroke-width="2"/>
+      <ellipse cx="70" cy="35" rx="21" ry="10" fill="${white}" stroke="white"/>
+      <ellipse cx="70" cy="35" rx="17" ry="7.5" fill="#f6f9fc" stroke="#d7dee4"/>
+      <rect x="57" y="65" width="26" height="7" rx="3.5" fill="#d2dae2"/>
+      <path d="M63 69h3m8 0h3" stroke="${on?"#0eae8c":"#63748b"}" stroke-width="2" stroke-linecap="round"/>
+    </g>`,
     fan:()=>`${shadow}<rect x="29" y="17" width="82" height="91" rx="16" fill="${white}"/>
       <ellipse cx="70" cy="100" rx="40" ry="11" fill="${white}"/>
       <ellipse cx="70" cy="22" rx="41" ry="13" fill="#fbfcfd"/><ellipse cx="70" cy="22" rx="34" ry="10" fill="${dark}"/>
       <g transform="translate(70 22) scale(1 .29)"><g class="rotor">${Array.from({length:8},(_,i)=>`<path d="M0 0Q0-32 19-25Q24-9 0 0" fill="#99a9b3" transform="rotate(${i*45})"/>`).join("")}</g></g>
       <circle cx="66" cy="56" r="13" fill="#2c3a45" stroke="#c3c4c6" stroke-width="2"/>
+      ${pm!=null?`<text x="66" y="57" font-size="9" text-anchor="middle" fill="#f0fcff">${Math.round(pm)}</text>`:""}
       <path d="M61 60q5 4 10 0" stroke="${on?"#60eeb3":"#8d959c"}" stroke-width="2" fill="none"/>
       ${Array.from({length:6},(_,i)=>`<path d="M35 ${73+i*4}q33 13 71 0" stroke="#788595" stroke-width="1.7" stroke-dasharray="1 3" fill="none"/>`).join("")}
       <g class="wind" fill="none" stroke="#7abbbc" stroke-linecap="round" stroke-width="3"><path d="M49 17q5-10-2-17M70 16q-7-6 1-20M89 16q7-13 0-19"/></g>`,
@@ -112,7 +124,7 @@ function objectArt(type,status,a,id) {
       <linearGradient id="${id}white" x2="1" y2=".25"><stop stop-color="#bcc4ce"/><stop offset=".35" stop-color="#f8fafd"/><stop offset=".72" stop-color="#e6ebf0"/><stop offset="1" stop-color="#a8b2bc"/></linearGradient>
       <linearGradient id="${id}glass" x2="1" y2=".24"><stop stop-color="#696765"/><stop offset=".32" stop-color="#e4b78b"/><stop offset=".75" stop-color="#a76b4a"/><stop offset="1" stop-color="#7a4338"/></linearGradient>
       <linearGradient id="${id}dark" x2="1" y2=".4"><stop stop-color="#64717d"/><stop offset=".4" stop-color="#34414c"/><stop offset="1" stop-color="#192332"/></linearGradient>
-      <radialGradient id="${id}light"><stop stop-color="#fff6c1"/><stop offset="1" stop-color="#ffbd50" stop-opacity="0"/></radialGradient>
+      <radialGradient id="${id}light"><stop stop-color="${bulb}"/><stop offset="1" stop-color="${bulb}" stop-opacity="0"/></radialGradient>
     </defs>${art[type]()}</svg>`;
 }
 

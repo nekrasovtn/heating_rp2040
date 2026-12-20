@@ -385,8 +385,45 @@ button.reading b{color:var(--pop)}
 .shortcut input,.shortcut select{font-size:16px}
 .shortcut [role=status]{color:var(--pop)}
 .shortcut [role=status]:empty{display:none}
-dialog:has(.update-slot){width:min(740px,100vw);padding:16px 10px calc(10px + var(--bottom));max-height:96dvh}
-dialog:has(.update-slot) section{gap:10px}
-dialog:has(.update-slot) .spread{padding:0 6px}
-.update-slot{min-width:0;display:grid;gap:12px}
-.update-slot iframe{display:block;width:100%;height:calc(90dvh - 84px - var(--bottom));border:none;border-radius:16px}
+/* One swipeable row regardless of the number of instruments. */
+.facts{min-width:0;flex-wrap:nowrap;justify-content:start;overflow-x:auto;scrollbar-width:thin;scroll-snap-type:x proximity}
+.facts button{flex:1 0 calc(100% / 3);min-width:0;scroll-snap-align:start;white-space:nowrap;padding-inline:3px}
+.facts button>*{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.facts:has(>:nth-child(4)){scroll-snap-type:x mandatory}
+@container(max-width:350px){.facts .row{font-size:11px}}
+@container(max-width:308px){.facts .row svg{display:none}}
+.page .facts b{font-size:clamp(14px,4.5cqi,18px)}
+@media(max-width:600px){.hero{min-height:136px;padding-block:12px}.facts{padding-block:7px;scrollbar-width:none}}
+.measurements{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:18px 0}
+.measurements>*{display:grid;gap:4px;padding:14px;align-content:start;justify-content:stretch;overflow-wrap:anywhere;border-radius:18px;background:var(--chip);text-align:left}
+.measurements b{font-size:22px;font-weight:550;letter-spacing:-.04em}
+.measurements small{letter-spacing:normal}
+.measurements i{height:5px;border-radius:4px;margin-top:3px;background:linear-gradient(to right,var(--ok) var(--life),var(--line) 0)}
+.hardware{overflow-wrap:anywhere}
+.hardware summary{cursor:pointer;padding:14px 0}
+.hardware .inspector-line{display:grid;grid-template-columns:42% 1fr}
+.hardware .inspector-line div{text-align:end}
+.spectrum,.kelvin{display:grid;gap:5px;position:relative;margin-top:6px}
+.swatches{display:flex;justify-content:space-between}
+.swatches button{flex:1;min-height:44px;background:transparent;padding:0}
+.swatches button:before{content:"";width:clamp(23px,9cqi,33px);aspect-ratio:1;border-radius:50%;background:hsl(var(--swatch) 85% 61%);box-shadow:inset 0 0 0 1px #0001}
+.spectrum b{width:24px;height:24px;background:hsl(var(--hue) var(--sat) calc(100% - var(--sat) / 2));border-radius:50%;border:1px solid var(--line)}
+.spectrum [data-field=hue]{--ramp:linear-gradient(90deg,#ff5959,#ffeb55,#63ef65,#4be7ff,#586bff,#ff59fb,#ff5959)}
+.spectrum [data-field=saturation]{--ramp:linear-gradient(90deg,white,hsl(var(--hue) 100% 50%))}
+.kelvin{--ramp:linear-gradient(90deg,#ffa44a,#fff4d4,#bcdeff);color:var(--muted);font-size:13px}
+.kelvin output{float:right}
+.device :is(.spectrum,.kelvin) input[data-service]{background:var(--ramp) center/100% 14px no-repeat;min-height:36px;border-radius:24px}
+.device :is(.spectrum,.kelvin) input::-webkit-slider-thumb{border:3px solid white;box-shadow:0 1px 5px #0005;background:transparent;width:23px;height:23px}
+@container(min-width:275px){
+  .inspect .device[data-type=light]>.sub{min-height:72px}
+  .inspect .device[data-type=light] .visual{max-height:120px}
+  .inspect .device[data-type=light] .visual .object{width:128px}
+}
+dialog:has(.update-slot){width:min(740px,100vw);height:100dvh;max-height:100dvh;padding:0 0 var(--bottom);border:0;border-radius:0}
+dialog:has(.update-slot) section{gap:0;grid-template-rows:auto minmax(0,1fr);height:100%}
+dialog:has(.update-slot) .spread{justify-content:start;padding:10px 12px}
+dialog:has(.update-slot) .spread button{background:none;min-width:42px}
+dialog:has(.update-slot) h2{font-size:clamp(19px,5.6vw,24px);font-weight:510;letter-spacing:-.04em}
+.update-slot{min-width:0;display:grid;align-content:center;justify-items:center;text-align:center;gap:12px}
+.update-slot:has(iframe){display:block}
+.update-slot iframe{display:block;width:100%;height:100%;border:none}

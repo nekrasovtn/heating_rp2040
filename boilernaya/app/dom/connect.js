@@ -39,6 +39,7 @@
       if(app.hidden)return "server";
       if(app.sheet?.open)app.dismiss();
       else if(app.draft)app.page.querySelector('[data-ui="cancel"]')?.click();
+      else if(app.view==="rooms" && app.room!=="*")app.navigate("rooms");
       else if(app.view!=="home" || app.favorites || app.room!=="*")app.navigate("home");
       else return "home";
       return "handled";

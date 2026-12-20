@@ -22,14 +22,17 @@ const path = require("node:path");
       if (req.method() !== "GET") writes.push(url.pathname);
       if (url.pathname === "/") return route.fulfill({contentType:"text/html", body:"<html></html>"});
       if (url.pathname === "/api/hassio_ingress/mock/") {
-        assert.equal(url.search, "?view=updates&scheme=dark");
+        assert.match(url.search, /^\?view=(updates|service)&scheme=dark$/);
         return route.fulfill({path:path.join(app, "index.html"),contentType:"text/html; charset=utf-8"});
       }
       if (url.pathname.endsWith("/static/appearance.js")) return route.fulfill({path:path.join(app,"appearance.js")});
       const data = url.pathname.endsWith("/api/state") ? {
         app:{version:"0.29.48",channel:"developer",running_beta:true,beta_version:"0.29.49",
           channels:{developer:{app:"0.29.49",integration:"0.13.27"}}}, files:{installed:"0.13.27"}, settings:{},
-        ha:{entry:{state:"loaded"},maps:{H:{},V:{},W:{}},states:{},devices:{},updates:[]},plan:{}
+        ha:{entry:{state:"loaded"},maps:{H:{heat:"sensor.heat"},V:{vent:"sensor.vent"},W:{water:"sensor.water"}},
+          groups:{vent:[{title:"Вентилятор",items:[{entity_id:"number.flow",label:"Расход воздуха"}]}]},
+          states:{"number.flow":{state:"150",attr:{min:0,max:300,step:10,unit_of_measurement:"м³/ч"}},"update.heating":{attr:{title:"Контроллер RP2040",installed_version:"7.3.9",latest_version:"7.4"}}},
+          devices:{},updates:["update.heating"]},plan:{}
       } : {};
       return route.fulfill({json:{ok:true,data}});
     });
@@ -132,13 +135,32 @@ const path = require("node:path");
     await ui("close");
     await page.locator("dialog").waitFor({state:"hidden"});
     await shot("more");
+    await ui("service");
+    const service=page.frameLocator("iframe[data-updates]");
+    const tile=service.locator(".service-grid [data-tab=ctrlV]");
+    await tile.waitFor();
+    await shot("service");
+    await tile.tap();
+    await service.locator("#sec [data-vent-source]").first().waitFor();
+    await shot("vent");
+    const flow=service.locator("[data-set2='number.flow']");
+    await flow.fill("160");
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/set") && r.request().postDataJSON().value===160),flow.blur()]);
+    assert.deepEqual(writes.splice(0),["/api/hassio_ingress/mock/api/set"]);
+    await ui("close");
+    await tile.waitFor();
+    await ui("close");
+    await page.locator("dialog").waitFor({state:"hidden"});
     await ui("updates");
     const updates=page.frameLocator("iframe[data-updates]");
     await updates.locator("#chk").waitFor();
     assert.equal(await updates.locator(".tabs").isVisible(),false);
     assert.ok(await updates.locator('[data-chan="developer"] input').isChecked());
     assert.deepEqual(writes,[]);
+    await updates.locator('[data-component="ha"]').waitFor();
     await shot("updates");
+    await updates.locator("[data-jump]").tap();
+    assert.ok(await updates.locator(".channel-options").evaluate(e=>e.getBoundingClientRect().top<innerHeight));
     await ui("close");
     const ios = await browser.newPage({hasTouch:true,viewport:{width:375,height:812},
       userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Home Assistant/2026"});
@@ -155,7 +177,7 @@ const path = require("node:path");
       }};
     });
     await ios.locator("[data-page=settings]").tap();
-    assert.equal(await ios.locator("[data-ui=updates]").count(),0);
+    assert.equal(await ios.locator("[data-ui=updates],[data-ui=service]").count(),0);
     await ios.locator("[data-ui=install]").tap();
     assert.equal(await ios.locator("dialog input").inputValue(),"homeassistant://navigate/boilernaya-home/overview");
     await ios.locator("dialog [data-ui=default]").tap();

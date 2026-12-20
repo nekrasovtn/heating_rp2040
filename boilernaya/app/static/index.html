@@ -235,6 +235,37 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
 .updates-view #sec .ucard>.row.spread>div:first-child{min-width:0;overflow-wrap:anywhere}
 .updates-view #sec .ucard>.row.spread>div:last-child{flex-shrink:0;max-width:45%}
 .updates-view #chk{width:100%}
+body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(in srgb,var(--ink) 5%,var(--solid));font-family:system-ui,sans-serif}
+:is(.service-view,.updates-view) #app{padding:8px 16px 36px;overflow-wrap:anywhere}
+.service-view>header,.service-view #app>:is(.tabs,.chips),.service-view #sec>.secthead :is(.ico,h2),.service-view [hidden]{display:none}
+.service-view #app>.card:has(#sec){background:none;border:none;box-shadow:none;padding:0}
+.service-view .cgrid{grid-template-columns:1fr}
+.service-view .ccard{box-shadow:none;border-radius:20px;background:var(--panel)}
+.service-view .ccard>h4{background:transparent;font-weight:550;padding:16px}
+.service-view .item-row{min-width:0;gap:8px}
+.service-view .item-row .ctl select{max-width:43vw}
+.service-view #sec :is(button,input,select){max-width:100%}
+.service-view .footer{position:sticky;bottom:0;padding:12px 0;background:var(--solid);z-index:1}
+.service-view .footer :is(.row,button){width:100%}
+.service-grid,.component-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.service-grid button,.component-summary>*{display:flex;flex-direction:column;align-items:start;text-align:left;background:var(--panel);color:var(--ink);border:0;border-radius:20px;box-shadow:none;font-size:16px;font-weight:500;min-width:0;padding:16px;line-height:1.28;gap:5px;white-space:normal;position:relative}
+.service-grid button:active,.component-summary button:active{transform:scale(.97)}
+.service-grid button:after,.component-summary span{content:"›";position:absolute;right:13px;top:17px;font-size:21px;color:var(--muted)}
+.service-grid strong{font-weight:550}
+.service-grid svg{width:43px;height:43px;background:color-mix(in srgb,var(--tile-color) 15%,transparent);padding:9px;stroke:var(--tile-color);stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;fill:none;border-radius:15px;margin-bottom:16px}
+.service-grid small,.component-summary small,.version-heading{font-size:13px;color:var(--muted);font-weight:400}
+.component-summary{margin:0 0 24px}
+.component-summary>:first-child{grid-row:span 2;font-size:18px;justify-content:end}
+.component-summary svg{width:51px;height:51px;margin-bottom:auto}
+.component-summary button{padding-right:26px}
+.version-heading{padding:12px 0 2px}
+.updates-view #sec .ucard:has(.upd-status){background:none;border:none;border-bottom:1px solid var(--line);border-radius:0;padding:18px 0;margin:0;box-shadow:none}
+.updates-view #sec .ucard:has(.upd-status) b{font-weight:500}
+.updates-view #sec .ucard:not(:has(.upd-status)){background:var(--panel);border:0;border-radius:18px;box-shadow:none;margin-top:22px}
+.updates-view #sec .upd-status:empty{display:none}
+.updates-view #sec button:not(.component-summary button){border-radius:15px;min-height:42px}
+.updates-view #sec .ucard>.row.spread>div:last-child{display:flex;align-items:center;justify-content:end;flex-wrap:wrap;gap:5px}
+@media(max-width:355px){.service-grid button,.component-summary>*{padding:12px;font-size:15px}.component-summary button{padding-right:23px}.service-grid,.component-summary{gap:8px}}
 .dom-phone{margin-top:16px;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--chip)}
 .dom-phone .app-icon{height:48px;width:48px;border-radius:15px;flex-shrink:0;background:#222c35}
 .dom-phone a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 16px;text-decoration:none}
@@ -259,8 +290,10 @@ const DEFAULTS = {notify_targets:[],notify_persistent:true,alice_speaker:"",alic
   notify_faults:true,notify_alerts:true,notify_water:true,notify_load:true,load_threshold:70,weather_entity:"",
   forecast_enabled:true,weather_interval:30,forecast_hours:3,wind_sensor:"",outdoor_ha_sensor:"",solar_source:"auto",solar_sensor:"",solar_lux_full:60000,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
   tariff:0,boiler_fuel:"electric",boiler_model:"mizudo_m20th",boiler_ctrl:"opentherm",gas_method:"opentherm",gas_meter:"",gas_kwh_m3:9.3,gas_eff:90.5,gas_pmin:6.8,gas_pmax:20,gas_load:50,gas_tariff:0,system:"classic",alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10,zone_names:{},texts:{},water_texts:{},alice_phrases:{},alice_answers:{}};
-const updatesView=window.parent!==window && new URLSearchParams(location.search).get("view")==="updates";
-let S = null, draft = null, tab = updatesView?"upd":"overview", step = 0, busy = false;
+const phonePage=window.parent!==window && new URLSearchParams(location.search).get("view");
+const updatesView=phonePage==="updates", serviceView=phonePage==="service";
+if(serviceView)document.body.dataset.serviceView="";
+let S = null, draft = null, tab = updatesView?"upd":serviceView?"service":"overview", step = 0, busy = false;
 
 function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (bad ? " bad" : ""); clearTimeout(t._h); t._h = setTimeout(() => t.className = "toast", 3500); }
 async function api(path, body) {
@@ -286,7 +319,7 @@ function applyUi(ui = UI) {
   if (!ui || !APPEARANCE) return;
   const root = document.documentElement;
   const appearance = {...ui, blur: lookAmount(ui.blur, LOOK_RANGES.blur)};
-  if (updatesView) appearance.theme=new URLSearchParams(location.search).get("scheme")==="dark"?"graphite":"warm";
+  if (updatesView || serviceView) appearance.theme=new URLSearchParams(location.search).get("scheme")==="dark"?"graphite":"warm";
   if (ui.glass != null) appearance.glass = lookAmount(ui.glass, LOOK_RANGES.glass);
   const {css, theme} = APPEARANCE.themeVars(appearance, SYSTEM_DARK.matches);
   const vars = document.createElement("div").style;
@@ -1723,6 +1756,17 @@ async function restoreFwBackup(){
   }catch(e){say(e.message);toast(e.message,true);}
   FWB.busy=false;render();
 }
+function mobileUpdateHeader(ha,app,f){
+  const channel=CHANNEL_NAMES[switchingChannel||app?.channel||"stable"];
+  return `<div class="component-summary">
+    <div><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="19" fill="#263646"/>
+      <circle cx="44" cy="21" r="9" fill="#ff8758"/><path d="M12 32 30 16 48 32M16 29v18h10V36h8v11h10V33" stroke="#fff9ed" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+      Бойлерная<small>${esc(app && runningAppVersion(app)||f.bundled||"")}</small></div>
+    ${app?`<button data-jump=".channel-options"><small>Канал</small>${esc(channel)}<span>›</span></button>`:""}
+    <div><small>Интеграция HA</small>${ha.entry?.state==="loaded"?"На связи":"Нет связи"}</div>
+    </div>
+    <div class="version-heading">Программное обеспечение</div>`;
+}
 function secUpdates() {
   const ha = S.ha, app = S.app, f = S.files;
   const CLK = {"Модуль температур": "mod-temps", "Модуль OpenTherm": "mod-ot", "Экран схемы": "mod-screen", "Термостаты комнат": "mod-thermostat"};
@@ -1735,12 +1779,14 @@ function secUpdates() {
         : componentButton("ha", a.installed_version, target, `data-entity="${esc(e)}"`),
       (a.release_summary && target ? `<div class="hint" style="margin-top:6px">${esc(a.release_summary)}</div>` : "") + (clk ? whatsNew(clk, a.installed_version, target) : ""), e,
       a.in_progress ? {text:"Устанавливаю прошивку", kind:"running", percent:a.update_percentage} : null); }).join("");
-  return `<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>
-  <div class="row" style="margin:8px 0 14px"><button id="chk" ${busy || FWB.busy ? "disabled" : ""}>Проверить обновления</button></div>
-  ${ups || ""}
-  ${espRows()}
+  const firmware=ups+espRows();
+  const checkButton=`<div class="row" style="margin:8px 0 14px"><button id="chk" ${busy || FWB.busy ? "disabled" : ""}>Проверить обновления</button></div>`;
+  return `${updatesView?mobileUpdateHeader(ha,app,f):`<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>`}
+  ${updatesView?"":checkButton+firmware}
   ${updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}${channelTarget("integration") ? " → в канале " + esc(channelTarget("integration")) : ""}`, componentButton("integration", f.installed, channelTarget("integration")), whatsNew("integration", f.installed, channelTarget("integration")), "integration")}
   ${app ? updRow("Приложение «Бойлерная»", `${esc(runningAppVersion(app))}${channelTarget("app") ? " → в канале " + esc(channelTarget("app")) : ""}`, componentButton("app", runningAppVersion(app), channelTarget("app")), whatsNew("app", runningAppVersion(app), channelTarget("app")), "app") : ""}
+  ${updatesView && firmware?`<div class="version-heading">Прошивки устройств</div>${firmware}`:""}
+  ${updatesView?checkButton:""}
   ${app ? secChannel(app) : ""}
   ${fwBackupBlock()}`;
 
@@ -3592,6 +3638,26 @@ function secTpp06Entities() {
     <section class="ccard"><h3>Погода</h3>${row("weather","Источник прогноза",["weather"])}</section></div>`;
 }
 
+// Service tiles share the add-on pages and their validation, save and live-control handlers.
+const serviceSections={
+  ctrlH:["Отопление","Контроллер и выходы","#ec8350","M13 2C14 9 6 8 6 15a6 6 0 1 0 12 0c0-3-1-5-2-6l-2 2c1-3 1-6-1-9Z"],
+  ctrlW:["Водоочистка","Фильтры и клапаны","#529cea","M12 2Q5 11 5 15a7 7 0 1 0 14 0Q19 11 12 2ZM9 15q0 3 3 3"],
+  ctrlV:["Вентиляция","Датчики и режимы","#39ab99","M3 8h11a3 3 0 1 0-3-3M2 12h17a2.5 2.5 0 1 0-2-4M5 16h9a3 3 0 1 1-3 3"],
+  tpp06Entities:["Панель TPP06","Экран и кнопки","#937ee1","M3 4H21V20H3ZM3 15H21M9 15V20M15 15V20"],
+  zones:["Зоны","Климат комнат","#d69852","M3 3H21V21H3ZM12 3V21M3 12H12M16 10H21"],
+  weather:["Погода","Источники данных","#5ba4ce","M5 18a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 1 1 1 7Z"],
+  energy:["Энергия","Котёл и счётчики","#d8a041","M14 2 4 14H11L10 22 20 10H13Z"],
+  notify:["Уведомления","События и тексты","#df7581","M5 17Q7 15 7 10a5 5 0 1 1 10 0q0 5 2 7ZM10 20q2 2 4 0"],
+  extras:["Алиса","Голосовые команды","#9872e8","M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v3"],
+  devices:["Устройства","Подключение и состав","#668aa8","M3 4H11V12H3ZM15 4H21V10H15ZM3 16H11V20H3ZM15 14H21V20H15Z"]
+};
+function serviceTiles(tabs){
+  return `<div class="service-grid">${Object.entries(serviceSections)
+    .filter(([id])=>tabs.some(([key])=>key===id) && (id!=="tpp06Entities" || S.ha.devices?.tpp06_device))
+    .map(([id,[label,info,color,path]])=>`<button data-tab="${id}" style="--tile-color:${color}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>
+      <strong>${label}</strong><small>${info}</small></button>`).join("")}</div>`;
+}
 function render() {
   const app = $("#app"), ha = S.ha, f = S.files;
   $("#sub").textContent = `версия ${(S.app?.running_beta ? S.app.beta_version : S.app?.version) || f.bundled || "?"} · отопление и водоочистка`;
@@ -3605,14 +3671,23 @@ function render() {
     else {
       const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (S.app?.channel === "developer") T.push(["tpp06Entities", "Настройки TPP06"]);
+      if(serviceView && tab!=="service" && !T.some(t=>t[0]===tab))tab="service";
+      if(serviceView && tab==="service")h+=serviceTiles(T);
+      else {
       if (!T.some(t => t[0] === tab)) tab = "overview";
+      if(serviceView)h+='<button hidden data-service-back data-tab="service"></button>';
       const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
-      h += dashBanner();
+      if(!serviceView && !updatesView)h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive || switchingChannel ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
       const noSave = ["ctrlH", "ctrlW", "ctrlV", "upd", "dash", "devices", "tpp06Entities"].includes(tab);
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
+      }
     }
+  }
+  if(serviceView){
+    document.body.classList.toggle("service-view",!!ha?.entry && !rewiz);
+    document.body.dataset.componentTitle=serviceSections[tab]?.[0]||"Сервисные настройки";
   }
   document.body.classList.toggle("updates-view",updatesView && tab==="upd" && !!ha?.entry && !rewiz);
   document.body.dataset.updating=String(componentBatchActive || FWB.busy || !!switchingChannel);
@@ -3781,7 +3856,9 @@ function render() {
     catch (e) { toast(e.message, true); }
     if (tab === "tpp06Entities") render();
   });
+  app.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>app.querySelector(b.dataset.jump)?.closest(".ucard")?.scrollIntoView());
   app.querySelectorAll("[data-tab]").forEach(b => b.onclick = async () => {
+    if(serviceView)window.scrollTo(0,0);
     tab = b.dataset.tab;
     render();
     if (tab !== "dash") return;

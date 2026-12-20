@@ -174,7 +174,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.1.0",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.2.0",11,muted,26,true).letterSpacing=.10f
     }
 
     private val webError="Не удалось открыть интерфейс. Обновите Android System WebView и повторите подключение."
@@ -213,7 +213,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.1.0"
+            userAgentString += " BoilernayaAndroid/0.2.0"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=WebChromeClient()
