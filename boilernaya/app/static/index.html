@@ -2177,7 +2177,7 @@ function secDashboards() {
       d.modified ? '<span class="muted">Изменена вручную</span>' : d.exists ?
       `<span class="muted">${native ? esc(d.version) : "Установлена"}</span>` : '<span class="muted">Не установлена</span>';
     return `<div class="dash"><div class="row spread"><span><b>${esc(d.title)}</b> ${open}</span>${status}</div>
-      ${name==="home" ? '<div class="hint">Откройте панель в Home Assistant и нажмите «Настроить обзор», чтобы менять комнаты, виджеты и тему.</div>' :
+      ${name==="home" ? '<div class="hint">В меню «Обзора дома» выберите «Сделать главной» для своего профиля. Карандаш открывает редактор комнат, карточек и оформления.</div>' :
         native ? '<div class="hint">Общие файлы встроенных панелей отопления, вентиляции и водоочистки.</div>' : ""}
       <div class="row" style="margin-top:10px;flex-wrap:wrap">
         ${!d.error && d.can_build && (!native || d.update) ?

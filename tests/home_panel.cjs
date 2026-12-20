@@ -1,0 +1,84 @@
+// Run with Node and Playwright installed: node tests/home_panel.cjs
+// No live HA or hardware. Deliberately leave optional WebSocket requests pending.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  try {
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+    page.setDefaultTimeout(4000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const app = path.join(__dirname, "../boilernaya/app");
+    const script = ["static/appearance.js", "www/boilernaya-home.js"]
+      .map(file => fs.readFileSync(path.join(app, file), "utf8")).join("\n");
+    await page.setContent("<boilernaya-home></boilernaya-home>");
+    await page.addScriptTag({ type: "module", content: script });
+    await page.evaluate(async () => {
+      await customElements.whenDefined("boilernaya-home");
+      const card = window.card = document.querySelector("boilernaya-home");
+      const settings = { type: "custom:boilernaya-home", dashboard: "boilernaya-home" };
+      window.dashboard = { views: [{ cards: [settings] }] };
+      window.calls = [];
+      const states = {
+        "light.lamp": { state: "on", attributes: { friendly_name: "Лампа", brightness: 112 } },
+        "vacuum.robot": { state: "docked", attributes: { friendly_name: "Робот", supported_features: 8208 } },
+        "sensor.temp": { state: "22.31", attributes: { device_class: "temperature", unit_of_measurement: "°C" } },
+      };
+      card.setConfig(settings);
+      card.hass = window.ha = {
+        states, user: { is_admin: true },
+        callService: async (...args) => window.calls.push(args),
+        callWS: async msg => {
+          window.calls.push(msg);
+          switch (msg.type) {
+            case "lovelace/config": return structuredClone(window.dashboard);
+            case "lovelace/config/save": window.dashboard = msg.config; return;
+            case "frontend/get_user_data": return { value: { existing: true } };
+            case "frontend/set_user_data": return;
+            case "history/history_during_period":
+              return { "sensor.temp": [{ lu: Date.now() / 1000 - 3600, s: "21" }] };
+            default: return new Promise(() => {});
+          }
+        },
+      };
+    });
+    const ui = action => page.locator(`[data-ui="${action}"]`).first().click();
+    await page.locator(".chart").waitFor();
+    await page.locator("[data-service=start]").click();
+    assert.deepEqual(await page.evaluate(() => calls.find(Array.isArray)),
+      ["vacuum", "start", { entity_id: "vacuum.robot" }]);
+    await ui("menu");
+    await ui("default");
+    assert.deepEqual(await page.evaluate(() => calls.find(m => m.type === "frontend/set_user_data").value),
+      { existing: true, default_panel: "boilernaya-home" });
+    await ui("edit");
+    await page.locator('[data-widget="vacuum.robot"] [data-ui=widget]').click();
+    await page.locator("[data-prop=mode]").selectOption("compact");
+    await ui("close");
+    await ui("add");
+    await page.locator("[data-find]").fill("лампа");
+    await ui("choose");
+    await ui("pair");
+    await page.locator("[data-find]").fill("робот");
+    await ui("choose");
+    await ui("close");
+    await ui("save");
+    const layout = await page.evaluate(() => dashboard.views[0].cards[0].layout);
+    assert.equal(layout.widgets.find(w => w.id === "vacuum.robot").mode, "compact");
+    assert.equal(layout.widgets.at(-1).entities.length, 2);
+    await page.evaluate(() => {
+      card.hass = { ...ha, user: { is_admin: false } };
+      card.setConfig(dashboard.views[0].cards[0]);
+    });
+    await page.locator("[data-ui=edit]").waitFor({ state: "detached" });
+    assert.equal(await page.locator("article").count(), 4);
+    assert.deepEqual(errors, []);
+    console.log("Home dashboard checks passed");
+  } finally {
+    await browser.close();
+  }
+})();

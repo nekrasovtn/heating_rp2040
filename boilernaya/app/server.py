@@ -3531,9 +3531,11 @@ async def _install_resource(url: str, prefix: str) -> None:
 
 
 async def install_home_resource() -> None:
-    source = os.path.join(HERE, "www", HOME_JS)
-    with open(source, "rb") as fh:
-        data = fh.read()
+    # One versioned module. Reuse the same palette and wallpapers as the native panels.
+    with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
+        data = fh.read() + b"\n"
+    with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
+        data += fh.read()
     os.makedirs(CARDS_DIR, exist_ok=True)
     file = os.path.join(CARDS_DIR, HOME_JS)
     temp = file + ".tmp"
