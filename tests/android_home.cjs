@@ -15,6 +15,25 @@ const path = require("node:path");
     page.setDefaultTimeout(4000);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
+    const app = path.join(__dirname, "../boilernaya/app/static");
+    const writes = [];
+    await page.route("http://mock.test/**", route => {
+      const req = route.request(), url = new URL(req.url());
+      if (req.method() !== "GET") writes.push(url.pathname);
+      if (url.pathname === "/") return route.fulfill({contentType:"text/html", body:"<html></html>"});
+      if (url.pathname === "/api/hassio_ingress/mock/") {
+        assert.equal(url.search, "?view=updates&scheme=dark");
+        return route.fulfill({path:path.join(app, "index.html"),contentType:"text/html; charset=utf-8"});
+      }
+      if (url.pathname.endsWith("/static/appearance.js")) return route.fulfill({path:path.join(app,"appearance.js")});
+      const data = url.pathname.endsWith("/api/state") ? {
+        app:{version:"0.29.48",channel:"developer",running_beta:true,beta_version:"0.29.49",
+          channels:{developer:{app:"0.29.49",integration:"0.13.27"}}}, files:{installed:"0.13.27"}, settings:{},
+        ha:{entry:{state:"loaded"},maps:{H:{},V:{},W:{}},states:{},devices:{},updates:[]},plan:{}
+      } : {};
+      return route.fulfill({json:{ok:true,data}});
+    });
+    await page.goto("http://mock.test/");
     await page.setContent("<style>body{margin:0}</style><boilernaya-home></boilernaya-home>");
     await page.evaluate(() => {
       window.messages = [];
@@ -27,10 +46,22 @@ const path = require("node:path");
       card.setConfig({ type: "custom:boilernaya-home", dashboard: "boilernaya-home" });
       window.requests = [];
       window.calls = [];
+      window.sent = [];
       card.hass = {
+        auth:{external:{
+          config:{hasEntityAddTo:true},
+          sendMessage:async msg=>{
+            sent.push(msg);
+            return {actions:[{enabled:true,mdi_icon:"mdi:shape",app_payload:"opaque"}]};
+          },
+          fireMessage:msg=>sent.push(msg)
+        }},
         user: { is_admin: true, name: "Дом" }, states: {}, themes: { darkMode: true },
         callService: async (...args) => calls.push(args),
         callWS: async msg => {
+          if (msg.type === "supervisor/api") return {addons:[{slug:"local_boilernaya",state:"started"}]};
+          if (msg.type === "supervisor/ingress/info") return {slug:msg.slug,ingress_url:"/api/hassio_ingress/mock/"};
+          if (msg.type === "supervisor/ingress/session") return {session:"test"};
           if (msg.type === "get_services") return { notify: { mobile_app_pixel_8: {}, notify: {} },
             script: window.saved ? { boilernaya_dom_android_pixel_8: {} } : {} };
           if (msg.type === "frontend/get_system_data") return { value: {} };
@@ -40,6 +71,8 @@ const path = require("node:path");
           requests.push([url, init.method || "GET"]);
           if (init.method === "POST") {
             window.saved = JSON.parse(init.body);
+            const id = "script.boilernaya_dom_android_pixel_8";
+            card.h.states[id]={entity_id:id,state:"off",attributes:{}};
             return Response.json({ result: "ok" });
           }
           return window.saved ? Response.json(saved) : new Response(null, {status:404});
@@ -52,6 +85,8 @@ const path = require("node:path");
       const select = page.locator("select[data-phone]");
       await select.waitFor();
       assert.equal(await select.locator("option").count(), 2);
+      assert.equal(await select.inputValue(),"mobile_app_pixel_8");
+      await select.selectOption("");
       assert.ok(await page.locator("[data-ui=prepare-widget]").isDisabled());
       await select.selectOption("mobile_app_pixel_8");
     };
@@ -73,13 +108,19 @@ const path = require("node:path");
     assert.deepEqual(await page.evaluate(() => requests), [[url,"GET"],[url,"POST"]]);
     assert.deepEqual(await page.evaluate(() => saved.sequence), [{ action: "notify.mobile_app_pixel_8",
       data: { message:"command_webview",data:{command:"/boilernaya-home/overview",ttl:0,priority:"high"} } }]);
-    await page.locator("dialog summary").tap();
-    assert.equal(await page.locator("details input").inputValue(), "/boilernaya-home/overview");
+    const entity_id = "script.boilernaya_dom_android_pixel_8";
+    assert.deepEqual(await page.evaluate(()=>sent),[
+      {type:"entity/add_to/get_actions",payload:{entity_id}},
+      {type:"entity/add_to",payload:{entity_id,app_payload:"opaque"}}
+    ]);
+    await page.locator("dialog .shortcut > details summary").tap();
+    assert.equal(await page.locator(".shortcut > details input").inputValue(), "/boilernaya-home/overview");
     await ui("companion-settings");
     assert.deepEqual(await page.evaluate(() => messages), [{type:"externalBus",payload:{type:"config_screen/show"}}]);
     for (const conflict of [false,true]) {
       await ui("close");
       await page.locator("dialog").waitFor({state:"hidden"});
+      await page.evaluate(()=>{ document.querySelector("boilernaya-home").h.auth.external.config.hasEntityAddTo=false; });
       if (conflict) await page.evaluate(() => { saved.sequence[0].action = "notify.other"; });
       await choose();
       await ui("prepare-widget");
@@ -88,7 +129,38 @@ const path = require("node:path");
     }
     assert.equal(await page.evaluate(() => requests.filter(([,m]) => m === "POST").length), 1);
     assert.deepEqual(await page.evaluate(() => calls), []);
+    await ui("close");
+    await page.locator("dialog").waitFor({state:"hidden"});
+    await shot("more");
+    await ui("updates");
+    const updates=page.frameLocator("iframe[data-updates]");
+    await updates.locator("#chk").waitFor();
+    assert.equal(await updates.locator(".tabs").isVisible(),false);
+    assert.ok(await updates.locator('[data-chan="developer"] input').isChecked());
+    assert.deepEqual(writes,[]);
+    await shot("updates");
+    await ui("close");
+    const ios = await browser.newPage({hasTouch:true,viewport:{width:375,height:812},
+      userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Home Assistant/2026"});
+    ios.setDefaultTimeout(4000);
+    await ios.setContent("<boilernaya-home></boilernaya-home>");
+    await ios.addScriptTag({type:"module",content:script});
+    await ios.evaluate(async ()=>{
+      await customElements.whenDefined("boilernaya-home");
+      const card=document.querySelector("boilernaya-home");
+      card.setConfig({type:"custom:boilernaya-home",dashboard:"boilernaya-home"});
+      card.hass={states:{},user:{is_admin:false},callWS:async msg=>{
+        if(msg.type==="frontend/set_user_data")window.profile=msg.value;
+        return {value:{}};
+      }};
+    });
+    await ios.locator("[data-page=settings]").tap();
+    assert.equal(await ios.locator("[data-ui=updates]").count(),0);
+    await ios.locator("[data-ui=install]").tap();
+    assert.equal(await ios.locator("dialog input").inputValue(),"homeassistant://navigate/boilernaya-home/overview");
+    await ios.locator("dialog [data-ui=default]").tap();
+    await ios.waitForFunction(()=>window.profile?.default_panel==="boilernaya-home");
     assert.deepEqual(errors, []);
-    console.log("Android widget and Companion shortcut OK");
+    console.log("Android widget, iOS home panel and component updates OK");
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

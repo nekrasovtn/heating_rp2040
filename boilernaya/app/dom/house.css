@@ -385,3 +385,8 @@ button.reading b{color:var(--pop)}
 .shortcut input,.shortcut select{font-size:16px}
 .shortcut [role=status]{color:var(--pop)}
 .shortcut [role=status]:empty{display:none}
+dialog:has(.update-slot){width:min(740px,100vw);padding:16px 10px calc(10px + var(--bottom));max-height:96dvh}
+dialog:has(.update-slot) section{gap:10px}
+dialog:has(.update-slot) .spread{padding:0 6px}
+.update-slot{min-width:0;display:grid;gap:12px}
+.update-slot iframe{display:block;width:100%;height:calc(90dvh - 84px - var(--bottom));border:none;border-radius:16px}

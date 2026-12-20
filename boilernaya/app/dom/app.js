@@ -24,6 +24,8 @@ const STATE = {
 const ALL = "*";
 const androidWebView=/Android/i.test(navigator.userAgent) &&
   (!!window.externalApp || !!window.externalAppV2 || /; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent));
+const iosCompanion=(/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1)) &&
+  (!!window.webkit?.messageHandlers?.externalBus || /Home Assistant|HomeAssistant/i.test(navigator.userAgent));
 const homePath="/local/boilernaya/dom/index.html";
 const dashboardPath="/boilernaya-home/overview";
 const widgetPrefix="boilernaya_dom_android_";
@@ -48,8 +50,22 @@ function sameConfig(a,b){
     Object.keys(b).every(key=>Object.hasOwn(a,key) && sameConfig(a[key],b[key]));
 }
 
-// The Companion action widget accepts flat fields. A named HA script holds the
-// nested command and chooses one phone. Never run the script during setup.
+// Ask Companion for its own opaque widget action. Never synthesize its payload.
+async function nativeWidget(h,id){
+  const bridge=h.auth?.external;
+  if(!bridge?.config?.hasEntityAddTo || !bridge.sendMessage || !bridge.fireMessage)return null;
+  try{
+    const result=await Promise.race([
+      bridge.sendMessage({type:"entity/add_to/get_actions",payload:{entity_id:id}}),
+      new Promise(resolve=>setTimeout(resolve,3000))
+    ]);
+    const entry=result?.actions?.find(a=>a.enabled && a.mdi_icon==="mdi:shape" && a.app_payload);
+    if(entry)return ()=>bridge.fireMessage({type:"entity/add_to",payload:{entity_id:id,app_payload:entry.app_payload}});
+  }catch{ /* Older app releases only support manual widget placement. */ }
+  return null;
+}
+
+// A named HA script holds the nested command. Never run it during setup.
 async function prepareWidget(h,phone){
   if(!h.user?.is_admin || !isPhoneService(phone))throw new Error("Выберите телефон под учётной записью администратора.");
   const services=await h.callWS({type:"get_services"});
@@ -447,7 +463,7 @@ class DomApplication extends HTMLElement {
       <div class="grid" style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
       ${list.length?"":`<div class="blank"><h2>Пока нет устройств</h2><p>Выберите устройства, которые хотите видеть на экране.</p>${admin?'<button data-ui="edit">Настроить обзор</button>':""}</div>`}`;
     const key=[this.view,this.room,this.favorites,edit].join("/");
-    const offer=!androidWebView && this.cfg.standalone && this.installPrompt && !this.installDismissed && !this.installed && this.view==="home" && !edit?
+    const offer=!androidWebView && !iosCompanion && this.cfg.standalone && this.installPrompt && !this.installDismissed && !this.installed && this.view==="home" && !edit?
       `<aside class="install-offer"><button data-ui="install">${icon("add")} Установить «Мой дом»</button>
        ${btn("dismiss-install","close","Скрыть предложение")}</aside>`:"";
     const markup=header+offer+(this.offline?'<div class="offline">Восстанавливаем связь с домом. Показаны последние данные.</div>':"")+body;
@@ -502,10 +518,11 @@ class DomApplication extends HTMLElement {
       ${this.h.user?.is_admin?`<button data-ui="edit">${icon("edit")} Раскладка устройств</button>
       <button data-ui="appearance">${icon("tune")} Оформление и анимации</button>`:""}
       <button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>
-      ${androidWebView?`<button data-ui="install">${icon("rooms")} Виджет и ярлык HA</button>`:
+      ${this.h.user?.is_admin?`<button data-ui="updates">${icon("cycle")} Обновление компонентов</button>`:""}
+      ${androidWebView || iosCompanion?`<button data-ui="install">${icon("rooms")} На экран Домой</button>`:
         !this.installed && this.cfg.standalone?`<button data-ui="install">${icon("add")} На главный экран</button>`:""}
       ${this.cfg.standalone?`<button data-ui="logout">${icon("back")} Выйти из приложения</button>`:""}
-      ${this.cfg.linked && !androidWebView?`<a class="link" href="${homePath}" target="_blank" rel="noopener">Открыть отдельное приложение ↗</a>`:""}
+      ${this.cfg.linked && !androidWebView && !iosCompanion?`<a class="link" href="${homePath}" target="_blank" rel="noopener">Открыть отдельное приложение ↗</a>`:""}
       <small>${esc(this.h.user?.name)} · ${this.offline?"Нет связи":"На связи"}</small></div>`;
   }
   hero(){
@@ -800,6 +817,9 @@ class DomApplication extends HTMLElement {
     return this.ui.anim!=="off" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
   dismiss(){
+    const frame=this.sheet.querySelector("iframe[data-updates]");
+    if(frame?.contentDocument?.body?.dataset.updating==="true" &&
+       !confirm("Идёт обновление. Если закрыть окно, оставшиеся компоненты не установятся. Закрыть?"))return;
     if(!this.hasMotion)return this.sheet.close();
     if(this.sheet.classList.contains("leaving"))return;
     this.sheet.classList.add("leaving");
@@ -996,8 +1016,50 @@ class DomApplication extends HTMLElement {
     catch(err){if(this.sheet.open)this.sheet.close();this.note(err.message||"Не удалось выполнить команду");}
     finally{this.pending.delete(id);this.render();}
   }
+  async componentUpdates(){
+    if(!this.h.user?.is_admin)return;
+    this.showSheet("updates","Обновление компонентов",'<div class="update-slot" role="status">Подключаемся к Бойлерной…</div>');
+    const slot=this.sheet.querySelector(".update-slot"),h=this.h;
+    const active=()=>slot.isConnected && this.sheet.open && this.h.user?.is_admin && this.h.user.id===h.user.id;
+    const read=msg=>Promise.race([h.callWS(msg),new Promise((_,reject)=>setTimeout(reject,9000))]);
+    try{
+      const {addons}=await read({type:"supervisor/api",method:"GET",endpoint:"/addons"});
+      const matches=addons.filter(a=>/^(?:[a-z0-9_]+_)?boilernaya$/.test(a.slug) && a.state==="started");
+      if(matches.length!==1)throw new Error();
+      const slug=matches[0].slug;
+      const info=await read({type:"supervisor/ingress/info",slug});
+      if(!active() || info.slug!==slug || !/^\/api\/hassio_ingress\/[a-zA-Z0-9_-]+=*\/?$/.test(info.ingress_url))throw new Error();
+      const {session}=await read({type:"supervisor/ingress/session",slug});
+      if(!active() || !session || /[;\s]/.test(session))throw new Error();
+      // Same cookie scope and scheme as HA's own ingress panel. No bearer tokens in URLs.
+      document.cookie=`ingress_session=${session};path=/api/hassio_ingress/;SameSite=Strict${location.protocol==="https:"?";Secure":""}`;
+      const frame=document.createElement("iframe");
+      frame.dataset.updates="";
+      frame.style.colorScheme=this.page.style.colorScheme;
+      frame.title="Обновления Бойлерной";
+      frame.src=info.ingress_url.replace(/\/?$/,"/")+"?view=updates&scheme="+frame.style.colorScheme;
+      frame.addEventListener("load",()=>{
+        if(active() && !frame.contentDocument?.querySelector("#app"))failed();
+      });
+      slot.replaceChildren(frame);
+    }catch{failed();}
+    function failed(){
+      if(active())slot.innerHTML='<p>Не удалось открыть обновления. Проверьте запуск Бойлерной и доступ к Supervisor.</p><button data-ui="updates">Повторить</button>';
+    }
+  }
+  iosHome(){
+    this.showSheet("companion","Мой дом на iPhone и iPad",`<div class="shortcut">
+      <div class="shortcut-title">${icon("home")}<div>Запуск через значок HA<small>Без дополнительных разрешений</small></div></div>
+      <p>При открытии главной страницы HA покажет «Мой дом» на всех устройствах этого профиля. При возврате в приложение может сохраниться последний экран.</p>
+      <button class="primary" data-ui="default">Сделать главной в HA</button>
+      <details><summary>Отдельный значок через «Команды»</summary>
+        <p>Создайте команду с действием «Открыть URL», вставьте ссылку и выберите «На экран Домой».</p>
+        <input aria-label="Адрес панели" readonly value="homeassistant://navigate${dashboardPath}">
+        <button data-ui="copy-link">Скопировать ссылку</button>
+      </details></div>`);
+  }
   androidLaunchLink(){
-    return androidWebView?`<a href="${dashboardPath}" style="color:inherit;margin-top:18px">Открыть в Home Assistant</a>`:"";
+    return androidWebView || iosCompanion?`<a href="${dashboardPath}" style="color:inherit;margin-top:18px">Открыть в Home Assistant</a>`:"";
   }
   async companionSheet(){
     const native=window.externalApp?.externalBus || window.externalAppV2?.postMessage;
@@ -1020,7 +1082,7 @@ class DomApplication extends HTMLElement {
         const panels=await this.h.callWS({type:"get_panels"});
         if(!slot.isConnected)return;
         if(panels?.["boilernaya-home"]){
-          slot.innerHTML=`<p>Для настройки виджета откройте «Обзор дома» → «Ещё» → «Виджет и ярлык HA».</p>
+          slot.innerHTML=`<p>Для настройки виджета откройте «Обзор дома» → «Ещё» → «На экран Домой».</p>
             <a class="link primary" href="${dashboardPath}">Открыть «Обзор дома» в HA</a>`;
           return;
         }
@@ -1039,12 +1101,18 @@ class DomApplication extends HTMLElement {
         slot.textContent="Нет зарегистрированных телефонов с уведомлениями. Используйте закреплённый ярлык ниже.";
         return;
       }
-      slot.innerHTML=`<h3>Виджет «Кнопка действия»</h3>
+      let preferred=phones.length===1?phones[0]:"";
+      try{
+        const saved=localStorage.getItem("boilernaya.phone."+this.h.user.id);
+        if(phones.includes(saved))preferred=saved;
+      }catch{}
+      slot.innerHTML=`<h3>Виджет Home Assistant</h3>
         <label>Телефон с виджетом<select data-phone><option value="">Выберите свой телефон</option>
-          ${options(phones.map(id=>[id,id.slice(11).replaceAll("_"," ")]),"")}</select></label>
-        <p>По нажатию HA отправит выбранному телефону команду открыть «Мой дом». Нужны уведомления и разрешение Android «Поверх других приложений».</p>
+          ${options(phones.map(id=>[id,id.slice(11).replaceAll("_"," ")]),preferred)}</select></label>
+        <p>Проверьте телефон. Для запуска нужны уведомления HA. При первом нажатии на виджет Android может запросить разрешение «Поверх других приложений».</p>
+        <p>В окне Android выберите для нажатия «Переключить» и подтвердите добавление.</p>
         <small>HA сохранит сценарий для этого телефона и перезагрузит сценарии. Текущие запуски могут прерваться.</small>
-        <button class="primary" data-ui="prepare-widget" disabled>Создать действие для виджета</button>
+        <button class="primary" data-ui="prepare-widget" ${preferred?"":"disabled"}>Добавить виджет</button>
         <small role="status"></small>`;
     }catch{slot.textContent="Не удалось загрузить параметры виджета. Проверьте связь с HA.";}
   }
@@ -1052,19 +1120,46 @@ class DomApplication extends HTMLElement {
     const slot=button.closest("[data-widget-setup]"),select=slot.querySelector("select");
     button.disabled=select.disabled=true;
     try{
-      const action=await prepareWidget(this.h,select.value);
-      slot.innerHTML=`<h3>Добавьте виджет 1 × 1</h3>
-        <p>Удерживайте свободное место на рабочем столе → «Виджеты» → Home Assistant → «Кнопка действия».</p>
-        <label>Выберите действие<input readonly value="${esc(action)}"></label>
-        <button data-ui="copy-link">Скопировать действие</button>
-        <p>Выберите значок home-variant, подпись «Мой дом» и сохраните. При первом запуске Android может запросить разрешение «Поверх других приложений».</p>`;
+      const phone=select.value;
+      button.textContent="Подготавливаем виджет…";
+      const action=await prepareWidget(this.h,phone);
+      if(!slot.isConnected || !this.sheet.open)return;
+      try{localStorage.setItem("boilernaya.phone."+this.h.user.id,phone);}catch{}
+      // HA reloads scripts asynchronously. Wait for the new entity before asking the app.
+      if(this.h.auth?.external?.config?.hasEntityAddTo){
+        for(let i=0;i<20 && !this.h.states[action] && slot.isConnected;i++)
+          await new Promise(resolve=>setTimeout(resolve,250));
+      }
+      const launch=this.h.states[action]?await nativeWidget(this.h,action):null;
+      if(!slot.isConnected || !this.sheet.open)return;
+      slot.innerHTML=`<h3>Виджет «Мой дом»</h3>
+        ${launch?`<p>В настройках HA выберите «Переключить» при нажатии и подтвердите добавление в Android.</p>
+          <button class="primary" data-widget-launch>Открыть настройки виджета</button>`:
+          "<p>HA не предложил автоматическое добавление. Используйте кнопку действия или закреплённый ярлык.</p>"}
+        <small>При первом нажатии разрешите HA открывать окна поверх других приложений и повторите нажатие.</small>
+        <details ${launch?"":"open"}><summary>Добавить вручную</summary>
+          <p>Удерживайте свободное место на рабочем столе → «Виджеты» → Home Assistant → «Кнопка действия».</p>
+          <label>Выберите действие<input readonly value="${esc(action)}"></label>
+          <button data-ui="copy-link">Скопировать действие</button>
+          <p>Выберите значок home-variant, подпись «Мой дом» и сохраните.</p>
+        </details>`;
+      if(launch){
+        const start=slot.querySelector("[data-widget-launch]");
+        const open=()=>{
+          try{launch();}catch{slot.querySelector("details").open=true;}
+        };
+        start.onclick=open;
+        open();
+      }
     }catch(error){
+      button.textContent="Добавить виджет";
       button.disabled=select.disabled=false;
       slot.querySelector('[role="status"]').textContent=error.message||"Не удалось сохранить действие.";
     }
   }
   async installApp(){
     if(androidWebView)return this.companionSheet();
+    if(iosCompanion)return this.iosHome();
     const prompt=this.installPrompt;
     if(prompt){
       this.installPrompt=null;
@@ -1168,6 +1263,7 @@ class DomApplication extends HTMLElement {
     if(ui==="choose" && !this.draft)return this.inspect(entity);
     if(ui==="more")return this.search(this.limit+60);
     if(ui==="dismiss-install"){this.installDismissed=true;return this.render();}
+    if(ui==="updates")return this.componentUpdates();
     if(ui==="install")return this.installApp();
     if(ui==="companion-settings"){
       if(!openCompanionSettings())button.textContent="Настройки → Мобильное приложение";

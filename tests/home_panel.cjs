@@ -114,7 +114,7 @@ const path = require("node:path");
           const content = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
           return { top, bottom, height, width, content, fits: el.scrollWidth <= el.clientWidth };
         }));
-      assert.equal(buttons.length, 5);
+      assert.equal(buttons.length, 6);
       buttons.forEach((b, i) => {
         assert.ok(b.fits && b.height >= 48 && Math.abs(b.width - b.content) < 1, JSON.stringify(b));
         if (i) assert.ok(b.top >= buttons[i - 1].bottom);

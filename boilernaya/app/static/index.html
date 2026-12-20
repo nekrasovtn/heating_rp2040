@@ -227,6 +227,14 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
   :is(.tile,.bigopt):active{transform:none}
   :is(.spinner,.mstat .sp,.flst .sp){animation:none}
 }
+.updates-view>header,.updates-view #app>.tabs,.updates-view #app>.chips,.updates-view #sec>.secthead .ico,.updates-view #sec>.secthead h2{display:none}
+.updates-view #app{padding:0 6px 26px}
+.updates-view #app>.card:has(#sec){background:none;border:none;box-shadow:none;padding:0}
+.updates-view #sec .ucard{padding:13px}
+.updates-view #sec :is(.okpill,.badpill){display:inline-block;text-align:center;min-width:86px}
+.updates-view #sec .ucard>.row.spread>div:first-child{min-width:0;overflow-wrap:anywhere}
+.updates-view #sec .ucard>.row.spread>div:last-child{flex-shrink:0;max-width:45%}
+.updates-view #chk{width:100%}
 </style>
 <script src="static/appearance.js"></script>
 </head>
@@ -246,7 +254,8 @@ const DEFAULTS = {notify_targets:[],notify_persistent:true,alice_speaker:"",alic
   notify_faults:true,notify_alerts:true,notify_water:true,notify_load:true,load_threshold:70,weather_entity:"",
   forecast_enabled:true,weather_interval:30,forecast_hours:3,wind_sensor:"",outdoor_ha_sensor:"",solar_source:"auto",solar_sensor:"",solar_lux_full:60000,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
   tariff:0,boiler_fuel:"electric",boiler_model:"mizudo_m20th",boiler_ctrl:"opentherm",gas_method:"opentherm",gas_meter:"",gas_kwh_m3:9.3,gas_eff:90.5,gas_pmin:6.8,gas_pmax:20,gas_load:50,gas_tariff:0,system:"classic",alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10,zone_names:{},texts:{},water_texts:{},alice_phrases:{},alice_answers:{}};
-let S = null, draft = null, tab = "overview", step = 0, busy = false;
+const updatesView=window.parent!==window && new URLSearchParams(location.search).get("view")==="updates";
+let S = null, draft = null, tab = updatesView?"upd":"overview", step = 0, busy = false;
 
 function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (bad ? " bad" : ""); clearTimeout(t._h); t._h = setTimeout(() => t.className = "toast", 3500); }
 async function api(path, body) {
@@ -272,6 +281,7 @@ function applyUi(ui = UI) {
   if (!ui || !APPEARANCE) return;
   const root = document.documentElement;
   const appearance = {...ui, blur: lookAmount(ui.blur, LOOK_RANGES.blur)};
+  if (updatesView) appearance.theme=new URLSearchParams(location.search).get("scheme")==="dark"?"graphite":"warm";
   if (ui.glass != null) appearance.glass = lookAmount(ui.glass, LOOK_RANGES.glass);
   const {css, theme} = APPEARANCE.themeVars(appearance, SYSTEM_DARK.matches);
   const vars = document.createElement("div").style;
@@ -1917,7 +1927,7 @@ function secChannel(app) {
     <div class="channel-options" role="radiogroup" aria-label="Канал обновлений">
     ${radio("stable", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
     ${radio("beta", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
-    ${localStorage.getItem("developerChannel") === "1" ? radio("developer", `экспериментальные изменения${dev.app ? " · приложение " + esc(dev.app) : ""}`) : ""}
+    ${(ch === "developer" || localStorage.getItem("developerChannel") === "1") ? radio("developer", `экспериментальные изменения${dev.app ? " · приложение " + esc(dev.app) : ""}`) : ""}
     </div>
     <div class="channel-feedback${channelLoadError ? " bad" : ""}" role="status">${switchingChannel
       ? `<span>Переключаюсь на «${CHANNEL_NAMES[ch]}». Загружаю список версий…</span>${progressBar(null, "Загрузка списка версий")}`
@@ -2179,23 +2189,25 @@ function secPanelsChoice() {
 }
 function domInstaller() {
   const d=S.dom;
-  const android=/Android/i.test(navigator.userAgent) && (/; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent) || window.externalApp || window.externalAppV2);
+  const companion=/Android/i.test(navigator.userAgent) && (/; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent) || window.externalApp || window.externalAppV2) ||
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1)) &&
+    (window.webkit?.messageHandlers?.externalBus || /Home Assistant|HomeAssistant/i.test(navigator.userAgent));
   if (!d) return "";
   const backups=d.backups||[];
-  const androidOpen=S.plan?.home?.exists?
+  const companionOpen=S.plan?.home?.exists?
     '<a target="_top" class="pill" href="/boilernaya-home/overview">Открыть Мой дом</a>':
     '<button data-dapply="home">Создать «Обзор дома»</button>';
-  const hint=android?"Откройте «Обзор дома» → «Ещё» → «Виджет и ярлык HA». Значок на рабочем столе откроет панель внутри Home Assistant.":
+  const hint=companion?"Откройте «Обзор дома» → «Ещё» → «На экран Домой». Настройте запуск внутри Home Assistant.":
     "Откройте приложение в браузере телефона и войдите через Home Assistant. В разделе «Ещё» выберите «На главный экран».";
   return `<div class="dash">
     <div class="row spread"><h2 style="margin:0">Мой дом</h2><span class="badge">${d.installed?"Установлено":"Приложение"}</span></div>
     <p class="hint">${d.installed?hint:"Отдельное приложение для телефона и компьютера. При первой установке оно скопирует вашу раскладку из «Обзора дома»."}</p>
     <div class="row" style="flex-wrap:wrap">${d.installed?
-      `${android?androidOpen:`<a target="_blank" rel="noopener" class="pill" href="${esc(d.url)}">Открыть Мой дом ↗</a>`}
+      `${companion?companionOpen:`<a target="_blank" rel="noopener" class="pill" href="${esc(d.url)}">Открыть Мой дом ↗</a>`}
       <button class="secondary" data-dom="backup">Сохранить копию</button>`:
       '<button data-dom="install">Установить Мой дом</button>'}</div>
     ${d.installed?`<details style="margin-top:12px"><summary>Установка и копии раскладки (${backups.length})</summary>
-      <p class="hint">${android?"": "По HTTPS можно установить приложение. По HTTP в меню браузера можно создать ярлык, если он поддерживается. На iPhone используйте «Поделиться» → «На экран Домой». "}Файлы приложения обновляются вместе с Бойлерной.</p>
+      <p class="hint">${companion?"": "По HTTPS можно установить приложение. По HTTP в меню браузера можно создать ярлык, если он поддерживается. На iPhone используйте «Поделиться» → «На экран Домой». "}Файлы приложения обновляются вместе с Бойлерной.</p>
       <button class="secondary" data-dom="install">Восстановить файлы</button>
       ${backups.map(b=>`<div class="row spread"><small>${esc(b.time)} · ${esc(b.reason)}</small><button data-dom="restore" data-bid="${esc(b.id)}">Вернуть</button></div>`).join("")}</details>`:""}
   </div>`;
@@ -3580,6 +3592,8 @@ function render() {
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
     }
   }
+  document.body.classList.toggle("updates-view",updatesView && tab==="upd" && !!ha?.entry && !rewiz);
+  document.body.dataset.updating=String(componentBatchActive || FWB.busy || !!switchingChannel);
   app.innerHTML = h;
   bindInputs(app);
   const panelAccess = app.querySelector("[data-tpp06-access]");
