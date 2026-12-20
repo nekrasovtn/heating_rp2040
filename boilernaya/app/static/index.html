@@ -655,7 +655,13 @@ function bindInputs(root) {
     } catch (e) { toast(e.message, true); }
     busy = false; refresh();
   });
-  root.querySelectorAll("[data-dapply]").forEach(b => b.onclick = () => dash({action: "apply", names: [b.dataset.dapply]}, "Панель обновлена, прежняя — в резервной копии"));
+  root.querySelectorAll("[data-dapply]").forEach(b => b.onclick = () => {
+    const name = b.dataset.dapply;
+    const action = name === "native" ? {action:"native_apply"} : {action:"apply",names:[name]};
+    dash(action,(S.plan || {})[name]?.exists ? "Панель обновлена. Предыдущая версия сохранена." : "Панель создана");
+  });
+  root.querySelectorAll("[data-dbackup]").forEach(b => b.onclick = () =>
+    dash({action:"backup",name:b.dataset.dbackup},"Резервная копия сохранена"));
   root.querySelectorAll("[data-ddecline]").forEach(b => b.onclick = () => dash({action: "decline", name: b.dataset.ddecline}, "Оставили текущую панель"));
   root.querySelectorAll("[data-drestore]").forEach(b => b.onclick = () => { if (confirm("Вернуть эту версию панели? Текущая тоже сохранится в резервную копию.")) dash({action: "restore", name: b.dataset.drestore, backup: b.dataset.bid}, "Панель возвращена"); });
   root.querySelectorAll("[data-source]").forEach(el => el.addEventListener("click", () => { draft.options.energy_source = el.dataset.source; render(); }));
@@ -2102,10 +2108,16 @@ function secExtras() {
   ${secAlice()}`;
 }
 function dashBanner() {
-  const P = S.plan || {}, ups = Object.entries(P).filter(([, d]) => d.update);
-  return ups.map(([n, d]) => `<div class="card banner info"><div><b>Есть новая версия панели «${esc(d.title)}»</b>
-    <div class="hint">Если обновить, ваша текущая панель сохранится в резервную копию — вернуть её можно в любой момент на вкладке «Панели».${d.modified ? " Вы меняли эту панель вручную — ваши изменения тоже будут в копии." : ""}</div></div>
-    <div class="row"><button class="secondary" data-ddecline="${n}">Не сейчас</button><button data-dapply="${n}">Обновить панель</button></div></div>`).join("");
+  const updates = Object.entries(S.plan || {}).filter(([,d]) => d.update || d.new);
+  return updates.map(([name,d]) => {
+    const offer = d.new && !d.update;
+    const action = offer && d.exists ? `<a target="_top" href="/${esc(d.url_path)}">Открыть панель ↗</a>` :
+      `<button data-dapply="${name}">${d.exists ? "Обновить панель" : "Создать панель"}</button>`;
+    return `<div class="card banner info"><div><b>${offer ? "Новая панель" : "Доступно обновление"} · ${esc(d.title)}</b>
+      <div class="hint">${offer ? "Устройства Home Assistant по комнатам и настраиваемые виджеты." :
+        "Текущая версия сохранится в резервной копии на вкладке «Панели»."}</div></div>
+      <div class="row"><button class="secondary" data-ddecline="${name}">Не сейчас</button>${action}</div></div>`;
+  }).join("");
 }
 // ---------- карточки водоочистки: стиль и живой предпросмотр ----------
 let CARDS = null;
@@ -2156,14 +2168,33 @@ function secPanelsChoice() {
       <div class="pmodes">${M.map(([v, n, d]) => `<button class="pmode ${v === m ? "on" : ""}" data-pmode="${k}|${v}"><b>${n}</b><small>${d}</small></button>`).join("")}</div></div>`; }).join("")}`;
 }
 function secDashboards() {
-  const P = S.plan || {};
-  const rows = Object.entries(P).map(([n, d]) => `<div class="dash"><div class="row spread"><span><b>${esc(d.title)}</b> ${d.exists ? `<a target="_top" href="/${esc(d.url_path)}">открыть ↗</a>` : `<span class="muted">ещё не создана</span>`}</span>
-      <span>${d.update ? `<span class="badge">есть новая версия</span>` : d.exists ? `<span class="muted">актуальная</span>` : ""}</span></div>
-      <div class="row" style="margin-top:10px">${d.update || !d.exists ? `<button data-dapply="${n}">${d.exists ? "Обновить панель" : "Создать панель"}</button>` : `<button class="secondary" data-dapply="${n}">Пересобрать заново</button>`}</div>
-      ${d.backups.length ? `<details style="margin-top:10px"><summary>Резервные копии (${d.backups.length})</summary>${d.backups.map(b => `<div class="item-row"><span class="lbl">${esc(b.time || b.id)}<small>${esc(b.reason || "")}</small></span><span class="ctl"><button class="secondary" data-drestore="${n}" data-bid="${esc(b.id)}">Вернуть эту</button></span></div>`).join("")}</details>` : ""}</div>`).join("");
-  const wiz = !S.ha?.entry || rewiz;
-  return (wiz ? `<div class="hint">Какие панели показывать в боковом меню (панель Бойлерной, штатная HA или обе), можно будет выбрать после настройки на вкладке «Панели».</div>` : secPanelsChoice()) + secLook() + `<h2 style="margin-top:22px">Штатные панели HA</h2><div class="hint">Штатные панели «Отопление» и «Вода» приложение собирает само. Сами они никогда не меняются: когда выходит новая версия, здесь и сверху появится предложение обновить. Перед любым обновлением текущая панель сохраняется в резервную копию, её можно вернуть одной кнопкой.</div>
-  ${rows}`;
+  const panels = S.plan || {};
+  const row = ([name,d]) => {
+    const native = name==="native";
+    const backups = d.backups || [];
+    const open = d.exists && d.url_path ? `<a target="_top" href="/${esc(d.url_path)}">Открыть ↗</a>` : "";
+    const status = d.error ? `<span class="muted">${esc(d.error)}</span>` : d.update ? '<span class="badge">Доступно обновление</span>' :
+      d.modified ? '<span class="muted">Изменена вручную</span>' : d.exists ?
+      `<span class="muted">${native ? esc(d.version) : "Установлена"}</span>` : '<span class="muted">Не установлена</span>';
+    return `<div class="dash"><div class="row spread"><span><b>${esc(d.title)}</b> ${open}</span>${status}</div>
+      ${name==="home" ? '<div class="hint">Откройте панель в Home Assistant и нажмите «Настроить обзор», чтобы менять комнаты, виджеты и тему.</div>' :
+        native ? '<div class="hint">Общие файлы встроенных панелей отопления, вентиляции и водоочистки.</div>' : ""}
+      <div class="row" style="margin-top:10px;flex-wrap:wrap">
+        ${!d.error && d.can_build && (!native || d.update) ?
+          `<button ${d.update || !d.exists ? "" : 'class="secondary"'} data-dapply="${name}">${d.exists ? d.update ? "Обновить" : "Пересобрать" : "Создать"}</button>` : ""}
+        ${d.exists && !d.error ? `<button class="secondary" data-dbackup="${name}">Сохранить копию</button>` : ""}
+      </div>
+      <details style="margin-top:10px"><summary>Резервные копии (${backups.length})</summary>
+        ${backups.length ? backups.map(b => `<div class="item-row"><span class="lbl">${esc(b.time || b.id)}
+          <small>${esc(b.reason || "")}</small></span><span class="ctl">
+          <button class="secondary" data-drestore="${name}" data-bid="${esc(b.id)}">Восстановить</button></span></div>`).join("") :
+          '<p class="hint">Копии появятся здесь после сохранения панели.</p>'}
+      </details></div>`;
+  };
+  const top = ["home","native"].filter(name=>panels[name]).map(name=>row([name,panels[name]])).join("");
+  const standard = Object.entries(panels).filter(([name])=>name!=="home" && name!=="native").map(row).join("");
+  const modes = !S.ha?.entry || rewiz ? "" : secPanelsChoice();
+  return `${top}${modes}${standard ? `<h2 style="margin-top:22px">Штатные панели HA</h2>${standard}` : ""}${secLook()}`;
 }
 
 // ---------- обзор ----------
@@ -3681,7 +3712,18 @@ function render() {
     catch (e) { toast(e.message, true); }
     if (tab === "tpp06Entities") render();
   });
-  app.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+  app.querySelectorAll("[data-tab]").forEach(b => b.onclick = async () => {
+    tab = b.dataset.tab;
+    render();
+    if (tab !== "dash") return;
+    try {
+      const current = await api("api/state");
+      if (current.error) throw new Error(current.error);
+      S.plan = current.plan;
+      S.dashboards = current.dashboards;
+      if (tab === "dash" && !busy) render();
+    } catch (e) { if (tab === "dash") toast(e.message, true); }
+  });
   app.querySelectorAll("[data-press]").forEach(b => b.onclick = async () => { b.disabled = true; try { await api("api/press", {entity_id: b.dataset.press}); toast(/^update\./.test(b.dataset.press) ? "Обновление запущено — ход виден в этой строке" : "Отправлено"); setTimeout(refresh, 4000); } catch (e) { toast(e.message, true); b.disabled = false; } });
   const on = (id, fn) => { const el = $("#" + id); if (el) el.onclick = fn; };
   on("retry", refresh);

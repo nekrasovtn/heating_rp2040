@@ -11,6 +11,7 @@ import base64
 import hashlib
 import logging
 import os
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -75,9 +76,13 @@ async def ensure_ventilation_panel(hass, device_id):
 async def _register_panel(hass, st, kind, ui, ver):
     path, title, icon = PANELS[kind]
     side = ui.get(f"side_{kind}", True) is not False
+    script = ui.get("panel_script") or ""
+    module_url = f"{URL_BASE}/{PANEL_JS}?v={ver}"
+    if script and re.fullmatch(r"[a-f0-9]{16}", script):
+        module_url = f"/local/boilernaya/panel-{script}.js?v={script}"
     await panel_custom.async_register_panel(
         hass, frontend_url_path=path, webcomponent_name="boilernaya-panel",
-        module_url=f"{URL_BASE}/{PANEL_JS}?v={ver}",
+        module_url=module_url,
         sidebar_title=((ui.get("titles") or {}).get(kind) or title) if side else None,
         sidebar_icon=icon if side else None, require_admin=False, config={"kind": kind}, embed_iframe=False)
     st["panels"].add(path)
@@ -153,6 +158,18 @@ async def ws_ui_set(hass: HomeAssistant, connection, msg) -> None:
     """Тема, фон, своя картинка фона (data:image/...;base64 - сохраняется в папку www)."""
     cur = await load_ui(hass)
     new = msg["ui"]
+    if "panel_script" in new:
+        if not connection.user.is_admin:
+            connection.send_error(msg["id"], "unauthorized", "Для замены панелей нужен администратор")
+            return
+        revision = new["panel_script"]
+        if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{16}", revision):
+            connection.send_error(msg["id"], "invalid_format", "Неверная версия панелей")
+            return
+        script = hass.config.path("www", "boilernaya", f"panel-{revision}.js")
+        if not await hass.async_add_executor_job(os.path.isfile, script):
+            connection.send_error(msg["id"], "not_found", "Версия панели не найдена")
+            return
     if new.get("theme") in THEMES:
         cur["theme"] = new["theme"]
     if isinstance(new.get("bg"), str) and len(new["bg"]) < 40:
@@ -192,7 +209,7 @@ async def ws_ui_set(hass: HomeAssistant, connection, msg) -> None:
     cur.pop("refresh", None)
     await (await _store(hass)).async_save(cur)
     # видимость в боковом меню или обновлённые файлы панели (refresh - новый адрес скрипта, мимо кэша браузера)
-    if new.get("refresh") or any(k.startswith("side_") for k in new):
+    if new.get("refresh") or "panel_script" in new or any(k.startswith("side_") for k in new):
         st = hass.data.get(_KEY) or {}
         if st.get("hub") is not None:
             await async_setup_panels(hass, st["hub"])
