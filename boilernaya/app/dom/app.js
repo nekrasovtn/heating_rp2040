@@ -68,7 +68,7 @@ function icon(key) {
   return symbols[key] ? `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${symbols[key]}"/></svg>` :
     icon("rooms");
 }
-const btn = (ui,key,label,extra="") => `<button data-ui="${ui}" aria-label="${esc(label)}" title="${esc(label)}" ${extra}>${icon(key)}</button>`;
+const btn = (ui,key,label,extra="") => `<button data-icon-only data-ui="${ui}" aria-label="${esc(label)}" title="${esc(label)}" ${extra}>${icon(key)}</button>`;
 function registry(source,key) {
   return Array.isArray(source) ? Object.fromEntries(source.filter(Boolean).map(item=>[item[key],item])) : source || {};
 }
@@ -367,7 +367,7 @@ class DomApplication extends HTMLElement {
     else if(this.view==="settings")body=this.settings();
     else body=`${edit?`<div class="tools"><button data-ui="add">${icon("add")} Карточка</button><button data-ui="look">${icon("tune")} Вид</button>
         ${btn("pack","resize","Убрать пробелы в сетке")}${btn("undo","back","Отменить действие",this.undo.length?"":"disabled")}</div>`:
-        this.view==="rooms"?"":`${l.hero===false?"":this.hero()}<nav>${roomTab(ALL,"Весь дом")}${widgets.some(w=>w.favorite)?`<button data-ui="favorites" aria-label="Избранное" aria-pressed="${!!this.favorites}">${icon("heart")}</button>`:""}${rooms.map(r=>roomTab(r,this.roomName(r))).join("")}</nav>`}
+        this.view==="rooms"?"":`${l.hero===false?"":this.hero()}<nav>${roomTab(ALL,"Весь дом")}${widgets.some(w=>w.favorite)?`<button data-icon-only data-ui="favorites" aria-label="Избранное" aria-pressed="${!!this.favorites}">${icon("heart")}</button>`:""}${rooms.map(r=>roomTab(r,this.roomName(r))).join("")}</nav>`}
       <div class="grid" style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
       ${list.length?"":`<div class="blank"><h2>Пока нет устройств</h2><p>Выберите устройства, которые хотите видеть на экране.</p>${admin?'<button data-ui="edit">Настроить обзор</button>':""}</div>`}`;
     const key=[this.view,this.room,this.favorites,edit].join("/");

@@ -8,7 +8,7 @@ const path = require("node:path");
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try {
-    const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+    const page = await browser.newPage({ hasTouch: true, viewport: { width: 375, height: 812 } });
     page.setDefaultTimeout(4000);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -84,7 +84,10 @@ const path = require("node:path");
       dom.configure({ standalone: true, dashboard: "boilernaya-home" });
       window.data = { systems: [] };
       window.unexpected = [];
-      dom.model = { ...ha, callWS: async message => {
+      dom.model = { ...ha, logout: () => { window.logoutCalled = true; }, callWS: async message => {
+        if (message.type === "get_panels") return { "boilernaya-home": {} };
+        if (message.type === "frontend/get_user_data") return { value: {} };
+        if (message.type === "frontend/set_user_data") { window.profile = message.value; return; }
         if (message.type === "frontend/get_system_data") return { value: data };
         if (message.type === "frontend/set_system_data") { window.data = message.value; return; }
         if (message.type.startsWith("lovelace/")) window.unexpected.push(message.type);
@@ -98,6 +101,44 @@ const path = require("node:path");
     await page.evaluate(() => dom.setOnline(false));
     assert.ok(await page.locator("[data-service=start]").isDisabled());
     await page.evaluate(() => dom.setOnline(true));
+    const more = () => page.locator("[data-page=settings]").tap();
+    const tapSetting = name => page.locator(`.settings [data-ui="${name}"]`).tap();
+    await more();
+    for (const width of [320, 384, 430]) {
+      await page.setViewportSize({ width, height: 812 });
+      const buttons = await page.locator(".settings button").evaluateAll(nodes =>
+        nodes.map(el => {
+          const { top, bottom, height, width } = el.getBoundingClientRect();
+          const parent = el.parentElement;
+          const style = getComputedStyle(parent);
+          const content = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return { top, bottom, height, width, content, fits: el.scrollWidth <= el.clientWidth };
+        }));
+      assert.equal(buttons.length, 5);
+      buttons.forEach((b, i) => {
+        assert.ok(b.fits && b.height >= 48 && Math.abs(b.width - b.content) < 1, JSON.stringify(b));
+        if (i) assert.ok(b.top >= buttons[i - 1].bottom);
+      });
+    }
+    await page.setViewportSize({ width: 375, height: 812 });
+    await tapSetting("install");
+    await page.getByRole("dialog").getByText("На главный экран", { exact: true }).waitFor();
+    await ui("close");
+    await page.locator("dialog").waitFor({ state: "hidden" });
+    await page.evaluate(() => { dom.installPrompt = { prompt() { window.promptCalled = true; } }; });
+    await tapSetting("install");
+    assert.ok(await page.evaluate(() => window.promptCalled));
+    await tapSetting("logout");
+    assert.ok(await page.evaluate(() => window.logoutCalled));
+    await tapSetting("default");
+    await page.waitForFunction(() => window.profile?.default_panel === "boilernaya-home");
+    await tapSetting("edit");
+    await ui("cancel");
+    await more();
+    await tapSetting("appearance");
+    await page.locator("dialog [data-home=theme]").waitFor();
+    await ui("close");
+    await ui("cancel");
     await page.locator("[data-page=rooms]").click();
     await page.locator(".room-card").first().click();
     await ui("edit");

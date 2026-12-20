@@ -21,7 +21,7 @@ button,.link{border:0;border-radius:16px;display:inline-flex;align-items:center;
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--pop)}
 button:disabled{opacity:.55;cursor:default}
 .primary,nav button[aria-pressed=true]{color:var(--solid);background:var(--ink)}
-button:has(>.icon:only-child){padding:0;width:42px}
+button[data-icon-only]{padding:0;width:42px}
 .icon{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .row,header,.tools,.top,.actions,nav,.facts,.dock,.line{display:flex;align-items:center;gap:9px}
 header,.spread,.top,.line{justify-content:space-between}
@@ -74,11 +74,11 @@ article[data-kind=light][data-active=true]{background:radial-gradient(ellipse at
 .visual svg.object{width:106px;position:absolute;left:-9px;top:-8px;overflow:visible}
 .visual .icon{width:28px;height:28px}
 .visual:has(.icon){height:43px;width:43px;border-radius:16px;color:var(--tone);background:color-mix(in srgb,var(--tone) 14%,transparent);min-height:38px}
-.toggle,.toggle:has(>.icon:only-child){background:var(--chip);width:38px;height:38px;min-height:38px;border-radius:50%;color:var(--muted)}
+.toggle{padding:0;background:var(--chip);width:38px;height:38px;min-height:38px;border-radius:50%;color:var(--muted)}
 .toggle[aria-pressed=true]{color:var(--solid);background:var(--ink)}
 .toggle .icon{width:19px;height:19px}
 .actions{margin-top:auto;flex-wrap:wrap;gap:6px}
-.actions button,.actions button:has(>.icon:only-child){flex:1;min-width:32px;min-height:39px;font-size:13px;padding:0 6px;border-radius:14px}
+.actions button{flex:1;min-width:32px;min-height:39px;font-size:13px;padding:0 6px;border-radius:14px}
 .actions button.start{background:var(--ink);color:var(--solid)}
 .actions .icon{width:18px;height:18px}
 .actions button:has(span){flex-grow:2.5;white-space:nowrap}
@@ -116,12 +116,12 @@ select,input:not([type=range],[type=checkbox]){background:var(--solid);padding:9
 }
 @container(max-width:205px){
   .name{font-size:15px}.actions span{display:none}.value{font-size:26px}
-  .device{gap:4px}.actions button:has(>.icon:only-child){padding:0 3px}
+  .device{gap:4px}.actions button:not(:has(span)){padding:0 3px}
   .device[data-type=climate] .sub,.device[data-type=media_player] .sub{font-size:12px}
   .visual{height:71px}
 }
 @container(max-width:162px){
-  .body{padding:11px}.actions{gap:4px}.actions button:has(>.icon:only-child){min-width:28px}
+  .body{padding:11px}.actions{gap:4px}.actions button:not(:has(span)){min-width:28px}
   .name{font-size:14px}.visual{height:68px;width:74px}.visual svg.object{width:92px}
   .toggle,.toggle:has(>.icon:only-child){width:34px;height:34px;min-height:34px}
 }
@@ -133,16 +133,16 @@ select,input:not([type=range],[type=checkbox]){background:var(--solid);padding:9
 .scenes button{align-items:start;text-align:left;flex-direction:column;background:var(--paper);min-height:139px;padding:20px;border-radius:var(--radius);gap:14px;overflow-wrap:anywhere}
 .scenes button .icon{color:var(--pop);width:29px;height:29px}
 .scenes strong{font-size:18px}
-.settings{max-width:680px;margin:0 auto 15px;padding:7px 19px}
-.settings button,.settings a{width:100%;justify-content:start;padding:13px 0;min-height:58px;background:none;gap:13px;border-radius:0}
-.settings button+button{border-top:1px solid var(--line)}
+.settings{display:grid;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;max-width:680px;margin:0 auto 15px;padding:7px 19px}
+.settings button,.settings a{width:100%;justify-content:start;text-align:start;padding:13px 0;min-height:58px;background:none;gap:13px;border-radius:0}
+.settings button+button,.settings button+a{border-top:1px solid var(--line)}
 .settings .icon{color:var(--pop)}
 .settings small{display:block;padding:12px 0}
 .blank{padding:38px 12px;text-align:center;max-width:480px;margin:auto}
 .blank p{margin:12px 0 20px;color:var(--muted)}
 .offline{border-radius:16px;background:#ffd9bc;color:#7a361c;padding:12px;margin-bottom:14px}
 .tools{flex-wrap:wrap;padding:9px;margin-bottom:15px;position:sticky;top:5px;z-index:5;background:var(--solid)}
-.tools button{flex:1}
+.tools button{flex:1 0 auto}
 .grip{position:absolute;inset:0;display:flex;align-items:start;gap:4px;padding:6px;justify-content:space-between;background:linear-gradient(#0002,transparent 55%)}
 .grip button{background:var(--solid);box-shadow:0 1px 6px #0002}
 [data-handle]{touch-action:none;cursor:grab}.size{position:absolute;right:6px;bottom:6px;cursor:nwse-resize}
