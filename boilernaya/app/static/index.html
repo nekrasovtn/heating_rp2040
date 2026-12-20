@@ -2179,6 +2179,7 @@ function secPanelsChoice() {
 }
 function domInstaller() {
   const d=S.dom;
+  const android=/Android/i.test(navigator.userAgent) && (/; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent) || window.externalApp || window.externalAppV2);
   if (!d) return "";
   const backups=d.backups||[];
   return `<div class="dash">
@@ -2186,6 +2187,7 @@ function domInstaller() {
     <p class="hint">${d.installed?"Откройте приложение в браузере телефона и войдите через Home Assistant. В разделе «Ещё» выберите «На главный экран».":"Отдельное приложение для телефона и компьютера. При первой установке оно скопирует вашу раскладку из «Обзора дома»."}</p>
     <div class="row" style="flex-wrap:wrap">${d.installed?
       `<a target="_blank" rel="noopener" class="pill" href="${esc(d.url)}">Открыть Мой дом ↗</a>
+      ${android?`<a class="pill" href="intent://${esc(location.host)}/local/boilernaya/dom/index.html#Intent;scheme=${location.protocol.slice(0,-1)};package=com.android.chrome;action=android.intent.action.VIEW;end">Открыть в Chrome ↗</a>`:""}
       <button class="secondary" data-dom="backup">Сохранить копию</button>`:
       '<button data-dom="install">Установить Мой дом</button>'}</div>
     ${d.installed?`<details style="margin-top:12px"><summary>Установка и копии раскладки (${backups.length})</summary>

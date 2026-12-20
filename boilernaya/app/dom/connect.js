@@ -28,6 +28,10 @@
     }
     app.refresh();
   });
+  if(app.androidLaunchLink){
+    const link=app.androidLaunchLink();
+    if(link)launch.insertAdjacentHTML("beforeend",link);
+  }
   const saveTokens = data => data ? localStorage.setItem(key,JSON.stringify(data)) : localStorage.removeItem(key);
   async function logout() {
     connection?.close();

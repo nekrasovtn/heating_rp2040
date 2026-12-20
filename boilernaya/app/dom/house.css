@@ -264,7 +264,8 @@ dialog button{min-height:44px}
 
 /* Boiler room instruments */
 .machine{background:radial-gradient(ellipse at 82% 28%,color-mix(in srgb,var(--machine) 23%,transparent),transparent 64%),var(--paper)}
-.machine>button{display:flex;flex-direction:column;align-items:stretch;justify-content:start;width:100%;height:100%;min-height:0;padding:14px 17px;text-align:left;gap:4px;background:none;border-radius:inherit;overflow:hidden}
+.machine-body{height:100%;display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin}
+.machine-body>[data-plant]{display:flex;flex:1;flex-direction:column;align-items:stretch;justify-content:start;width:100%;min-height:136px;padding:12px 16px 8px;text-align:left;gap:4px;background:none;border-radius:inherit;overflow:hidden}
 .machine-head,.machine-core,.machine-stats,.reading,.machine-cover{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
 .machine-head strong{font-size:17px;font-weight:650;letter-spacing:-.04em}
 .machine-head strong,.machine-state,.machine-stats b,.machine-core small,.machine-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
@@ -316,3 +317,61 @@ button.reading b{color:var(--pop)}
 .plant-portrait{position:absolute;right:5%;top:12%;width:43%;height:76%}
 .plant-portrait .machine-art{width:100%}
 .machine.compact .machine-core .machine-art{max-height:110px}
+
+/* Boiler room controls */
+.machine-body>[data-plant]{gap:3px}
+.machine-actions,.zone-control{display:flex;align-items:center;gap:6px;flex:none;margin:0 12px 12px}
+.machine-actions button{flex:1;background:color-mix(in srgb,var(--machine) 10%,var(--chip));padding:0 6px;font-size:13px;border-radius:14px;min-height:44px}
+.machine-actions .icon{color:var(--machine,var(--pop));width:18px;height:18px}
+.machine-actions span,.zone-name strong,.zone-name small{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zone-control{--machine:#f08a50;background:var(--chip);padding:5px;border-radius:19px}
+.zone-control button{padding:0;width:44px;height:44px;border-radius:14px;background:var(--solid)}
+.zone-control button:last-child{background:var(--machine);color:#322318}
+.zone-control .zone-name{flex:1;align-items:stretch;justify-content:center;flex-direction:column;text-align:left;background:none;gap:2px;padding:0 4px 0 8px}
+.zone-name strong,.zone-control b{font-size:15px;letter-spacing:-.03em}
+.zone-name small{font-size:12px}
+.zone-control b{min-width:46px;text-align:center}
+.zone-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:10px 0 18px}
+.zone-list .zone-control,.plant-details .machine-actions{margin:0}
+.plant-details .machine-actions{margin-bottom:14px}
+.water-info{display:grid;gap:6px}
+.water-info progress{width:100%;height:13px;accent-color:var(--machine)}
+.machine[data-kind=heat]{background:radial-gradient(ellipse at 85% 22%,#ed914039,transparent 58%),var(--paper)}
+.machine[data-kind=heat] .machine-art{width:53%;max-width:194px}
+.machine[data-kind=heat] .machine-core{position:relative}
+.machine[data-kind=heat] .machine-core:before{content:"";position:absolute;inset:0 0 0 34%;background:radial-gradient(var(--muted) .8px,transparent 1px) 0 0/10px 10px;opacity:.24;mask-image:linear-gradient(to right,transparent,#000);pointer-events:none}
+.machine[data-kind=heat] .machine-value{font-size:40px}
+.machine[data-kind=heat] .machine-value small{font-size:26px;margin-left:1px}
+.heat-stats{display:flex;align-items:center;gap:10px;justify-content:space-between;margin:1px 0 5px}
+.heat-stats>span{display:grid;flex:1;gap:1px;line-height:1.28}
+.heat-stats>span+span{border-left:1px solid var(--line);padding-left:12px}
+.heat-stats b{font-size:16px}
+.heat-stats small{font-size:12px}
+.machine-art .loop-flow{opacity:0}
+@media(prefers-reduced-motion:no-preference){
+ .page[data-motion=full] .running .loop-flow{opacity:.85;animation:heat-loop 1.4s linear infinite}
+}
+@keyframes heat-loop{to{stroke-dashoffset:-36}}
+.preview .machine[data-kind=heat]:not(.compact){height:300px}
+.machine:not(.compact)[data-kind=heat] [data-plant]{min-height:201px}
+.machine.compact [data-plant]{padding-bottom:14px}
+.machine-body [data-plant] .machine-art{min-height:0}
+.plant-details{min-width:0}
+.settings a.primary{color:var(--pop)}
+.settings a+button{border-top:1px solid var(--line)}
+@container(max-width:325px){
+  .machine-body [data-plant]{padding:10px 12px 7px}
+  .machine[data-kind=heat] .machine-value{font-size:31px}
+  .machine-actions,.machine .zone-control{margin:0 8px 8px}
+  .machine-stats{padding-top:5px}
+}
+@container(max-width:252px){
+  .machine-body .zone-control,.machine-body .machine-actions,.heat-stats{display:none}
+  .machine:not(.compact)[data-kind=heat] [data-plant]{min-height:135px}
+  .machine[data-kind=heat] .machine-art{width:96%}
+}
+.vent-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:16px}
+.vent-modes button{min-height:54px;padding:8px;overflow-wrap:anywhere}
+.vent-modes [aria-pressed=true]{background:#76d6c6;color:#122724}
+.plant-details .machine-actions{--machine:var(--pop)}
+.plant-details .zone-name{width:auto}

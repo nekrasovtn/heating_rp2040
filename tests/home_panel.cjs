@@ -152,20 +152,37 @@ const path = require("node:path");
     // Upgrade an existing layout, then switch from two valves to a single salt valve.
     await page.evaluate(() => {
       const maps = {
-        H: { "sensor/K8 Дом: средняя температура": "sensor.temp" },
-        V: { "sensor/V12 Расход вытяжки": "sensor.flow" },
+        H: { "sensor/K8 Дом: средняя температура": "sensor.temp", "climate/Z1 Гостиная": "climate.living" },
+        V: { "sensor/V12 Расход вытяжки": "sensor.flow", "select/V02 Режим": "select.vent" },
         W: { "sensor/Oxidizer resource": "sensor.ox", "sensor/Softener resource": "sensor.soft",
-          "select/Water scheme": "select.scheme", "binary_sensor/Valve link": "binary_sensor.link" },
+          "button/Salt filled":"button.filled", "select/Water scheme": "select.scheme", "binary_sensor/Valve link": "binary_sensor.link" },
       };
-      dom.h.callWS = async () => ({ maps });
+      dom.h.callWS = async () => ({ maps, zones:[{ code:"Z1", base:"Гостиная", name:"Зал" }] });
       const states = { ...ha.states };
       for (const [id, state] of Object.entries({ "sensor.flow":"120", "sensor.ox":"78", "sensor.soft":"64",
         "select.scheme":"Два клапана", "binary_sensor.link":"on" })) states[id] = {state, attributes:{}};
+      states["climate.living"] = { state:"heat", attributes:{ current_temperature:21, temperature:22,
+        max_temp:22, target_temp_step:0.5, supported_features:1 } };
+      states["select.vent"] = { state:"По времени", attributes:{ options:["По времени","Выключено"] } };
+      states["button.filled"] = { entity_id:"button.filled", state:"unknown", attributes:{} };
       dom.model = { ...dom.h, states };
       dom.enrich();
     });
     await page.locator("[data-plant=soft]").waitFor();
     assert.equal(await page.locator("[data-plant]").count(), 4);
+    const lastCommand = () => page.evaluate(() => calls.filter(Array.isArray).at(-1));
+    assert.ok(await page.locator(".zone-control [data-service]").last().isDisabled());
+    await page.locator(".zone-control [data-service]").first().tap();
+    assert.deepEqual(await lastCommand(), ["climate","set_temperature",{ entity_id:"climate.living", temperature:21.5 }]);
+    await page.locator('[data-quick="select.vent"]').tap();
+    await page.locator(".vent-modes button").last().tap();
+    assert.deepEqual(await lastCommand(), ["select","select_option",{ entity_id:"select.vent", option:"Выключено" }]);
+    await ui("close");
+    await page.locator("[data-section=brine]").tap();
+    await page.locator("dialog [data-water=filled]").tap();
+    assert.equal((await lastCommand())[0], "select");
+    await page.locator("dialog .primary[data-water=filled]").tap();
+    assert.deepEqual(await lastCommand(), ["button","press",{entity_id:"button.filled"}]);
     await page.locator("[data-plant=soft]").tap();
     assert.match(await page.locator(".plant-details").innerText(), /64 %/);
     await ui("close");
@@ -178,6 +195,8 @@ const path = require("node:path");
     await page.locator("[data-plant=ox]").waitFor({state:"detached"});
     assert.match(await page.locator("[data-plant=soft]").innerText(), /78/);
     assert.match(await page.locator("[data-plant=soft]").innerText(), /Нет связи/);
+    await page.locator("[data-section=brine]").tap();
+    assert.ok(await page.locator("dialog [data-water=filled]").isDisabled());
     assert.deepEqual(errors, []);
     console.log("Home dashboard checks passed");
   } finally {

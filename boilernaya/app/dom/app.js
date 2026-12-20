@@ -22,6 +22,14 @@ const STATE = {
   locked:"Заперт",unlocked:"Открыт",heat:"Отопление",cool:"Охлаждение",auto:"Авто",
 };
 const ALL = "*";
+const androidWebView=/Android/i.test(navigator.userAgent) &&
+  (!!window.externalApp || !!window.externalAppV2 || /; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent));
+// Never pass a login callback, session or an ingress path to the external browser.
+const homePath="/local/boilernaya/dom/index.html";
+const chromeIntent=`intent://${location.host}${homePath}#Intent;scheme=${location.protocol.slice(0,-1)};package=com.android.chrome;action=android.intent.action.VIEW;end`;
+function chromeLink(){
+  return `<a class="link primary" href="${esc(chromeIntent)}">${icon("browser")} Открыть в Chrome ↗</a>`;
+}
 const esc = value => String(value ?? "").replace(/[&<>"']/g, char =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
 const domainOf = id => id.split(".",1)[0];
@@ -37,6 +45,9 @@ const available = s => s && s.state !== "unavailable" &&
   (s.state !== "unknown" || ["button","input_button","scene","script"].includes(domainOf(s.entity_id||"")));
 const numeric = s => available(s) && s.state !== "" && Number.isFinite(Number(s.state));
 const symbols = {
+  browser:"M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1",
+  cycle:"M4 10a8 8 0 0 1 14-4l2 3M20 4v5h-5M20 14a8 8 0 0 1-14 4l-2-3M4 20v-5h5",
+  salt:"M5 6h14l-1 15H6zM4 3h16v3H4zM9 13h6m-3-3v6",
   rooms:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   search:"M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0M15 15l6 6",
   lock:"M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3",
@@ -75,7 +86,8 @@ function registry(source,key) {
 function dimensions(w,cols) {
   const pos = w.grid?.[cols] || {};
   const width = pos.width ?? (w.width==="wide" ? 2 : 1);
-  const height = pos.height ?? w.height ?? Math.max(w.entities.length*2,w.mode==="full"?3:2);
+  const height = pos.height ?? (w.equipment==="heat" && w.mode!=="compact"?Math.max(3,w.height||0):
+    w.height ?? Math.max(w.entities.length*2,w.mode==="full"?3:2));
   return {x:pos.x,y:pos.y,width:clamp(width,1,cols),height:clamp(height,1,10)};
 }
 // Reserve positioned cards before packing the remaining ones. Moving one card takes priority.
@@ -200,6 +212,14 @@ class DomApplication extends HTMLElement {
   set model(h){
     const prev=this.h;
     this.h=h;
+    if(!prev || h?.user?.id!==prev.user?.id){
+      this.zoneKey="boilernaya.home.zones."+(h?.user?.id||"local");
+      this.zoneChoice={};
+      try{
+        const saved=JSON.parse(localStorage.getItem(this.zoneKey));
+        if(saved && typeof saved==="object")this.zoneChoice=saved;
+      }catch{}
+    }
     if(!h?.states)return;
     const registryChanged=!prev || ["entities","areas","devices"].some(k=>h[k]!==prev[k]);
     if(registryChanged || !this.defaults?.widgets.length)this.defaults=null;
@@ -439,8 +459,10 @@ class DomApplication extends HTMLElement {
       ${this.h.user?.is_admin?`<button data-ui="edit">${icon("edit")} Раскладка устройств</button>
       <button data-ui="appearance">${icon("tune")} Оформление и анимации</button>`:""}
       <button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>
-      ${this.cfg.standalone?`${this.installed?"":`<button data-ui="install">${icon("add")} На главный экран</button>`}
-      <button data-ui="logout">${icon("back")} Выйти из приложения</button>`:this.cfg.linked?'<a class="link" href="/local/boilernaya/dom/index.html" target="_blank" rel="noopener">Открыть отдельное приложение ↗</a>':""}
+      ${androidWebView && (this.cfg.standalone || this.cfg.linked)?chromeLink():""}
+      ${!this.installed && (this.cfg.standalone || (this.cfg.linked && androidWebView))?`<button data-ui="install">${icon("add")} На главный экран</button>`:""}
+      ${this.cfg.standalone?`<button data-ui="logout">${icon("back")} Выйти из приложения</button>`:""}
+      ${this.cfg.linked && !androidWebView?`<a class="link" href="${homePath}" target="_blank" rel="noopener">Открыть отдельное приложение ↗</a>`:""}
       <small>${esc(this.h.user?.name)} · ${this.offline?"Нет связи":"На связи"}</small></div>`;
   }
   hero(){
@@ -506,25 +528,47 @@ class DomApplication extends HTMLElement {
     try{if(this.h.formatEntityState)return this.h.formatEntityState(s);}catch{}
     return STATE[s.state]||s.state;
   }
-  showEquipment(key,update=false){
+  showEquipment(key,update=false,part="overview",widget=""){
     if(!update){
       this.currentPlant=key;
-      this.showSheet("equipment",PLANT_NAMES[key],'<div class="plant-details"></div>');
+      this.plantPart=part;
+      this.zoneWidget=widget;
+      const title=({ventMode:"Режим вентиляции",zones:"Выберите зону",wash:"Промывка",brine:"Солевой бак"})[part]||PLANT_NAMES[key];
+      this.showSheet("equipment",title,'<div class="plant-details"></div>');
     }
     const root=this.sheet.querySelector(".plant-details"),p=this.plants[key];
     if(!root)return;
     if(!p){root.textContent="Нет данных от системы";return;}
     this.watched.push(...p.ids);
+    if(this.plantPart==="ventMode"){
+      const id=p.links.mode,s=this.h.states[id],modes=s?.attributes?.options||[];
+      const disabled=this.offline || this.pending.has(id) || !available(s);
+      const buttons=modes.filter(option=>!option.includes("+")).slice(0,8).map(option=>
+        `<button data-entity="${esc(id)}" data-service="select_option" data-args="${esc(JSON.stringify({option}))}"
+          aria-pressed="${option===s.state}" ${disabled?"disabled":""}>${esc(option)}</button>`).join("");
+      return patchHTML(root,`<div class="vent-modes">${buttons}</div>
+        <label>Все режимы<select data-service="select_option" data-field="option" data-entity="${esc(id)}"
+          ${disabled?"disabled":""}>${options(modes.map(v=>[v,v]),s?.state)}</select></label>`);
+    }
+    if(this.plantPart==="zones"){
+      const buttons=heatZones(p).map(zone=>`<button class="reading" data-zone="${esc(zone[1])}">${esc(zone[0])}
+        <b>${esc(plantReading(zone,this.h.states).join(""))}</b></button>`).join("");
+      return patchHTML(root,buttons);
+    }
+    if(this.plantPart!=="overview")return patchHTML(root,waterDetails(p,this.plantPart,this));
     const view=plantView(p,this.h.states,this.offline);
-    const rows=p.metrics.map(m=>{
+    const zones=heatZones(p);
+    const rows=p.metrics.filter(m=>domainOf(m[1])!=="climate").map(m=>{
       const [n,u]=plantReading(m,this.h.states),id=m[1];
       const clickable=["climate","select"].includes(domainOf(id)) || numSensor(id,this.h);
       const tag=clickable?"button":"div";
       return `<${tag} class="reading" ${clickable?`data-reading="${esc(id)}"`:""}><span>${esc(m[0])}</span>
         <b>${esc(n)} ${esc(u)}${clickable?" ›":""}</b></${tag}>`;
     });
-    patchHTML(root,`<div class="machine-cover" style="--machine:${p.accent}">${plantArt(key,"detail",view.active)}
-      <span class="machine-state ${view.warn?"alert":""}">${esc(view.status)}</span></div>${rows.join("")}`);
+    patchHTML(root,`<div class="machine-cover" style="--machine:${p.accent}">${plantArt(key,"detail",view.active,!this.offline && this.h.states[p.links.flame]?.state==="on")}
+      <span class="machine-state ${view.warn?"alert":""}">${esc(view.status)}</span></div>
+      ${zones.length?`<div class="zone-list"><h3>Зоны отопления</h3>${zones.map(z=>zoneControls(z,this)).join("")}</div>`:""}
+      ${key==="heat"?"":plantActions(p,this,{})}${rows.join("")}`);
   }
   tile(w,preview=false,index=0){
     const multi=w.entities.length>1, mode=w.mode||"normal";
@@ -539,8 +583,11 @@ class DomApplication extends HTMLElement {
       const p=this.plants[kind];
       const face=p?plantFace(p,this.h.states,this.offline,(preview?"preview":"plant")+this.uid++,w.title,mode):
         `<strong>${esc(w.title||PLANT_NAMES[kind])}</strong>Нет данных`;
-      return `<article data-widget="${esc(w.id)}" class="machine ${esc(mode)}" style="${style};--machine:${p?.accent||"var(--muted)"}">
-        <button data-plant="${esc(kind)}" ${this.draft?"inert":""}>${face}</button>${handles}</article>`;
+      const controls=p && mode!=="compact"?plantActions(p,this,w):"";
+      return `<article data-widget="${esc(w.id)}" data-kind="${esc(kind)}" class="machine ${esc(mode)}" style="${style};--machine:${p?.accent||"var(--muted)"}">
+        <div class="machine-body" ${this.draft?"inert":""}>
+          <button data-plant="${esc(kind)}">${face}</button>${controls}
+        </div>${handles}</article>`;
     }
     return `<article class="${esc(mode)} ${multi?"multi":""}" data-widget="${esc(w.id)}" data-kind="${esc(kind)}" data-active="${["on","playing","cleaning","heat","cool"].includes(first?.state)}" style="${style}">
       <div class="body" ${this.draft?"inert":""}>${multi && w.title?`<h3>${esc(w.title)}</h3>`:""}
@@ -886,7 +933,7 @@ class DomApplication extends HTMLElement {
       w[prop]=prop==="hours"?+val:val;
       if(prop==="mode"){
         delete w.graph;
-        this.position(w,{height:val==="full"?3:val==="compact" && this.placed.get(w.id).width>1 && w.entities.length===1 && domainOf(w.entities[0].id)==="vacuum"?1:2});
+        this.position(w,{height:w.equipment?(val==="full"?4:val==="compact" || w.equipment!=="heat"?2:3):val==="full"?3:val==="compact" && this.placed.get(w.id).width>1 && w.entities.length===1 && domainOf(w.entities[0].id)==="vacuum"?1:2});
       }
     }
     this.render();
@@ -902,6 +949,9 @@ class DomApplication extends HTMLElement {
     catch(err){if(this.sheet.open)this.sheet.close();this.note(err.message||"Не удалось выполнить команду");}
     finally{this.pending.delete(id);this.render();}
   }
+  androidLaunchLink(){
+    return androidWebView?`<a href="${esc(chromeIntent)}" style="color:inherit;margin-top:18px">Открыть в Chrome ↗</a>`:"";
+  }
   async installApp(){
     const prompt=this.installPrompt;
     if(prompt){
@@ -916,13 +966,13 @@ class DomApplication extends HTMLElement {
     }
     const ios=/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
     const android=/Android/.test(navigator.userAgent);
-    const steps=ios?"В Safari нажмите «Поделиться» → «На экран Домой» → «Добавить».":
+    const steps=androidWebView?"Встроенное окно Home Assistant не устанавливает приложения. Откройте «Мой дом» в Chrome, войдите и выберите ⋮ → «Добавить на главный экран». Если Chrome не установлен, скопируйте адрес в свой браузер.":ios?"В Safari нажмите «Поделиться» → «На экран Домой» → «Добавить».":
       android?"Откройте страницу в Chrome. Нажмите ⋮ → «Добавить на главный экран» → «Добавить». Если появится выбор, нажмите «Установить» или «Создать ярлык».":
       "Откройте меню браузера и выберите «Установить приложение» или «Создать ярлык».";
     const hint=isSecureContext?"Если браузер предложит установку, подтвердите её на устройстве.":
       "По HTTP доступен обычный ярлык, если его поддерживает браузер. Для установки в отдельном окне откройте дом по HTTPS. Используйте HTTP только в доверенной сети.";
-    this.showSheet("install","На главный экран",`<p>${steps}</p><small>${hint}</small>
-      <input aria-label="Адрес приложения" readonly value="${esc(location.origin+location.pathname)}">
+    this.showSheet("install","На главный экран",`${androidWebView?chromeLink():""}<p>${steps}</p><small>${hint}</small>
+      <input aria-label="Адрес приложения" readonly value="${esc(location.origin+homePath)}">
       <button data-ui="copy-link">Скопировать адрес</button>`);
   }
   async setDefault(){
@@ -966,6 +1016,34 @@ class DomApplication extends HTMLElement {
     }
     if(this.saving || this.sheet.classList.contains("leaving"))return;
     const {ui,room,details,entity,service,args}=button.dataset;
+    if(!this.draft && button.dataset.quick){
+      const id=button.dataset.quick;
+      if(id===this.plants.vent?.links.mode && this.h.states[id]?.attributes.options?.length)
+        return this.showEquipment("vent",false,"ventMode");
+      return this.inspect(id);
+    }
+    if(!this.draft && button.dataset.section)return this.showEquipment(button.dataset.system,false,button.dataset.section);
+    if(!this.draft && button.dataset.zones)return this.showEquipment("heat",false,"zones",button.dataset.zones);
+    if(button.dataset.zone && this.modal==="equipment"){
+      this.zoneChoice[this.zoneWidget]=button.dataset.zone;
+      try{localStorage.setItem(this.zoneKey,JSON.stringify(this.zoneChoice));}catch{}
+      this.sheet.close();
+      return this.render();
+    }
+    if(!this.draft && button.dataset.water){
+      const action=button.dataset.water,p=this.plants[this.currentPlant];
+      if(!p || !waterAllowed(p,action,this)){
+        this.sheet.close();
+        return this.note("Состояние изменилось. Команда не отправлена.");
+      }
+      if(this.modal==="equipment"){
+        const [title,message]=WATER_ACTIONS[action];
+        this.confirmEntity=p.links[action];
+        return this.showSheet("confirm",title,`<p>${PLANT_NAMES[p.key]} · ${message}</p>
+          <button class="primary" data-water="${action}">Подтвердить</button><button data-ui="close">Отмена</button>`);
+      }
+      if(this.modal==="confirm" && p.links[action]===this.confirmEntity)return this.command(this.confirmEntity,"press",{});
+    }
     if(button.dataset.plant && !this.draft)return this.showEquipment(button.dataset.plant);
     if(button.dataset.reading && this.modal==="equipment")return this.inspect(button.dataset.reading);
     if(details && !this.draft && !this.sheet.open)return this.inspect(details);
