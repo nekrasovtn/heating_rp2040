@@ -1,0 +1,69 @@
+// Independent client. The dashboard host is optional, authentication always belongs to the viewer.
+(() => {
+  const app = document.querySelector("dom-application");
+  const launch = document.querySelector("#launch");
+  const enter = document.querySelector("#enter"), forget = document.querySelector("#forget");
+  const key = "boilernaya.dom.session";
+  const here = location.origin + location.pathname;
+  let auth, connection;
+  if ("serviceWorker" in navigator && isSecureContext)
+    navigator.serviceWorker.register("./worker.js").catch(()=>{});
+  window.addEventListener("beforeinstallprompt",event=>{
+    event.preventDefault();
+    app.installPrompt=event;
+  });
+  const saveTokens = data => data ? localStorage.setItem(key,JSON.stringify(data)) : localStorage.removeItem(key);
+  async function logout() {
+    connection?.close();
+    saveTokens(null);
+    try { await auth?.revoke(); } finally { location.replace(here); }
+  }
+  function promptUser(text, retry=false) {
+    document.querySelector("#message").textContent=text;
+    app.hidden=true;
+    launch.hidden=false;
+    enter.hidden=false;
+    enter.textContent=retry?"Повторить подключение":"Войти через Home Assistant";
+    forget.hidden=!retry;
+    enter.onclick=()=>retry?location.replace(here):start();
+    forget.onclick=logout;
+  }
+  async function start(){
+    enter.hidden=forget.hidden=true;
+    document.querySelector("#message").textContent="Подключаемся к дому…";
+    const timeout=setTimeout(()=>promptUser("Дом долго не отвечает. Проверьте подключение к сети.",true),12000);
+    try {
+      auth=await HAWS.getAuth({hassUrl:location.origin, redirectUrl:here, limitHassInstance:true,
+        saveTokens, loadTokens:async()=>JSON.parse(localStorage.getItem(key))});
+      history.replaceState(null,"",here);
+      connection=await HAWS.createConnection({auth});
+      const callWS=msg=>connection.sendMessagePromise(msg);
+      const user=await HAWS.getUser(connection);
+      const scheme=matchMedia("(prefers-color-scheme: dark)");
+      const snapshot={callWS,user,callService:(...args)=>HAWS.callService(connection,...args),logout};
+      const sync=()=>{
+        if(!snapshot.states)return;
+        clearTimeout(timeout);
+        launch.hidden=true;
+        app.hidden=false;
+        if(snapshot.themes?.darkMode!==scheme.matches)snapshot.themes={darkMode:scheme.matches};
+        app.model={...snapshot};
+      };
+      scheme.addEventListener("change",sync);
+      app.configure({dashboard:"boilernaya-home",standalone:true});
+      connection.addEventListener("disconnected",()=>app.setOnline(false));
+      connection.addEventListener("ready",()=>{app.setOnline(true);app.enrich();});
+      connection.addEventListener("reconnect-error",()=>promptUser("Подключение прервано. Проверьте доступ к дому.",true));
+      HAWS.subscribeEntityStates(connection,states=>{snapshot.states=states;sync();});
+    } catch (error) {
+      clearTimeout(timeout);
+      history.replaceState(null,"",here);
+      const invalid=error===HAWS.ERR_INVALID_AUTH || error===HAWS.ERR_INVALID_AUTH_CALLBACK;
+      if(invalid)saveTokens(null);
+      promptUser(invalid?"Сеанс завершён. Войдите снова.":"Не удалось подключиться к дому. Проверьте сеть и доступность сервера.",!invalid);
+    }
+  }
+  if(!window.HAWS || !customElements.get("dom-application"))promptUser("Файлы приложения не загрузились.",true);
+  else if(localStorage.getItem(key) || new URLSearchParams(location.search).has("auth_callback"))start();
+  else promptUser("Войдите под своей учётной записью, чтобы управлять устройствами дома.");
+})();

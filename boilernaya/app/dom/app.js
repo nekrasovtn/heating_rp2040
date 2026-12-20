@@ -1,0 +1,980 @@
+const DOMAIN = {
+  light:["Свет","lightbulb-outline"], switch:["Выключатель","toggle-switch-outline"],
+  vacuum:["Уборка","robot-vacuum"], fan:["Вентиляция и очистка","fan"],
+  climate:["Климат","thermostat"], humidifier:["Увлажнение","air-humidifier"],
+  air_purifier:["Очистка воздуха","air-purifier"], cover:["Шторы и жалюзи","blinds-horizontal"],
+  media_player:["Медиа","speaker"], sensor:["Датчик","chart-line"],
+  binary_sensor:["Датчик","motion-sensor"], weather:["Погода","weather-partly-cloudy"],
+  input_boolean:["Переключатель","toggle-switch-outline"], button:["Кнопка","gesture-tap-button"],
+  scene:["Сценарий","palette-outline"], script:["Сценарий","play-box-outline"],
+  camera:["Камера","cctv"], lock:["Замок","lock-outline"], select:["Режим","tune-variant"],
+};
+const TOGGLE = new Set(["light","switch","fan","humidifier","input_boolean"]);
+const SENSORS = new Set(["temperature","humidity","power","energy","pm25","carbon_dioxide"]);
+const STATE = {
+  sunny:"Солнечно", "clear-night":"Ясная ночь", cloudy:"Облачно", partlycloudy:"Переменная облачность",
+  fog:"Туман", hail:"Град", lightning:"Гроза", "lightning-rainy":"Гроза с дождём", pouring:"Ливень",
+  rainy:"Дождь", snowy:"Снег", "snowy-rainy":"Мокрый снег", windy:"Ветрено", "windy-variant":"Ветрено",
+  heating:"Нагрев",cooling:"Охлаждение",fan_only:"Вентиляция",dry:"Осушение",heat_cool:"Авто",away:"Вне дома",
+  on:"Включено",off:"Выключено",unavailable:"Недоступно",unknown:"Нет данных",
+  home:"Дома",docked:"На базе",cleaning:"Убирает",returning:"Возвращается",paused:"На паузе",
+  idle:"Ожидает",error:"Ошибка",playing:"Воспроизводит",open:"Открыто",closed:"Закрыто",
+  locked:"Заперт",unlocked:"Открыт",heat:"Отопление",cool:"Охлаждение",auto:"Авто",
+};
+const ALL = "*";
+const esc = value => String(value ?? "").replace(/[&<>"']/g, char =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
+const domainOf = id => id.split(".",1)[0];
+const options = (values, current) => values.map(([value, name]) =>
+  `<option value="${esc(value)}"${value === current ? " selected" : ""}>${esc(name)}</option>`).join("");
+const AP = window.BoilernayaAppearance;
+const MODES = [["compact","Минимум"],["normal","Расширенная"],["full","Полная"]];
+const THEMES = [["boilernaya","Бойлерная"],["sand","Атлас"],["night","Спектр"]];
+const clamp = (n,l,h) => Math.min(h,Math.max(l,Number(n)||0));
+const copy = obj => JSON.parse(JSON.stringify(obj));
+const fmt = n => Number(n).toLocaleString("ru",{maximumFractionDigits:1});
+const available = s => s && s.state !== "unavailable" &&
+  (s.state !== "unknown" || ["button","input_button","scene","script"].includes(domainOf(s.entity_id||"")));
+const numeric = s => available(s) && s.state !== "" && Number.isFinite(Number(s.state));
+const symbols = {
+  rooms:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  search:"M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0M15 15l6 6",
+  lock:"M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3",
+  camera:"M3 7h4l2-3h6l2 3h4v13H3zM8 13a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
+  edit:"M4 16 16 4q2-2 4 0t0 4L8 20l-5 1z M14 6l4 4",
+  more:"M5 11a1 1 0 1 0 .1 0M12 11a1 1 0 1 0 .1 0M19 11a1 1 0 1 0 .1 0",
+  add:"M12 5v14M5 12h14", minus:"M5 12h14", close:"M6 6l12 12M6 18 18 6",
+  home:"M3 11l9-8 9 8v9h-6v-6H9v6H3z", back:"M19 12H5l6-6m-6 6 6 6",
+  light:"M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9zM10 21h4",
+  switch:"M8 3h8q5 0 5 5v8q0 5-5 5H8q-5 0-5-5V8q0-5 5-5zM9 10v3m6-3v3",
+  power:"M12 3v9M7 6a8 8 0 1 0 10 0",
+  vacuum:"M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M5 17h14M10 9h4",
+  play:"M7 4v16l12-8z",pause:"M9 5v14m6-14v14",stop:"M6 6h12v12H6z",
+  climate:"M9 13V5a3 3 0 0 1 6 0v8a5 5 0 1 1-6 0M12 10v7m6-11h3m-3 4h2",
+  humidity:"M12 2C9 7 5 10 5 14a7 7 0 0 0 14 0c0-4-4-7-7-12zM9 15q0 2 2 2",
+  fan:"M3 8h11a3 3 0 1 0-3-3M2 12h17a2.5 2.5 0 1 0-2-4M5 16h9a3 3 0 1 1-3 3",
+  cover:"M3 4h18M5 4v14h14V4M5 9h14M5 14h14M12 18v3",
+  media_player:"M4 14v-3a8 8 0 0 1 16 0v3M4 13h4v7H6q-2 0-2-2zm16 0h-4v7h2q2 0 2-2z",
+  sun:"M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+  weather:"M5 12a6 6 0 0 1 11-5M4 18a3 3 0 1 1 1-6 5 5 0 0 1 10-1 4 4 0 1 1 2 7z",
+  sensor:"M3 5v15h18M6 15l4-6 4 3 6-8",
+  tune:"M4 7h6m4 0h6M4 17h10m4 0h2M10 5h4v4h-4zM14 15h4v4h-4z",
+  drag:"M7 8h10M7 12h10M7 16h10",resize:"M5 19 19 5M12 19h7v-7",
+  up:"M6 15l6-6 6 6",down:"M6 9l6 6 6-6",
+  heart:"M12 20 4 12Q0 6 6 4q3-1 6 3 3-4 6-3 6 2 2 8z",
+  scene:"M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z",
+};
+function icon(key) {
+  return symbols[key] ? `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${symbols[key]}"/></svg>` :
+    icon("rooms");
+}
+const btn = (ui,key,label,extra="") => `<button data-ui="${ui}" aria-label="${esc(label)}" title="${esc(label)}" ${extra}>${icon(key)}</button>`;
+function registry(source,key) {
+  return Array.isArray(source) ? Object.fromEntries(source.filter(Boolean).map(item=>[item[key],item])) : source || {};
+}
+function dimensions(w,cols) {
+  const pos = w.grid?.[cols] || {};
+  const width = pos.width ?? (w.width==="wide" ? 2 : 1);
+  const height = pos.height ?? w.height ?? Math.max(w.entities.length*2,w.mode==="full"?3:2);
+  return {x:pos.x,y:pos.y,width:clamp(width,1,cols),height:clamp(height,1,10)};
+}
+// Reserve positioned cards before packing the remaining ones. Moving one card takes priority.
+function arrange(widgets,cols,active) {
+  const cells = new Set(), result = new Map();
+  const order = w=>w.id===active ? 0 : w.grid?.[cols]?.x!=null ? 1 : 2;
+  for (const w of [...widgets].sort((a,b)=>order(a)-order(b))) {
+    let {x,y,width,height} = dimensions(w,cols);
+    const start = clamp(y,0,500)*cols + clamp(x,0,cols-width);
+    for(let i=start;;i++) {
+      x=i%cols; y=Math.floor(i/cols);
+      if(x+width>cols) continue;
+      const slots=Array.from({length:height*width},(_,n)=>i+Math.floor(n/width)*cols+n%width);
+      if(slots.some(k=>cells.has(k))) continue;
+      slots.forEach(k=>cells.add(k));
+      result.set(w.id,{x,y,width,height});
+      break;
+    }
+  }
+  return result;
+}
+const gridStyle = p=>`grid-area:${p.y+1}/${p.x+1}/span ${p.height}/span ${p.width}`;
+const numSensor = (id,h)=>domainOf(id)==="sensor" && numeric(h.states[id]);
+function makeWidget(id,room,h) {
+  const type=domainOf(id), plot=numSensor(id,h), big=type==="vacuum" || plot;
+  return {id,room,entities:[{id}],mode:big?"full":"normal",width:big?"wide":"normal",height:big?3:2};
+}
+function plot(points,hours,style,uid) {
+  const now=Date.now(), start=now-hours*3600000;
+  let min=Infinity,max=-Infinity;
+  for (const [,v] of points) { min=Math.min(min,v); max=Math.max(max,v); }
+  const parts=[];
+  for(const [t,v] of points) {
+    const x=clamp(300*(t-start)/(now-start),0,300).toFixed(1),y=(max===min?30:54-48*(v-min)/(max-min)).toFixed(1);
+    parts.push(parts.length ? style==="step"?`H${x}V${y}`:`L${x} ${y}` : `M${x} ${y}`);
+  }
+  const path=parts.join("");
+  return `<div class="charts"><svg class="chart" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="${uid}" x2="0" y2="1"><stop stop-color="var(--tone)" stop-opacity=".36"/><stop offset="1" stop-color="var(--tone)" stop-opacity=".02"/></linearGradient></defs>
+    <path d="${path}V60H${clamp(300*(points[0][0]-start)/(now-start),0,300)}Z" fill="url(#${uid})"/>
+    <path d="${path}" stroke="var(--tone)" stroke-linejoin="round" fill="none" stroke-width="2.1" vector-effect="non-scaling-stroke"/></svg>
+    <div class="row spread small"><span>${hours} ч</span><span>${fmt(min)} — ${fmt(max)}</span></div></div>`;
+}
+// Keep native focus, pointer capture, SVG transitions and playing animations across state updates.
+function patchHTML(root,html){
+  const next=document.createElement("template");
+  next.innerHTML=html;
+  function patch(parent,source){
+    for(let i=0;i<source.childNodes.length;i++){
+      const after=source.childNodes[i],before=parent.childNodes[i];
+      if(!before){parent.append(after.cloneNode(true));continue;}
+      if(before.isEqualNode(after))continue;
+      if(before.nodeName!==after.nodeName || before.nodeType!==1){
+        before.replaceWith(after.cloneNode(true));continue;
+      }
+      for(const attr of [...before.attributes])if(!after.hasAttribute(attr.name))before.removeAttribute(attr.name);
+      for(const attr of after.attributes)if(before.getAttribute(attr.name)!==attr.value)before.setAttribute(attr.name,attr.value);
+      patch(before,after);
+      if(before.matches("input,select") && !before.matches(":active,:focus"))before.value=after.value;
+    }
+    while(parent.childNodes.length>source.childNodes.length)parent.lastChild.remove();
+  }
+  patch(root,next.content);
+}
+
+class DomApplication extends HTMLElement {
+  constructor(){
+    super();
+    this.attachShadow({mode:"open"});
+    this.shadowRoot.innerHTML=`<style>${STYLE}</style><div class="palette"><div class="page"><div class="inner"></div><div class="dock" role="navigation" aria-label="Разделы"></div><dialog></dialog><div class="toast" role="status"></div></div></div>`;
+    this.page=this.shadowRoot.querySelector(".page");
+    this.view="home";
+    this.dock=this.page.querySelector(".dock");
+    this.main=this.page.querySelector(".inner");
+    this.sheet=this.page.querySelector("dialog");
+    this.room=ALL;
+    this.cols=2;
+    this.pending=new Set();
+    this.historyCache=new Map();
+    this.fallback={};
+    this.shared={};
+    this.resizeObserver=new ResizeObserver(([entry])=>{
+      const width=entry.contentRect.width;
+      const cols=width>=1000?6:width>=670?4:width>=515?3:2;
+      if(width && this.cols!==cols){this.cols=cols;this.render();}
+    });
+    this.page.addEventListener("click",e=>this.onClick(e));
+    this.page.addEventListener("input",e=>this.onInput(e));
+    this.page.addEventListener("change",e=>this.onInput(e));
+    this.page.addEventListener("pointerdown",e=>this.beginDrag(e));
+    this.page.addEventListener("pointermove",e=>this.dragMove(e));
+    for(const ev of ["pointerup","pointercancel","lostpointercapture"])
+      this.page.addEventListener(ev,e=>this.endDrag(e));
+    this.sheet.addEventListener("cancel",e=>{e.preventDefault();this.dismiss();});
+    this.sheet.addEventListener("click",e=>{
+      if(e.target!==this.sheet)return;
+      const r=this.sheet.getBoundingClientRect();
+      if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)this.dismiss();
+    });
+    this.sheet.addEventListener("close",()=>{if(this.sheet.open)return;this.modal=null;this.sheet.replaceChildren();this.render();});
+  }
+
+  configure(config){
+    if(!config.linked && JSON.stringify(this.cfg?.layout)!==JSON.stringify(config.layout))this.saved=null;
+    this.cfg=config;
+    this.defaults=null;
+    this.render();
+  }
+  connectedCallback(){
+    this.resizeObserver.observe(this.main);
+    this.render();
+    clearInterval(this.timer);
+    this.timer=setInterval(()=>{if(!document.hidden)this.refresh();},60000);
+  }
+  disconnectedCallback(){
+    this.resizeObserver.disconnect();
+    clearInterval(this.timer);
+    clearTimeout(this.toastTimer);
+    cancelAnimationFrame(this.frame);
+    this.frame=0;
+  }
+  set model(h){
+    const prev=this.h;
+    this.h=h;
+    if(!h?.states)return;
+    const registryChanged=!prev || ["entities","areas","devices"].some(k=>h[k]!==prev[k]);
+    if(registryChanged || !this.defaults?.widgets.length)this.defaults=null;
+    if(!prev?.states){
+      this.render();
+      this.enrich();
+      if(this.cfg?.standalone || this.cfg?.linked)void this.loadHouse();
+    }else if(registryChanged || h.user!==prev.user || h.themes!==prev.themes || h.userData!==prev.userData ||
+      !this.watched?.length || this.watched.some(id=>h.states[id]!==prev.states[id]))this.refresh();
+  }
+  refresh(){
+    if(!this.isConnected || this.frame || this.draft || this.drag)return;
+    this.frame=requestAnimationFrame(()=>{
+      this.frame=0;
+      if(!this.draft && !this.drag && !this.main.querySelector("input:active,select:focus"))this.render();
+    });
+  }
+  // Registries and the add-on are optional. A failed or delayed call never blocks first paint.
+  enrich(){
+    const read=async(key,type)=>{
+      try{
+        const data=await this.h.callWS({type});
+        if(key==="ui"){
+          this.shared=data?.ui||{};
+          this.weather=data?.weather;
+        }
+        else if(key==="entities" && Array.isArray(data?.entities)){
+          this.fallback.entities=Object.fromEntries(data.entities.map(e=>[e.ei,{area_id:e.ai,device_id:e.di,hidden:e.hb,entity_category:e.ec}]));
+        }else this.fallback[key]=data;
+        this.defaults=null;
+        this.refresh();
+      }catch(err){console.debug("Обзор дома",type,err);}
+    };
+    for(const [key,type] of Object.entries({areas:"area_registry/list",devices:"device_registry/list",entities:"entity_registry/list_for_display"}))
+      if(!this.h[key])void read(key,"config/"+type);
+    void read("ui","boilernaya/ui");
+  }
+  roomOf(id){
+    const e=this.entities[id];
+    return e?.area_id || this.devices[e?.device_id]?.area_id || "";
+  }
+  roomName(id){return this.areas[id]?.name || id || "Без комнаты";}
+  nameOf(id){return String(this.h.states[id]?.attributes?.friendly_name || id);}
+  getLayout(){
+    const layout=this.draft || this.saved || (!this.houseReady && this.cfg.layout);
+    if(layout?.widgets)return layout;
+    if(this.defaults)return this.defaults;
+    const states=this.h.states, groups=new Map(), system=(this.systems||this.cfg.systems||[]).filter(id=>states[id]);
+    const priority=["light","climate","vacuum","fan","switch","humidifier","media_player","cover","sensor","weather","scene","input_boolean","binary_sensor","air_purifier","lock","camera","water_heater"];
+    for(const [id,s] of Object.entries(states)){
+      const reg=this.entities[id], type=domainOf(id);
+      if(!priority.includes(type) || reg?.hidden || reg?.hidden_by || reg?.entity_category || system.includes(id))continue;
+      if(type==="sensor" && !SENSORS.has(s.attributes?.device_class))continue;
+      if(type==="binary_sensor" && !["window","door","motion","smoke","moisture","opening"].includes(s.attributes?.device_class))continue;
+      const room=this.roomOf(id);
+      if(!groups.has(room))groups.set(room,[]);
+      groups.get(room).push(id);
+    }
+    const widgets=[];
+    for(const [room,ids] of [...groups].sort(([a],[b])=>Number(!a)-Number(!b))){
+      ids.sort((a,b)=>Number(!available(states[a]))-Number(!available(states[b])) || priority.indexOf(domainOf(a))-priority.indexOf(domainOf(b)));
+      const seen=new Set(), chosen=[], more=[];
+      for(const id of ids){
+        const type=domainOf(id);
+        (seen.has(type)?more:chosen).push(id);
+        seen.add(type);
+      }
+      for(const id of [...chosen,...more].slice(0,room?10:8))widgets.push(makeWidget(id,room,this.h));
+    }
+    if(system.length)widgets.splice(4,0,{id:"systems",room:"",width:"wide",title:"Бойлерная",mode:"normal",height:Math.max(2,system.length+1),entities:system.map(id=>({id}))});
+    return this.defaults={theme:"boilernaya",widgets};
+  }
+  note(message){
+    clearTimeout(this.toastTimer);
+    const toast=this.page.querySelector(".toast");
+    toast.textContent=message;
+    this.toastTimer=setTimeout(()=>toast.textContent="",4500);
+  }
+  appearance(layout){
+    const skin=layout.theme || "boilernaya";
+    const ui={theme:"auto",bg:"aurora",accent:"theme",palette:"theme",...this.shared,...(skin==="sand"?{theme:"warm",bg:"hills",accent:"terracotta",blur:0}:skin==="night"?{theme:"graphite",bg:"aurora",accent:"ocean"}:{}),...layout.look};
+    const {css,theme}=AP.themeVars(ui,this.h.themes?.darkMode);
+    this.page.dataset.theme=skin;
+    this.page.dataset.base=theme.dark?"graphite":ui.theme==="nord"?"nord":"warm";
+    this.page.dataset.motion=ui.anim||"full";
+    if(this.css!==css){this.page.parentElement.style.cssText=css;this.css=css;}
+    this.page.style.colorScheme=theme.dark?"dark":"light";
+    this.page.style.removeProperty("--alpha");
+    if(ui.glass!=null)this.page.style.setProperty("--alpha",(100-clamp(ui.glass,0,90))+"%");
+    this.ui=ui;
+  }
+  render(){
+    if(!this.cfg || !this.h?.states || !this.isConnected)return;
+    try{this.draw();}
+    catch(error){
+      console.error("Обзор дома",error);
+      this.lastMarkup=null;
+      this.main.innerHTML=`<p>Не удалось показать панель. ${esc(error.message)}</p><button data-ui="retry">Повторить</button>`;
+    }
+  }
+  setOnline(state){
+    this.offline=!state;
+    this.render();
+  }
+  async loadHouse(){
+    try{
+      const data=await this.readHouse();
+      this.saved=data?.layout||null;
+      this.systems=data?.systems||[];
+      this.houseReady=true;
+      this.defaults=null;
+      this.refresh();
+    }catch{this.note("Нет доступа к раскладке. Показаны доступные устройства.");}
+  }
+  async readHouse(){
+    return (await this.h.callWS({type:"frontend/get_system_data",key:"boilernaya_dom"})).value;
+  }
+  async persist(layout){
+    const value=await this.readHouse();
+    this.checkVersion(value?.layout);
+    await this.h.callWS({type:"frontend/set_system_data",key:"boilernaya_dom",value:{...value,layout}});
+  }
+  checkVersion(layout){
+    if(JSON.stringify(layout??null)!==this.editBase)
+      throw new Error("План изменён на другом устройстве. Откройте приложение заново.");
+  }
+  navigate(view,room=ALL){
+    if(this.draft)return;
+    this.view=view;
+    this.room=room;
+    this.favorites=false;
+    this.main.scrollIntoView({block:"start",behavior:"instant"});
+    if(this.cfg.standalone)window.scrollTo(0,0);
+    this.render();
+  }
+  draw(){
+    this.areas=registry(this.h.areas||this.fallback.areas,"area_id");
+    this.entities=registry(this.h.entities||this.fallback.entities,"entity_id");
+    this.devices=registry(this.h.devices||this.fallback.devices,"id");
+    const l=this.getLayout(), widgets=l.widgets, edit=!!this.draft;
+    this.appearance(l);
+    const rooms=[...new Set(widgets.map(w=>w.room||""))];
+    if(edit || !rooms.includes(this.room))this.room=ALL;
+    const filter=this.room!==ALL || this.favorites;
+    const list=widgets.filter(w=>(this.room===ALL || w.room===this.room) && (!this.favorites || w.favorite));
+    this.watched=[...new Set(widgets.flatMap(w=>w.entities.map(e=>e.id)))];
+    this.placed=arrange(filter?list.map(w=>{
+      const {width,height}=dimensions(w,this.cols);
+      return {...w,grid:{[this.cols]:{width,height}}};
+    }):list,this.cols);
+    this.requests=new Map();
+    this.uid=0;
+    const pages={home:["home",l.title||"Мой дом"],rooms:["rooms","Комнаты"],scenes:["scene","Сценарии"],settings:["tune","Ещё"]};
+    const title=this.view==="rooms" && filter?this.roomName(this.room):pages[this.view][1];
+    const roomTab=(id,label)=>`<button data-room="${esc(id)}" aria-pressed="${this.room===id && !this.favorites}">${esc(label)}</button>`;
+    const admin=this.h.user?.is_admin;
+    const header=`<header><div class="row">${this.view==="rooms"&& filter?btn("rooms","back","К комнатам"):
+      `<span class="brand"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="32" cy="18" r="7" fill="#ff8758"/><path d="M9 26 23 14 37 26M12 24v13h8v-9h6v9h10v-8" stroke="#fff9ed" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>`}
+      <div><h1>${esc(title)}</h1>${edit?"":`<p class="small">${new Date().toLocaleDateString("ru",{weekday:"long",day:"numeric",month:"long"})}</p>`}</div></div>
+      <div class="row">${edit?`<button data-ui="cancel">Отмена</button><button class="primary" data-ui="save" ${this.saving?"disabled":""}>Сохранить</button>`:
+        btn("find","search","Найти устройство")+(admin?btn("edit","edit","Настроить обзор"):"")+btn("menu","more","Меню обзора")}</div></header>`;
+    let body;
+    if(this.view==="rooms" && !filter)body=this.roomCards(rooms,widgets);
+    else if(this.view==="scenes")body=this.scenes();
+    else if(this.view==="settings")body=this.settings();
+    else body=`${edit?`<div class="tools"><button data-ui="add">${icon("add")} Карточка</button><button data-ui="look">${icon("tune")} Вид</button>
+        ${btn("pack","resize","Убрать пробелы в сетке")}${btn("undo","back","Отменить действие",this.undo.length?"":"disabled")}</div>`:
+        this.view==="rooms"?"":`${l.hero===false?"":this.hero()}<nav>${roomTab(ALL,"Весь дом")}${widgets.some(w=>w.favorite)?`<button data-ui="favorites" aria-label="Избранное" aria-pressed="${!!this.favorites}">${icon("heart")}</button>`:""}${rooms.map(r=>roomTab(r,this.roomName(r))).join("")}</nav>`}
+      <div class="grid" style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
+      ${list.length?"":`<div class="blank"><h2>Пока нет устройств</h2><p>Выберите устройства, которые хотите видеть на экране.</p>${admin?'<button data-ui="edit">Настроить обзор</button>':""}</div>`}`;
+    const key=[this.view,this.room,this.favorites,edit].join("/");
+    const markup=header+(this.offline?'<div class="offline">Восстанавливаем связь с домом. Показаны последние данные.</div>':"")+body;
+    const change=key!==this.route;
+    if(change || !this.lastMarkup){
+      const scroll=this.main.querySelector("nav")?.scrollLeft||0;
+      this.main.innerHTML=markup;
+      const nav=this.main.querySelector("nav");
+      if(nav)nav.scrollLeft=scroll;
+      this.route=key;
+      this.main.classList.remove("moving");
+      if(change && !edit && this.ui.anim!=="off"){
+        void this.main.offsetWidth;
+        this.main.classList.add("moving");
+      }
+    }else if(markup!==this.lastMarkup)patchHTML(this.main,markup);
+    this.lastMarkup=markup;
+    this.dock.hidden=edit;
+    const dock=Object.entries(pages).map(([v,[glyph,label]])=>`<button data-page="${v}" aria-current="${this.view===v}">${icon(glyph)}${v==="home"?"Дом":label}</button>`).join("");
+    if(this.dockMarkup!==dock){this.dock.innerHTML=dock;this.dockMarkup=dock;}
+    if(this.modal==="device")this.inspect(this.inspectId,true);
+    void this.loadHistory();
+  }
+  roomCards(rooms,widgets){
+    const colors=["#e9d8bd","#c6e2de","#d6d4ec","#c9dbe9","#f6d2bf"];
+    return `<div class="rooms">${rooms.map((id,i)=>{
+      const ids=widgets.filter(w=>w.room===id).flatMap(w=>w.entities.map(e=>e.id));
+      const temp=ids.find(k=>this.h.states[k]?.attributes?.device_class==="temperature" && numeric(this.h.states[k]));
+      const active=ids.filter(k=>["on","cleaning","playing","heat"].includes(this.h.states[k]?.state)).length;
+      const lit=ids.some(id=>domainOf(id)==="light" && this.h.states[id]?.state==="on");
+      return `<button class="room-card" style="--wash:${colors[i%colors.length]};--n:${i}" data-room="${esc(id)}">
+        <strong>${esc(this.roomName(id))}</strong>${interior(this.roomName(id),i,lit)}
+        <span>${temp?`<b>${fmt(this.h.states[temp].state)}°</b><br>`:""}<span class="small">Активно · ${active} из ${ids.length}</span></span></button>`;
+    }).join("")}</div>`;
+  }
+  scenes(){
+    const ids=Object.keys(this.h.states).filter(k=>["scene","script"].includes(domainOf(k)));
+    this.watched.push(...ids);
+    if(!ids.length)return '<div class="blank"><h2>Нет сценариев</h2><p>Здесь появятся ваши сцены и скрипты Home Assistant.</p></div>';
+    return `<div class="scenes">${ids.map((k,i)=>`<button data-ui="confirm" data-entity="${esc(k)}" style="--n:${i}" ${!available(this.h.states[k])||this.offline?"disabled":""}>${icon("scene")}<strong>${esc(this.nameOf(k))}</strong><small>${domainOf(k)==="scene"?"Сцена":"Скрипт"}</small></button>`).join("")}</div>`;
+  }
+  settings(){
+    return `<div class="settings">
+      ${this.h.user?.is_admin?`<button data-ui="edit">${icon("edit")} Раскладка устройств</button>
+      <button data-ui="appearance">${icon("tune")} Оформление и анимации</button>`:""}
+      <button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>
+      ${this.cfg.standalone?`<button data-ui="install">${icon("add")} На главный экран</button>
+      <button data-ui="logout">${icon("back")} Выйти из приложения</button>`:this.cfg.linked?'<a class="link" href="/local/boilernaya/dom/index.html" target="_blank" rel="noopener">Открыть отдельное приложение ↗</a>':""}
+      <small>${esc(this.h.user?.name)} · ${this.offline?"Нет связи":"На связи"}</small></div>`;
+  }
+  hero(){
+    const states=this.h.states,ids=this.watched;
+    const weather=available(states[this.weather])?this.weather:ids.find(id=>domainOf(id)==="weather" && available(states[id]));
+    if(weather && !this.watched.includes(weather))this.watched.push(weather);
+    const wa=states[weather]?.attributes;
+    const temp=ids.find(id=>numeric(states[id]) && /дом.*темпер|темпер.*дом/i.test(this.nameOf(id))) ||
+      ids.find(id=>numeric(states[id]) && states[id].attributes.device_class==="temperature");
+    const lights=ids.filter(id=>domainOf(id)==="light"&&available(states[id]));
+    const humidity=ids.find(id=>states[id]?.attributes.device_class==="humidity" && numeric(states[id]));
+    const windows=ids.filter(id=>["door","window","opening"].includes(states[id]?.attributes.device_class) && available(states[id]));
+    const metric=(id,glyph,title,value)=>`<button data-details="${esc(id)}"><span class="row">${icon(glyph)}${esc(title)}</span><b>${esc(value)}</b></button>`;
+    const count=group=>group.filter(id=>states[id]?.state==="on").length;
+    const facts=[
+      temp && wa?.temperature!=null?metric(temp,"climate","Дома",fmt(states[temp].state)+"°"):"",
+      humidity?metric(humidity,"humidity","Влажность",fmt(states[humidity].state)+"%"):"",
+      lights.length?metric(lights.find(id=>states[id]?.state==="on")||lights[0],"light","Свет",count(lights)+" / "+lights.length):"",
+      windows.length?metric(windows.find(id=>states[id]?.state==="on")||windows[0],"cover","Открыто",count(windows)):""
+    ].filter(Boolean).slice(0,3).join("");
+    const hour=new Date().getHours(), dark=hour<6 || hour>=21 || states[weather]?.state==="clear-night";
+    const primary=wa?.temperature!=null?weather:temp;
+    return `<section class="summary"><div class="hero ${dark?"night":""}">${scene(count(lights)>0,states[weather]?.state||"",hour)}
+      ${primary?`<button class="skycopy" data-details="${esc(primary)}">
+      <span class="row">${icon(primary===weather?"weather":"climate")}${primary===weather?"На улице":"В доме"}</span>
+      <span class="big">${fmt(primary===weather?wa.temperature:states[temp].state)}°</span>
+      <span class="forecast">${esc(primary===weather?this.status(states[weather]):this.roomName(this.roomOf(temp)))}</span></button>`:
+      `<div class="skycopy"><span class="big">${new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"})}</span></div>`}
+      </div>${facts?`<div class="facts">${facts}</div>`:""}</section>`;
+  }
+  inspect(id,update=false){
+    const s=this.h.states[id],a=s?.attributes||{};
+    if(!update){
+      this.inspectId=id;
+      this.period=24;
+      this.showSheet("device",this.nameOf(id),'<div class="inspect"></div>');
+    }
+    const root=this.sheet.querySelector(".inspect");
+    if(!root || root.querySelector("input:active,select:focus"))return;
+    if(!this.watched.includes(id))this.watched.push(id);
+    const type=domainOf(id);
+    const content=this.device({mode:"full",inspect:true,hours:this.period,room:this.roomOf(id)},{id},false,false);
+    root.dataset.type=type;
+    const periods=domainOf(id)==="sensor"?`<div class="periods">${[[1,"1 ч"],[6,"6 ч"],[24,"Сутки"],[168,"Неделя"]].map(([n,t])=>`<button data-period="${n}" class="${n===this.period?"primary":""}">${t}</button>`).join("")}</div>`:"";
+    const info=[["humidity","Влажность","%"],["wind_speed","Ветер",a.wind_speed_unit||""],["current_position","Положение","%"],["media_artist","Исполнитель",""],["hvac_action","Состояние",""]];
+    const lines=info.filter(([k])=>a[k]!=null).map(([k,label,unit])=>`<div class="row spread inspector-line"><small>${label}</small><b>${esc(STATE[a[k]]||a[k])}${esc(unit)}</b></div>`).join("");
+    patchHTML(root,content+periods+lines);
+    if(!update)void this.loadHistory();
+  }
+  battery(id){
+    const device=this.entities[id]?.device_id;
+    if(!device)return null;
+    const sensor=Object.keys(this.entities).find(e=>this.entities[e]?.device_id===device &&
+      this.h.states[e]?.attributes?.device_class==="battery" && numSensor(e,this.h));
+    if(!sensor)return null;
+    this.watched.push(sensor);
+    return this.h.states[sensor].state;
+  }
+  status(s){
+    if(!s)return "Недоступно";
+    if(numeric(s))return [fmt(s.state),s.attributes.unit_of_measurement].filter(Boolean).join(" ");
+    try{if(this.h.formatEntityState)return this.h.formatEntityState(s);}catch{}
+    return STATE[s.state]||s.state;
+  }
+  tile(w,preview=false,index=0){
+    const multi=w.entities.length>1, mode=w.mode||"normal";
+    const first=this.h.states[w.entities[0].id],kind=domainOf(w.entities[0].id);
+    const tint=({vacuum:"#77c8be",fan:"#74c3d6",climate:"#ed9254",media_player:"#a295e4",light:"#ffa956"})[kind]||"var(--ok)";
+    const style=(preview?"":gridStyle(this.placed.get(w.id)))+";--n:"+index+";--tint:"+tint;
+    const handles=this.draft && !preview?`<div class="grip">
+      ${btn("drag","drag","Переместить",'data-handle="move"')}
+      ${btn("widget","edit","Изменить карточку")}
+      ${btn("size","resize","Изменить размер",'class="size" data-handle="size"')}</div>`:"";
+    return `<article class="${esc(mode)} ${multi?"multi":""}" data-widget="${esc(w.id)}" data-kind="${esc(kind)}" data-active="${["on","playing","cleaning","heat","cool"].includes(first?.state)}" style="${style}">
+      <div class="body" ${this.draft?"inert":""}>${multi && w.title?`<h3>${esc(w.title)}</h3>`:""}
+      ${w.entities.map(e=>this.device(w,e,multi,preview)).join("")}</div>${handles}</article>`;
+  }
+  device(w,e,multi,preview){
+    const id=e.id,s=this.h.states[id],a=s?.attributes||{},type=domainOf(id),value=s?.state;
+    const label=(!multi && w.title)||e.label||this.nameOf(id);
+    const full=w.mode==="full", compact=w.mode==="compact", on=value==="on", room=this.roomName(w.room);
+    const direct=!this.offline && available(s) && e.action!=="info" && !this.draft && !this.pending.has(id);
+    const data=`data-entity="${esc(id)}" ${direct?"":"disabled"}`;
+    const has=bit=>!!(Number(a.supported_features)&bit);
+    const kind=({temperature:"climate",humidity:"humidity"})[a.device_class] ||
+      ({humidifier:"humidity",air_purifier:"fan",input_boolean:"switch",script:"scene"})[type] || type;
+    const tone=(type==="sensor"?(kind==="climate"?"ch-heat":"ch-cold"):null)||({light:on?"warn":"muted",switch:on?"ok":"muted",climate:"heat",fan:"cold",humidity:"cold",vacuum:"ok",media_player:"accent"})[kind]||"accent";
+    const actions=[];
+    const action=(service,key,title,attrs={})=>actions.push(`<button data-service="${service}" data-args="${esc(JSON.stringify(attrs))}" ${data}
+      aria-label="${esc(label+" · "+title)}" title="${esc(title)}" class="${actions.length?"":"start"}">${icon(key)}${!compact && ["start","return_to_base","press","turn_on"].includes(service)?`<span>${esc(title)}</span>`:""}</button>`);
+    const slider=(svc,field,title,n,min=0,max=100,step=1)=>`<input type="range" aria-label="${esc(title)}" data-service="${svc}" data-field="${field}" ${data} style="--progress:${clamp((n-min)*100/(max-min),0,100)}%" min="${Number(min)}" max="${Number(max)}" step="${Number(step)}" value="${Number(n)}">`;
+    const select=(svc,field,title,values,current)=>`<select aria-label="${esc(title)}" data-service="${svc}" data-field="${field}" ${data}>${options(values.map(v=>[v,STATE[v]||v]),current)}</select>`;
+    const reading=(n,unit)=>`<div class="value">${fmt(n)}<small>${esc(unit)}</small></div>`;
+    let control="",extra="",top="",status=this.status(s),display="";
+    const details=`data-details="${esc(id)}"`;
+    if(numeric(s) && type==="sensor" && !compact && !multi){
+      display=reading(value,a.unit_of_measurement);
+      status="";
+    }
+    if(available(s)){
+      if(type==="weather" && a.temperature!=null && !compact){
+        display=reading(a.temperature,a.temperature_unit||"°");
+        if(full && a.humidity!=null)extra=`<small>Влажность ${esc(a.humidity)}%</small>`;
+      }
+      if(e.action!=="info"){
+        if(TOGGLE.has(type))top=`<button class="toggle" aria-label="${esc(label)}" aria-pressed="${on}" data-service="toggle" ${data}>${icon("power")}</button>`;
+        if(!compact && type==="light" && (a.brightness!=null || a.supported_color_modes?.some(m=>!["onoff","unknown"].includes(m)))){
+          const pct=Math.round((a.brightness||0)/2.55);
+          if(on)status=`Яркость ${pct}%`;
+          control=slider("turn_on","brightness_pct","Яркость",pct);
+          if(full && a.color_temp_kelvin!=null)extra=`<small>Температура света · ${esc(a.color_temp_kelvin)} К</small>${slider("turn_on","color_temp_kelvin","Температура света",a.color_temp_kelvin,a.min_color_temp_kelvin||2000,a.max_color_temp_kelvin||6500,10)}`;
+        }
+        if(type==="vacuum"){
+          if(value==="cleaning" && has(4))action("pause","pause","Пауза");
+          else if(has(8192))action("start","play","Уборка");
+          if(has(16))action("return_to_base","home","На базу");
+          if(full && has(8))action("stop","stop","Стоп");
+          if(full && has(512))action("locate","vacuum","Найти");
+          const battery=a.battery_level??this.battery(id);
+          if(!compact && battery!=null)top=`<div class="battery" style="--pct:${clamp(battery,0,100)}%"><i></i>${clamp(battery,0,100)}%</div>`;
+          if(full && has(32) && a.fan_speed_list?.length){
+            extra=w.inspect ? `<small>Мощность уборки</small><div class="segments">${a.fan_speed_list.map(speed=>
+              `<button data-service="set_fan_speed" data-args="${esc(JSON.stringify({fan_speed:speed}))}" ${data} aria-pressed="${speed===a.fan_speed}">${esc(speed)}</button>`).join("")}</div>` :
+              select("set_fan_speed","fan_speed","Мощность уборки",a.fan_speed_list,a.fan_speed);
+          }
+        }
+        if(type==="cover"){
+          if(has(1))action("open_cover","up","Открыть");
+          if(has(8))action("stop_cover","stop","Остановить");
+          if(has(2))action("close_cover","down","Закрыть");
+          if(full && has(4))extra=slider("set_cover_position","position","Положение",a.current_position);
+        }
+        if(type==="media_player"){
+          if(!compact && a.media_title)status=a.media_title;
+          if(has(16) && !compact)action("media_previous_track","back","Назад");
+          if(value==="playing" && has(1))action("media_pause","pause","Пауза");
+          else if(has(16384))action("media_play","play","Играть");
+          if(has(32))action("media_next_track","play","Далее");
+          if(full && has(4))extra=slider("volume_set","volume_level","Громкость",a.volume_level,0,1,.01);
+        }
+        if(type==="fan" && has(1) && !compact){
+          control=slider("set_percentage","percentage","Скорость",a.percentage,0,100,a.percentage_step||1);
+          if(on && a.percentage!=null)status=`Скорость ${a.percentage}%`;
+        }
+        if(type==="fan" && full && a.preset_modes?.length)extra=select("set_preset_mode","preset_mode","Режим",a.preset_modes,a.preset_mode);
+        if(type==="humidifier" && a.humidity!=null && !compact){
+          status=`Цель ${a.humidity}%`;
+          control=slider("set_humidity","humidity","Влажность",a.humidity,a.min_humidity||0,a.max_humidity||100);
+          if(full && a.available_modes?.length)extra=select("set_mode","mode","Режим",a.available_modes,a.mode);
+        }
+        if(["climate","water_heater"].includes(type)){
+          if(a.current_temperature!=null && !compact)status=`Сейчас ${fmt(a.current_temperature)}°`;
+          if(has(1) && a.temperature!=null){
+            const min=a.min_temp??5,max=a.max_temp??(type==="water_heater"?90:35),step=a.target_temp_step||.5;
+            const setTemp=dir=>+clamp(+a.temperature+dir*step,min,max).toFixed(2);
+            if(w.inspect){
+              const arc=clamp((a.temperature-min)*100/(max-min),0,100);
+              display=`<div class="dial">
+                <svg viewBox="0 0 220 186" aria-hidden="true">
+                  <path class="ticks" d="M37 163A90 90 0 1 1 183 163" fill="none" stroke="var(--line)" stroke-width="16" stroke-dasharray="2 5"/>
+                  <path d="M48 154A76 76 0 1 1 172 154" stroke="var(--chip)" stroke-width="8" stroke-linecap="round" fill="none"/>
+                  <path class="arc" d="M48 154A76 76 0 1 1 172 154" pathLength="100" stroke="var(--tone)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${arc} 100" fill="none"/>
+                </svg><div><small>Установлено</small><strong>${fmt(a.temperature)}°</strong><small>${esc(status)}</small></div></div>`;
+              status="";
+            }
+            action("set_temperature","minus","Уменьшить",{temperature:setTemp(-1)});
+            actions.push(`<b>${fmt(a.temperature)}°</b>`);
+            action("set_temperature","add","Увеличить",{temperature:setTemp(1)});
+          }
+          if(full && a.hvac_modes?.length)extra=select("set_hvac_mode","hvac_mode","Режим",a.hvac_modes,value);
+        }
+        if(["select","input_select"].includes(type) && a.options?.length)control=select("select_option","option","Выбор",a.options,value);
+        if(["number","input_number"].includes(type))control=slider("set_value","value","Значение",value,a.min,a.max,a.step);
+        if(["button","input_button","scene","script"].includes(type)){
+          status="";
+          action(type.endsWith("button")?"press":"turn_on","play","Запустить");
+        }
+      }
+    }
+    const showPlot=type==="sensor" && (w.graph??full) && !compact;
+    if(showPlot){
+      const hours=Number(w.hours)||24, key=hours+":"+id;
+      if(!preview)this.requests.set(key,{id,hours});
+      const cached=this.historyCache.get(key);
+      const begin=Date.now()-hours*3600000;
+      const raw=cached?.points||[];
+      const points=raw.filter(([t])=>t>=begin);
+      const previous=raw[raw.length-points.length-1];
+      if(previous)points.unshift([begin,previous[1]]);
+      if(numeric(s))points.push([Date.now(),Number(value)]);
+      extra=points.length>1?plot(points,hours,w.chart||this.ui.chart,"shade"+(++this.uid)):
+        `<small>${cached?.error?"История недоступна":cached?.ready?"Нет истории за "+hours+" ч":"История · "+hours+" ч"}</small>`;
+    }
+    if(full && !extra && !showPlot && !display && s?.last_changed){
+      const changed=new Date(s.last_changed);
+      if(Number.isFinite(changed.getTime()))extra=`<small>Изменено ${esc(changed.toLocaleString("ru",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}))}</small>`;
+    }
+    if(full && type==="camera" && String(a.entity_picture||"").startsWith("/api/camera_proxy/"))
+      extra=`<button class="camera" ${details}><img loading="lazy" alt="${esc(label)}" src="${esc(a.entity_picture)}"></button>`;
+    const name=`<button class="name" ${details}>${!compact && !multi && w.room && this.room===ALL?`<small>${esc(room)}</small>`:""}${esc(label)}</button>`;
+    const artKey=({humidifier:"fan",air_purifier:"fan",water_heater:"climate",input_boolean:"switch"})[type]||type;
+    const art=compact||multi||w.inspect && display && type==="climate"?"":objectArt(artKey,value,a,"object"+(++this.uid));
+    const active=on || value==="cleaning" || value==="playing";
+    return `<div class="device ${art?"has-art":""} ${compact||multi?"simple":""} ${active?"active":""}" data-type="${esc(type)}" style="--tone:var(--${tone})">
+      <div class="top"><button class="visual" ${details} aria-label="${esc(label)} · подробнее">${art||icon(kind)}</button>${compact||multi?name:""}${top}</div>
+      ${compact||multi?"":name}${display}
+      ${status && (!compact || (!actions.length && !top))?`<span class="sub">${esc(status)}</span>`:""}${control}
+      ${actions.length?`<div class="actions">${actions.join("")}</div>`:""}${extra}</div>`;
+  }
+  async loadHistory(){
+    const groups=new Map();
+    for(const [key,{id,hours}] of this.requests){
+      if(Date.now()-(this.historyCache.get(key)?.time||0)<300000)continue;
+      this.historyCache.set(key,{...this.historyCache.get(key),time:Date.now()});
+      if(!groups.has(hours))groups.set(hours,[]);
+      groups.get(hours).push(id);
+    }
+    for(const [hours,ids] of groups){
+      try{
+        const data=await this.h.callWS({type:"history/history_during_period",start_time:new Date(Date.now()-hours*3600000).toISOString(),
+          entity_ids:ids,minimal_response:true,no_attributes:true,significant_changes_only:false});
+        for(const id of ids){
+          const raw=(data[id]||[]).map(p=>[(p.lu??p.lc)*1000,parseFloat(p.s)]).filter(p=>p.every(Number.isFinite));
+          const points=raw.filter((_,i)=>!(i%Math.ceil(raw.length/240)) || i===raw.length-1);
+          this.historyCache.set(hours+":"+id,{time:Date.now(),points,ready:true});
+        }
+      }catch{
+        for(const id of ids)this.historyCache.set(hours+":"+id,{time:Date.now(),error:true});
+      }
+      this.refresh();
+    }
+  }
+
+  remember(){
+    this.undo.push(copy(this.draft));
+    if(this.undo.length>25)this.undo.shift();
+  }
+  get hasMotion(){
+    return this.ui.anim!=="off" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  dismiss(){
+    if(!this.hasMotion)return this.sheet.close();
+    if(this.sheet.classList.contains("leaving"))return;
+    this.sheet.classList.add("leaving");
+    const animation=this.sheet.animate([{transform:"translateY(0)",opacity:1},
+      {transform:"translateY(32px)",opacity:0}],{duration:155,easing:"ease-in",fill:"forwards"});
+    animation.onfinish=()=>{
+      this.sheet.close();
+      animation.cancel();
+      this.sheet.classList.remove("leaving");
+    };
+  }
+  showSheet(kind,title,html){
+    this.modal=kind;
+    this.sheet.innerHTML=`<section><div class="row spread"><h2>${esc(title)}</h2>${btn("close","close","Закрыть")}</div>${html}</section>`;
+    if(!this.sheet.open)this.sheet.showModal();
+    this.sheet.scrollTop=0;
+  }
+  appearanceSheet(){
+    const l=this.draft,u=this.ui;
+    const pick=(key,title,values)=>`<label>${title}<select data-look="${key}">${options(values,u[key])}</select></label>`;
+    const range=(key,title,max,n)=>`<label>${title} <output>${Number(n)}</output><input type="range" min="0" max="${max}" value="${Number(n)}" data-look="${key}"></label>`;
+    this.showSheet("look","Оформление",`<div class="preview"><article><div class="body">
+      <div class="row"><span class="glyph">${icon("home")}</span><b>${esc(l.title||"Мой дом")}</b></div>
+      <div class="value">22,5°</div><small>Пример оформления</small></div></article></div>
+      <label>Название дома<input maxlength="48" data-home="title" value="${esc(l.title||"Мой дом")}"></label>
+      <label>Стиль<select data-home="theme">${options(THEMES,l.theme||"boilernaya")}</select></label>
+      <div class="form">${l.theme==="boilernaya"?pick("theme","Палитра",AP.THEME_LIST):""}
+      ${pick("bg","Фон",AP.BGS.filter(([id])=>id!=="image" || u.bg_image))}
+      ${l.theme!=="night"?pick("accent","Акцент",AP.ACCENTS):""}
+      ${pick("palette","Графики",AP.PALETTES)}${pick("anim","Анимации",AP.ANIMS)}</div>
+      ${range("glass","Прозрачность карточек, %",90,u.glass??(this.page.style.colorScheme==="dark"?34:26))}
+      ${range("blur","Размытие, пикс.",36,u.blur??18)}
+      <label><span><input type="checkbox" data-home="hero" ${l.hero!==false?"checked":""}> Сводка вверху</span></label>
+      <div class="row spread"><button data-ui="inherit">Как в Бойлерной</button><button class="primary" data-ui="close">Готово</button></div>`);
+  }
+  widgetSheet(w){
+    this.selected=w;
+    const rooms=[...new Set(["",...Object.keys(this.areas),...this.draft.widgets.map(w=>w.room||"")])];
+    const pos=dimensions(w,this.cols);
+    const opt=(key,label,values,current)=>`<label>${label}<select data-prop="${key}">${options(values,String(current))}</select></label>`;
+    const spans=n=>Array.from({length:n},(_,i)=>[String(i+1),String(i+1)]);
+    const sensor=w.entities.some(e=>domainOf(e.id)==="sensor");
+    this.showSheet("widget","Карточка",`<div class="preview">${this.tile(w,true)}</div>
+      <label>Название<input data-prop="title" maxlength="64" placeholder="${esc(this.nameOf(w.entities[0].id))}" value="${esc(w.title)}"></label>
+      <div class="form">
+        ${opt("room","Комната",rooms.map(id=>[id,this.roomName(id)]),w.room)}
+        ${opt("mode","Наполнение",MODES,w.mode||"normal")}
+        ${opt("width","Ширина",spans(this.cols),pos.width)}
+        ${opt("height","Высота",spans(10),pos.height)}
+        ${opt("x","Колонка",spans(this.cols-pos.width+1),this.placed.get(w.id).x+1)}
+        <label>Строка<input type="number" min="1" max="501" data-prop="y" value="${this.placed.get(w.id).y+1}"></label>
+        ${sensor && w.mode!=="compact"?opt("hours","История",[["1","1 ч"],["6","6 ч"],["12","12 ч"],["24","Сутки"],["72","3 дня"],["168","Неделя"]],w.hours||24)+
+          opt("chart","Линия",[["smooth","Линия"],["step","Ступеньки"]],w.chart||this.ui.chart||"smooth"):""}
+      </div>
+      ${sensor && w.mode!=="compact"?`<label><span><input type="checkbox" data-prop="graph" ${(w.graph??w.mode==="full")?"checked":""}> Показывать график</span></label>`:""}
+      <label><span><input type="checkbox" data-prop="favorite" ${w.favorite?"checked":""}> В избранном</span></label>
+      ${w.entities.map((e,i)=>`<div data-idx="${i}"><small>${esc(this.nameOf(e.id))} · ${esc(e.id)}</small>
+        <div class="row"><input data-prop="label" placeholder="Подпись" maxlength="60" value="${esc(e.label)}">
+          ${i?btn("raise","up","Выше"):""}${w.entities.length>1?btn("unpair","close","Убрать"):""}</div>
+        <label><span><input type="checkbox" data-prop="action" ${e.action==="info"?"":"checked"}> Управление на карточке</span></label></div>`).join("")}
+      ${w.entities.length<8?'<button data-ui="pair">Добавить устройство в карточку</button>':""}
+      <div class="row spread"><button data-ui="remove">Удалить</button><button data-ui="clone">Копия</button><button class="primary" data-ui="close">Готово</button></div>`);
+  }
+  picker(pair){
+    this.showSheet(pair?"pair":"add","Устройства",`<input type="search" data-find placeholder="Название, комната или ID" aria-label="Поиск устройств">
+      <select data-domain>${options([["","Все типы"],...[...new Set(Object.keys(this.h.states).map(domainOf))].sort().map(k=>[k,DOMAIN[k]?.[0]||k])],"")}</select>
+      <div class="results"></div><button data-ui="more">Показать ещё</button>`);
+    this.search();
+    this.sheet.querySelector("input").focus();
+  }
+  search(limit=60){
+    const query=this.sheet.querySelector("[data-find]").value.toLowerCase().trim().split(/\s+/);
+    const domain=this.sheet.querySelector("[data-domain]").value;
+    const list=[];
+    for(const id of Object.keys(this.h.states)){
+      if(domain && domainOf(id)!==domain)continue;
+      if(this.modal==="pair" && this.selected.entities.some(e=>e.id===id))continue;
+      const title=this.nameOf(id),room=this.roomName(this.roomOf(id));
+      const text=(title+" "+room+" "+id).toLowerCase();
+      if(query.every(q=>text.includes(q)))list.push(`<button data-ui="choose" data-entity="${esc(id)}">${icon(domainOf(id))}<div>${esc(title)}<small>${esc(room)} · ${esc(id)}</small></div></button>`);
+      if(list.length>limit)break;
+    }
+    this.limit=limit;
+    this.sheet.querySelector(".results").innerHTML=list.slice(0,limit).join("")||"Ничего не найдено";
+    this.sheet.querySelector('[data-ui="more"]').style.display=list.length>limit?"":"none";
+  }
+  position(w,change){
+    const p={...this.placed.get(w.id),...change};
+    p.x=clamp(p.x,0,this.cols-p.width);
+    (w.grid??={})[this.cols]=p;
+    const placed=arrange(this.draft.widgets,this.cols,w.id);
+    for(const item of this.draft.widgets){
+      if(item.grid?.[this.cols])item.grid[this.cols]=placed.get(item.id);
+    }
+    this.placed=placed;
+  }
+  beginDrag(event){
+    const grip=event.target.closest("[data-handle]");
+    if(!grip || this.saving || !event.isPrimary || event.button!==0)return;
+    const tile=grip.closest("article"), id=tile.dataset.widget;
+    const grid=tile.parentElement, gap=parseFloat(getComputedStyle(grid).gap);
+    this.drag={id,tile,grid,top:grid.getBoundingClientRect().top,mode:grip.dataset.handle,pointer:event.pointerId,x:event.clientX,y:event.clientY,
+      col:(grid.clientWidth+gap)/this.cols,row:parseFloat(getComputedStyle(grid).gridAutoRows)+gap,orig:this.placed.get(id)};
+    grip.setPointerCapture(event.pointerId);
+  }
+  dragMove(event){
+    const d=this.drag;
+    if(!d || d.pointer!==event.pointerId)return;
+    const dx=Math.round((event.clientX-d.x)/d.col);
+    const dy=Math.round((event.clientY-d.y+d.top-d.grid.getBoundingClientRect().top)/d.row);
+    const p=d.orig;
+    d.pos=d.mode==="size"?{...p,width:clamp(p.width+dx,1,this.cols-p.x),height:clamp(p.height+dy,1,10)}:
+      {...p,x:clamp(p.x+dx,0,this.cols-p.width),y:clamp(p.y+dy,0,500)};
+    d.tile.style.cssText=gridStyle(d.pos);
+    d.tile.classList.add("target");
+    const edge=event.clientY<65?"start":event.clientY>window.innerHeight-48?"end":null;
+    if(edge)d.tile.scrollIntoView({block:edge,inline:"nearest",behavior:"instant"});
+  }
+  endDrag(event){
+    const d=this.drag;
+    if(!d || d.pointer!==event.pointerId)return;
+    this.drag=null;
+    if(d.pos && event.type==="pointerup"){
+      this.remember();
+      this.position(this.draft.widgets.find(w=>w.id===d.id),d.pos);
+    }
+    if(!d.pos)return;
+    const rects=new Map();
+    if(this.hasMotion)for(const card of d.grid.children){
+      const rect=card.getBoundingClientRect();
+      if(rect.bottom>=0 && rect.top<=innerHeight)rects.set(card.dataset.widget,rect);
+    }
+    this.lastMarkup=null;
+    this.render();
+    for(const card of this.main.querySelectorAll("article")){
+      const prev=rects.get(card.dataset.widget);
+      if(!prev)continue;
+      const rect=card.getBoundingClientRect(),dx=prev.left-rect.left,dy=prev.top-rect.top;
+      if(dx || dy)card.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:"none"}],
+        {duration:255,easing:"cubic-bezier(.2,.8,.2,1)"});
+    }
+  }
+  onInput(event){
+    const el=event.target;
+    const {service,entity,field,home,look,prop}=el.dataset;
+    const val=el.type==="checkbox"?el.checked:el.value;
+    if(service && el.type==="range")el.style.setProperty("--progress",clamp((val-el.min)*100/(el.max-el.min),0,100)+"%");
+    if(service && field && event.type==="change")return this.command(entity,service,{[field]:el.type==="range"?Number(val):val});
+    if(event.type==="input" && el.matches("[data-find],[data-domain]"))return this.search();
+    if(!this.draft || this.saving)return;
+    if(home || look){
+      if(home)this.draft[home]=val;
+      else (this.draft.look??={})[look]=el.type==="range"?Number(val):val;
+      if(home==="theme")delete this.draft.look;
+      this.appearance(this.draft);
+      if(home==="theme")return this.appearanceSheet();
+      if(el.type==="range")el.parentNode.querySelector("output").textContent=val;
+      if(home==="title")this.sheet.querySelector(".preview b").textContent=val;
+      if(event.type==="change")this.render();
+      return;
+    }
+    if(!prop || event.type!=="change")return;
+    const w=this.selected,i=el.closest("[data-idx]")?.dataset.idx;
+    if(i!=null)w.entities[i][prop]=prop==="action"?(val?"auto":"info"):val;
+    else if(["width","height","x","y"].includes(prop)){
+      if(!el.checkValidity() || !val || !Number.isInteger(+val))return;
+      this.position(w,{[prop]:+val-(["x","y"].includes(prop)?1:0)});
+    }else{
+      w[prop]=prop==="hours"?+val:val;
+      if(prop==="mode"){
+        delete w.graph;
+        this.position(w,{height:val==="full"?3:val==="compact" && this.placed.get(w.id).width>1 && w.entities.length===1 && domainOf(w.entities[0].id)==="vacuum"?1:2});
+      }
+    }
+    this.render();
+    if(["mode","width","height","x","y"].includes(prop))this.widgetSheet(w);
+    else this.sheet.querySelector(".preview").innerHTML=this.tile(w,true);
+  }
+  async command(id,service,args){
+    if(this.offline || this.draft || this.pending.has(id) || !available(this.h.states[id]))return;
+    this.pending.add(id);
+    if(this.modal==="confirm")this.sheet.close();
+    this.render();
+    try{await this.h.callService(domainOf(id),service,{entity_id:id,...args});}
+    catch(err){if(this.sheet.open)this.sheet.close();this.note(err.message||"Не удалось выполнить команду");}
+    finally{this.pending.delete(id);this.render();}
+  }
+  async setDefault(){
+    this.sheet.close();
+    try{
+      if(this.cfg.standalone){
+        const panels=await this.h.callWS({type:"get_panels"});
+        if(!panels?.[this.cfg.dashboard])return this.note("Сначала создайте «Обзор дома» в разделе «Панели» Бойлерной.");
+      }
+      const {value}=await this.h.callWS({type:"frontend/get_user_data",key:"core"});
+      await this.h.callWS({type:"frontend/set_user_data",key:"core",value:{...value,default_panel:this.cfg.dashboard}});
+      this.isDefault=true;
+      this.note("Обзор дома выбран главной панелью вашего профиля");
+    }catch{this.note("Выберите «Обзор дома» в профиле HA в разделе «Панель по умолчанию».");}
+  }
+  async save() {
+    this.saving = true;
+    this.note("Сохраняем обзор…");
+    this.render();
+    try {
+      const layout = {...this.draft,widgets:this.draft.widgets.filter(widget=>widget.entities.length)};
+      await this.persist(layout);
+      this.saved = layout;
+      this.draft = null;
+      this.note("Обзор сохранён.");
+    } catch (error) {
+      this.note(error.message || "Не удалось сохранить обзор.");
+    } finally {
+      this.saving = false;
+      this.render();
+    }
+  }
+
+  onClick(event){
+    const button=event.target.closest("button");
+    if(!button){
+      const tile=event.target.closest(".device");
+      if(tile && !this.draft && !this.sheet.open && !event.target.closest("input,select"))
+        this.inspect(tile.querySelector("[data-details]").dataset.details);
+      return;
+    }
+    if(this.saving || this.sheet.classList.contains("leaving"))return;
+    const {ui,room,details,entity,service,args}=button.dataset;
+    if(details && !this.draft && !this.sheet.open)return this.inspect(details);
+    if(button.dataset.page)return this.navigate(button.dataset.page);
+    if(button.dataset.period){this.period=+button.dataset.period;this.inspect(this.inspectId,true);return this.loadHistory();}
+    if(ui==="rooms")return this.navigate("rooms");
+
+    if(ui==="logout")return this.h.logout();
+    if(ui==="find")return this.picker(false);
+    if(ui==="choose" && !this.draft)return this.inspect(entity);
+    if(ui==="more")return this.search(this.limit+60);
+    if(ui==="install"){
+      if(this.installPrompt){this.installPrompt.prompt();this.installPrompt=null;return;}
+      return this.showSheet("install","На главный экран","<p>В Safari нажмите «Поделиться» и «На экран Домой». В Chrome откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран».</p><small>Для установки нужен HTTPS. Если значок уже добавлен, откройте его на телефоне.</small>");
+    }
+    if(ui==="confirm" || (service==="turn_on" && ["scene","script"].includes(domainOf(entity)) && this.modal!=="confirm"))
+      return this.showSheet("confirm",this.nameOf(entity),`<p>Запустить сценарий?</p><button class="primary" data-service="turn_on" data-entity="${esc(entity)}">Запустить</button>`);
+    if(service)return this.command(entity,service,JSON.parse(args||"{}"));
+    if(ui==="close")return this.dismiss();
+    if(ui==="retry"){this.enrich();return this.render();}
+    if(ui==="menu"){
+      const active=this.h.userData?.default_panel===this.cfg.dashboard || this.isDefault;
+      return this.showSheet("menu","Обзор дома",`<button data-ui="default" ${active?"disabled":""}>${icon("home")}${active?"Главная панель профиля":"Сделать главной"}</button>
+        <p class="small">Выбор сохраняется для вашего профиля Home Assistant.</p>
+        ${this.h.user?.is_admin?'<button data-ui="edit">Настроить обзор</button>':""}`);
+    }
+    if(ui==="default")return this.setDefault();
+    if(room!==undefined || ui==="favorites"){
+      this.room=room??ALL;
+      this.favorites=ui==="favorites";
+    }
+    if((ui==="edit"||ui==="appearance") && this.h.user?.is_admin){
+      if((this.cfg.linked||this.cfg.standalone) && !this.houseReady){
+        this.note("Подождите загрузки раскладки");return this.loadHouse();
+      }
+      this.view="home";
+      this.sheet.close();
+      this.favorites=false;
+      this.editBase=JSON.stringify(this.saved || (!this.houseReady && this.cfg.layout) || null);
+      this.draft=copy(this.getLayout());
+      this.undo=[];
+      if(ui==="appearance"){this.render();this.remember();return this.appearanceSheet();}
+    }else if(this.draft && this.h.user?.is_admin){
+      const list=this.draft.widgets, w=this.selected;
+      const idx=Number(button.closest("[data-idx]")?.dataset.idx);
+      if(ui==="save")return this.save();
+      if(ui==="cancel")this.draft=null;
+      if(ui==="undo" && this.undo.length)this.draft=this.undo.pop();
+      if(ui==="pack"){
+        this.remember();
+        for(const item of list)if(item.grid?.[this.cols]){
+          const p=item.grid[this.cols];
+          delete p.x;delete p.y;
+        }
+      }
+      if(ui==="look"){this.remember();return this.appearanceSheet();}
+      if(ui==="inherit"){
+        this.draft.theme="boilernaya";
+        delete this.draft.look;
+        this.render();
+        return this.appearanceSheet();
+      }
+      if(ui==="add" || ui==="pair")return this.picker(ui==="pair");
+
+      if(ui==="widget"){
+        this.remember();
+        return this.widgetSheet(list.find(item=>item.id===button.closest("article").dataset.widget));
+      }
+      if(ui==="clone" || ui==="choose" && this.modal==="add"){
+        this.remember();
+        const item=ui==="clone"?copy(w):makeWidget(entity,this.roomOf(entity),this.h);
+        item.id="widget-"+Date.now().toString(36);
+        delete item.grid;
+        list.push(item);
+        this.render();
+        return this.widgetSheet(item);
+      }
+      if(ui==="remove"){
+        list.splice(list.indexOf(w),1);
+        this.sheet.close();
+      }
+      if(["choose","raise","unpair"].includes(ui)){
+        if(ui==="choose")w.entities.push({id:entity});
+        if(ui==="raise")w.entities.splice(idx-1,0,w.entities.splice(idx,1)[0]);
+        if(ui==="unpair")w.entities.splice(idx,1);
+        this.position(w,{height:Math.min(10,Math.max(2,w.entities.length*2))});
+        this.render();
+        return this.widgetSheet(w);
+      }
+    }
+    this.render();
+  }
+}
+if(!customElements.get("dom-application"))customElements.define("dom-application",DomApplication);

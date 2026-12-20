@@ -1,0 +1,7 @@
+home-assistant-js-websocket 9.11.0 (haws.js, unmodified dist/haws.umd.js)
+https://github.com/home-assistant/home-assistant-js-websocket
+Apache-2.0, see HAWS-LICENSE.md
+
+Inter 4.1 (inter.woff2, unmodified InterVariable.woff2)
+https://github.com/rsms/inter
+SIL Open Font License 1.1, see INTER-LICENSE.txt

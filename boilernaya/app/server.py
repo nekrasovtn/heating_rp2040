@@ -544,7 +544,7 @@ def save_backup(name: str, cfg: dict, reason: str) -> None:
 
 
 def read_backup(name: str, backup_id: str) -> dict:
-    if name not in {*DASHBOARDS, "native"} or not re.fullmatch(r"[0-9]{8}-[0-9]{6}(?:-[0-9]{6})?", backup_id or ""):
+    if name not in {*DASHBOARDS, "native", "dom"} or not re.fullmatch(r"[0-9]{8}-[0-9]{6}(?:-[0-9]{6})?", backup_id or ""):
         raise ValueError("Неизвестная резервная копия")
     with open(os.path.join(_backup_path(name), backup_id + ".json"), encoding="utf-8") as fh:
         cfg = json.load(fh)["config"]
@@ -1712,7 +1712,7 @@ async def index(_req):
 @routes.get("/api/state")
 async def api_state(_req):
     files = integration_files_state()
-    res = {"files": files, "settings": load_settings(), "ha": None, "error": None, "app": await app_info()}
+    res = {"files": files, "dom": dom_status(), "settings": load_settings(), "ha": None, "error": None, "app": await app_info()}
     try:
         res["ha"] = await collect()
         dashes = await ha.call({"type": "lovelace/dashboards/list"})
@@ -3530,12 +3530,90 @@ async def _install_resource(url: str, prefix: str) -> None:
                        "res_type": "module", "url": url})
 
 
-async def install_home_resource() -> None:
-    # One versioned module. Reuse the same palette and wallpapers as the native panels.
+DOM_DIR = os.path.join(HERE, "dom")
+DOM_KEY = "boilernaya_dom"
+DOM_PUBLIC = ("haws.js", "HAWS-LICENSE.md", "inter.woff2", "INTER-LICENSE.txt", "THIRD-PARTY.txt",
+              "mark.svg", "icon-192.png", "icon-512.png", "manifest.webmanifest", "connect.js",
+              "worker.js", "index.html")
+
+
+def _dom_file(name: str) -> bytes:
+    with open(os.path.join(DOM_DIR, name), "rb") as fh:
+        return fh.read()
+
+
+def dom_bundle(*, embedded=False, linked=False) -> bytes:
+    # One UI, two entry points. The phone build contains no dashboard adapter.
     with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
-        data = fh.read() + b"\n"
-    with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
-        data += fh.read()
+        source = [b"(() => {", fh.read()]
+    source.append(b"const STYLE = " + json.dumps(_dom_file("house.css").decode()).encode() + b";")
+    source.extend(_dom_file(name) for name in ("art.js", "app.js"))
+    if embedded:
+        source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
+        with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
+            source.append(fh.read())
+    source.append(b"})();")
+    return b"\n".join(source)
+
+
+def dom_status() -> dict:
+    folder = os.path.join(CARDS_DIR, "dom")
+    return {"installed": all(os.path.isfile(os.path.join(folder, f)) for f in (*DOM_PUBLIC, "house.js")),
+            "url": "/local/boilernaya/dom/index.html", "backups": list_backups("dom")}
+
+
+def deploy_dom() -> None:
+    folder = os.path.join(CARDS_DIR, "dom")
+    os.makedirs(folder, exist_ok=True)
+    files = {"house.js": dom_bundle(), **{name: _dom_file(name) for name in DOM_PUBLIC}}
+    revision = hashlib.sha256(b"".join(files.values())).hexdigest()[:16].encode()
+    for name, data in files.items():
+        dest = os.path.join(folder, name)
+        if name in ("index.html", "worker.js"):
+            data = data.replace(b"__VERSION__", revision)
+        temp = dest + ".tmp"
+        with open(temp, "wb") as fh:
+            fh.write(data)
+        os.replace(temp, dest)
+
+
+async def dom_data() -> dict | None:
+    return (await ha.call({"type": "frontend/get_system_data", "key": DOM_KEY})).get("value")
+
+
+@routes.post("/api/dom")
+async def api_dom(req):
+    body = await req.json()
+    action = body.get("action")
+    try:
+        async with _dashboard_lock:
+            data = await dom_data()
+            if action == "install":
+                if data is None:
+                    # Only seed once. The existing dashboard and its backups stay intact.
+                    home = _home_card(await current_config(DASHBOARDS["home"]["url_path"]))
+                    data = {k: home[k] for k in ("layout", "systems") if k in home}
+                    await ha.call({"type": "frontend/set_system_data", "key": DOM_KEY, "value": data})
+                deploy_dom()
+                try:
+                    await install_home_resource()
+                except HAError:
+                    LOG.warning("Мой дом установлен отдельно, ресурс панели HA пока недоступен")
+            elif action == "backup" and data is not None:
+                save_backup("dom", data, "ручная копия")
+            elif action == "restore" and data is not None:
+                previous = read_backup("dom", body.get("backup"))
+                save_backup("dom", data, "перед восстановлением")
+                await ha.call({"type": "frontend/set_system_data", "key": DOM_KEY, "value": previous})
+            else:
+                return fail("Приложение не установлено или действие неизвестно")
+        return ok(dom_status())
+    except (HAError, OSError, ValueError, TimeoutError) as err:
+        return fail(str(err))
+
+
+async def install_home_resource() -> None:
+    data = dom_bundle(embedded=True, linked=dom_status()["installed"])
     os.makedirs(CARDS_DIR, exist_ok=True)
     file = os.path.join(CARDS_DIR, HOME_JS)
     temp = file + ".tmp"
@@ -3709,6 +3787,8 @@ async def on_startup(_app) -> None:
     except Exception:  # noqa: BLE001
         LOG.exception("Карточка схемы не зарегистрирована")
     try:
+        if os.path.isfile(os.path.join(CARDS_DIR, "dom", "index.html")):
+            deploy_dom()
         await install_home_resource()
     except Exception:  # noqa: BLE001
         LOG.exception("Обзор дома не зарегистрирован")

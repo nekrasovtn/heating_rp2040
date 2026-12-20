@@ -2,7 +2,7 @@
 // No live HA or hardware. Deliberately leave optional WebSocket requests pending.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 
 (async () => {
@@ -13,8 +13,9 @@ const path = require("node:path");
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     const app = path.join(__dirname, "../boilernaya/app");
-    const script = ["static/appearance.js", "www/boilernaya-home.js"]
-      .map(file => fs.readFileSync(path.join(app, file), "utf8")).join("\n");
+    const script = execFileSync("python3", ["-c",
+      "import server,sys;sys.stdout.buffer.write(server.dom_bundle(embedded=True))"],
+      { cwd: app, encoding: "utf8" });
     await page.setContent("<boilernaya-home></boilernaya-home>");
     await page.addScriptTag({ type: "module", content: script });
     await page.evaluate(async () => {
@@ -76,6 +77,37 @@ const path = require("node:path");
     });
     await page.locator("[data-ui=edit]").waitFor({ state: "detached" });
     assert.equal(await page.locator("article").count(), 4);
+    // The phone shell has no Lovelace card or HA device dialog.
+    await page.evaluate(() => {
+      card.remove();
+      window.dom = document.body.appendChild(document.createElement("dom-application"));
+      dom.configure({ standalone: true, dashboard: "boilernaya-home" });
+      window.data = { systems: [] };
+      window.unexpected = [];
+      dom.model = { ...ha, callWS: async message => {
+        if (message.type === "frontend/get_system_data") return { value: data };
+        if (message.type === "frontend/set_system_data") { window.data = message.value; return; }
+        if (message.type.startsWith("lovelace/")) window.unexpected.push(message.type);
+        return new Promise(() => {});
+      }};
+    });
+    await page.locator('[data-widget="vacuum.robot"] .visual').click();
+    await page.locator("dialog [data-service=start]").waitFor();
+    await ui("close");
+    await page.locator("dialog").waitFor({ state: "hidden" });
+    await page.evaluate(() => dom.setOnline(false));
+    assert.ok(await page.locator("[data-service=start]").isDisabled());
+    await page.evaluate(() => dom.setOnline(true));
+    await page.locator("[data-page=rooms]").click();
+    await page.locator(".room-card").first().click();
+    await ui("edit");
+    await ui("look");
+    await page.locator("[data-home=theme]").selectOption("night");
+    await ui("close");
+    await ui("save");
+    await page.waitForFunction(() => window.data.layout?.theme === "night");
+    assert.deepEqual(await page.evaluate(() => window.data.systems), []);
+    assert.deepEqual(await page.evaluate(() => window.unexpected), []);
     assert.deepEqual(errors, []);
     console.log("Home dashboard checks passed");
   } finally {
