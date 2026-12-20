@@ -259,7 +259,12 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 .component-summary svg{width:51px;height:51px;margin-bottom:auto}
 .component-summary button{padding-right:26px}
 .version-heading{padding:12px 0 2px}
-.updates-view #sec .ucard:has(.upd-status){background:none;border:none;border-bottom:1px solid var(--line);border-radius:0;padding:18px 0;margin:0;box-shadow:none}
+.updates-view #sec .ucard:has(.upd-status){background:var(--panel);border:1px solid var(--line);border-radius:21px;padding:14px;margin:9px 0;box-shadow:none}
+.updates-view #sec .ucard:has(.upd-status)>.row.spread{align-items:flex-start;gap:6px}
+.updates-view #sec .ucard:has(.upd-status) .muted{margin-top:7px;line-height:1.45}
+.update-glyph{display:block;width:40px;height:40px;margin-bottom:12px;padding:9px;border-radius:14px;stroke:var(--hue);stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7;fill:none;background:color-mix(in srgb,var(--hue) 16%,transparent)}
+.updates-view #sec .ucard:has(.upd-status)>.row.spread>div:last-child{padding-top:5px}
+.updates-view #sec .ucard:has(.upd-status) [data-component]{padding-inline:13px;font-size:14px}
 .updates-view #sec .ucard:has(.upd-status) b{font-weight:500}
 .updates-view #sec .ucard:not(:has(.upd-status)){background:var(--panel);border:0;border-radius:18px;box-shadow:none;margin-top:22px}
 .updates-view #sec .upd-status:empty{display:none}
@@ -1685,7 +1690,15 @@ function setUpdateStatus(key, text, kind = "running", percent = null) {
 function updRow(title, sub, btn, cl, key, reported) {
   const local = UPD_STATUS.get(key);
   const status = reported && local?.kind !== "running" ? reported : local || reported;
-  return `<div class="ucard"><div class="row spread" style="flex-wrap:nowrap"><div><b>${title}</b><div class="muted">${sub}</div></div><div>${btn}</div></div><div id="upd-status-${esc(key)}" class="upd-status" role="status">${updateStatusHtml(status)}</div>${cl || ""}</div>`;
+  const type=key==="app"?"app":key==="integration"?"integration":/tpp06|screen|thermo/i.test(key)?"panel":/water|softener|oxid/i.test(key)?"water":/vent/i.test(key)?"vent":"controller";
+  const [color,path]={
+    app:["#ff9761","M3 11 12 3 21 11M5 10V21H10V14H14V21H19V10"],
+    integration:["#69bfff","M4 13H10V20H4ZM14 13H20V20H14ZM12 3 17 10H7Z"],
+    controller:["#66c4af","M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"],
+    panel:["#ae95ed",serviceSections.tpp06Entities[3]],water:["#5eacff",serviceSections.ctrlW[3]],vent:["#51c6ad",serviceSections.ctrlV[3]]
+  }[type];
+  const badge=updatesView?`<svg class="update-glyph" style="--hue:${color}" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`:"";
+  return `<div class="ucard"><div class="row spread" style="flex-wrap:nowrap"><div>${badge}<b>${title}</b><div class="muted">${sub}</div></div><div>${btn}</div></div><div id="upd-status-${esc(key)}" class="upd-status" role="status">${updateStatusHtml(status)}</div>${cl || ""}</div>`;
 }
 // Резервные копии только бинарных прошивок; данные Home Assistant не экспортируются.
 let FWB = {loaded:false, loading:false, backups:[], selected:"", status:"", busy:false};
@@ -2245,7 +2258,7 @@ function domAndroid(d) {
   return `<section class="dom-phone">
     <div class="row"><svg viewBox="0 0 52 52" class="app-icon" aria-hidden="true"><circle cx="32" cy="18" r="7" fill="#ff8758"/><path d="M9 26 23 14 37 26M12 24v13h8v-9h6v9h10v-8" stroke="#fff9ed" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
     <div><b>Мой дом для Android</b><div class="hint">Версия ${esc(d.android.version)} · тестовая сборка · Android 8+</div></div></div>
-    <p class="hint">Скачайте APK и подтвердите установку на телефоне. Откройте «Мой дом» и войдите в Home Assistant. Для общей раскладки сначала установите «Мой дом» в разделе «Панели».</p>
+    <p class="hint">Скачайте APK и подтвердите установку на телефоне. Откройте «Мой дом» и войдите в Home Assistant. Раскладка и оформление сохраняются в вашем профиле HA.</p>
     <div class="row"><a class="pill apk" href="api/android/apk" download="moy-dom-${esc(d.android.version)}.apk">Скачать APK</a>
       ${phone?`<a class="pill" href="${esc(connect)}" target="_top">Открыть в приложении</a>`:""}</div>
     <details style="margin-top:12px"><summary>Подключение и проверка файла</summary>
@@ -2274,6 +2287,7 @@ function domInstaller() {
       <button class="secondary" data-dom="backup">Сохранить копию</button>`:
       '<button data-dom="install">Установить Мой дом</button>'}</div>
     ${d.installed?`<details style="margin-top:12px"><summary>Установка и копии раскладки (${backups.length})</summary>
+      <p class="hint">Копии относятся к исходной раскладке. Восстановление не меняет личные настройки пользователей.</p>
       <p class="hint">${companion?"": "По HTTPS можно установить приложение. По HTTP в меню браузера можно создать ярлык, если он поддерживается. На iPhone используйте «Поделиться» → «На экран Домой». "}Файлы приложения обновляются вместе с Бойлерной.</p>
       <button class="secondary" data-dom="install">Восстановить файлы</button>
       ${backups.map(b=>`<div class="row spread"><small>${esc(b.time)} · ${esc(b.reason)}</small><button data-dom="restore" data-bid="${esc(b.id)}">Вернуть</button></div>`).join("")}</details>`:""}
@@ -2290,7 +2304,7 @@ function secDashboards() {
       d.modified ? '<span class="muted">Изменена вручную</span>' : d.exists ?
       `<span class="muted">${native ? esc(d.version) : "Установлена"}</span>` : '<span class="muted">Не установлена</span>';
     return `<div class="dash"><div class="row spread"><span><b>${esc(d.title)}</b> ${open}</span>${status}</div>
-      ${name==="home" ? '<div class="hint">Вход через Home Assistant. После установки «Моего дома» общая раскладка хранится в приложении. Копии ниже относятся к панели HA.</div>' :
+      ${name==="home" ? '<div class="hint">Вход через Home Assistant. После установки «Моего дома» у каждого пользователя своя раскладка. Копии ниже относятся к панели HA.</div>' :
         native ? '<div class="hint">Общие файлы встроенных панелей отопления, вентиляции и водоочистки.</div>' : ""}
       <div class="row" style="margin-top:10px;flex-wrap:wrap">
         ${!d.error && d.can_build && (!native || d.update) ?

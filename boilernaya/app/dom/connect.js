@@ -35,6 +35,8 @@
     settings.style.cssText="background:transparent;color:inherit";
     settings.onclick=()=>location.assign("./settings");
     launch.append(settings);
+    window.domCanSwitch=()=>!app.draft && !app.sheet?.open && !app.pending?.size;
+    window.domTakeAlerts=()=>app.outgoing?.splice(0)||[];
     window.domBack=()=>{
       if(app.hidden)return "server";
       if(app.sheet?.open)app.dismiss();
@@ -79,6 +81,7 @@
       const user=await HAWS.getUser(connection);
       const scheme=matchMedia("(prefers-color-scheme: dark)");
       const snapshot={callWS,user,callService:(...args)=>HAWS.callService(connection,...args),logout};
+      const queued=[];
       const sync=()=>{
         if(!snapshot.states)return;
         clearTimeout(timeout);
@@ -86,6 +89,7 @@
         app.hidden=false;
         if(snapshot.themes?.darkMode!==scheme.matches)snapshot.themes={darkMode:scheme.matches};
         app.model={...snapshot};
+        if(queued.length){for(const args of queued.splice(0))app.alert(...args);app.refresh();}
       };
       scheme.addEventListener("change",sync);
       app.configure({dashboard:"boilernaya-home",standalone:true});
@@ -93,6 +97,22 @@
       connection.addEventListener("ready",()=>{app.setOnline(true);app.enrich();});
       connection.addEventListener("reconnect-error",()=>promptUser("Подключение прервано. Проверьте доступ к дому.",true));
       HAWS.subscribeEntityStates(connection,states=>{snapshot.states=states;sync();});
+      let refreshRegistry;
+      const registryChanged=()=>{
+        clearTimeout(refreshRegistry);
+        refreshRegistry=setTimeout(()=>app.enrich(),1200);
+      };
+      for(const type of ["device_registry_updated","entity_registry_updated"])
+        connection.subscribeEvents(registryChanged,type).catch(()=>{});
+      connection.subscribeMessage(event=>{
+        if(!["current","added","updated"].includes(event.type))return;
+        for(const n of Object.values(event.notifications||{})){
+          const args=["ha-"+n.notification_id+"-"+n.created_at,n.title||"Home Assistant",String(n.message||"").slice(0,1600),event.type!=="current"];
+          if(snapshot.states)app.alert(...args);
+          else if(queued.length<40)queued.push(args);
+        }
+        app.refresh();
+      },{type:"persistent_notification/subscribe"}).catch(()=>{});
     } catch (error) {
       clearTimeout(timeout);
       history.replaceState(null,"",here);

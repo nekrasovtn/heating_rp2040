@@ -1,6 +1,16 @@
 package ru.boilernaya.home
 
 import android.annotation.SuppressLint
+import android.Manifest.permission
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import org.json.JSONArray
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -25,6 +35,73 @@ class HomeActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
     private val root by lazy { FrameLayout(this) }
     private var browser: WebView? = null
+    private var currentServer=""
+    private var files: ValueCallback<Array<Uri>>?=null
+    private var notificationOption:CheckBox?=null
+    private var onWifiPermission: (() -> Unit)?=null
+    private var foreground=false
+    private var lastNetwork=""
+    private var stable=0
+    private fun granted(name:String)=checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED
+    @Suppress("DEPRECATION")
+    private fun wifiName():String? {
+        val manager=getSystemService(ConnectivityManager::class.java)?:return null
+        if(manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)!=true)return null
+        return try{
+            applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid
+                ?.removeSurrounding("\"")?.takeUnless{it.isBlank() || it=="<unknown ssid>"}
+        }catch(_:SecurityException){null}
+    }
+    private fun route(home:String):String{
+        val ssid=prefs.getString("ssid","").orEmpty()
+        return Server.route(home, prefs.getString("external","").orEmpty(), ssid,
+            prefs.getBoolean("away",false), if(ssid.isBlank()) null else wifiName())
+    }
+    override fun onResume(){
+        super.onResume()
+        foreground=true
+        root.post(monitor)
+    }
+    override fun onPause(){
+        foreground=false
+        root.removeCallbacks(monitor)
+        super.onPause()
+    }
+    private val monitor=object:Runnable{
+        override fun run(){
+            if(!foreground)return
+            root.postDelayed(this,4500)
+            val web=browser?:return
+            val home=prefs.getString("origin",null)?:return
+            val target=route(home)
+            stable=if(target==lastNetwork)stable+1 else 1
+            lastNetwork=target
+            if(web.url?.substringBefore('?')!=currentServer+Server.START)return
+            if(stable>=2 && currentServer!=target && files==null){
+                web.evaluateJavascript("window.domCanSwitch?.()===true"){
+                    if(it=="true" && foreground && browser===web && route(home)==target)openHome(target)
+                }
+                return
+            }
+            if(prefs.getBoolean("notifications",false) && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))){
+                web.evaluateJavascript("window.domTakeAlerts?.()"){
+                    if(browser===web && it.startsWith("["))runCatching{
+                        val batch=JSONArray(it)
+                        for(i in 0 until batch.length())notifyHome(batch.getString(i))
+                    }
+                }
+            }
+        }
+    }
+    private fun notifyHome(message:String){
+        val manager=getSystemService(NotificationManager::class.java)?:return
+        manager.createNotificationChannel(NotificationChannel("home","События дома",NotificationManager.IMPORTANCE_DEFAULT))
+        val launch=Intent(this,HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val tap=PendingIntent.getActivity(this,1,launch,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        manager.notify(message.hashCode(), Notification.Builder(this,"home").setSmallIcon(resources.getIdentifier("notice","drawable",packageName))
+            .setContentTitle("Мой дом").setContentText(message).setStyle(Notification.BigTextStyle().bigText(message))
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(tap).setAutoCancel(true).build())
+    }
     private var discovery: Discovery? = null
     private val bg = Color.rgb(23,30,38)
     private val accent = Color.rgb(255,162,117)
@@ -57,10 +134,13 @@ class HomeActivity : Activity() {
             // External links can only fill the form. Never switch accounts or connect on delivery.
             setup(Server.origin(link.getQueryParameter("server") ?: "") ?: saved.orEmpty())
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
-        else if (saved != null) openHome(saved) else setup("")
+        else if (saved != null) openHome(route(saved)) else setup("")
     }
 
     private fun clearPage() {
+        files?.onReceiveValue(null)
+        files=null
+        onWifiPermission=null
         discovery?.stop()
         discovery = null
         root.removeAllViews()
@@ -105,7 +185,7 @@ class HomeActivity : Activity() {
         row(mark,0,dp(74),dp(74))
         label("Мой дом",36,ink,8,true)
         label("Подключите Home Assistant, чтобы видеть комнаты и управлять устройствами.",16,muted,6)
-        label("Адрес сервера",14,ink,32,true)
+        label("Домашний адрес HA",14,ink,20,true)
         val address = EditText(this).apply {
             hint="http://homeassistant.local:8123"
             setText(previous)
@@ -120,6 +200,50 @@ class HomeActivity : Activity() {
             setSelection(length())
         }
         row(address,9,h=dp(56))
+        fun field(title:String,key:String,example:String):EditText {
+            label(title,14,ink,16,true)
+            return EditText(this).apply{
+                hint=example
+                setText(prefs.getString(key,""))
+                setSingleLine()
+                setTextColor(ink)
+                setHintTextColor(muted)
+                background=rounded(panel,17)
+                setPadding(dp(16),0,dp(16),0)
+                textSize=16f
+                row(this,8,h=dp(52))
+            }
+        }
+        val external=field("Внешний адрес HA · HTTPS","external","https://home.example.org")
+        val network=field("Домашняя сеть Wi-Fi","ssid","Имя сети для автопереключения")
+        fun fillNetwork(){
+            val name=wifiName()
+            if(name!=null)network.setText(name)
+            else Toast.makeText(this,"Подключитесь к Wi-Fi и включите точную геолокацию для чтения имени сети.",Toast.LENGTH_LONG).show()
+        }
+        fun askWifi(done:()->Unit){
+            onWifiPermission=done
+            requestPermissions(arrayOf(permission.ACCESS_COARSE_LOCATION,permission.ACCESS_FINE_LOCATION),31)
+        }
+        button("Выбрать текущую сеть"){
+            if(granted(permission.ACCESS_FINE_LOCATION))fillNetwork() else askWifi{fillNetwork()}
+        }
+        label("Для автоматического выбора адреса Android требует точную геолокацию. Читаем только имя сети. Если оно неизвестно, используем внешний адрес.",13,muted,9)
+        fun check(text:String,key:String)=CheckBox(this).apply{
+            this.text=text
+            setTextColor(ink)
+            isChecked=prefs.getBoolean(key,false)
+            row(this,8)
+        }
+        val away=check("Внешний адрес вручную · без имени Wi-Fi","away")
+        val notices=check("Уведомления при работе приложения","notifications")
+        notificationOption=notices
+        if(Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))notices.isChecked=false
+        notices.setOnCheckedChangeListener { _,yes->
+            if(yes && Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))
+                requestPermissions(arrayOf(permission.POST_NOTIFICATIONS),32)
+        }
+        label("Бойлерная Connect   ·   в разработке",15,muted,14,true)
         val warning=label(error.orEmpty(),14,accent,10)
         warning.visibility=if(error==null) View.GONE else View.VISIBLE
         fun connect() {
@@ -129,9 +253,26 @@ class HomeActivity : Activity() {
                 warning.visibility=View.VISIBLE
                 return
             }
+            val remote=external.text.toString().trim()
+            val outside=Server.origin(remote)
+            val ssid=network.text.toString().removeSurrounding("\"")
+            if((remote.isNotEmpty() || ssid.isNotBlank() || away.isChecked) && outside?.startsWith("https://")!=true){
+                warning.text="Укажите внешний адрес HTTPS или очистите поля сети и внешнего адреса."
+                warning.visibility=View.VISIBLE
+                return
+            }
             fun saveAndOpen() {
-                prefs.edit().putString("origin",server).apply()
-                openHome(server)
+                if(ssid.isNotBlank() && !granted(permission.ACCESS_FINE_LOCATION)){
+                    askWifi{
+                        if(granted(permission.ACCESS_FINE_LOCATION))connect()
+                        else { warning.text="Для ручного выбора адреса очистите поле Wi-Fi.";warning.visibility=View.VISIBLE }
+                    }
+                    return
+                }
+                prefs.edit().putString("origin",server).putString("external",outside.orEmpty())
+                    .putString("ssid",ssid).putBoolean("away",away.isChecked && ssid.isBlank())
+                    .putBoolean("notifications",notices.isChecked && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))).apply()
+                openHome(route(server))
             }
             if (server.startsWith("http://")) {
                 AlertDialog.Builder(this).setTitle("Подключение без шифрования")
@@ -174,11 +315,30 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.2.1",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.3.0",11,muted,26,true).letterSpacing=.10f
     }
 
+    override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
+        super.onRequestPermissionsResult(code,permissions,results)
+        if(code==31){ val done=onWifiPermission;onWifiPermission=null;done?.invoke() }
+        if(code==32 && !granted(permission.POST_NOTIFICATIONS)){
+            notificationOption?.isChecked=false
+            Toast.makeText(this,"Уведомления Android отключены",Toast.LENGTH_SHORT).show()
+        }
+    }
+    @Deprecated("Activity file picker")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=33)return
+        val uri=data?.data?.takeIf{resultCode==RESULT_OK && it.scheme=="content" && runCatching{contentResolver.getType(it)?.startsWith("image/")==true}.getOrDefault(false)}
+        files?.onReceiveValue(uri?.let{arrayOf(it)})
+        files=null
+    }
     private val webError="Не удалось открыть интерфейс. Обновите Android System WebView и повторите подключение."
     private fun openHome(server: String) {
+        notificationOption=null
+        currentServer=server
+        stable=0
         clearPage()
         val loading=TextView(this).apply {
             text="Мой дом\nПодключаемся…"
@@ -198,7 +358,7 @@ class HomeActivity : Activity() {
 
     private fun rendererFailed(server: String) {
         prefs.edit().putBoolean("rendererFailed",true).apply()
-        setup(server, webError)
+        setup(prefs.getString("origin",server).orEmpty(), webError)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -213,10 +373,23 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.2.1"
+            userAgentString += " BoilernayaAndroid/0.3.0"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
-        web.webChromeClient=WebChromeClient()
+        web.webChromeClient=object:WebChromeClient(){
+            override fun onShowFileChooser(view:WebView,callback:ValueCallback<Array<Uri>>,params:FileChooserParams):Boolean{
+                if(view.url?.substringBefore('?')!=server+Server.START || files!=null || params.mode!=FileChooserParams.MODE_OPEN)return false
+                if(params.acceptTypes.none{it.startsWith("image/")})return false
+                files=callback
+                try{
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type="image/*"
+                    },33)
+                }catch(_:android.content.ActivityNotFoundException){files=null;return false}
+                return true
+            }
+        }
         web.webViewClient=object:WebViewClient() {
             private fun same(uri: Uri): Boolean =
                 uri.isHierarchical && "${uri.scheme}://${uri.encodedAuthority}"==server
@@ -239,7 +412,7 @@ class HomeActivity : Activity() {
                     return true
                 }
                 if(req.isForMainFrame && req.url.path==Server.PATH+"settings") {
-                    view.post { if(browser===view) setup(server) }
+                    view.post { if(browser===view) setup(prefs.getString("origin",server).orEmpty()) }
                     return true
                 }
                 return false
@@ -256,13 +429,13 @@ class HomeActivity : Activity() {
                     200,"OK",mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),stream)
             }
             override fun onReceivedError(view: WebView, req: WebResourceRequest, failure: WebResourceError) {
-                if(req.isForMainFrame) view.post { if(browser===view) setup(server,
+                if(req.isForMainFrame) view.post { if(browser===view) setup(prefs.getString("origin",server).orEmpty(),
                     if(failure.errorCode==ERROR_FAILED_SSL_HANDSHAKE) "Не удалось проверить сертификат HTTPS."
                     else "Нет подключения. Проверьте адрес сервера и сеть.") }
             }
             override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
                 if(req.isForMainFrame && res.statusCode>=400)
-                    view.post { if(browser===view) setup(server,"Сервер вернул ошибку ${res.statusCode}. Проверьте адрес HA.") }
+                    view.post { if(browser===view) setup(prefs.getString("origin",server).orEmpty(),"Сервер вернул ошибку ${res.statusCode}. Проверьте адрес HA.") }
             }
         }
         web.loadUrl(server+Server.START)
@@ -274,7 +447,7 @@ class HomeActivity : Activity() {
     private fun back() {
         val web=browser ?: return finish()
         val server=prefs.getString("origin","").orEmpty()
-        if(web.url?.startsWith(server+Server.START)!=true) return setup(server)
+        if(web.url?.startsWith(currentServer+Server.START)!=true) return setup(server)
         web.evaluateJavascript("window.domBack ? window.domBack() : 'server'") { result ->
             if (browser===web) when(result) {
                 "\"home\"" -> moveTaskToBack(true)

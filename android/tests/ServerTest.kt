@@ -8,5 +8,13 @@ fun main() {
         "http://10.1", "javascript:alert(1)", "file:///etc", "https://a@b", "https://a?secret",
         "https://a:0", "https://foo/#q", "https://foo/bar", "https://foo\\@evil", "http://0x7f000001",
         "https://a:70000", "", "http://192.168.3.8.evil.com")) check(Server.origin(value)==null) {value}
+    val home = "http://192.168.10.3:8123"
+    val remote = "https://home.example.org"
+    check(Server.route(home, remote, "Квартира", false, "Квартира") == home)
+    check(Server.route(home, remote, "Квартира", false, "Гости") == remote)
+    check(Server.route(home, remote, "Квартира", false, null) == remote)
+    check(Server.route(home, remote, "", false, null) == home)
+    check(Server.route(home, remote, "", true, null) == remote)
+    check(Server.route(home, "http://10.1.1.1", "", true, null) == home)
     println("Server address checks passed")
 }

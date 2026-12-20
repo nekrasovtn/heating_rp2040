@@ -10,11 +10,11 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.2.1",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.3.0",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
-      let logins=0;
+      let logins=0, profile, account="tester";
       const start=origin+"/boilernaya-android/index.html";
       await page.route("**/*",route=>{
         const url=new URL(route.request().url()), q=url.searchParams;
@@ -45,9 +45,13 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
             return send({type:"auth_ok",ha_version:"2026.12.0"});
           }
           if(m.type==="call_service")commands.push(m);
-          const result=m.type==="auth/current_user"?{name:"Дом",id:"tester",is_admin:true}:
+          if(m.type==="frontend/set_user_data")profile=m.value;
+          const result=m.type==="auth/current_user"?{name:"Дом",id:account,is_admin:account==="tester"}:
+            m.type==="frontend/get_user_data"?{value:account==="tester"?profile:null}:
             m.type==="frontend/get_system_data"?{value:{}}:m.type==="boilernaya/ui"?{ui:{theme:"graphite"}}:[];
           send({id:m.id,type:"result",success:true,result});
+          if(m.type==="persistent_notification/subscribe")send({id:m.id,type:"event",event:{type:"added",
+            notifications:[{notification_id:"regen",created_at:"2026-12-20",title:"Промывка",message:"Готово"}]}});
           if(m.type==="subscribe_entities")send({id:m.id,type:"event",event:{a:{
             "light.lamp":{s:"off",a:{friendly_name:"Торшер"},lc:1730000000,c:"test"},
             "sensor.indoor":{s:"21.8",a:{friendly_name:"Гостиная",unit_of_measurement:"°C",device_class:"temperature"},lc:1730000000,c:"test"}
@@ -58,6 +62,41 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await page.goto(start,{waitUntil:"commit"});
       await page.locator('[data-widget="light.lamp"]').waitFor();
       assert.equal(page.url(),start);
+      await page.waitForFunction(()=>document.querySelector("dom-application").inbox.length);
+      assert.deepEqual(await page.evaluate(()=>window.domTakeAlerts()),["Промывка · Готово"]);
+      assert.deepEqual(await page.evaluate(()=>window.domTakeAlerts()),[]);
+      await page.locator('[data-ui=menu]').tap();
+      assert.equal(await page.locator('dialog [data-ui=default]').count(),0);
+      assert.equal(await page.evaluate(()=>window.domCanSwitch()),false);
+      await page.locator('dialog [data-ui=alerts]').tap();
+      await page.locator('dialog .inbox').getByText("Промывка").waitFor();
+      await page.evaluate(()=>window.domBack());
+      await page.locator("dialog").waitFor({state:"hidden"});
+      assert.equal(await page.evaluate(()=>window.domCanSwitch()),true);
+      const tap=selector=>page.locator(selector).first().tap();
+      await tap("[data-ui=menu]");
+      await tap("dialog [data-ui=appearance]");
+      await tap("[data-skin=folio]");
+      await page.locator("[data-photo]").setInputFiles({name:"test.png",mimeType:"image/png",buffer:get("icon-192.png")});
+      await page.locator(".photo .look-preview").waitFor();
+      assert.match(await page.locator(".look-preview").evaluate(el=>getComputedStyle(el).backgroundImage),/data:image\/jpeg/);
+      assert.equal(await page.locator("[data-look=fit]").inputValue(),"contain");
+      await tap("dialog [data-ui=close]");
+      await tap("[data-ui=save]");
+      await page.waitForFunction(()=>window.domCanSwitch());
+      assert.equal(profile.layout.theme,"folio");
+      await page.reload();
+      await page.locator(".photo[data-theme=folio]").waitFor();
+      account="family";
+      await page.reload();
+      await page.locator('[data-widget="light.lamp"]').waitFor();
+      assert.equal(await page.locator(".photo").count(),0);
+      await page.locator('[data-ui=edit]').waitFor();
+      await page.evaluate(()=>{
+        const app=document.querySelector("dom-application");
+        app.model={...app.h,devices:{lamp:{name:"Торшер"}}};
+      });
+      await page.waitForFunction(()=>document.querySelector("dom-application").inbox.some(n=>n.device==="lamp"));
       await page.reload();
       await page.locator('[data-widget="light.lamp"]').waitFor();
       assert.equal(logins,1);

@@ -86,8 +86,8 @@ const path = require("node:path");
       window.unexpected = [];
       dom.model = { ...ha, logout: () => { window.logoutCalled = true; }, callWS: async message => {
         if (message.type === "get_panels") return { "boilernaya-home": {} };
-        if (message.type === "frontend/get_user_data") return { value: {} };
-        if (message.type === "frontend/set_user_data") { window.profile = message.value; return; }
+        if (message.type === "frontend/get_user_data") return { value: message.key==="boilernaya_dom_profile"?window.personal:{} };
+        if (message.type === "frontend/set_user_data") { if(message.key==="boilernaya_dom_profile")window.personal=message.value;else window.profile = message.value; return; }
         if (message.type === "frontend/get_system_data") return { value: data };
         if (message.type === "frontend/set_system_data") { window.data = message.value; return; }
         if (message.type.startsWith("lovelace/")) window.unexpected.push(message.type);
@@ -114,7 +114,7 @@ const path = require("node:path");
           const content = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
           return { top, bottom, height, width, content, fits: el.scrollWidth <= el.clientWidth };
         }));
-      assert.equal(buttons.length, 7);
+      assert.equal(buttons.length, 8);
       buttons.forEach((b, i) => {
         assert.ok(b.fits && b.height >= 48 && Math.abs(b.width - b.content) < 1, JSON.stringify(b));
         if (i) assert.ok(b.top >= buttons[i - 1].bottom);
@@ -136,7 +136,7 @@ const path = require("node:path");
     await ui("cancel");
     await more();
     await tapSetting("appearance");
-    await page.locator("dialog [data-home=theme]").waitFor();
+    await page.locator("dialog [data-skin=folio]").waitFor();
     await ui("close");
     await ui("cancel");
     await page.locator("[data-page=rooms]").click();
@@ -149,12 +149,12 @@ const path = require("node:path");
     await page.locator('[data-prop="y"]').blur();
     await ui("close");
     await ui("look");
-    await page.locator("[data-home=theme]").selectOption("night");
+    await page.locator("[data-skin=night]").tap();
     await ui("close");
     await ui("save");
-    await page.waitForFunction(() => window.data.layout?.theme === "night");
-    assert.deepEqual(await page.evaluate(() => window.data.systems), []);
-    const lamp=await page.evaluate(()=>window.data.layout.widgets.find(w=>w.id==="light.lamp"));
+    await page.waitForFunction(() => window.personal.layout?.theme === "night");
+    assert.deepEqual(await page.evaluate(() => window.data), {systems:[]});
+    const lamp=await page.evaluate(()=>window.personal.layout.widgets.find(w=>w.id==="light.lamp"));
     assert.equal(lamp.grid,undefined);
     assert.equal(Object.values(lamp.roomGrid)[0].y,5);
     assert.equal(await page.evaluate(()=>dom.placed.get("light.lamp").y),5);
@@ -167,7 +167,7 @@ const path = require("node:path");
         H: { "sensor/K8 Дом: средняя температура": "sensor.temp", "climate/Z1 Гостиная": "climate.living" },
         V: { "sensor/V12 Расход вытяжки": "sensor.flow", "select/V02 Режим": "select.vent" },
         W: { "sensor/Oxidizer resource": "sensor.ox", "sensor/Softener resource": "sensor.soft",
-          "button/Salt filled":"button.filled", "select/Water scheme": "select.scheme", "binary_sensor/Valve link": "binary_sensor.link" },
+          "binary_sensor/Regenerating":"binary_sensor.reg","button/Salt filled":"button.filled", "select/Water scheme": "select.scheme", "binary_sensor/Valve link": "binary_sensor.link" },
       };
       dom.h.callWS = async () => ({ maps, zones:[{ code:"Z1", base:"Гостиная", name:"Зал" }] });
       const states = { ...ha.states };
@@ -199,8 +199,26 @@ const path = require("node:path");
     assert.match(await page.locator(".plant-details").innerText(), /64 %/);
     await ui("close");
     await page.locator("dialog").waitFor({ state: "hidden" });
+    await page.evaluate(()=>{
+      dom.model={...dom.h, states:{...dom.h.states,
+        "binary_sensor.reg":{state:"on",attributes:{}},
+        "sensor.soft":{state:"12",attributes:{unit_of_measurement:"%"}},
+        "sensor.boilernaya_panel_notices":{state:"1",attributes:{feed:"Завершена проверка вентиляции"}}}};
+    });
+    await page.locator(".notice-strip").tap();
+    const inbox=page.locator("dialog .inbox");
+    assert.match(await inbox.innerText(),/Ресурс фильтра · 12%/);
+    assert.match(await inbox.innerText(),/Идёт промывка/);
+    assert.match(await inbox.innerText(),/Завершена проверка вентиляции/);
+    if(process.env.SHOTS){
+      await page.waitForTimeout(380);
+      await page.screenshot({path:path.join(process.env.SHOTS,"alerts.png")});
+    }
+    await ui("close");
+    await page.locator(".notice-strip").waitFor({state:"detached"});
     await page.evaluate(() => {
       dom.model = { ...dom.h, states: { ...dom.h.states,
+        "binary_sensor.reg": {state:"off", attributes:{}},
         "select.scheme": { state:"Один клапан с солью", attributes:{} },
         "binary_sensor.link": { state:"off", attributes:{} } } };
     });
@@ -224,7 +242,15 @@ const path = require("node:path");
       states["sensor.filter_life_remaining"].attributes.unit_of_measurement="%";
       states["sensor.other_humidity"]={state:"89",attributes:{device_class:"humidity"}};
       states["light.lamp"]={state:"on",attributes:{friendly_name:"Торшер",brightness:150,supported_color_modes:["hs","color_temp"],hs_color:[18,80],rgb_color:[255,120,40]}};
-      states["vacuum.robot"]={state:"docked",attributes:{friendly_name:"Робот-пылесос",supported_features:8240,battery_level:86,cleaned_area:52,clean_time:46,fan_speed_list:["Тихо","Обычно","Турбо"],fan_speed:"Обычно"}};
+      states["vacuum.robot"]={state:"docked",attributes:{friendly_name:"Робот-пылесос",supported_features:8240,battery_level:86,cleaned_area:52,clean_time:46,fan_speed_list:["静音","标准","超强"],fan_speed:"标准"}};
+      states["media_player.mini"]={state:"paused",attributes:{friendly_name:"Станция Мини",media_title:"Звуки леса",supported_features:16447,volume_level:.42}};
+      states["climate.room"]={state:"heat",attributes:{friendly_name:"Гостиная",current_temperature:21.8,temperature:22,min_temp:5,max_temp:32,supported_features:1}};
+      entities["vacuum.robot"]=entities["button.remote_forward"]={device_id:"robot"};
+      for(const key of ["forward","backward","stop","turn_left","turn_right"]){
+        const id="button.remote_"+key;
+        entities[id]={device_id:"robot"};
+        states[id]={state:"unknown",entity_id:id,attributes:{}};
+      }
       dom.model={...dom.h,states,entities,devices:{air:{manufacturer:"Xiaomi",model:"Air Purifier 4"}}};
     });
     const shot=async name=>{
@@ -242,6 +268,7 @@ const path = require("node:path");
     assert.match(await readings.innerText(),/PM2.5/);
     assert.match(await readings.innerText(),/43/);
     assert.doesNotMatch(await readings.innerText(),/89/);
+    assert.equal(await page.locator("[data-field=percentage]").count(),0);
     await shot("air");
     await page.evaluate(()=>{dom.model={...dom.h, states:{...dom.h.states,"sensor.filter_life_remaining":{state:"71",attributes:{unit_of_measurement:"%"}}}};});
     await readings.getByText(/71/).waitFor();
@@ -261,6 +288,43 @@ const path = require("node:path");
     await close();
     await page.locator('[data-widget="vacuum.robot"] .visual').tap();
     await shot("robot");
+    assert.equal(await page.locator("dialog .remote-pad button").count(),5);
+    assert.ok(await page.locator("dialog .visual").evaluate(el=>el.getBoundingClientRect().bottom<=el.closest(".device").querySelector(".actions").getBoundingClientRect().top));
+    assert.equal(await page.locator('dialog [data-service=press][data-entity="button.remote_forward"]').count(),1);
+    await page.locator('dialog [data-service=set_fan_speed]').filter({hasText:"Турбо"}).tap();
+    assert.deepEqual(await lastCommand(),["vacuum","set_fan_speed",{entity_id:"vacuum.robot",fan_speed:"超强"}]);
+    await close();
+    assert.equal(await page.locator('article [data-service=media_play]').count(),1);
+    await page.locator('[data-widget="media_player.mini"] .visual').tap();
+    await shot("media");
+    await close();
+    await page.evaluate(()=>{window.scrollTo(0,0);dom.houseReady=true;});
+    await ui("edit");
+    const grip=page.locator('[data-widget="light.lamp"] [data-handle=move]');
+    await grip.scrollIntoViewIfNeeded();
+    const before=await page.evaluate(()=>Object.fromEntries(dom.placed));
+    const box=await grip.boundingBox();
+    await page.mouse.move(box.x+10,box.y+10);
+    await page.mouse.down();
+    await page.mouse.move(box.x+10+(before["light.lamp"].x?-185:185),box.y+10,{steps:10});
+    await page.mouse.up();
+    const after=await page.evaluate(()=>Object.fromEntries(dom.placed));
+    assert.notEqual(after["light.lamp"].x,before["light.lamp"].x);
+    for(const id of Object.keys(before)){
+      assert.equal(after[id].width,before[id].width);
+      assert.equal(after[id].height,before[id].height);
+    }
+    await ui("look");
+    await shot("appearance");
+    for(const theme of ["wave","console","folio"]){
+      await page.locator("[data-skin="+theme+"]").tap();
+      await close();
+      await ui("cancel");
+      await page.evaluate(theme=>{dom.saved={...dom.getLayout(),theme};dom.render();window.scrollTo(0,0);},theme);
+      await shot(theme);
+      await ui("edit");
+      await ui("look");
+    }
     assert.deepEqual(errors, []);
     console.log("Home dashboard checks passed");
   } finally {

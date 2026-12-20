@@ -2,12 +2,20 @@
 function scene(lit,weather,hour) {
   const night=hour<6 || hour>=21 || weather==="clear-night";
   const snow=weather.startsWith("snow"), wet=/rain|pouring|lightning|snow/.test(weather);
-  const sky=night?["#1b243e","#585983","#f3ab8b"]:wet?["#92aabf","#c4d2dc","#f8dac1"]:["#a6cde2","#ffd4bc","#ffb279"];
+  const season=Math.floor((new Date().getMonth()+1)%12/3);
+  const frost=snow || season===0;
+  const overcast=/cloudy|fog|hail/.test(weather);
+  const colors=[
+    ["#a9c5e1","#f1e8e8","#d2e6f4"],["#acd8e4","#ffe5de","#ffc68e"],
+    ["#89cde9","#f6e8cb","#ffcf7e"],["#9fbacc","#ffcd8e","#dc8e62"]
+  ];
+  const sky=night?["#1b243e","#585983","#f3ab8b"]:wet || overcast?["#92aabf","#c4d2dc","#d9e3ed"]:colors[season];
   const pine=(x,y,n,c)=>`<g transform="translate(${x} ${y}) scale(${n})" fill="${c}">
     <path d="M-1 0v-12l-19 4 9-11-6 2 9-11-5 1 8-11-5 1L0-63l9 24-4-1 9 14-6-2 9 12-6-2 10 12-19-6V0Z"/>
+    ${frost?'<path d="M-8-41 0-63 9-39 2-43-1-40-4-44ZM-12-27l9-10-2 7 3 2-8-1Z" fill="#ecf8ff" opacity=".8"/>':""}
     <path d="M0-57v43l16 5-11-12 8 2-11-11 7 1-7-12 4 1Z" fill="#121e2d" opacity=".23"/></g>`;
   const grove=(y,n,c)=>Array.from({length:31},(_,i)=>pine(i*24,y+Math.sin(i*.48)*11,n*(.7+Math.sin(i*15)*.27),c)).join("");
-  return `<svg class="sky" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="none">
+  return `<svg class="sky" data-season="${season}" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="none">
     <defs>
       <linearGradient id="sky" x2="0" y2="1">${sky.map((c,i)=>`<stop offset="${i*.38}" stop-color="${c}"/>`).join("")}</linearGradient>
       <radialGradient id="halo"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffeba5" stop-opacity="0"/></radialGradient>
@@ -21,16 +29,18 @@ function scene(lit,weather,hour) {
     </defs>
     <rect width="720" height="338" fill="url(#sky)"/>
     <circle cx="338" cy="78" r="123" fill="url(#halo)" opacity="${night?.25:.76}"/>
-    <circle cx="338" cy="78" r="${night?19:31}" fill="#fff5d5" opacity="${wet?.22:1}"/>
+    <circle cx="338" cy="78" r="${night?19:31}" fill="#fff5d5" opacity="${wet || overcast?.22:1}"/>
     ${night?Array.from({length:35},(_,i)=>`<circle cx="${i*103%710}" cy="${i*41%111}" r="${i%2+.65}" fill="#fffae8"/>`).join(""):""}
     <g class="breeze" fill="#fff" opacity=".46"><path d="M208 109q36-9 85-9 24-31 63-13 22-4 42 17l-62 4Z"/><path d="M530 69q28-11 43-7 32-27 53 0 42 0 64 7Z"/></g>
+    ${overcast||wet?'<path class="breeze" fill="#eaf3fa" opacity=".58" d="M98 98Q151 50 202 78Q243 19 307 64Q349 42 407 95ZM434 48Q493 18 527 38Q576-10 668 44Z"/>':""}
     <path fill="#958c99" opacity=".44" d="M0 218 162 122 209 162 302 118l31 15 28-18 83 54 86-47 38 3 62-47 90 72v163H0Z"/>
     <path fill="#697e8a" opacity=".62" d="M0 235l100-86 76 41 130-40 92 43 90-26 48 20 130-89 54 14v166H0Z"/>
     <path fill="#486a71" d="M0 208Q118 164 299 207T720 142V330H0Z"/>
     <g opacity=".8">${grove(235,1.1,"#425f65")}</g>
     <path fill="#304e52" d="M0 257Q280 188 510 242L720 180V338H0Z"/>
     ${[247,279,377,430,478,511,558,605,663,693].map((x,i)=>pine(x,258,[2.5,3.55,2.4,2.9,3.55,2.72,3.25,2.05,3,3.95][i],"#274749")).join("")}
-    <path fill="${snow?"#dce4ec":night?"#27414b":"#718867"}" d="M0 298Q90 245 340 248L720 260V338H0Z"/>
+    ${!frost?[255,285,529,583,671].map((x,i)=>`<g transform="translate(${x} ${130-(i%3)*15})"><path d="M0 130V5" stroke="#483738" stroke-width="6"/><path d="M0 45Q-65 41-37-15Q-38-48 1-56Q38-60 37-19Q68 29 0 45" fill="${night?"#243449":season===3?["#ad4e31","#da843c","#efae4c"][i%3]:season===1?"#dfa4a3":"#437967"}"/><circle cx="-11" cy="-19" r="26" fill="#fff1ba" opacity=".26"/></g>`).join(""):""}
+    <path fill="${frost?"#dce4ec":night?"#27414b":season===3?"#b4844e":"#718867"}" d="M0 298Q90 245 340 248L720 260V338H0Z"/>
     <path fill="#193033" opacity=".65" d="M189 288 346 241 694 261 550 292Z"/>
     <g class="villa">
       <!-- Timber return wall and deep, sheltered entrance. -->
@@ -62,7 +72,7 @@ function scene(lit,weather,hour) {
       <path d="M285 131 385 97V142L285 168Z" fill="${night?"#545e76":"#c3baae"}"/>
       <path d="M285 168 385 142 410 168 307 181Z" fill="#403739" opacity=".88"/>
       <path d="M385 97 551 119V158L385 142Z" fill="url(#plaster)"/>
-      <path d="M285 131 385 97 551 119M552 130 683 143" stroke="${snow?"#fff":"#ffdeb1"}" stroke-width="${snow?7:2}" fill="none"/>
+      <path d="M285 131 385 97 551 119M552 130 683 143" stroke="${snow?"#fff":"#ffdeb1"}" stroke-width="${frost?7:2}" fill="none"/>
       <path d="M370 142H385V273L370 270Z" fill="url(#plaster)"/>
       <path d="M385 142 405 167V265L385 273Z" fill="url(#wood)"/>
       <path d="M386 265 511 260 524 270 382 278Z" fill="#c6ab91"/>
@@ -75,12 +85,13 @@ function scene(lit,weather,hour) {
       </g>
       <rect x="524" y="201" width="8" height="13" rx="1" fill="#273338"/>
     </g>
-    <path fill="${snow?"#c5d5e0":"#34544d"}" d="M0 248 Q206 204 369 297L221 338H0ZM490 338Q522 272 720 265V338Z"/>
-    <path fill="${snow?"#a3b9cd":"#233f40"}" d="M525 338Q598 270 720 285V338ZM0 306Q212 264 292 316L244 338H0Z"/>
+    <path fill="${frost?"#c5d5e0":season===3?"#865338":"#34544d"}" d="M0 248 Q206 204 369 297L221 338H0ZM490 338Q522 272 720 265V338Z"/>
+    <path fill="${frost?"#a3b9cd":season===3?"#654437":"#233f40"}" d="M525 338Q598 270 720 285V338ZM0 306Q212 264 292 316L244 338H0Z"/>
     ${[264,327,552,584,655].map((x,i)=>`<g transform="translate(${x} ${293+i%2*13})"><path d="M-23 0Q-16-26-5-7L-10-25 1-11 5-33 9-9Q29-25 23-1Z" fill="#5c7764"/><path d="M-6-12l-5-15M1-19l3-14M10-11l7-15" stroke="#b09cb8" stroke-linecap="round" stroke-width="4"/></g>`).join("")}
     ${pine(716,303,3.5,"#193439")}${pine(251,286,2.48,"#213938")}
+    ${weather==="fog"?'<rect width="720" height="338" fill="#dbe4ed" opacity=".36"/>':""}
     <rect width="720" height="338" fill="url(#haze)"/>
-    ${wet?`<g class="drops" stroke="#fff9" stroke-linecap="round" stroke-width="${snow?5:2}">${Array.from({length:65},(_,i)=>`<path d="M${i*59%720} ${i*83%420-70}${snow?"v1":"l-4 12"}"/>`).join("")}</g>`:""}
+    ${wet?`<g class="drops ${snow?"snow":""}" stroke="#fff9" stroke-linecap="round" stroke-width="${snow?5:2}">${Array.from({length:65},(_,i)=>`<path d="M${i*59%720} ${i*83%420-70}${snow?"v1":"l-4 12"}"/>`).join("")}</g>`:""}
   </svg>`;
 }
 
