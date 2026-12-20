@@ -3557,8 +3557,8 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.2.0"
-ANDROID_SHA256 = "2e9c3c26b9a7bc262cf6e5cfd085e02fc0192f9819ca9419cf3fc1d2d1d5f408"
+ANDROID_VERSION = "0.2.1"
+ANDROID_SHA256 = "58957187eb10bba13fd51a5774539fe2a944679736b12c5bf39082e152cf6756"
 
 
 @routes.get("/api/android/apk")

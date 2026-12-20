@@ -1,25 +1,27 @@
 // Original vector scenery. Layers move independently and reflect actual house state.
 function scene(lit,weather,hour) {
   const night=hour<6 || hour>=21 || weather==="clear-night";
-  const wet=/rain|pouring|lightning|snow/.test(weather);
+  const snow=weather.startsWith("snow"), wet=/rain|pouring|lightning|snow/.test(weather);
   const sky=night?["#1b243e","#585983","#f3ab8b"]:wet?["#92aabf","#c4d2dc","#f8dac1"]:["#a6cde2","#ffd4bc","#ffb279"];
   const pine=(x,y,n,c)=>`<g transform="translate(${x} ${y}) scale(${n})" fill="${c}">
     <path d="M-1 0v-12l-19 4 9-11-6 2 9-11-5 1 8-11-5 1L0-63l9 24-4-1 9 14-6-2 9 12-6-2 10 12-19-6V0Z"/>
     <path d="M0-57v43l16 5-11-12 8 2-11-11 7 1-7-12 4 1Z" fill="#121e2d" opacity=".23"/></g>`;
-  const grove=(y,n,c)=>Array.from({length:42},(_,i)=>pine(i*18,y+Math.sin(i*.48)*11,n*(.7+Math.sin(i*15)*.27),c)).join("");
-  return `<svg class="sky" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="xMaxYMid slice">
+  const grove=(y,n,c)=>Array.from({length:31},(_,i)=>pine(i*24,y+Math.sin(i*.48)*11,n*(.7+Math.sin(i*15)*.27),c)).join("");
+  return `<svg class="sky" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="none">
     <defs>
       <linearGradient id="sky" x2="0" y2="1">${sky.map((c,i)=>`<stop offset="${i*.38}" stop-color="${c}"/>`).join("")}</linearGradient>
       <radialGradient id="halo"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffeba5" stop-opacity="0"/></radialGradient>
       <linearGradient id="glass" x2=".8" y2="1"><stop stop-color="#3c545d"/><stop offset="1" stop-color="#1b2c33"/></linearGradient>
       <linearGradient id="warm" x2="0" y2="1"><stop stop-color="#ed823f"/><stop offset=".45" stop-color="#ffd18c"/><stop offset="1" stop-color="#ffad58"/></linearGradient>
       <linearGradient id="haze"><stop stop-color="${night?"#1b243e":"#ffeed9"}"/><stop offset=".5" stop-color="${night?"#202e46":"#fff0dd"}" stop-opacity="0"/></linearGradient>
-      <linearGradient id="roof" x2="1" y2=".2"><stop stop-color="#263844"/><stop offset="1" stop-color="#68727b"/></linearGradient>
-      <pattern id="wood" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#b46f45"/><path d="M0 0V6" stroke="#573f32" stroke-width="2"/></pattern>
+      <linearGradient id="plaster" x2=".95" y2=".2"><stop stop-color="${night?"#a5aac3":"#fff7e6"}"/><stop offset="1" stop-color="${night?"#707996":"#e6d7c6"}"/></linearGradient>
+      <linearGradient id="concrete" x2=".1" y2="1"><stop stop-color="${night?"#252b46":"#625e5e"}"/><stop offset="1" stop-color="${night?"#515872":"#bbb0a1"}"/></linearGradient>
+      <linearGradient id="beam" x2="0" y2="1"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffd59a" stop-opacity="0"/></linearGradient>
+      <pattern id="wood" width="7" height="8" patternUnits="userSpaceOnUse"><rect width="7" height="8" fill="${night?"#80503d":"#bf8354"}"/><path d="M1 0V8" stroke="#674638" stroke-width="2"/><path d="M3 0V8" stroke="#ffca87" opacity=".6"/></pattern>
     </defs>
     <rect width="720" height="338" fill="url(#sky)"/>
-    <circle cx="455" cy="112" r="141" fill="url(#halo)" opacity="${night?.25:.76}"/>
-    <circle cx="455" cy="112" r="41" fill="#fff5d5"/>
+    <circle cx="338" cy="78" r="123" fill="url(#halo)" opacity="${night?.25:.76}"/>
+    <circle cx="338" cy="78" r="${night?19:31}" fill="#fff5d5" opacity="${wet?.22:1}"/>
     ${night?Array.from({length:35},(_,i)=>`<circle cx="${i*103%710}" cy="${i*41%111}" r="${i%2+.65}" fill="#fffae8"/>`).join(""):""}
     <g class="breeze" fill="#fff" opacity=".46"><path d="M208 109q36-9 85-9 24-31 63-13 22-4 42 17l-62 4Z"/><path d="M530 69q28-11 43-7 32-27 53 0 42 0 64 7Z"/></g>
     <path fill="#958c99" opacity=".44" d="M0 218 162 122 209 162 302 118l31 15 28-18 83 54 86-47 38 3 62-47 90 72v163H0Z"/>
@@ -27,34 +29,58 @@ function scene(lit,weather,hour) {
     <path fill="#486a71" d="M0 208Q118 164 299 207T720 142V330H0Z"/>
     <g opacity=".8">${grove(235,1.1,"#425f65")}</g>
     <path fill="#304e52" d="M0 257Q280 188 510 242L720 180V338H0Z"/>
-    ${[274,318,350,662,693,725].map((x,i)=>pine(x,272,1.5+(i%3)*.65,"#253f43")).join("")}
-    <path fill="#64816e" d="M0 298Q90 245 340 248L720 260V338H0Z"/>
-    <path fill="#233e42" d="M226 295 462 255 691 258 552 302Z"/>
-    <path fill="#daaa76" d="M434 286 520 283 628 338H466L511 309Z"/>
+    ${[247,279,377,430,478,511,558,605,663,693].map((x,i)=>pine(x,258,[2.5,3.55,2.4,2.9,3.55,2.72,3.25,2.05,3,3.95][i],"#274749")).join("")}
+    <path fill="${snow?"#dce4ec":night?"#27414b":"#718867"}" d="M0 298Q90 245 340 248L720 260V338H0Z"/>
+    <path fill="#193033" opacity=".65" d="M189 288 346 241 694 261 550 292Z"/>
     <g class="villa">
-      <path d="M318 264V180l100-61 106 64v87Z" fill="url(#wood)"/>
-      <path d="M420 121 568 116 651 167 516 191Z" fill="url(#roof)"/>
-      <path d="M555 114V82h24v46Z" fill="#354553"/><path d="M555 82h8v36l-8-4Z" fill="#596069"/>
-      <path d="M510 182 641 161v100l-131 11Z" fill="#473f3a"/>
-      <path d="M332 254v-66l86-53 79 53v73Z" fill="url(#glass)"/>
-      <path class="windows" opacity="${lit?1:.14}" d="M332 254v-66l86-53 79 53v73Z" fill="url(#warm)"/>
-      <path d="M346 249v-30h35v34m58-10v-14h44v26M332 188l37-21-19 85h-18Z" fill="#654331" opacity=".45"/>
-      <path d="M332 193h165m-106-39v104m27-123v125m27-105v104m-84-83v81m111-86v88" fill="none" stroke="#27343b" stroke-width="5"/>
-      <path d="M300 190 418 112 530 185 659 162" fill="none" stroke="#182a33" stroke-width="14"/>
-      <path d="M296 185 418 104 534 178 659 154" fill="none" stroke="#fdd6aa" stroke-width="3"/>
-      <path d="M508 225 661 204v59l-153 10Z" fill="url(#wood)"/>
-      <path d="M532 220 638 207v52l-106 5Z" fill="url(#glass)"/>
-      <path class="windows" opacity="${lit?.95:.12}" d="M532 220 638 207v52l-106 5Z" fill="url(#warm)"/>
-      <path stroke="#27343b" stroke-width="5" d="M563 216v49m43-54v52"/>
-      <path fill="#f3cba4" d="M492 216 672 194v6l-180 25Z"/><path fill="#24323d" d="M492 223 672 198v10l-180 23Z"/>
-      <path fill="#efb17f" d="M303 260 516 264 674 253 661 260 516 272 291 266Z"/>
-      <path fill="#24343c" d="M291 266 516 272 661 260v13l-148 12-222-8Z"/>
-      <path stroke="#e6ab74" stroke-width="5" d="M365 277l114 4m-127 4 140 5m-155 3 166 4"/>
+      <!-- Timber return wall and deep, sheltered entrance. -->
+      <path d="M307 149 391 126V273L307 255Z" fill="url(#wood)"/>
+      <path d="M307 149 391 126V273L307 255Z" fill="#281f29" opacity=".36"/>
+      <path d="M332 174 346 171V230L332 228Z" fill="url(#glass)" stroke="#19282d" stroke-width="4"/>
+      <path d="M376 144 546 150 545 263 376 271Z" fill="url(#concrete)"/>
+      <path d="M380 156 410 168V265L380 273Z" fill="url(#wood)"/>
+      <path d="M413 173 437 174V230H413Z" fill="url(#glass)" stroke="#1b292d" stroke-width="5"/>
+      <path d="M441 164H482V266H441Z" fill="url(#wood)"/>
+      <path d="M479 193H508V265H479Z" fill="#1e282f"/><path d="M483 197V261H495V197Z" fill="#334048"/>
+      <path d="M488 222V240" stroke="#e8c298" stroke-width="2"/>
+      <path fill="#3c3a3b" d="M380 143 553 155 533 176 410 168Z"/>
+      <path fill="url(#plaster)" d="M508 168 561 163V267L508 268Z"/>
+      <path fill="#443d42" opacity=".33" d="M508 168 561 163V181L508 206Z"/>
+      <!-- Panoramic window with dark mullions, reflected sky and a warm interior. -->
+      <path d="M550 145 672 158V256L550 266Z" fill="url(#concrete)"/>
+      <path d="M557 180 634 182V253L557 258Z" fill="url(#glass)"/>
+      <path class="windows" opacity="${lit?.98:.05}" d="M557 180 634 182V253L557 258ZM414 175H435V228H414Z" fill="url(#warm)"/>
+      <path fill="#fcf0dc" opacity=".21" d="M559 181H590L566 256H559ZM607 183H623L598 255H586Z"/>
+      <path fill="#19282c" opacity=".51" d="M565 258V239H577V249H611V235H630V254Z"/>
+      <path d="M556 179 634 181V254L556 259ZM583 180V257M613 181V255" fill="none" stroke="#172930" stroke-width="5"/>
+      <path d="M656 177H672V256H656Z" fill="url(#wood)"/>
+      <!-- Two stepped flat parapets and the projecting white pier. -->
+      <path d="M536 129 683 143V172L536 163Z" fill="url(#plaster)"/>
+      <path d="M536 163 683 172 672 182 536 175Z" fill="#353638"/>
+      <path d="M632 133 653 135V263H632Z" fill="url(#plaster)"/>
+      <path d="M623 139 632 133V263L623 259Z" fill="${night?"#495370":"#aa9f94"}"/>
+      <path d="M285 131 385 97V142L285 168Z" fill="${night?"#545e76":"#c3baae"}"/>
+      <path d="M285 168 385 142 410 168 307 181Z" fill="#403739" opacity=".88"/>
+      <path d="M385 97 551 119V158L385 142Z" fill="url(#plaster)"/>
+      <path d="M285 131 385 97 551 119M552 130 683 143" stroke="${snow?"#fff":"#ffdeb1"}" stroke-width="${snow?7:2}" fill="none"/>
+      <path d="M370 142H385V273L370 270Z" fill="url(#plaster)"/>
+      <path d="M385 142 405 167V265L385 273Z" fill="url(#wood)"/>
+      <path d="M386 265 511 260 524 270 382 278Z" fill="#c6ab91"/>
+      <path d="M382 278 524 270V277L382 286Z" fill="#67605e"/>
+      <path d="M443 287 505 283 436 338H256Z" fill="${night?"#76707c":"#d4b597"}"/>
+      <path d="M413 295 494 292M369 307 480 303M313 323 461 318" stroke="#544a4a" opacity=".6" stroke-width="3"/>
+      <g class="windows" opacity="${lit||night?1:.16}">
+        <path d="M528 212 505 263H552Z" fill="url(#beam)"/><path d="M528 205 509 170H547Z" fill="url(#beam)"/>
+        <ellipse cx="451" cy="157" rx="6" ry="2" fill="#ffe5ab"/>
+      </g>
+      <rect x="524" y="201" width="8" height="13" rx="1" fill="#273338"/>
     </g>
-    <path fill="#234341" d="M0 248 Q210 212 361 338H0ZM539 338q72-78 181-73v73Z"/>
-    ${pine(707,310,3.8,"#193439")}${pine(656,314,1.41,"#1e4040")}${pine(270,305,1.7,"#213938")}
+    <path fill="${snow?"#c5d5e0":"#34544d"}" d="M0 248 Q206 204 369 297L221 338H0ZM490 338Q522 272 720 265V338Z"/>
+    <path fill="${snow?"#a3b9cd":"#233f40"}" d="M525 338Q598 270 720 285V338ZM0 306Q212 264 292 316L244 338H0Z"/>
+    ${[264,327,552,584,655].map((x,i)=>`<g transform="translate(${x} ${293+i%2*13})"><path d="M-23 0Q-16-26-5-7L-10-25 1-11 5-33 9-9Q29-25 23-1Z" fill="#5c7764"/><path d="M-6-12l-5-15M1-19l3-14M10-11l7-15" stroke="#b09cb8" stroke-linecap="round" stroke-width="4"/></g>`).join("")}
+    ${pine(716,303,3.5,"#193439")}${pine(251,286,2.48,"#213938")}
     <rect width="720" height="338" fill="url(#haze)"/>
-    ${wet?`<g class="drops" stroke="#fff9" stroke-width="2">${Array.from({length:80},(_,i)=>`<path d="M${i*59%720} ${i*83%420-70}l-4 12"/>`).join("")}</g>`:""}
+    ${wet?`<g class="drops" stroke="#fff9" stroke-linecap="round" stroke-width="${snow?5:2}">${Array.from({length:65},(_,i)=>`<path d="M${i*59%720} ${i*83%420-70}${snow?"v1":"l-4 12"}"/>`).join("")}</g>`:""}
   </svg>`;
 }
 

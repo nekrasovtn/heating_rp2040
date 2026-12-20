@@ -33,7 +33,7 @@ header .primary{background:var(--ink)!important}
 header .brand{width:44px;height:44px;border-radius:16px;background:#25323d}
 header .brand svg{width:100%;height:100%}
 .hero,article,.tools,.room-card,.summary,.dock,.settings{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shade);backdrop-filter:blur(var(--blur))}
-.hero{display:flex;isolation:isolate;position:relative;min-height:196px;overflow:hidden;padding:22px;align-items:stretch;color:#20303b;background:linear-gradient(140deg,#ffe4c9,#ffedd6);border:0}
+.hero{display:flex;isolation:isolate;position:relative;height:var(--scene-height,196px);overflow:hidden;padding:0 18px;align-items:stretch;color:#20303b;background:linear-gradient(140deg,#ffe4c9,#ffedd6);border:0}
 .sky{height:100%;position:absolute;right:0;top:0;z-index:-1;mask-image:linear-gradient(to right,transparent,#000 22%)}
 .hero.night{background:#1b243e;color:#fff4ea}
 .hero button{display:block;text-align:left;background:none;padding:0;color:inherit}
@@ -41,9 +41,9 @@ header .brand svg{width:100%;height:100%}
 .hero .skycopy{display:flex;flex-direction:column;justify-content:center;max-width:42%;align-items:start}
 .skycopy .row{font-size:13px;gap:5px}
 .skycopy .forecast{font-size:14px;max-width:185px;overflow-wrap:anywhere}
-.facts{justify-content:space-around;flex-wrap:wrap;gap:0;flex:1}
-.facts button{flex-direction:column;background:none;min-height:62px;padding:5px 10px;gap:1px;flex:1;border-radius:0}
-.facts button+button{border-left:1px solid var(--line)}
+.facts{justify-content:start;gap:0;flex:1}
+.facts button{flex-direction:column;background:none;border-radius:0}
+
 .facts .row{gap:4px;color:var(--muted);font-size:12px}
 .facts svg{width:15px;height:15px}
 .facts b{font-size:22px;letter-spacing:-.045em;font-weight:600}
@@ -179,14 +179,11 @@ dialog button{min-height:44px}
   .dock button{width:100%;min-height:70px}
 }
 @container(max-width:860px){
-  .summary{display:block;overflow:hidden}.hero{border-radius:0;min-height:178px}.sky{mask-image:linear-gradient(to right,transparent,#000 27%)}
-  .facts{padding:10px 0}.facts button{min-height:48px}
+  .summary{display:block;overflow:hidden}.hero{border-radius:0}.sky{mask-image:linear-gradient(to right,transparent,#000 27%)}
 }
 @container(max-width:535px){
   header{margin-bottom:16px}header .brand{display:none}
-  .hero{min-height:155px;padding:17px}.sky{width:100%;height:100%;mask-image:none}
   .hero .big{font-size:43px}.hero .skycopy{max-width:40%}.skycopy .forecast{font-size:12px}
-  .facts{padding:11px 0}.facts b{font-size:19px}.facts button{padding:0 6px}
   nav{padding:16px 0;gap:6px}nav button{padding:0 14px;min-height:36px;font-size:13px}
   .tools button{font-size:13px;padding:0 7px}.tools{gap:6px}
 }
@@ -385,15 +382,36 @@ button.reading b{color:var(--pop)}
 .shortcut input,.shortcut select{font-size:16px}
 .shortcut [role=status]{color:var(--pop)}
 .shortcut [role=status]:empty{display:none}
-/* One swipeable row regardless of the number of instruments. */
-.facts{min-width:0;flex-wrap:nowrap;justify-content:start;overflow-x:auto;scrollbar-width:thin;scroll-snap-type:x proximity}
-.facts button{flex:1 0 calc(100% / 3);min-width:0;scroll-snap-align:start;white-space:nowrap;padding-inline:3px}
+/* Keep two rows of metrics in the space of the original mobile banner. */
+.sky{height:100%;width:min(100%,calc(var(--scene-height,196px) * 2.85));mask-image:linear-gradient(to right,transparent,#000 29%)}
+.hero .skycopy{max-width:38%;position:relative;z-index:1}
+.hero .skycopy .big{font-size:clamp(34px,10.8cqi,53px);margin:4px 0}
+.hero .skycopy .forecast{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.hero button.house-open{position:absolute;inset:0 0 0 40%;border-radius:0}
+.house-open span{position:absolute;right:10px;top:9px;display:block;font-size:12px;line-height:24px;padding:0 10px;color:#21363e;background:#fff9eff0;border-radius:20px;box-shadow:0 2px 6px #2136391a}
+.night .house-open span{background:#121d34cb;color:#fff4ea}
+.facts{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;min-width:0;padding:1px 0}
+.fact-page{flex:0 0 100%;min-width:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));scroll-snap-align:start}
+.fact-page.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fact-page.cols-1{grid-template-columns:1fr}
+.facts button{min-width:0;min-height:44px;padding:1px 3px;gap:0;white-space:nowrap;position:relative}
 .facts button>*{max-width:100%;overflow:hidden;text-overflow:ellipsis}
-.facts:has(>:nth-child(4)){scroll-snap-type:x mandatory}
-@container(max-width:350px){.facts .row{font-size:11px}}
-@container(max-width:308px){.facts .row svg{display:none}}
-.page .facts b{font-size:clamp(14px,4.5cqi,18px)}
-@media(max-width:600px){.hero{min-height:136px;padding-block:12px}.facts{padding-block:7px;scrollbar-width:none}}
+.cols-3 button:not(:nth-child(3n+1)):before,.cols-2 button:nth-child(even):before{content:"";position:absolute;inset:16% auto 16% 0;width:1px;background:var(--line)}
+.facts .row{font-size:clamp(11px,3.2cqi,13px)}
+.facts b{font-size:clamp(14px,4.6cqi,19px);font-weight:620}
+.facts svg{width:13px;height:13px;flex-shrink:0}
+.house-report h3{margin:18px 0 4px;color:var(--muted);font-size:13px}
+.house-report h3:first-child{margin-top:0}
+.house-report button{display:grid;grid-template-columns:22px minmax(0,1fr) auto 12px;gap:10px;align-items:center;width:100%;text-align:left;background:none;padding:10px 0;border-radius:0;border-bottom:1px solid var(--line);font-size:15px}
+.house-report button small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;margin-top:3px}
+.house-report button svg{color:var(--pop)}
+@container(max-width:860px){.hero{--scene-height:168px}}
+@container(max-width:535px){
+  .hero{--scene-height:108px;padding-inline:14px}
+  .sky{mask-image:linear-gradient(to right,transparent,#000 20%)}
+  .hero .skycopy .row,.hero .skycopy .forecast{font-size:12px}
+}
+@container(max-width:310px){.facts .row svg{display:none}.hero{padding-inline:10px}}
 .measurements{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:18px 0}
 .measurements>*{display:grid;gap:4px;padding:14px;align-content:start;justify-content:stretch;overflow-wrap:anywhere;border-radius:18px;background:var(--chip);text-align:left}
 .measurements b{font-size:22px;font-weight:550;letter-spacing:-.04em}

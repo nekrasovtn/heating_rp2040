@@ -1,6 +1,6 @@
 # Мой дом для Android
 
-Тестовая версия 0.2.0, пакет `ru.boilernaya.home.dev`. Нужны Android 8 (API 26)
+Тестовая версия 0.2.1, пакет `ru.boilernaya.home.dev`. Нужны Android 8 (API 26)
 или новее и актуальный Android System WebView. Приложение совместимо с установленным
 HA Companion и не заменяет его. Инструкция по установке — в [документации](../boilernaya/DOCS.md).
 

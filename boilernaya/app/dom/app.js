@@ -129,6 +129,7 @@ const symbols = {
   media_player:"M4 14v-3a8 8 0 0 1 16 0v3M4 13h4v7H6q-2 0-2-2zm16 0h-4v7h2q2 0 2-2z",
   sun:"M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
   weather:"M5 12a6 6 0 0 1 11-5M4 18a3 3 0 1 1 1-6 5 5 0 0 1 10-1 4 4 0 1 1 2 7z",
+  energy:"M14 2 4 14H11L10 22 20 10H13Z",
   sensor:"M3 5v15h18M6 15l4-6 4 3 6-8",
   tune:"M4 7h6m4 0h6M4 17h10m4 0h2M10 5h4v4h-4zM14 15h4v4h-4z",
   drag:"M7 8h10M7 12h10M7 16h10",resize:"M5 19 19 5M12 19h7v-7",
@@ -284,7 +285,7 @@ class DomApplication extends HTMLElement {
       const r=this.sheet.getBoundingClientRect();
       if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)this.dismiss();
     });
-    this.sheet.addEventListener("close",()=>{if(this.sheet.open)return;this.modal=null;this.parentDevice=null;this.sheet.replaceChildren();this.render();});
+    this.sheet.addEventListener("close",()=>{if(this.sheet.open)return;this.modal=null;this.parentDevice=null;this.fromSummary=false;this.sheet.replaceChildren();this.render();});
   }
 
   configure(config){
@@ -585,39 +586,103 @@ class DomApplication extends HTMLElement {
   }
   hero(){
     const states=this.h.states,ids=this.watched.slice();
+    const {H={},B={}}=this.plantConfig?.maps||{};
     const groups=ids.filter(id=>pluginTypes.has(domainOf(id)) || domainOf(id)==="sensor").map(id=>this.measurements(id));
     const find=key=>groups.map(g=>g.get(key)).filter(Boolean);
-    const air=["aqi","pm25","quality","carbon_dioxide","pm10"].map(k=>find(k)[0]).find(Boolean);
-    const filter=find("filter").filter(v=>v.unit==="%").sort((a,b)=>a.n-b.n)[0]||find("days").sort((a,b)=>a.n-b.n)[0];
-    const humid=find("humidity")[0];
+    const watch=id=>{
+      if(id && !this.monitored.has(id)){this.monitored.add(id);this.watched.push(id);}
+      return id;
+    };
+    watch(this.weather);
     const weather=available(states[this.weather])?this.weather:ids.find(id=>domainOf(id)==="weather" && available(states[id]));
-    if(weather && !this.watched.includes(weather))this.watched.push(weather);
     const wa=states[weather]?.attributes;
-    const houseTemp=this.plantConfig?.maps?.H?.["sensor/K8 Дом: средняя температура"];
-    const temp=(numeric(states[houseTemp]) && ids.includes(houseTemp) && houseTemp) || ids.find(id=>numeric(states[id]) && /дом.*темпер|темпер.*дом/i.test(this.nameOf(id))) ||
-      ids.find(id=>numeric(states[id]) && states[id].attributes.device_class==="temperature" && !this.plants.heat?.ids.includes(id));
+    const houseTemp=watch(H["sensor/K8 Дом: средняя температура"]);
+    const indoor=numeric(states[houseTemp])?houseTemp:ids.find(id=>numeric(states[id]) && /дом.*темпер|темпер.*дом/i.test(this.nameOf(id)));
+    const roomTemp=find("temperature").find(m=>["climate","fan","air_purifier"].includes(domainOf(m.source)));
+    const temp=indoor || ids.find(id=>numeric(states[id]) && states[id].attributes.device_class==="temperature" &&
+      !this.plants.heat?.ids.includes(id) && !/улиц|наруж|outdoor|outside/i.test(id+" "+this.nameOf(id))) || roomTemp?.source;
+    const degrees=temp && (temp===roomTemp?.source?roomTemp.n:states[temp].state);
     const lights=ids.filter(id=>domainOf(id)==="light"&&available(states[id]));
-
     const windows=ids.filter(id=>["door","window","opening"].includes(states[id]?.attributes.device_class) && available(states[id]));
-    const metric=(id,glyph,title,value)=>`<button title="${esc(this.nameOf(id))}" data-details="${esc(id)}"><span class="row">${icon(glyph)}${esc(title)}</span><b>${esc(value)}</b></button>`;
     const count=group=>group.filter(id=>states[id]?.state==="on").length;
-    const facts=[
-      temp && wa?.temperature!=null?metric(temp,"climate","Дома",fmt(states[temp].state)+"°"):"",
-      air?metric(air.source,"fan",air.label,air.display):"",
-      filter?metric(filter.source,"cycle",filter.label,filter.display):"",
-      humid?metric(humid.source,"humidity","Влажность",humid.display):"",
-      lights.length?metric(lights.find(id=>states[id]?.state==="on")||lights[0],"light","Свет",count(lights)+" / "+lights.length):"",
-      windows.length?metric(windows.find(id=>states[id]?.state==="on")||windows[0],"cover","Открыто",count(windows)):""
-    ].filter(Boolean).join("");
-    const hour=new Date().getHours(), dark=hour<6 || hour>=21 || states[weather]?.state==="clear-night";
+    const hour=new Date().getHours(),dark=hour<6 || hour>=21 || states[weather]?.state==="clear-night";
     const primary=wa?.temperature!=null?weather:temp;
+    const metrics=[];
+    const add=(section,id,glyph,label,value)=>{
+      if(id && value!=null)metrics.push({section,id,glyph,label,value:String(value)});
+    };
+    const number=(section,id,glyph,label,unit)=>{
+      if(!numeric(states[watch(id)]))return;
+      const [n,u]=plantReading([label,id,unit],states);
+      add(section,id,glyph,label,n+(/^°|^%/.test(u)?"":" ")+u);
+    };
+    const climate="Климат",water="Вода и фильтры",energy="Энергия",equipment="Устройства";
+    const climateKeys=["aqi","pm25","quality","carbon_dioxide","pm10","volatile_organic_compounds"];
+    const air=climateKeys.map(key=>find(key)[0]).filter(Boolean);
+    const filters=find("filter").filter(v=>v.unit==="%").sort((a,b)=>a.n-b.n);
+    const days=find("days").sort((a,b)=>a.n-b.n);
+    const humid=find("humidity")[0];
+    const linked=(m,glyph,section=climate)=>{if(m)add(section,m.source,glyph,m.label,m.display);};
+    const indoorMetric=()=>add(climate,temp,"climate","В доме",fmt(degrees)+"°");
+    if(temp && primary!==temp)indoorMetric();
+    linked(humid,"humidity");
+    linked(air[0],"fan");
+    linked(filters[0]||days[0],"cycle",water);
+    number(energy,B.house_power,"energy","Мощность","кВт");
+    number(climate,this.plants.vent?.links.flow,"fan","Вентиляция","м³/ч");
+    number(water,this.plants.heat?.links.tank,"climate","Бойлер","°");
+    number(water,this.plants.soft?.links.salt,"salt","Соль","%");
+    for(const [list,glyph,label] of [[lights,"light","Свет"],[windows,"cover","Открыто"]]){
+      if(list.length)add(equipment,list.find(id=>states[id].state==="on")||list[0],glyph,label,count(list)+" / "+list.length);
+    }
+    for(const m of air.slice(1))linked(m,"fan");
+    for(const m of [...filters,...days].slice(1)){
+      if(!metrics.some(v=>v.id===m.source && v.label===m.label))linked(m,"cycle",water);
+    }
+    number(water,this.plants.ox?.links.resource,"cycle","Оксидайзер","%");
+    number(water,this.plants.soft?.links.resource,"cycle","Умягчитель","%");
+    number(water,B.water_ox_day,"humidity","Вода за день","л");
+    number(water,B.septic_day,"humidity","Септик за день","л");
+    number(energy,B.house_kwh_day,"energy","За день","кВт·ч");
+    number(energy,B.house_rub_day,"energy","Расходы за день","₽");
+    number(energy,Object.entries(H).find(([key])=>key.startsWith("sensor/K4 Дом: теряет сейчас"))?.[1],"home","Дом теряет","кВт");
+    number("Отопление",this.plants.heat?.links.supply,"climate","Подача","°");
+    number("Отопление",this.plants.heat?.links.returnLine,"climate","Обратка","°");
+    const pages=[];
+    for(let i=0;i<metrics.length;i+=6){
+      const items=metrics.slice(i,i+6);
+      const columns=items.length===4?2:Math.min(3,items.length);
+      pages.push(`<div class="fact-page cols-${columns}">${items.map(m=>
+        `<button title="${esc(this.nameOf(m.id))}" data-details="${esc(m.id)}">
+          <span class="row">${icon(m.glyph)}${esc(m.label)}</span><b>${esc(m.value)}</b></button>`).join("")}</div>`);
+    }
+    if(temp && primary===temp)indoorMetric();
+    if(wa?.temperature!=null)add("На улице",weather,"weather",this.status(states[weather]),fmt(wa.temperature)+(wa.temperature_unit||"°"));
+    if(wa?.wind_speed!=null)add("На улице",weather,"fan","Ветер",fmt(wa.wind_speed)+" "+(wa.wind_speed_unit||""));
+    if(wa?.humidity!=null)add("На улице",weather,"humidity","Влажность",fmt(wa.humidity)+"%");
+    this.summaryMetrics=metrics;
+    if(this.modal==="summary")this.showSummary(true);
+    const clock=new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"});
     return `<section class="summary"><div class="hero ${dark?"night":""}">${scene(count(lights)>0,states[weather]?.state||"",hour)}
       ${primary?`<button class="skycopy" data-details="${esc(primary)}">
       <span class="row">${icon(primary===weather?"weather":"climate")}${primary===weather?"На улице":"В доме"}</span>
-      <span class="big">${fmt(primary===weather?wa.temperature:states[temp].state)}°</span>
+      <span class="big">${fmt(primary===weather?wa.temperature:degrees)}°</span>
       <span class="forecast">${esc(primary===weather?this.status(states[weather]):this.roomName(this.roomOf(temp)))}</span></button>`:
-      `<div class="skycopy"><span class="big">${new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"})}</span></div>`}
-      </div>${facts?`<div class="facts">${facts}</div>`:""}</section>`;
+      `<div class="skycopy"><span class="big">${clock}</span></div>`}
+      ${metrics.length?`<button data-ui="summary" class="house-open" aria-label="Все показатели дома"><span>Все ${metrics.length} ›</span></button>`:""}
+      </div>${pages.length?`<div class="facts" aria-label="Показатели дома">${pages.join("")}</div>`:""}</section>`;
+  }
+  showSummary(update=false){
+    if(!update)this.showSheet("summary","Состояние дома",'<div class="house-report"></div>');
+    const root=this.sheet.querySelector(".house-report");
+    if(!root)return;
+    const groups=new Map();
+    for(const m of this.summaryMetrics){
+      if(!groups.has(m.section))groups.set(m.section,[]);
+      groups.get(m.section).push(`<button data-reading="${esc(m.id)}">${icon(m.glyph)}
+        <span>${esc(m.label)}<small>${esc(this.nameOf(m.id))}</small></span><b>${esc(m.value)}</b>›</button>`);
+    }
+    patchHTML(root,[...groups].map(([title,items])=>`<h3>${title}</h3>${items.join("")}`).join("")||"Нет доступных показаний");
   }
   inspect(id,update=false){
     const s=this.h.states[id],a=s?.attributes||{};
@@ -626,7 +691,7 @@ class DomApplication extends HTMLElement {
       this.period=24;
       this.showSheet("device",this.nameOf(id),'<div class="inspect"></div>');
     }
-    if(!update && this.parentDevice)this.sheet.querySelector(".spread button").outerHTML=btn("close","back","К устройству");
+    if(!update && (this.parentDevice || this.fromSummary))this.sheet.querySelector(".spread button").outerHTML=btn("close","back",this.fromSummary?"К сводке":"К устройству");
     const root=this.sheet.querySelector(".inspect");
     if(!root || root.querySelector("input:active,select:focus"))return;
     if(!this.watched.includes(id))this.watched.push(id);
@@ -951,6 +1016,10 @@ class DomApplication extends HTMLElement {
       const parent=this.parentDevice;
       this.parentDevice=null;
       return this.inspect(parent);
+    }
+    if(this.modal==="device" && this.fromSummary){
+      this.fromSummary=false;
+      return this.showSummary();
     }
     const frame=this.sheet.querySelector("iframe[data-updates]");
     const back=frame?.contentDocument?.querySelector("[data-service-back]");
@@ -1415,7 +1484,9 @@ class DomApplication extends HTMLElement {
       if(this.modal==="confirm" && p.links[action]===this.confirmEntity)return this.command(this.confirmEntity,"press",{});
     }
     if(button.dataset.plant && !this.draft)return this.showEquipment(button.dataset.plant);
-    if(button.dataset.reading && ["equipment","device"].includes(this.modal)){
+    if(ui==="summary" && !this.draft)return this.showSummary();
+    if(button.dataset.reading && ["summary","equipment","device"].includes(this.modal)){
+      if(this.modal==="summary")this.fromSummary=true;
       if(this.modal==="device")this.parentDevice=this.inspectId;
       return this.inspect(button.dataset.reading);
     }
