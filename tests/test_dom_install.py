@@ -11,6 +11,21 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "boile
 
 
 class DomInstall(unittest.IsolatedAsyncioTestCase):
+    async def test_developer_android_build(self):
+        with patch.object(server, "update_channel", return_value="beta"):
+            self.assertIsNone(server.dom_status()["android"])
+            with self.assertRaises(server.web.HTTPNotFound):
+                await server.android_download(None)
+        with patch.object(server, "update_channel", return_value="developer"):
+            info = server.dom_status()["android"]
+            response = await server.android_download(None)
+            self.assertIn(info["version"], response.headers["Content-Disposition"])
+            self.assertEqual(response.content_type, "application/vnd.android.package-archive")
+            self.assertTrue(response.body.startswith(b"PK"))
+            with patch.object(server, "ANDROID_SHA256", "invalid"):
+                with self.assertRaises(server.web.HTTPServiceUnavailable):
+                    await server.android_download(None)
+
     async def test_install_upgrade_and_restore(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

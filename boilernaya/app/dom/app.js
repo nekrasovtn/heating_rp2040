@@ -22,7 +22,8 @@ const STATE = {
   locked:"Заперт",unlocked:"Открыт",heat:"Отопление",cool:"Охлаждение",auto:"Авто",
 };
 const ALL = "*";
-const androidWebView=/Android/i.test(navigator.userAgent) &&
+const nativeHome=location.pathname==="/boilernaya-android/index.html" && /BoilernayaAndroid\//.test(navigator.userAgent);
+const androidWebView=!nativeHome && /Android/i.test(navigator.userAgent) &&
   (!!window.externalApp || !!window.externalAppV2 || /; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent));
 const iosCompanion=(/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1)) &&
   (!!window.webkit?.messageHandlers?.externalBus || /Home Assistant|HomeAssistant/i.test(navigator.userAgent));
@@ -517,7 +518,9 @@ class DomApplication extends HTMLElement {
     return `<div class="settings">
       ${this.h.user?.is_admin?`<button data-ui="edit">${icon("edit")} Раскладка устройств</button>
       <button data-ui="appearance">${icon("tune")} Оформление и анимации</button>`:""}
-      <button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>
+      ${nativeHome?`<button data-ui="server">${icon("home")} Подключение к серверу</button>
+      <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
+        `<button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>`}
       ${this.h.user?.is_admin?`<button data-ui="updates">${icon("cycle")} Обновление компонентов</button>`:""}
       ${androidWebView || iosCompanion?`<button data-ui="install">${icon("rooms")} На экран Домой</button>`:
         !this.installed && this.cfg.standalone?`<button data-ui="install">${icon("add")} На главный экран</button>`:""}
@@ -1258,6 +1261,21 @@ class DomApplication extends HTMLElement {
     if(button.dataset.period){this.period=+button.dataset.period;this.inspect(this.inspectId,true);return this.loadHistory();}
     if(ui==="rooms")return this.navigate("rooms");
 
+    if(ui==="server" && nativeHome)return location.assign("./settings");
+    if(ui==="licenses" && nativeHome){
+      const files=["THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt"];
+      this.showSheet("about","Мой дом",`<p>Бойлерная · Android ${esc(navigator.userAgent.split("BoilernayaAndroid/").pop())}</p>
+        <small>Независимый клиент для Home Assistant. Интерфейс работает в Android System WebView.</small>
+        <p>Подключение · ${esc(location.origin)}</p>
+        <h3>Сторонние компоненты</h3>
+        ${["Список библиотек","Home Assistant WebSocket","Шрифт Inter","Kotlin · Apache 2.0","Kotlin · авторы"].map((n,i)=>
+          `<details><summary>${n}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" data-license="${i}"></pre></details>`).join("")}`);
+      for(const field of this.sheet.querySelectorAll("[data-license]")){
+        fetch(files[field.dataset.license]).then(r=>r.text()).then(t=>field.textContent=t)
+          .catch(()=>field.textContent="Файл недоступен");
+      }
+      return;
+    }
     if(ui==="logout")return this.h.logout();
     if(ui==="find")return this.picker(false);
     if(ui==="choose" && !this.draft)return this.inspect(entity);

@@ -1,0 +1,4 @@
+-keep class ru.boilernaya.home.HomeActivity extends android.app.Activity { public <init>(); }
+-keepattributes *Annotation*,InnerClasses,EnclosingMethod
+-dontwarn org.jetbrains.annotations.**
+-dontwarn java.lang.ClassValue

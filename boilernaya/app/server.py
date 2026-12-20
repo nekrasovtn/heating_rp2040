@@ -3556,9 +3556,33 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
     return b"\n".join(source)
 
 
+ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
+ANDROID_VERSION = "0.1.0"
+ANDROID_SHA256 = "3f1c975e7d2687fc6e413ebdf87fd477e89a523be9a4d5e503a495efdbc7f29d"
+
+
+@routes.get("/api/android/apk")
+async def android_download(_req):
+    """Offer the signed build only through the developer add-on's HA ingress."""
+    if update_channel() != "developer" or not os.path.isfile(ANDROID_APK):
+        raise web.HTTPNotFound()
+    with open(ANDROID_APK, "rb") as stream:
+        package = stream.read()
+    if hashlib.sha256(package).hexdigest() != ANDROID_SHA256:
+        raise web.HTTPServiceUnavailable(text="Контрольная сумма APK не совпадает. Обновите Бойлерную.")
+    return web.Response(body=package, content_type="application/vnd.android.package-archive", headers={
+        "Content-Disposition": f'attachment; filename="moy-dom-{ANDROID_VERSION}.apk"',
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
 def dom_status() -> dict:
     folder = os.path.join(CARDS_DIR, "dom")
-    return {"installed": all(os.path.isfile(os.path.join(folder, f)) for f in (*DOM_PUBLIC, "house.js")),
+    android = None
+    if update_channel() == "developer" and os.path.isfile(ANDROID_APK):
+        android = {"version": ANDROID_VERSION, "sha256": ANDROID_SHA256}
+    return {"android": android, "installed": all(os.path.isfile(os.path.join(folder, f)) for f in (*DOM_PUBLIC, "house.js")),
             "url": "/local/boilernaya/dom/index.html", "backups": list_backups("dom")}
 
 

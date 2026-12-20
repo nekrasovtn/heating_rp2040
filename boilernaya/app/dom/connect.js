@@ -5,10 +5,11 @@
   const enter = document.querySelector("#enter"), forget = document.querySelector("#forget");
   const key = "boilernaya.dom.session";
   const here = location.origin + location.pathname;
+  const androidClient=location.pathname==="/boilernaya-android/index.html" && /BoilernayaAndroid\//.test(navigator.userAgent);
   let auth, connection;
-  if ("serviceWorker" in navigator && isSecureContext)
+  if (!androidClient && "serviceWorker" in navigator && isSecureContext)
     navigator.serviceWorker.register("./worker.js").catch(()=>{});
-  app.installed=matchMedia("(display-mode: standalone)").matches || navigator.standalone===true;
+  app.installed=androidClient || matchMedia("(display-mode: standalone)").matches || navigator.standalone===true;
   window.addEventListener("appinstalled",()=>{
     app.installPrompt=null;
     app.installed=true;
@@ -28,13 +29,28 @@
     }
     app.refresh();
   });
-  if(app.androidLaunchLink){
+  if(androidClient){
+    const settings=document.createElement("button");
+    settings.textContent="Изменить адрес сервера";
+    settings.style.cssText="background:transparent;color:inherit";
+    settings.onclick=()=>location.assign("./settings");
+    launch.append(settings);
+    window.domBack=()=>{
+      if(app.hidden)return "server";
+      if(app.sheet?.open)app.dismiss();
+      else if(app.draft)app.page.querySelector('[data-ui="cancel"]')?.click();
+      else if(app.view!=="home" || app.favorites || app.room!=="*")app.navigate("home");
+      else return "home";
+      return "handled";
+    };
+  }else if(app.androidLaunchLink){
     const link=app.androidLaunchLink();
     if(link)launch.insertAdjacentHTML("beforeend",link);
   }
   const saveTokens = data => data ? localStorage.setItem(key,JSON.stringify(data)) : localStorage.removeItem(key);
   async function logout() {
     connection?.close();
+    if(androidClient)sessionStorage.setItem("dom.loggedOut","1");
     saveTokens(null);
     try { await auth?.revoke(); } finally { location.replace(here); }
   }
@@ -50,6 +66,7 @@
   }
   async function start(){
     enter.hidden=forget.hidden=true;
+    if(androidClient)sessionStorage.removeItem("dom.loggedOut");
     document.querySelector("#message").textContent="Подключаемся к дому…";
     const timeout=setTimeout(()=>promptUser("Дом долго не отвечает. Проверьте подключение к сети.",true),12000);
     try {
@@ -84,6 +101,6 @@
     }
   }
   if(!window.HAWS || !customElements.get("dom-application"))promptUser("Файлы приложения не загрузились.",true);
-  else if(localStorage.getItem(key) || new URLSearchParams(location.search).has("auth_callback"))start();
+  else if((androidClient && !sessionStorage.getItem("dom.loggedOut")) || localStorage.getItem(key) || new URLSearchParams(location.search).has("auth_callback"))start();
   else promptUser("Войдите под своей учётной записью, чтобы управлять устройствами дома.");
 })();
