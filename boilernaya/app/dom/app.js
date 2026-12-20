@@ -24,11 +24,55 @@ const STATE = {
 const ALL = "*";
 const androidWebView=/Android/i.test(navigator.userAgent) &&
   (!!window.externalApp || !!window.externalAppV2 || /; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent));
-// Never pass a login callback, session or an ingress path to the external browser.
 const homePath="/local/boilernaya/dom/index.html";
-const chromeIntent=`intent://${location.host}${homePath}#Intent;scheme=${location.protocol.slice(0,-1)};package=com.android.chrome;action=android.intent.action.VIEW;end`;
-function chromeLink(){
-  return `<a class="link primary" href="${esc(chromeIntent)}">${icon("browser")} Открыть в Chrome ↗</a>`;
+const dashboardPath="/boilernaya-home/overview";
+const widgetPrefix="boilernaya_dom_android_";
+const isPhoneService=key=>/^mobile_app_[a-z0-9_]+$/.test(key);
+const isLauncher=id=>id.startsWith("script."+widgetPrefix);
+
+function openCompanionSettings(){
+  const payload={type:"config_screen/show"};
+  try{
+    if(window.externalAppV2?.postMessage)
+      window.externalAppV2.postMessage(JSON.stringify({type:"externalBus",payload}));
+    else if(window.externalApp?.externalBus)window.externalApp.externalBus(JSON.stringify(payload));
+    else return false;
+    return true;
+  }catch{return false;}
+}
+
+function sameConfig(a,b){
+  if(a===b)return true;
+  if(!a || !b || typeof a!=="object" || typeof b!=="object" || Array.isArray(a)!==Array.isArray(b))return false;
+  return Object.keys(a).length===Object.keys(b).length &&
+    Object.keys(b).every(key=>Object.hasOwn(a,key) && sameConfig(a[key],b[key]));
+}
+
+// The Companion action widget accepts flat fields. A named HA script holds the
+// nested command and chooses one phone. Never run the script during setup.
+async function prepareWidget(h,phone){
+  if(!h.user?.is_admin || !isPhoneService(phone))throw new Error("Выберите телефон под учётной записью администратора.");
+  const services=await h.callWS({type:"get_services"});
+  if(!Object.hasOwn(services.notify||{},phone))throw new Error("Телефон больше не зарегистрирован в HA.");
+  const key=widgetPrefix+phone.slice("mobile_app_".length);
+  const path="/api/config/script/config/"+key;
+  const action="script."+key;
+  const script={
+    alias:"Мой дом · "+phone.slice("mobile_app_".length).replaceAll("_"," "),icon:"mdi:home-variant",mode:"single",
+    sequence:[{action:"notify."+phone,data:{message:"command_webview",data:{command:dashboardPath,ttl:0,priority:"high"}}}]
+  };
+  const existing=await h.fetchWithAuth(path,{cache:"no-store"});
+  if(existing.status===404 && !services.script?.[key] && !h.states[action]){
+    const response=await h.fetchWithAuth(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(script)});
+    if(!response.ok || (await response.json()).result!=="ok")throw new Error("HA не сохранил сценарий. Проверьте права и настройки сценариев.");
+  }else if(existing.ok){
+    const old=await existing.json();
+    if(!sameConfig(old,script))
+      throw new Error("Имя занято другим сценарием. Он сохранён без изменений. Используйте закреплённый ярлык.");
+  }else throw new Error("Не удалось проверить существующий сценарий. Изменения не внесены.");
+  if(existing.ok && !services.script?.[key])
+    throw new Error("Сценарий сохранён, но ещё недоступен. Проверьте раздел «Сценарии» в HA.");
+  return action;
 }
 const esc = value => String(value ?? "").replace(/[&<>"']/g, char =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
@@ -45,7 +89,6 @@ const available = s => s && s.state !== "unavailable" &&
   (s.state !== "unknown" || ["button","input_button","scene","script"].includes(domainOf(s.entity_id||"")));
 const numeric = s => available(s) && s.state !== "" && Number.isFinite(Number(s.state));
 const symbols = {
-  browser:"M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1",
   cycle:"M4 10a8 8 0 0 1 14-4l2 3M20 4v5h-5M20 14a8 8 0 0 1-14 4l-2-3M4 20v-5h5",
   salt:"M5 6h14l-1 15H6zM4 3h16v3H4zM9 13h6m-3-3v6",
   rooms:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -279,7 +322,7 @@ class DomApplication extends HTMLElement {
     const priority=["light","climate","vacuum","fan","switch","humidifier","media_player","cover","sensor","weather","scene","input_boolean","binary_sensor","air_purifier","lock","camera","water_heater"];
     for(const [id,s] of Object.entries(states)){
       const reg=this.entities[id], type=domainOf(id);
-      if(!priority.includes(type) || reg?.hidden || reg?.hidden_by || reg?.entity_category || system.includes(id) || covered.has(id))continue;
+      if(isLauncher(id) || !priority.includes(type) || reg?.hidden || reg?.hidden_by || reg?.entity_category || system.includes(id) || covered.has(id))continue;
       if(type==="sensor" && !SENSORS.has(s.attributes?.device_class))continue;
       if(type==="binary_sensor" && !["window","door","motion","smoke","moisture","opening"].includes(s.attributes?.device_class))continue;
       const room=this.roomOf(id);
@@ -404,7 +447,7 @@ class DomApplication extends HTMLElement {
       <div class="grid" style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
       ${list.length?"":`<div class="blank"><h2>Пока нет устройств</h2><p>Выберите устройства, которые хотите видеть на экране.</p>${admin?'<button data-ui="edit">Настроить обзор</button>':""}</div>`}`;
     const key=[this.view,this.room,this.favorites,edit].join("/");
-    const offer=this.cfg.standalone && this.installPrompt && !this.installDismissed && !this.installed && this.view==="home" && !edit?
+    const offer=!androidWebView && this.cfg.standalone && this.installPrompt && !this.installDismissed && !this.installed && this.view==="home" && !edit?
       `<aside class="install-offer"><button data-ui="install">${icon("add")} Установить «Мой дом»</button>
        ${btn("dismiss-install","close","Скрыть предложение")}</aside>`:"";
     const markup=header+offer+(this.offline?'<div class="offline">Восстанавливаем связь с домом. Показаны последние данные.</div>':"")+body;
@@ -449,7 +492,7 @@ class DomApplication extends HTMLElement {
     }).join("")}</div>`;
   }
   scenes(){
-    const ids=Object.keys(this.h.states).filter(k=>["scene","script"].includes(domainOf(k)));
+    const ids=Object.keys(this.h.states).filter(k=>!isLauncher(k) && ["scene","script"].includes(domainOf(k)));
     this.watched.push(...ids);
     if(!ids.length)return '<div class="blank"><h2>Нет сценариев</h2><p>Здесь появятся ваши сцены и скрипты Home Assistant.</p></div>';
     return `<div class="scenes">${ids.map((k,i)=>`<button data-ui="confirm" data-entity="${esc(k)}" style="--n:${i}" ${!available(this.h.states[k])||this.offline?"disabled":""}>${icon("scene")}<strong>${esc(this.nameOf(k))}</strong><small>${domainOf(k)==="scene"?"Сцена":"Скрипт"}</small></button>`).join("")}</div>`;
@@ -459,8 +502,8 @@ class DomApplication extends HTMLElement {
       ${this.h.user?.is_admin?`<button data-ui="edit">${icon("edit")} Раскладка устройств</button>
       <button data-ui="appearance">${icon("tune")} Оформление и анимации</button>`:""}
       <button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>
-      ${androidWebView && (this.cfg.standalone || this.cfg.linked)?chromeLink():""}
-      ${!this.installed && (this.cfg.standalone || (this.cfg.linked && androidWebView))?`<button data-ui="install">${icon("add")} На главный экран</button>`:""}
+      ${androidWebView?`<button data-ui="install">${icon("rooms")} Виджет и ярлык HA</button>`:
+        !this.installed && this.cfg.standalone?`<button data-ui="install">${icon("add")} На главный экран</button>`:""}
       ${this.cfg.standalone?`<button data-ui="logout">${icon("back")} Выйти из приложения</button>`:""}
       ${this.cfg.linked && !androidWebView?`<a class="link" href="${homePath}" target="_blank" rel="noopener">Открыть отдельное приложение ↗</a>`:""}
       <small>${esc(this.h.user?.name)} · ${this.offline?"Нет связи":"На связи"}</small></div>`;
@@ -837,7 +880,7 @@ class DomApplication extends HTMLElement {
         list.push(`<button data-ui="choose" data-equipment="${key}">${icon(key==="vent"?"fan":key==="heat"?"climate":"humidity")}<div>${title}<small>Бойлерная · Система</small></div></button>`);
     }
     for(const id of Object.keys(this.h.states)){
-      if(domain && domainOf(id)!==domain)continue;
+      if(isLauncher(id) || (domain && domainOf(id)!==domain))continue;
       if(this.modal==="pair" && this.selected.entities.some(e=>e.id===id))continue;
       const title=this.nameOf(id),room=this.roomName(this.roomOf(id));
       const text=(title+" "+room+" "+id).toLowerCase();
@@ -908,6 +951,10 @@ class DomApplication extends HTMLElement {
     const el=event.target;
     const {service,entity,field,home,look,prop}=el.dataset;
     const val=el.type==="checkbox"?el.checked:el.value;
+    if(el.matches("[data-phone]")){
+      this.sheet.querySelector("[data-ui=prepare-widget]").disabled=!isPhoneService(val);
+      return;
+    }
     if(service && el.type==="range")el.style.setProperty("--progress",clamp((val-el.min)*100/(el.max-el.min),0,100)+"%");
     if(service && field && event.type==="change")return this.command(entity,service,{[field]:el.type==="range"?Number(val):val});
     if(event.type==="input" && el.matches("[data-find],[data-domain]"))return this.search();
@@ -950,9 +997,74 @@ class DomApplication extends HTMLElement {
     finally{this.pending.delete(id);this.render();}
   }
   androidLaunchLink(){
-    return androidWebView?`<a href="${esc(chromeIntent)}" style="color:inherit;margin-top:18px">Открыть в Chrome ↗</a>`:"";
+    return androidWebView?`<a href="${dashboardPath}" style="color:inherit;margin-top:18px">Открыть в Home Assistant</a>`:"";
+  }
+  async companionSheet(){
+    const native=window.externalApp?.externalBus || window.externalAppV2?.postMessage;
+    this.showSheet("companion","Мой дом на Android",`<div class="shortcut">
+      <div class="shortcut-title">${icon("home")}<div>Мой дом<small>Открывать в Home Assistant</small></div></div>
+      <section data-widget-setup>Проверяем панель…</section>
+      <details><summary>Закреплённый ярлык HA</summary>
+        <p>В настройках приложения выберите «Управление ярлыками» → «Закреплённый ярлык» → «Панель».</p>
+        <p>Имя и описание — «Мой дом». ID — boiler_home. Значок — home-variant.</p>
+        <label>Путь к панели<input readonly value="${dashboardPath}"></label>
+        <button data-ui="copy-link">Скопировать путь</button>
+        <small>Открывается напрямую, без уведомлений. Подтвердите добавление на рабочий стол.</small>
+        ${native?'<button class="primary" data-ui="companion-settings">Настройки приложения HA</button>':
+          '<small>Откройте настройки Home Assistant и выберите «Мобильное приложение».</small>'}
+      </details>
+    </div>`);
+    const slot=this.sheet.querySelector("[data-widget-setup]");
+    try{
+      if(this.cfg.standalone){
+        const panels=await this.h.callWS({type:"get_panels"});
+        if(!slot.isConnected)return;
+        if(panels?.["boilernaya-home"]){
+          slot.innerHTML=`<p>Для настройки виджета откройте «Обзор дома» → «Ещё» → «Виджет и ярлык HA».</p>
+            <a class="link primary" href="${dashboardPath}">Открыть «Обзор дома» в HA</a>`;
+          return;
+        }
+        this.sheet.querySelector("details")?.setAttribute("hidden","");
+        slot.textContent="Сначала создайте «Обзор дома» в разделе «Панели» Бойлерной.";
+        return;
+      }
+      if(!this.h.user?.is_admin){
+        slot.textContent="Сценарий для виджета создаёт администратор. Закреплённый ярлык доступен вашему профилю.";
+        return;
+      }
+      const services=await this.h.callWS({type:"get_services"});
+      if(!slot.isConnected)return;
+      const phones=Object.keys(services.notify||{}).filter(isPhoneService).sort();
+      if(!phones.length){
+        slot.textContent="Нет зарегистрированных телефонов с уведомлениями. Используйте закреплённый ярлык ниже.";
+        return;
+      }
+      slot.innerHTML=`<h3>Виджет «Кнопка действия»</h3>
+        <label>Телефон с виджетом<select data-phone><option value="">Выберите свой телефон</option>
+          ${options(phones.map(id=>[id,id.slice(11).replaceAll("_"," ")]),"")}</select></label>
+        <p>По нажатию HA отправит выбранному телефону команду открыть «Мой дом». Нужны уведомления и разрешение Android «Поверх других приложений».</p>
+        <small>HA сохранит сценарий для этого телефона и перезагрузит сценарии. Текущие запуски могут прерваться.</small>
+        <button class="primary" data-ui="prepare-widget" disabled>Создать действие для виджета</button>
+        <small role="status"></small>`;
+    }catch{slot.textContent="Не удалось загрузить параметры виджета. Проверьте связь с HA.";}
+  }
+  async createWidgetAction(button){
+    const slot=button.closest("[data-widget-setup]"),select=slot.querySelector("select");
+    button.disabled=select.disabled=true;
+    try{
+      const action=await prepareWidget(this.h,select.value);
+      slot.innerHTML=`<h3>Добавьте виджет 1 × 1</h3>
+        <p>Удерживайте свободное место на рабочем столе → «Виджеты» → Home Assistant → «Кнопка действия».</p>
+        <label>Выберите действие<input readonly value="${esc(action)}"></label>
+        <button data-ui="copy-link">Скопировать действие</button>
+        <p>Выберите значок home-variant, подпись «Мой дом» и сохраните. При первом запуске Android может запросить разрешение «Поверх других приложений».</p>`;
+    }catch(error){
+      button.disabled=select.disabled=false;
+      slot.querySelector('[role="status"]').textContent=error.message||"Не удалось сохранить действие.";
+    }
   }
   async installApp(){
+    if(androidWebView)return this.companionSheet();
     const prompt=this.installPrompt;
     if(prompt){
       this.installPrompt=null;
@@ -966,12 +1078,12 @@ class DomApplication extends HTMLElement {
     }
     const ios=/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
     const android=/Android/.test(navigator.userAgent);
-    const steps=androidWebView?"Встроенное окно Home Assistant не устанавливает приложения. Откройте «Мой дом» в Chrome, войдите и выберите ⋮ → «Добавить на главный экран». Если Chrome не установлен, скопируйте адрес в свой браузер.":ios?"В Safari нажмите «Поделиться» → «На экран Домой» → «Добавить».":
-      android?"Откройте страницу в Chrome. Нажмите ⋮ → «Добавить на главный экран» → «Добавить». Если появится выбор, нажмите «Установить» или «Создать ярлык».":
+    const steps=ios?"В Safari нажмите «Поделиться» → «На экран Домой» → «Добавить».":
+      android?"Нажмите ⋮ → «Добавить на главный экран» → «Добавить». Если появится выбор, нажмите «Установить» или «Создать ярлык».":
       "Откройте меню браузера и выберите «Установить приложение» или «Создать ярлык».";
     const hint=isSecureContext?"Если браузер предложит установку, подтвердите её на устройстве.":
       "По HTTP доступен обычный ярлык, если его поддерживает браузер. Для установки в отдельном окне откройте дом по HTTPS. Используйте HTTP только в доверенной сети.";
-    this.showSheet("install","На главный экран",`${androidWebView?chromeLink():""}<p>${steps}</p><small>${hint}</small>
+    this.showSheet("install","На главный экран",`<p>${steps}</p><small>${hint}</small>
       <input aria-label="Адрес приложения" readonly value="${esc(location.origin+homePath)}">
       <button data-ui="copy-link">Скопировать адрес</button>`);
   }
@@ -1057,15 +1169,20 @@ class DomApplication extends HTMLElement {
     if(ui==="more")return this.search(this.limit+60);
     if(ui==="dismiss-install"){this.installDismissed=true;return this.render();}
     if(ui==="install")return this.installApp();
+    if(ui==="companion-settings"){
+      if(!openCompanionSettings())button.textContent="Настройки → Мобильное приложение";
+      return;
+    }
+    if(ui==="prepare-widget")return this.createWidgetAction(button);
     if(ui==="copy-link"){
-      const field=this.sheet.querySelector("input");
+      const field=button.parentElement.querySelector("input");
       field.select();
       let success=false;
       try{
         if(navigator.clipboard){await navigator.clipboard.writeText(field.value);success=true;}
         else success=document.execCommand("copy");
       }catch{}
-      button.textContent=success?"Адрес скопирован":"Удерживайте адрес, чтобы скопировать";
+      button.textContent=success?"Скопировано":"Удерживайте текст, чтобы скопировать";
       return;
     }
     if(ui==="confirm" || (service==="turn_on" && ["scene","script"].includes(domainOf(entity)) && this.modal!=="confirm"))

@@ -2182,16 +2182,20 @@ function domInstaller() {
   const android=/Android/i.test(navigator.userAgent) && (/; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent) || window.externalApp || window.externalAppV2);
   if (!d) return "";
   const backups=d.backups||[];
+  const androidOpen=S.plan?.home?.exists?
+    '<a target="_top" class="pill" href="/boilernaya-home/overview">Открыть Мой дом</a>':
+    '<button data-dapply="home">Создать «Обзор дома»</button>';
+  const hint=android?"Откройте «Обзор дома» → «Ещё» → «Виджет и ярлык HA». Значок на рабочем столе откроет панель внутри Home Assistant.":
+    "Откройте приложение в браузере телефона и войдите через Home Assistant. В разделе «Ещё» выберите «На главный экран».";
   return `<div class="dash">
     <div class="row spread"><h2 style="margin:0">Мой дом</h2><span class="badge">${d.installed?"Установлено":"Приложение"}</span></div>
-    <p class="hint">${d.installed?"Откройте приложение в браузере телефона и войдите через Home Assistant. В разделе «Ещё» выберите «На главный экран».":"Отдельное приложение для телефона и компьютера. При первой установке оно скопирует вашу раскладку из «Обзора дома»."}</p>
+    <p class="hint">${d.installed?hint:"Отдельное приложение для телефона и компьютера. При первой установке оно скопирует вашу раскладку из «Обзора дома»."}</p>
     <div class="row" style="flex-wrap:wrap">${d.installed?
-      `<a target="_blank" rel="noopener" class="pill" href="${esc(d.url)}">Открыть Мой дом ↗</a>
-      ${android?`<a class="pill" href="intent://${esc(location.host)}/local/boilernaya/dom/index.html#Intent;scheme=${location.protocol.slice(0,-1)};package=com.android.chrome;action=android.intent.action.VIEW;end">Открыть в Chrome ↗</a>`:""}
+      `${android?androidOpen:`<a target="_blank" rel="noopener" class="pill" href="${esc(d.url)}">Открыть Мой дом ↗</a>`}
       <button class="secondary" data-dom="backup">Сохранить копию</button>`:
       '<button data-dom="install">Установить Мой дом</button>'}</div>
     ${d.installed?`<details style="margin-top:12px"><summary>Установка и копии раскладки (${backups.length})</summary>
-      <p class="hint">По HTTPS можно установить приложение. По HTTP в меню браузера можно создать ярлык, если он поддерживается. На iPhone используйте «Поделиться» → «На экран Домой». Файлы приложения обновляются вместе с Бойлерной.</p>
+      <p class="hint">${android?"": "По HTTPS можно установить приложение. По HTTP в меню браузера можно создать ярлык, если он поддерживается. На iPhone используйте «Поделиться» → «На экран Домой». "}Файлы приложения обновляются вместе с Бойлерной.</p>
       <button class="secondary" data-dom="install">Восстановить файлы</button>
       ${backups.map(b=>`<div class="row spread"><small>${esc(b.time)} · ${esc(b.reason)}</small><button data-dom="restore" data-bid="${esc(b.id)}">Вернуть</button></div>`).join("")}</details>`:""}
   </div>`;
