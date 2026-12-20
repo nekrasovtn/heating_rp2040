@@ -1,21 +1,84 @@
 // Original vector scenery. Layers move independently and reflect actual house state.
-function scene(lit,weather,hour) {
+// Bounded visual approximation. Snow settles into a denser layer, meltwater feeds puddles.
+function weatherSample(state,a={}){
+  const wind=Number(a.wind_speed)||0,unit=String(a.wind_speed_unit||"km/h").toLowerCase();
+  const temp=Number(a.temperature);
+  return {state,wind:clamp(wind*({"mph":.447,"kn":.514,"m/s":1,"м/с":1}[unit]||1/3.6),0,30),
+    temp:a.temperature==null||!Number.isFinite(temp)?null:/F/i.test(a.temperature_unit||"")?(temp-32)/1.8:temp};
+}
+function advanceWeather(g,to){
+  const h=clamp((to-g.at)/3600000,0,96);
+  if(!h)return;
+  const snow=g.state.startsWith("snow"),rain=/rain|pouring/.test(g.state),sun=g.state==="sunny";
+  const melt=Math.max(0,g.temp??0)*.004+(rain?.015:0);
+  const old=g.depth;
+  const rate=snow?.19:0;
+  // Exact integration of snowfall, settling and melting, independent of render frequency.
+  const k=rate+.004;
+  const change=1-Math.exp(-k*h);
+  g.depth=clamp(old*(1-change)+(rate-melt)*change/k,0,1);
+  const water=rain?.68:Math.min(old/h,melt)*1.5;
+  const loss=water+(sun?.88:.13)+g.wind*.019+Math.max(0,g.temp||0)*.009;
+  g.pool=clamp(g.pool+(water/loss-g.pool)*(1-Math.exp(-loss*h)),0,1);
+  g.at=to;
+}
+function landscape(app,id){
+  const s=app.h.states[id],now=Date.now();
+  if(!available(s))return {depth:0,pool:0,wind:0};
+  const key=app.alertKey+".garden."+id, sample=weatherSample(s.state,s.attributes);
+  if(app.garden?.key!==key){
+    let prev;
+    try{prev=JSON.parse(localStorage.getItem(key));}catch{}
+    const seed=sample.temp!=null && sample.temp<0 && [11,0,1].includes(new Date().getMonth())?.24:0;
+    const valid=prev && typeof prev.state==="string" && [prev.at,prev.depth,prev.wind,prev.pool].every(Number.isFinite) && prev.at<=now;
+    const g=app.garden=valid?{...prev,key}:{...sample,key,depth:seed,pool:0,at:now};
+    const since=Math.max(now-72*3600000,valid?prev.at:0);
+    if(now-since>2*3600000 && app.h.callWS){
+      const base={...g,at:since};
+      void (async()=>{
+        try{
+          const data=await app.h.callWS({type:"history/history_during_period",start_time:new Date(since).toISOString(),
+            entity_ids:[id],minimal_response:false,no_attributes:false,significant_changes_only:false});
+          if(g!==app.garden || !data?.[id]?.length)return;
+          for(const row of data[id]){
+            const t=(row.lu??row.lc)*1000;
+            if(!Number.isFinite(t) || t>now || !row.s || ["unknown","unavailable"].includes(row.s))continue;
+            advanceWeather(base,t);
+            Object.assign(base,weatherSample(row.s,row.a));
+          }
+          advanceWeather(base,now);
+          g.depth=base.depth;g.pool=base.pool;g.saved=0;app.refresh();
+        }catch{} // Recorder is optional.
+      })();
+    }
+  }
+  const g=app.garden;
+  advanceWeather(g,now);
+  const changed=sample.state!==g.state;
+  Object.assign(g,sample);
+  if(changed || !g.saved || now-g.saved>300000){
+    g.saved=now;
+    try{localStorage.setItem(key,JSON.stringify(g));}catch{}
+  }
+  return {wind:g.wind,depth:Math.round(g.depth*100)/100,pool:Math.round(g.pool*100)/100};
+}
+function scene(lit,weather,hour,{depth=0,pool=0,wind=0}={}) {
   const night=hour<6 || hour>=21 || weather==="clear-night";
   const snow=weather.startsWith("snow"), wet=/rain|pouring|lightning|snow/.test(weather);
   const season=Math.floor((new Date().getMonth()+1)%12/3);
-  const frost=snow || season===0;
+  const frost=depth>.06;
   const overcast=/cloudy|fog|hail/.test(weather);
   const colors=[
     ["#a9c5e1","#f1e8e8","#d2e6f4"],["#acd8e4","#ffe5de","#ffc68e"],
     ["#89cde9","#f6e8cb","#ffcf7e"],["#9fbacc","#ffcd8e","#dc8e62"]
   ];
   const sky=night?["#1b243e","#585983","#f3ab8b"]:wet || overcast?["#92aabf","#c4d2dc","#d9e3ed"]:colors[season];
-  const pine=(x,y,n,c)=>`<g transform="translate(${x} ${y}) scale(${n})" fill="${c}">
+  const pine=(x,y,n,c)=>`<g transform="translate(${x} ${y}) scale(${n})" fill="${c}"><g class="${n>1.3 && wind>.2?"sway":""}" style="animation-delay:-${x%7*.43}s">
     <path d="M-1 0v-12l-19 4 9-11-6 2 9-11-5 1 8-11-5 1L0-63l9 24-4-1 9 14-6-2 9 12-6-2 10 12-19-6V0Z"/>
     ${frost?'<path d="M-8-41 0-63 9-39 2-43-1-40-4-44ZM-12-27l9-10-2 7 3 2-8-1Z" fill="#ecf8ff" opacity=".8"/>':""}
-    <path d="M0-57v43l16 5-11-12 8 2-11-11 7 1-7-12 4 1Z" fill="#121e2d" opacity=".23"/></g>`;
+    <path d="M0-57v43l16 5-11-12 8 2-11-11 7 1-7-12 4 1Z" fill="#121e2d" opacity=".23"/></g></g>`;
   const grove=(y,n,c)=>Array.from({length:31},(_,i)=>pine(i*24,y+Math.sin(i*.48)*11,n*(.7+Math.sin(i*15)*.27),c)).join("");
-  return `<svg class="sky" data-season="${season}" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="none">
+  return `<svg class="sky" data-season="${season}" data-depth="${depth}" data-water="${pool}" data-lit="${lit}" style="--lean:${Math.min(wind*.52,9)}deg;--gust:${(4.5-3*Math.min(1,wind/16)).toFixed(2)}s" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="none">
     <defs>
       <linearGradient id="sky" x2="0" y2="1">${sky.map((c,i)=>`<stop offset="${i*.38}" stop-color="${c}"/>`).join("")}</linearGradient>
       <radialGradient id="halo"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffeba5" stop-opacity="0"/></radialGradient>
@@ -59,7 +122,7 @@ function scene(lit,weather,hour) {
       <!-- Panoramic window with dark mullions, reflected sky and a warm interior. -->
       <path d="M550 145 672 158V256L550 266Z" fill="url(#concrete)"/>
       <path d="M557 180 634 182V253L557 258Z" fill="url(#glass)"/>
-      <path class="windows" opacity="${lit?.98:.05}" d="M557 180 634 182V253L557 258ZM414 175H435V228H414Z" fill="url(#warm)"/>
+      <path class="windows" opacity="${lit?1:0}" d="M557 180 634 182V253L557 258ZM414 175H435V228H414ZM334 176L344 174V228L334 226Z" fill="url(#warm)"/>
       <path fill="#fcf0dc" opacity=".21" d="M559 181H590L566 256H559ZM607 183H623L598 255H586Z"/>
       <path fill="#19282c" opacity=".51" d="M565 258V239H577V249H611V235H630V254Z"/>
       <path d="M556 179 634 181V254L556 259ZM583 180V257M613 181V255" fill="none" stroke="#172930" stroke-width="5"/>
@@ -72,14 +135,14 @@ function scene(lit,weather,hour) {
       <path d="M285 131 385 97V142L285 168Z" fill="${night?"#545e76":"#c3baae"}"/>
       <path d="M285 168 385 142 410 168 307 181Z" fill="#403739" opacity=".88"/>
       <path d="M385 97 551 119V158L385 142Z" fill="url(#plaster)"/>
-      <path d="M285 131 385 97 551 119M552 130 683 143" stroke="${snow?"#fff":"#ffdeb1"}" stroke-width="${frost?7:2}" fill="none"/>
+      <path d="M285 131 385 97 551 119M552 130 683 143" stroke="${frost?"#f6fcff":"#ffdeb1"}" stroke-width="${2+depth*14}" fill="none"/>
       <path d="M370 142H385V273L370 270Z" fill="url(#plaster)"/>
       <path d="M385 142 405 167V265L385 273Z" fill="url(#wood)"/>
       <path d="M386 265 511 260 524 270 382 278Z" fill="#c6ab91"/>
       <path d="M382 278 524 270V277L382 286Z" fill="#67605e"/>
       <path d="M443 287 505 283 436 338H256Z" fill="${night?"#76707c":"#d4b597"}"/>
       <path d="M413 295 494 292M369 307 480 303M313 323 461 318" stroke="#544a4a" opacity=".6" stroke-width="3"/>
-      <g class="windows" opacity="${lit||night?1:.16}">
+      <g class="windows" opacity="${lit?1:0}">
         <path d="M528 212 505 263H552Z" fill="url(#beam)"/><path d="M528 205 509 170H547Z" fill="url(#beam)"/>
         <ellipse cx="451" cy="157" rx="6" ry="2" fill="#ffe5ab"/>
       </g>
@@ -88,6 +151,12 @@ function scene(lit,weather,hour) {
     <path fill="${frost?"#c5d5e0":season===3?"#865338":"#34544d"}" d="M0 248 Q206 204 369 297L221 338H0ZM490 338Q522 272 720 265V338Z"/>
     <path fill="${frost?"#a3b9cd":season===3?"#654437":"#233f40"}" d="M525 338Q598 270 720 285V338ZM0 306Q212 264 292 316L244 338H0Z"/>
     ${[264,327,552,584,655].map((x,i)=>`<g transform="translate(${x} ${293+i%2*13})"><path d="M-23 0Q-16-26-5-7L-10-25 1-11 5-33 9-9Q29-25 23-1Z" fill="#5c7764"/><path d="M-6-12l-5-15M1-19l3-14M10-11l7-15" stroke="#b09cb8" stroke-linecap="round" stroke-width="4"/></g>`).join("")}
+    ${depth>.01?`<g transform="translate(0 303) scale(1 ${depth})" fill="${night?"#b4c6de":"#fbfdff"}">
+      <path d="M482 11Q516-32 574-24Q616-56 684-49L720-36V19Q534-5 482 11ZM82 8Q141-65 211-47Q303-60 376-12L322 17Z"/>
+      <path fill="#819fc8" opacity=".3" d="M507 6Q599-33 711-18L720 17Z"/></g>`:""}
+    ${pool>.01?`<g transform="translate(382 317) scale(${Math.sqrt(pool)})" fill="${night?"#657999":"#95c7d7"}" stroke="#e4f6ff" stroke-width="1.8">
+      <path d="M-65 3Q-69-5-13-7T59 1Q79 7 11 8T-65 3Z"/><ellipse cx="70" cy="-19" rx="26" ry="3"/>
+      <path d="M-37 0h44m9 2h13" stroke="${lit?"#ffe290":"#446b82"}" stroke-width="3"/></g>`:""}
     ${pine(716,303,3.5,"#193439")}${pine(251,286,2.48,"#213938")}
     ${weather==="fog"?'<rect width="720" height="338" fill="#dbe4ed" opacity=".36"/>':""}
     <rect width="720" height="338" fill="url(#haze)"/>

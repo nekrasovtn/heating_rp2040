@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.boilernaya.home.dev" android:versionCode="4" android:versionName="0.3.0">
+    package="ru.boilernaya.home.dev" android:versionCode="5" android:versionName="0.4.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -7,8 +7,11 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <application android:label="Мой дом" android:icon="@mipmap/home" android:theme="@style/HomeTheme"
         android:allowBackup="false" android:usesCleartextTraffic="true" android:supportsRtl="true">
+        <receiver android:name="ru.boilernaya.home.InstallResult" android:exported="false"/>
         <activity android:name="ru.boilernaya.home.HomeActivity" android:exported="true"
             android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode">

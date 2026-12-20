@@ -33,6 +33,7 @@ import java.io.ByteArrayInputStream
 
 class HomeActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
+    private val updates by lazy { Updates(this) }
     private val root by lazy { FrameLayout(this) }
     private var browser: WebView? = null
     private var currentServer=""
@@ -60,9 +61,11 @@ class HomeActivity : Activity() {
     override fun onResume(){
         super.onResume()
         foreground=true
+        updates.resume()
         root.post(monitor)
     }
     override fun onPause(){
+        updates.pause()
         foreground=false
         root.removeCallbacks(monitor)
         super.onPause()
@@ -285,6 +288,25 @@ class HomeActivity : Activity() {
             if(action==EditorInfo.IME_ACTION_GO) { connect(); true } else false
         }
         button("Подключиться", true) { connect() }
+        label("Обновления · developer",16,ink,18,true)
+        val auto=check("Автозагрузка обновлений из GitHub","autoUpdate")
+        auto.isChecked=prefs.getBoolean("autoUpdate",true)
+        val install=check("Устанавливать автоматически при запуске","installOnStart")
+        install.isEnabled=auto.isChecked
+        auto.setOnCheckedChangeListener{_,yes->
+            prefs.edit().putBoolean("autoUpdate",yes).apply()
+            install.isEnabled=yes
+            if(!yes)install.isChecked=false
+        }
+        install.setOnCheckedChangeListener{_,yes->
+            prefs.edit().putBoolean("installOnStart",yes).apply()
+            if(yes && !packageManager.canRequestPackageInstalls()){
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName"))) }
+                    .onFailure{Toast.makeText(this,"Разрешите установку в настройках Android",Toast.LENGTH_LONG).show()}
+            }
+        }
+        label("Установка возможна после разрешения Android. При обновлении приложение закроется.",13,muted,6)
+        button("Проверить обновления"){ updates.checkNow(true) }
         val status=label("Ищем Home Assistant в локальной сети…",14,muted,22)
         val results=mutableSetOf<String>()
         val scan=Discovery(getSystemService(NsdManager::class.java)!!) { server ->
@@ -315,7 +337,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.3.0",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.4.0",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -373,7 +395,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.3.0"
+            userAgentString += " BoilernayaAndroid/0.4.0"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){

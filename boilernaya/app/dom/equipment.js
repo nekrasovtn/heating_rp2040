@@ -16,7 +16,10 @@ function equipmentFor(config,states){
   const zones=(config?.zones||[]).filter(z=>!z.inactive).map(z=>[z.name,H["climate/"+z.code+" "+z.base],"°"]);
   const heat={demand:prefix(H,"binary_sensor/Котёл: запрос тепла"),flame:H["binary_sensor/BOIL6 Котёл: пламя"],
     house:H["sensor/K8 Дом: средняя температура"],supply:H["sensor/Подача (общая)"],returnLine:H["sensor/Обратка (общая)"],
-    tank:H["sensor/Boiler Бойлер: температура"]};
+    tank:H["sensor/Boiler Бойлер: температура"],dhw:H["climate/Boiler Бойлер"],
+    charging:prefix(H,"binary_sensor/Бойлер: идёт зарядка"),priority:prefix(H,"binary_sensor/Бойлер: приоритет"),
+    cylinder:prefix(H,"binary_sensor/Насос: бойлер"),floor:prefix(H,"binary_sensor/Насос: тёплый пол"),
+    recirc:prefix(H,"binary_sensor/Насос: рециркуляция"),recMode:H["select/Рециркуляция: режим"]};
   add("heat","#f08a50",[
     ["В доме",H["sensor/K8 Дом: средняя температура"],"°"],
     ["Подача",H["sensor/Подача (общая)"],"°"],
@@ -84,15 +87,25 @@ function plantView(p,states,offline){
   if(key==="heat" && !l.demand)status="Климат";
   if(key==="heat" && state(l.flame)==="on")status="Горелка включена";
   if(l.demand && state(l.demand)==null && !state(l.mode))status="Нет данных";
+  let circuit=null;
+  if(key==="heat" && !disconnected){
+    const on=id=>state(id)==="on";
+    const water=on(l.charging)||on(l.cylinder)||on(l.priority)||states[l.dhw]?.attributes?.hvac_action==="heating";
+    const burning=on(l.flame),floor=on(l.floor);
+    const rooms=!water && (floor||on(l.demand)||burning);
+    if(water)status=on(l.charging)||burning||states[l.dhw]?.attributes?.hvac_action==="heating"?"Нагрев бойлера":"Контур ГВС";
+    else if(rooms)status=burning||floor?"Отопление дома":"Запрос тепла";
+    if([l.charging,l.priority,l.cylinder].some(id=>states[id]))circuit={water,rooms};
+  }
   if(disconnected)status="Нет связи";
   const progress=washing?metrics.find(m=>m[1]===l.progress):null;
   const main=progress || metrics[0];
   const facts=metrics.filter(m=>m!==main);
   if(washing)facts.sort((a,b)=>Number(b[1]===l.left)-Number(a[1]===l.left));
-  return {active,status,warn:disconnected||low,main,facts};
+  return {active:active||!!(circuit?.water||circuit?.rooms),circuit,status,warn:disconnected||low,main,facts};
 }
 function plantFace(p,states,offline,uid,title,mode){
-  const {active,status,warn,main,facts}=plantView(p,states,offline);
+  const {active,status,warn,main,facts,circuit}=plantView(p,states,offline);
   const [value,unit]=plantReading(main,states);
   const heating=p.key==="heat",flame=heating && !offline && states[p.links.flame]?.state==="on";
   const stat=m=>{
@@ -103,19 +116,42 @@ function plantFace(p,states,offline,uid,title,mode){
     <span class="machine-state ${warn?"alert":""}">${esc(status)}</span></span>
     <span class="machine-core"><span><small>${esc(main?.[0])}</small>
     <span class="machine-value">${esc(value)}<small>${esc(unit)}</small></span></span>
-    ${plantArt(p.key,uid,active,flame)}</span>
+    ${plantArt(p.key,uid,active,flame,circuit)}</span>
     ${heating && mode!=="compact"?`<span class="heat-stats">${[p.links.supply,p.links.returnLine,p.links.tank]
       .map(id=>p.metrics.find(m=>m[1]===id)).filter(Boolean).map(stat).join("")}</span>`:""}
     ${heating||mode==="compact"||!facts.length?"":`<span class="machine-stats">${facts.slice(0,mode==="full"?4:2).map(stat).join("")}</span>`}`;
 }
 
 // Small purpose-drawn equipment portraits. Every gradient belongs to a single tile.
-function plantArt(key,id,active,flame=false){
+function plantArt(key,id,active,flame=false,circuit=null){
   const paint=name=>"url(#"+id+name+")";
   const metal=paint("steel"),tint=paint("tank"),dark=paint("coal");
   const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join("");
   let art="";
-  if(key==="heat"){
+  if(key==="heat" && circuit){
+    const {water,rooms}=circuit;
+    const pipe=(path,on,color="#ff8b43")=>`<path d="${path}" stroke="${on?color:"#8c9aaa"}" stroke-width="4.3"/>
+      ${on?`<path class="loop-flow" d="${path}" stroke="#fff" stroke-dasharray="3 8" stroke-width="1.6"/>`:""}`;
+    art=`<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      ${pipe("M15 73V95H62",water||rooms)}
+      ${pipe("M62 95V45H77",water)}
+      ${pipe("M62 95H151V78",rooms)}
+      ${pipe("M94 79V108H36V75",water,"#53abdb")}
+      ${pipe("M124 78V108H36V75",rooms,"#53abdb")}
+      </g>
+      <rect x="2" y="12" width="47" height="65" rx="8" fill="${metal}"/>
+      <rect x="7" y="20" width="37" height="35" rx="6" fill="${dark}"/>
+      <path d="M25 51C9 44 26 36 22 24Q33 28 31 39L36 33Q43 48 25 51" fill="${flame?"#ff8b43":"#8195a3"}"/>
+      <path d="M16 65H34" stroke="${flame?"#f1793b":"#4f7994"}" stroke-width="4"/>
+      <rect x="69" y="6" width="41" height="79" rx="14" fill="${metal}"/>
+      <rect x="74" y="14" width="31" height="63" rx="10" fill="${water?"#ffd1a0":"#78bbdd"}"/>
+      <path d="M74 47Q91 37 105 47V66Q105 76 95 76H84Q74 76 74 66" fill="#4898d6" opacity=".65"/>
+      <path d="M78 40H96Q104 44 96 48H82Q74 52 82 56H96Q104 60 96 64H82" fill="none" stroke="${water?"#ed682d":"#c1e8fa"}" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="89" cy="25" r="7" fill="${dark}"/><path d="M89 26l3-4" stroke="#fff" stroke-width="1.7"/>
+      <circle cx="62" cy="95" r="9" fill="${dark}"/><path d="M56 95H62${water?"V89":rooms?"H68":""}" fill="none" stroke="#ffaf63" stroke-width="3"/>
+      ${repeat(5,i=>`<rect x="${118+i*8}" y="37" width="7" height="44" rx="3" fill="${metal}"/><rect x="${120+i*8}" y="42" width="3" height="34" rx="1" fill="${rooms?"#ff954c":"#a1bbce"}"/>`)}
+      ${rooms?`<g stroke="#ef9a56" stroke-width="3" fill="none">${repeat(3,i=>`<path d="M${124+i*12} 30q-5-4 0-8t0-9"/>`)}</g>`:""}`;
+  }else if(key==="heat"){
     const pipe=(path,color)=>`<path d="${path}" stroke="#1b2537" stroke-width="6" opacity=".34"/>
       <path d="${path}" stroke="${color}" stroke-width="4"/>
       <path class="loop-flow" d="${path}" stroke="#fff" stroke-width="1.7" stroke-dasharray="3 9"/>`;
@@ -183,7 +219,7 @@ function zoneControls(zone,app,widget){
   const current=plantReading(zone,app.h.states).join("");
   const key=widget?`data-zones="${esc(widget)}"`:`data-reading="${esc(id)}"`;
   const step=dir=>{
-    const limit=dir<0?a.min_temp??5:a.max_temp??35;
+    const limit=dir<0?a.min_temp??5:a.max_temp??(id===app.plants.heat?.links.dhw?90:35);
     const value=dir<0?Math.max(limit,+a.temperature-(+a.target_temp_step||.5)):Math.min(limit,+a.temperature+(+a.target_temp_step||.5));
     const disabled=!ready || app.pending.has(id) || app.offline || dir*(value-a.temperature)<=0 || s.state==="off";
     return `<button data-service="set_temperature" data-entity="${esc(id)}" data-args='{"temperature":${ready?+value.toFixed(2):0}}'
@@ -193,6 +229,19 @@ function zoneControls(zone,app,widget){
     <button class="zone-name" ${key}><strong>${esc(name)} ${widget?"⌄":"›"}</strong>
       <small>${!available(s)?"Нет связи":s.state==="off"?"Выключено":"Сейчас "+esc(current)}</small></button>
     ${ready?`${step(-1)}<b aria-label="Уставка">${target}</b>${step(1)}`:""}
+  </div>`;
+}
+function heatDetails(p,app,view){
+  const l=p.links,s=app.h.states,mode=s[l.recMode],zone=s[l.dhw];
+  const sensors=[[l.floor,"Тёплый пол"],[l.cylinder,"Насос ГВС"],[l.priority,"Приоритет ГВС"],[l.recirc,"Рециркуляция"],[l.flame,"Горелка"]];
+  const badges=sensors.filter(([id])=>s[id]).map(([id,label])=>
+    `<span data-state="${app.offline?"unavailable":esc(s[id].state)}">${label} · ${app.offline?"—":s[id].state==="on"?"вкл":s[id].state==="off"?"выкл":"—"}</span>`).join("");
+  const delta=numeric(s[l.supply]) && numeric(s[l.returnLine])?`<b>ΔT ${fmt(s[l.supply].state-s[l.returnLine].state)}°</b>`:"";
+  return `<div class="heat-detail">
+    <div class="heat-path"><b>${view.circuit?.water?"Котёл → Бойлер":view.circuit?.rooms?"Котёл → Отопление":"Контуры"}</b>${delta}</div>
+    <div class="heat-badges">${badges}</div>
+    ${zone?`<h3>Горячая вода</h3>${zoneControls(["Бойлер",l.dhw,"°"],app)}`:""}
+    ${mode?.attributes?.options?.length?`<label>Рециркуляция<select data-entity="${esc(l.recMode)}" data-service="select_option" data-field="option" ${!available(mode)||app.offline||app.pending.has(l.recMode)?"disabled":""}>${options(mode.attributes.options.map(n=>[n,n]),mode.state)}</select></label>`:""}
   </div>`;
 }
 function plantActions(p,app,w){

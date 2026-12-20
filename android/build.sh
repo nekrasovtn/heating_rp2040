@@ -27,3 +27,16 @@ fi
 "$tools/apksigner" sign --ks "$DOM_KEYSTORE" --ks-pass env:DOM_STORE_PASS --v4-signing-enabled false \
     --out build/moy-dom.apk "$work/unsigned.apk"
 "$tools/apksigner" verify --verbose --print-certs build/moy-dom.apk
+# Publish this descriptor and the signed APK together in the developer branch.
+python3 - <<'PY'
+import hashlib, json
+from pathlib import Path
+import xml.etree.ElementTree as ET
+apk = Path("build/moy-dom.apk")
+manifest = ET.parse("AndroidManifest.xml").getroot()
+prefix = "{http://schemas.android.com/apk/res/android}"
+metadata = {"versionCode": int(manifest.attrib[prefix+"versionCode"]),
+            "version": manifest.attrib[prefix+"versionName"],
+            "sha256": hashlib.sha256(apk.read_bytes()).hexdigest()}
+apk.with_name("update.json").write_text(json.dumps(metadata, indent=2)+"\n")
+PY

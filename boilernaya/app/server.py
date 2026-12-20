@@ -3547,7 +3547,7 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
     with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
         source = [b"(() => {", fh.read()]
     source.append(b"const STYLE = " + json.dumps(_dom_file("house.css").decode()).encode() + b";")
-    source.extend(_dom_file(name) for name in ("art.js", "equipment.js", "app.js"))
+    source.extend(_dom_file(name) for name in ("art.js", "equipment.js", "vacuum.js", "app.js"))
     if embedded:
         source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
         with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
@@ -3557,8 +3557,8 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.3.0"
-ANDROID_SHA256 = "a52aa22b71214d8af8f484d67de2aacd51716d2940b0d002cb630b890febd237"
+ANDROID_VERSION = "0.4.0"
+ANDROID_SHA256 = "39eed9448de5e696b42d0a27c57808f97b3120114e773ad0733b3e2a8e9ef3c9"
 
 
 @routes.get("/api/android/apk")

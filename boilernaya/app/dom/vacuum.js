@@ -1,0 +1,149 @@
+// Capability adapters. Positions are local robot/map coordinates, never phone location.
+const directions=[
+  ["up","Вперёд",/forward|впер[её]д|前进/i],["left","Влево",/(turn|move|remote)[_ ]left|влево|左转/i],
+  ["stop","Стоп",/(remote|move)[_ ]stop|остановить движение|停止移动/i],
+  ["right","Вправо",/(turn|move|remote)[_ ]right|вправо|右转/i],["down","Назад",/backward|назад|后退/i]
+];
+function vacuumOptions(app,w,opt){
+  const ids=Object.keys(app.h.states),pick=(k,title,choices)=>opt(k,title,[["","Автоматически"],...choices.map(id=>[id,app.nameOf(id)])],w[k]||"");
+  const controls=ids.filter(k=>/^(button|input_button|script)\./.test(k));
+  return `<details class="vac-bind"><summary>Карта и пульт пылесоса</summary>
+    ${pick("mapEntity","Источник карты",ids.filter(k=>/^(camera|image)\./.test(k)))}
+    ${pick("positionEntity","Координаты робота",ids.filter(k=>/^(sensor|vacuum|camera|image)\./.test(k)))}
+    <small>Для нестандартной интеграции можно назначить кнопки или сценарии короткого шага.</small>
+    ${directions.map(([dir,title])=>pick("remote_"+dir,title,controls)).join("")}</details>`;
+}
+function point(p){
+  if(!p || typeof p!=="object")return null;
+  const x=p?.x??p?.[0],y=p?.y??p?.[1];
+  if(![x,y].every(v=>(typeof v==="number" || (typeof v==="string" && v.trim())) && Math.abs(+v)<1e9))return null;
+  return [+x,+y];
+}
+function routeData(app,id,prefs){
+  const states=app.h.states,device=app.entities[id]?.device_id,robot=states[id];
+  if(app.vacuumData.has(id))return app.vacuumData.get(id);
+  const siblings=Object.keys(app.entities).filter(k=>device && app.entities[k]?.device_id===device && states[k]);
+  const maps=Object.keys(states).filter(k=>/^(image|camera)\./.test(k) && (siblings.includes(k) ||
+    [states[k].attributes?.vacuum_entity_id,states[k].attributes?.vacuum].includes(id)));
+  const map=prefs.mapEntity||maps.find(k=>/map|карт|地图/i.test(k+" "+app.nameOf(k)))||(maps.length===1?maps[0]:null);
+  const position=prefs.positionEntity||siblings.find(k=>k.startsWith("sensor.") && /robot_position|vacuum_position|координаты/i.test(k+" "+app.nameOf(k)));
+  const refs=[position,id,map].filter(Boolean);
+  for(const key of refs)if(!app.watched.includes(key))app.watched.push(key);
+  const inputs=refs.filter(k=>available(states[k])).flatMap(k=>{
+    const a=states[k].attributes||{};
+    return [a.map_data,a].filter(Boolean);
+  });
+  const locate=keys=>inputs.flatMap(a=>keys.map(k=>point(a[k]))).find(Boolean);
+  const xy=locate(["vacuum_position","robot_position","robotPosition","position","robot","vacuum"])||
+    point(states[position]?.attributes)||point(states[position]?.state?.split(/[,; ]+/))||
+    inputs.map(a=>point([a.robot_x??a.vacuum_x,a.robot_y??a.vacuum_y])).find(Boolean);
+  const dock=locate(["charger_position","dock_position","charger","dock"]);
+  const raw=inputs.map(a=>a.path?.points??a.path??a.cleaning_path??a.trajectory).find(Array.isArray);
+  const path=[];
+  if(raw)for(const p of raw.slice(-1200)){
+    const v=point(p);
+    if(v)path.push(v);
+    else if(Array.isArray(p))for(const item of p.slice(-1200)){const v=point(item);if(v)path.push(v);if(path.length>=1200)break;}
+    if(path.length>=1200)break;
+  }
+  app.tracks??=new Map();
+  const floor=inputs.find(a=>a.map_id!=null)?.map_id;
+  let track=app.tracks.get(id);
+  if(!track || track.floor!==floor || track.source!==position || (robot.state==="cleaning" && ["docked","idle","returning"].includes(track.state))){
+    track={points:[],floor,source:position};app.tracks.set(id,track);
+  }
+  track.state=robot.state;
+  if(xy && ["cleaning","returning","paused"].includes(robot.state) && String(track.points.at(-1))!==String(xy)){
+    track.points.push(xy);
+    if(track.points.length>1200)track.points=track.points.filter((_,i)=>i%2);
+  }
+  const picture=available(states[map]) && states[map].attributes?.entity_picture;
+  // Some map integrations expose room boundaries in the same frame as the vacuum.
+  const rooms=Object.values(inputs.find(a=>a.rooms && typeof a.rooms==="object")?.rooms||{}).slice(0,50).flatMap(room=>{
+    if(!room || typeof room!=="object")return [];
+    const start=point([room.x0,room.y0]),end=point([room.x1,room.y1]);
+    if(!start||!end)return [];
+    return [{start,end,name:String(room.name||"").slice(0,18)}];
+  });
+  const result={siblings,map,xy,dock,rooms,path:path.length?path:track.points,
+    picture:/^\/api\/(image_proxy|camera_proxy)\//.test(picture)?picture:null};
+  app.vacuumData.set(id,result);
+  return result;
+}
+function liveRoute({xy,dock,path,rooms}){
+  const pts=[...path,xy,dock,...rooms.flatMap(r=>[r.start,r.end])].filter(Boolean);
+  if(!pts.length)return "";
+  const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+  const left=Math.min(...xs),bottom=Math.min(...ys),w=Math.max(...xs)-left,h=Math.max(...ys)-bottom;
+  const scale=Math.min(278/(w||.001),146/(h||.001));
+  const map=([x,y])=>[+(160+(x-left-w/2)*scale).toFixed(2),+(94-(y-bottom-h/2)*scale).toFixed(2)];
+  return `<div class="track"><div class="row spread"><strong>Маршрут</strong><small>${xy?"Позиция робота":"История пути"}</small></div>
+    <svg viewBox="0 0 320 188" role="img" aria-label="Маршрут уборки">
+    ${rooms.map(room=>{
+      const [x,y]=map(room.start),[x2,y2]=map(room.end);
+      const width=Math.abs(x2-x),height=Math.abs(y2-y);
+      return `<rect x="${Math.min(x,x2)}" y="${Math.min(y,y2)}" width="${width}" height="${height}" rx="3" fill="#435e7760" stroke="#8da7b7" stroke-width="2"/>
+      ${width>room.name.length*6 && height>26 && (!xy || Math.abs(map(xy)[1]-Math.min(y,y2)-14)>15 || map(xy)[0]<Math.min(x,x2) || map(xy)[0]>Math.max(x,x2))?`<text x="${(x+x2)/2}" y="${Math.min(y,y2)+14}" font-size="10" text-anchor="middle" fill="#d2e8fa">${esc(room.name)}</text>`:""}`;
+    }).join("")}
+    <g fill="none" stroke="#5dd5c4" stroke-linejoin="round" stroke-linecap="round">
+      <polyline stroke-width="10" opacity=".17" points="${path.map(map).join(" ")}"/>
+      <polyline stroke-width="2.4" points="${path.map(map).join(" ")}"/></g>
+    ${dock?`<g transform="translate(${map(dock)})"><rect x="-11" y="-8" width="22" height="16" rx="4" fill="#ffc16e"/><path d="M1-6-4 1H1L-1 6 5-2H0Z" fill="#563706"/></g>`:""}
+    ${xy?`<g transform="translate(${map(xy)})"><circle r="19" fill="#5dd5c43d"/><circle r="11" fill="#f3f8ff" stroke="#5dd5c4" stroke-width="2"/><circle r="4" cy="-2" fill="#354758"/></g>`:""}
+    </svg></div>`;
+}
+async function loadRemote(app,id){
+  const account=app.h.user?.id;
+  try{
+    const entry=app.entities[id],platform=(typeof entry?.platform==="string" && entry.platform)||(await app.h.callWS({type:"config/entity_registry/get",entity_id:id}))?.platform;
+    if(!["xiaomi_miio","dreame_vacuum"].includes(platform))return;
+    const services=app.h.services||await app.h.callWS({type:"get_services"});
+    const available=services[platform]||{};
+    const step=["vacuum_remote_control_move_step","remote_control_move_step"].find(k=>{
+      const fields=available[k]?.fields;
+      return fields && ["velocity","rotation"].every(f=>Object.hasOwn(fields,f)) && (platform==="dreame_vacuum" || !!fields.duration);
+    });
+    if(!step || account!==app.h.user?.id)return;
+    const stop=step.replace(/move_step$/,"stop");
+    app.remotes.set(id,{platform,step,stop:available[stop]?stop:null});
+    app.refresh();
+  }catch{} // Optional registry/service permissions. Buttons still work.
+}
+async function moveRobot(app,id,dir){
+  const remote=app.remotes?.get(id);
+  if(!remote || app.offline || app.draft || app.pending.has(id) || !available(app.h.states[id]) || app.inspectId!==id || app.modal!=="device")return;
+  const dreame=remote.platform==="dreame_vacuum";
+  const move={up:[dreame?100:.15,0],down:[dreame?-100:-.12,0],left:[0,30],right:[0,-30],stop:[0,0]}[dir];
+  if(!move)return;
+  const stop=dir==="stop" && remote.stop;
+  app.pending.add(id);app.render();
+  try{
+    await app.h.callService(remote.platform,stop||remote.step,{entity_id:id,...(stop?{}:{velocity:move[0],rotation:move[1],...(dreame?{}:{duration:450})})});
+  }catch(e){app.note(e.message||"Нет ответа от пылесоса");}
+  finally{app.pending.delete(id);app.render();}
+}
+function vacuumPanel(app,id,direct){
+  const prefs=app.getLayout().widgets.find(w=>w.entities?.some(e=>e.id===id))||{};
+  const data=routeData(app,id,prefs),route=liveRoute(data);
+  const moving=["cleaning","returning"].includes(app.h.states[id].state);
+  const src=data.picture && (data.picture+(data.picture.includes("?")?"&":"?")+"v="+(moving?Math.floor(Date.now()/6000):encodeURIComponent(app.h.states[data.map].last_updated||"")));
+  clearTimeout(app.cameraTimer);
+  if(moving && src)app.cameraTimer=setTimeout(()=>{
+    if(app.isConnected && app.sheet.open && app.modal==="device" && app.inspectId===id && !document.hidden)app.refresh();
+  },6100);
+  let supported=false;
+  const keys=directions.map(([glyph,label,re])=>{
+    const key=prefs["remote_"+glyph]||data.siblings.find(k=>/^(button|input_button)\./.test(k) && re.test(k+" "+app.nameOf(k)));
+    if(key)app.watched.push(key);
+    const script=key?.startsWith("script.");
+    if(key || app.remotes.has(id))supported=true;
+    const enabled=direct && (key?/^(button|input_button|script)\./.test(key) && available(app.h.states[key]) && !app.pending.has(key):app.remotes.has(id));
+    const action=key?`data-service="${script?"turn_on":"press"}" data-entity="${esc(key)}"`:`data-move="${esc(id)}"`;
+    return `<button aria-label="${label}" data-direction="${glyph}" ${action} ${enabled?"":"disabled"}>${icon(glyph)}<span>${label}</span></button>`;
+  });
+  return `<section class="vac-tools"><h3>Карта уборки</h3>
+    ${src?`<div data-map><img src="${esc(src)}" alt="Карта помещения"></div>`:""}${route}
+    ${!src&&!route?"<small>Через HA пока не поступают карта или координаты робота.</small>":""}
+    <h3>Пульт</h3><div class="remote-pad">${keys.join("")}</div>
+    ${!supported?"<small>Движение недоступно. Для отдельных команд HA назначьте кнопки в «Карта и пульт пылесоса».</small>":""}</section>`;
+}

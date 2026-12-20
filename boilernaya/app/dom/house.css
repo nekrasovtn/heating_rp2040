@@ -535,3 +535,50 @@ article[data-kind=media_player]{background:radial-gradient(circle at 30% 10%,#98
 .vac-tools [data-map]{overflow:auto;border-radius:20px;background:var(--chip)}
 .vac-tools img{width:100%;max-height:42vh;object-fit:contain;display:block}
 .vac-tools small{line-height:1.5}
+
+.zone-modes{display:flex;gap:10px}
+.zone-modes label{flex:1;min-width:0;margin:0}
+.summary{overflow:hidden;position:relative;isolation:isolate}
+@container(max-width:670px){
+  .summary{background:none;border:0}
+  .summary .hero{--scene-height:clamp(135px,43cqi,194px);padding-bottom:7px;overflow:visible}
+  .summary .sky{width:100%;mask-image:none}
+  .summary .hero:before{display:none}
+  .summary .hero:after{content:"";position:absolute;inset:calc(100% - 1px) 0 -95px;background:linear-gradient(125deg,#d9ba8d,#869f97);z-index:-1}
+  .summary .hero.night:after{background:linear-gradient(125deg,#253752,#275356)}
+  .summary .facts{position:relative;margin:-10px 0 0;background:#f7fbff96;backdrop-filter:blur(16px);color:#182c38;--muted:#415567;--line:#22364c25;border-top:1px solid #fff5}
+  .summary:has(.night) .facts{background:#0d192e77;color:#fff;--muted:#ccdeef;--line:#ffffff26}
+  .summary .facts button{color:inherit}
+}
+@media(prefers-reduced-motion:no-preference){
+ .page[data-motion=full] .sky .sway{transform-origin:0 0;animation:tree-wind var(--gust) ease-in-out infinite alternate}
+}
+@keyframes tree-wind{0%{transform:skewX(0deg)}45%{transform:skewX(calc(var(--lean) * -.4))}100%{transform:skewX(var(--lean))}}
+
+.heat-path,.heat-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.heat-path{justify-content:space-between;margin:10px 0}
+.heat-badges span{padding:7px 10px;font-size:12px;border-radius:16px;background:var(--chip);color:var(--muted)}
+.heat-badges [data-state=on]{color:var(--ink);background:#f58d3836}
+.heat-detail .zone-control{margin:0}
+.plant-details:has(.heat-detail) .machine-cover{min-height:145px;background:radial-gradient(ellipse at 60% 90%,#ffab6433,transparent),var(--chip);border-radius:24px;padding:8px;display:grid;justify-items:center;gap:4px}
+.plant-details:has(.heat-detail) .machine-cover .machine-art{height:142px;width:210px}
+.machine.full[data-kind=heat] .machine-art{max-height:152px;width:60%}
+
+.vac-bind{background:var(--chip);padding:13px;border-radius:16px;margin-block:12px}
+.vac-bind summary{cursor:pointer}
+.vac-tools .track{border-radius:20px;margin-top:0;overflow:hidden;padding:13px 10px 0;background-color:#172a38;background-image:radial-gradient(#85b3c238 1px,transparent 1px);background-size:16px 16px;color:#edfff9}
+.track .row{padding-inline:6px}
+.track small{color:#8ed5d2}
+.track svg{display:block;width:100%;max-height:20dvh}
+.vac-tools .remote-pad+small{display:block;margin-top:10px}
+.vac-tools .remote-pad button:disabled{opacity:.42}
+.heat-detail h3{margin:16px 0 7px}
+.inspect [data-type=vacuum].device{gap:10px}
+@container(min-width:275px){
+  .inspect [data-type=vacuum].device.has-art .visual{max-height:124px}
+  .inspect [data-type=vacuum].device.has-art .visual .object{max-width:140px}
+  .inspect [data-type=vacuum].device.has-art .actions{margin-top:57px}
+}
+.vac-tools{gap:7px}.vac-tools h3{margin:6px 0 0}
+.vac-tools .remote-pad{gap:4px}
+.vac-tools .remote-pad button{min-height:44px}

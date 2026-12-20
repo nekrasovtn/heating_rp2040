@@ -1,4 +1,6 @@
 """Install and restore the phone app without a running Home Assistant."""
+import hashlib
+import xml.etree.ElementTree as ET
 import json
 import sys
 import tempfile
@@ -22,6 +24,12 @@ class DomInstall(unittest.IsolatedAsyncioTestCase):
             self.assertIn(info["version"], response.headers["Content-Disposition"])
             self.assertEqual(response.content_type, "application/vnd.android.package-archive")
             self.assertTrue(response.body.startswith(b"PK"))
+            repo = Path(__file__).resolve().parents[1]
+            update = json.loads((repo / "boilernaya/app/android/update.json").read_text())
+            manifest = ET.parse(repo / "android/AndroidManifest.xml").getroot()
+            self.assertEqual(update["versionCode"], int(manifest.attrib["{http://schemas.android.com/apk/res/android}versionCode"]))
+            self.assertEqual(update["version"], info["version"])
+            self.assertEqual(update["sha256"], hashlib.sha256(response.body).hexdigest())
             with patch.object(server, "ANDROID_SHA256", "invalid"):
                 with self.assertRaises(server.web.HTTPServiceUnavailable):
                     await server.android_download(None)

@@ -19,7 +19,7 @@ const STATE = {
   on:"Включено",off:"Выключено",unavailable:"Недоступно",unknown:"Нет данных",
   home:"Дома",docked:"На базе",cleaning:"Убирает",returning:"Возвращается",paused:"На паузе",
   idle:"Ожидает",error:"Ошибка",playing:"Воспроизводит",open:"Открыто",closed:"Закрыто",
-  locked:"Заперт",unlocked:"Открыт",heat:"Отопление",cool:"Охлаждение",auto:"Авто",
+  locked:"Заперт",unlocked:"Открыт",heat:"Отопление",cool:"Охлаждение",auto:"Авто",eco:"Эко",comfort:"Комфорт",sleep:"Сон",none:"Без программы",
 };
 const ALL = "*";
 const nativeHome=location.pathname==="/boilernaya-android/index.html" && /BoilernayaAndroid\//.test(navigator.userAgent);
@@ -244,7 +244,7 @@ function speedName(value){
 }
 const pluginTypes=new Set(["fan","air_purifier","humidifier","climate","vacuum","switch","light","cover","media_player","water_heater"]);
 function readingKind(id,a){
-  if(Object.hasOwn(readings,a.device_class))return a.device_class;
+  if(!["duration","area"].includes(a.device_class) && Object.hasOwn(readings,a.device_class))return a.device_class;
   const name=(id+" "+(a.friendly_name||"")).toLowerCase().replace(/_/g," ");
   if(/фильтр|filter/.test(name)){
     if(/износ|spent|usage percent/.test(name))return;
@@ -275,6 +275,7 @@ class DomApplication extends HTMLElement {
     this.room=ALL;
     this.cols=2;
     this.pending=new Set();
+    this.remotes=new Map();
     this.historyCache=new Map();
     this.fallback={};
     this.shared={};
@@ -315,6 +316,7 @@ class DomApplication extends HTMLElement {
     this.resizeObserver.disconnect();
     clearInterval(this.timer);
     clearTimeout(this.toastTimer);
+    clearTimeout(this.cameraTimer);
     cancelAnimationFrame(this.frame);
     this.frame=0;
   }
@@ -325,6 +327,8 @@ class DomApplication extends HTMLElement {
       if(prev){
         this.saved=this.draft=this.drag=this.selected=null;
         this.historyCache.clear();
+        this.remotes.clear();
+        this.tracks?.clear();
         this.undo=[];
         this.view="home";
         this.room=ALL;
@@ -357,7 +361,8 @@ class DomApplication extends HTMLElement {
       this.enrich();
       if(this.cfg?.standalone || this.cfg?.linked)void this.loadHouse();
     }else if(registryChanged || h.user!==prev.user || h.themes!==prev.themes || h.userData!==prev.userData ||
-      !this.watched?.length || this.watched.some(id=>h.states[id]!==prev.states[id]))this.refresh();
+      !this.watched?.length || this.watched.some(id=>h.states[id]!==prev.states[id]) ||
+      Object.keys(h.states).some(id=>!prev.states[id] && /^(light|weather)\./.test(id)))this.refresh();
   }
   refresh(){
     if(!this.isConnected || this.frame || this.draft || this.drag)return;
@@ -379,7 +384,7 @@ class DomApplication extends HTMLElement {
           this.plantConfig=data;
         }
         else if(key==="entities" && Array.isArray(data?.entities)){
-          this.fallback.entities=Object.fromEntries(data.entities.map(e=>[e.ei,{area_id:e.ai,device_id:e.di,hidden:e.hb,entity_category:e.ec}]));
+          this.fallback.entities=Object.fromEntries(data.entities.map(e=>[e.ei,{area_id:e.ai,device_id:e.di,platform:e.pl,hidden:e.hb,entity_category:e.ec}]));
         }else this.fallback[key]=data;
         this.defaults=null;
         this.refresh();
@@ -389,6 +394,7 @@ class DomApplication extends HTMLElement {
       if(!this.h[key])void read(key,"config/"+type);
     void read("ui","boilernaya/ui");
   }
+  displayType(id){return this.deviceClasses?.get(id)||domainOf(id);}
   roomOf(id){
     const e=this.entities[id];
     return e?.area_id || this.devices[e?.device_id]?.area_id || "";
@@ -548,11 +554,18 @@ class DomApplication extends HTMLElement {
     if(signature!==this.plantSignature){this.plantSignature=signature;this.defaults=null;}
     const l=this.getLayout(), widgets=l.widgets, edit=!!this.draft;
     this.appearance(l);
+    this.deviceClasses=new Map();
+    for(const w of widgets)for(const e of w.entities||[]){
+      if(["light","switch","fan"].includes(e.displayClass) && ["light","switch","input_boolean","fan"].includes(domainOf(e.id)))this.deviceClasses.set(e.id,e.displayClass);
+    }
     const rooms=[...new Set(widgets.map(w=>w.room||""))];
     if(!edit && !rooms.includes(this.room))this.room=ALL;
     const filter=this.room!==ALL || this.favorites;
     const list=widgets.filter(w=>(this.room===ALL || (w.room||"")===this.room) && (!this.favorites || w.favorite));
     this.watched=[...new Set([scheme,...widgets.flatMap(w=>this.widgetIds(w))].filter(Boolean))];
+    this.vacuumData=new Map();
+    for(const w of widgets)for(const e of w.entities)if(e.id.startsWith("vacuum.") && this.h.states[e.id])
+      routeData(this,e.id,w);
     this.collectAlerts();
     this.monitored=new Set(this.watched);
     this.visibleWidgets=list;
@@ -616,7 +629,7 @@ class DomApplication extends HTMLElement {
       const active=ids.filter(k=>["on","cleaning","playing","heat"].includes(this.h.states[k]?.state)).length;
       const portrait=id===PLANT_ROOM && widgets.find(w=>w.room===id && this.plants[w.equipment]);
       const caption=id===PLANT_ROOM?"Системы · "+widgets.filter(w=>w.room===id).length:`Активно · ${active} из ${ids.length}`;
-      const lit=ids.some(id=>domainOf(id)==="light" && this.h.states[id]?.state==="on");
+      const lit=ids.some(id=>this.displayType(id)==="light" && this.h.states[id]?.state==="on");
       return `<button class="room-card" style="--wash:${colors[i%colors.length]};--n:${i}" data-room="${esc(id)}">
         <strong>${esc(this.roomName(id))}</strong>${portrait?
           `<span class="plant-portrait" style="--machine:${this.plants[portrait.equipment].accent}">${plantArt(portrait.equipment,"boilerRoom",false)}</span>`:
@@ -724,16 +737,17 @@ class DomApplication extends HTMLElement {
       return id;
     };
     watch(this.weather);
-    const weather=available(states[this.weather])?this.weather:ids.find(id=>domainOf(id)==="weather" && available(states[id]));
+    const weather=watch(available(states[this.weather])?this.weather:Object.keys(states).find(id=>domainOf(id)==="weather" && available(states[id])));
     const wa=states[weather]?.attributes;
     const houseTemp=watch(H["sensor/K8 Дом: средняя температура"]);
     const indoor=numeric(states[houseTemp])?houseTemp:ids.find(id=>numeric(states[id]) && /дом.*темпер|темпер.*дом/i.test(this.nameOf(id)));
     const roomTemp=find("temperature").find(m=>["climate","fan","air_purifier"].includes(domainOf(m.source)));
-    const temp=indoor || ids.find(id=>numeric(states[id]) && states[id].attributes.device_class==="temperature" &&
+    const temp=indoor || ids.find(id=>numeric(states[id]) && states[id].attributes?.device_class==="temperature" &&
       !this.plants.heat?.ids.includes(id) && !/улиц|наруж|outdoor|outside/i.test(id+" "+this.nameOf(id))) || roomTemp?.source;
     const degrees=temp && (temp===roomTemp?.source?roomTemp.n:states[temp].state);
-    const lights=ids.filter(id=>domainOf(id)==="light"&&available(states[id]));
-    const windows=ids.filter(id=>["door","window","opening"].includes(states[id]?.attributes.device_class) && available(states[id]));
+    const lights=Object.keys(states).filter(id=>this.displayType(id)==="light" && !this.entities[id]?.disabled_by);
+    lights.forEach(watch);
+    const windows=ids.filter(id=>["door","window","opening"].includes(states[id]?.attributes?.device_class) && available(states[id]));
     const count=group=>group.filter(id=>states[id]?.state==="on").length;
     const hour=new Date().getHours(),dark=hour<6 || hour>=21 || states[weather]?.state==="clear-night";
     const primary=wa?.temperature!=null?weather:temp;
@@ -793,7 +807,7 @@ class DomApplication extends HTMLElement {
     this.summaryMetrics=metrics;
     if(this.modal==="summary")this.showSummary(true);
     const clock=new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"});
-    return `<section class="summary"><div class="hero ${dark?"night":""}">${scene(count(lights)>0,states[weather]?.state||"",hour)}
+    return `<section class="summary"><div class="hero ${dark?"night":""}">${scene(count(lights)>0,states[weather]?.state||"",hour,landscape(this,weather))}
       ${primary?`<button class="skycopy" data-details="${esc(primary)}">
       <span class="row">${icon(primary===weather?"weather":"climate")}${primary===weather?"На улице":"В доме"}</span>
       <span class="big">${fmt(primary===weather?wa.temperature:degrees)}°</span>
@@ -818,6 +832,7 @@ class DomApplication extends HTMLElement {
     const s=this.h.states[id],a=s?.attributes||{};
     if(!update){
       this.inspectId=id;
+      if(id.startsWith("vacuum.") && !this.remotes.has(id))void loadRemote(this,id);
       this.period=24;
       this.showSheet("device",this.nameOf(id),'<div class="inspect"></div>');
     }
@@ -845,6 +860,8 @@ class DomApplication extends HTMLElement {
     const group=new Map(),type=domainOf(id),a=this.h.states[id]?.attributes||{};
     const related=this.siblings.get(this.entities[id]?.device_id)||[];
     const add=(key,source,value,unit)=>{
+      if(["area","duration","brush"].includes(key) && type!=="vacuum")return;
+      if(type==="climate" && key!=="temperature")return;
       if(!key || group.has(key) || value==null || value==="" || ["unknown","unavailable"].includes(value))return;
       const [label,fallback]=readings[key];
       const n=Number(value);
@@ -854,7 +871,7 @@ class DomApplication extends HTMLElement {
       const text=Number.isFinite(n)?fmt(n):({good:"Хорошо",excellent:"Отлично",poor:"Плохо",moderate:"Умеренно"}[value]||String(value));
       group.set(key,{key,label,source,n,unit:u,text,display:text+(u && !/^[°%]/.test(u)?" ":"")+u});
     };
-    for(const sensor of type==="sensor"?[id]:related){
+    for(const sensor of type==="sensor"?[id]:type==="climate"?[]:related){
       const s=this.h.states[sensor];
       if(!this.monitored.has(sensor)){this.monitored.add(sensor);this.watched.push(sensor);}
       if(available(s))add(readingKind(sensor,s.attributes),sensor,s.state,s.attributes.unit_of_measurement);
@@ -868,7 +885,21 @@ class DomApplication extends HTMLElement {
     this.metrics.set(id,group);
     return group;
   }
+  zoneReadings(id){
+    const H=this.plantConfig?.maps?.H||{};
+    const stem=Object.keys(H).find(k=>H[k]===id && k.startsWith("climate/"))?.slice(8);
+    if(!stem || stem.startsWith("Boiler "))return "";
+    const items=[["Воздух","температура воздуха"],["Пол","температура пола"]].map(([label,key])=>{
+      const sensor=H["sensor/"+stem+": "+key];
+      if(!sensor)return "";
+      this.watched.push(sensor);
+      const s=this.h.states[sensor];
+      return numeric(s)?`<button data-reading="${esc(sensor)}"><small>${label} ›</small><b>${fmt(s.state)}°</b></button>`:"";
+    }).join("");
+    return items?`<div class="measurements">${items}</div>`:"";
+  }
   measurementTiles(id){
+    if(domainOf(id)==="climate")return this.zoneReadings(id);
     const group=this.measurements(id);
     const tiles=Object.keys(readings).map(k=>group.get(k)).filter(m=>m && !(m.key==="battery" && domainOf(id)==="vacuum"));
     if(!tiles.length)return "";
@@ -922,14 +953,15 @@ class DomApplication extends HTMLElement {
       return `<${tag} class="reading" ${clickable?`data-reading="${esc(id)}"`:""}><span>${esc(m[0])}</span>
         <b>${esc(n)} ${esc(u)}${clickable?" ›":""}</b></${tag}>`;
     });
-    patchHTML(root,`<div class="machine-cover" style="--machine:${p.accent}">${plantArt(key,"detail",view.active,!this.offline && this.h.states[p.links.flame]?.state==="on")}
+    patchHTML(root,`<div class="machine-cover" style="--machine:${p.accent}">${plantArt(key,"detail",view.active,!this.offline && this.h.states[p.links.flame]?.state==="on",view.circuit)}
       <span class="machine-state ${view.warn?"alert":""}">${esc(view.status)}</span></div>
+      ${key==="heat"?heatDetails(p,this,view):""}
       ${zones.length?`<div class="zone-list"><h3>Зоны отопления</h3>${zones.map(z=>zoneControls(z,this)).join("")}</div>`:""}
       ${key==="heat"?"":plantActions(p,this,{})}${rows.join("")}`);
   }
   tile(w,preview=false,index=0){
     const multi=w.entities.length>1, mode=w.mode||"normal";
-    const id=w.entities[0]?.id,first=this.h.states[id],kind=w.equipment||domainOf(id);
+    const id=w.entities[0]?.id,first=this.h.states[id],kind=w.equipment||this.displayType(id);
     const tint=({vacuum:"#77c8be",fan:"#74c3d6",climate:"#ed9254",media_player:"#a295e4",light:"#ffa956"})[kind]||"var(--ok)";
     const style=(preview?"":gridStyle(this.placed.get(w.id)))+";--n:"+index+";--tint:"+tint;
     const handles=this.draft && !preview?`<div class="grip">
@@ -950,29 +982,8 @@ class DomApplication extends HTMLElement {
       <div class="body" ${this.draft?"inert":""}>${multi && w.title?`<h3>${esc(w.title)}</h3>`:""}
       ${w.entities.map(e=>this.device(w,e,multi,preview)).join("")}</div>${handles}</article>`;
   }
-  vacuumTools(id,direct){
-    const device=this.entities[id]?.device_id;
-    const siblings=Object.keys(this.entities).filter(k=>device && this.entities[k].device_id===device && this.h.states[k]);
-    const prefs=this.getLayout().widgets.find(w=>w.entities?.some(e=>e.id===id))||{};
-    const map=prefs.mapEntity||siblings.find(k=>/^(image|camera)\./.test(k) && /map|карт|地图/i.test(k+" "+this.nameOf(k)));
-    const picture=this.h.states[map]?.attributes?.entity_picture;
-    const valid=map && available(this.h.states[map]) && /^\/api\/(image_proxy|camera_proxy)\//.test(picture);
-    if(map)this.watched.push(map);
-    const directions=[["up","Вперёд",/forward|впер[её]д|前进/i],["left","Влево",/turn[_ ]left|move[_ ]left|влево|左转/i],
-      ["stop","Стоп",/remote[_ ]stop|move[_ ]stop|остановить движение|停止移动/i],["right","Вправо",/turn[_ ]right|move[_ ]right|вправо|右转/i],
-      ["down","Назад",/backward|назад|后退/i]];
-    const keys=directions.map(([glyph,label,re])=>{
-      const key=siblings.find(k=>k.startsWith("button.") && re.test(k+" "+this.nameOf(k)));
-      if(!key)return "";
-      this.watched.push(key);
-      return `<button aria-label="${label}" data-direction="${glyph}" data-service="press" data-entity="${esc(key)}" ${direct && available(this.h.states[key]) && !this.pending.has(key)?"":"disabled"}>${icon(glyph)}<span>${label}</span></button>`;
-    }).filter(Boolean);
-    return `<section class="vac-tools"><h3>Карта уборки</h3>${valid?`<div data-map><img src="${esc(picture)}" alt="Карта помещения"></div>`:
-      `<small>${map?"Карта сейчас недоступна":"Укажите камеру или изображение карты в редакторе карточки."}</small>`}
-      ${keys.length?`<h3>Пульт</h3><div class="${keys.length>=4?"remote-pad":"segments"}">${keys.join("")}</div>`:""}</section>`;
-  }
   device(w,e,multi,preview){
-    const id=e.id,s=this.h.states[id],a=s?.attributes||{},type=domainOf(id),value=s?.state;
+    const id=e.id,s=this.h.states[id],a=s?.attributes||{},type=this.displayType(id),value=s?.state;
     const label=(!multi && w.title)||e.label||this.nameOf(id);
     const full=w.mode==="full", compact=w.mode==="compact", on=value==="on", room=this.roomName(w.room);
     const direct=!this.offline && available(s) && e.action!=="info" && !this.draft && !this.pending.has(id);
@@ -1000,7 +1011,7 @@ class DomApplication extends HTMLElement {
       }
       if(e.action!=="info"){
         if(TOGGLE.has(type))top=`<button class="toggle" aria-label="${esc(label)}" aria-pressed="${on}" data-service="toggle" ${data}>${icon("power")}</button>`;
-        if(!compact && type==="light" && (a.brightness!=null || a.supported_color_modes?.some(m=>!["onoff","unknown"].includes(m)))){
+        if(!compact && type==="light" && domainOf(id)==="light" && (a.brightness!=null || a.supported_color_modes?.some(m=>!["onoff","unknown"].includes(m)))){
           const pct=Math.round((a.brightness||0)/2.55);
           if(on && a.brightness!=null)status=`Яркость ${pct}%`;
           control=slider("turn_on","brightness_pct","Яркость",pct);
@@ -1036,7 +1047,7 @@ class DomApplication extends HTMLElement {
               select("set_fan_speed","fan_speed","Мощность уборки",a.fan_speed_list,a.fan_speed);
           }
         }
-        if(type==="vacuum" && w.inspect)extra+=this.vacuumTools(id,direct);
+        if(type==="vacuum" && w.inspect)extra+=vacuumPanel(this,id,direct);
         if(type==="cover"){
           if(has(1))action("open_cover","up","Открыть");
           if(has(8))action("stop_cover","stop","Остановить");
@@ -1056,7 +1067,7 @@ class DomApplication extends HTMLElement {
         }
         const automatic=/^(auto(matic)?|авто(матический)?|自动|智能)/i.test(String(a.preset_mode||a.mode||"").trim());
         if(type==="fan" && automatic && on)status="Автоматический режим";
-        if(type==="fan" && !automatic && has(1) && !compact){
+        if(type==="fan" && domainOf(id)==="fan" && !automatic && has(1) && !compact){
           control=slider("set_percentage","percentage","Скорость",a.percentage,0,100,a.percentage_step||1);
           if(on && a.percentage!=null)status=`Скорость ${a.percentage}%`;
         }
@@ -1068,8 +1079,10 @@ class DomApplication extends HTMLElement {
         }
         if(["climate","water_heater"].includes(type)){
           if(a.current_temperature!=null && !compact)status=`Сейчас ${fmt(a.current_temperature)}°`;
+          if(type==="climate" && !w.inspect && !compact && a.current_temperature!=null)
+            status=`${fmt(a.current_temperature)}° · ${STATE[value]||value}`;
           if(has(1) && a.temperature!=null){
-            const min=a.min_temp??5,max=a.max_temp??(type==="water_heater"?90:35),step=a.target_temp_step||.5;
+            const min=a.min_temp??5,max=a.max_temp??(type==="water_heater"||id===this.plants.heat?.links.dhw?90:35),step=a.target_temp_step||.5;
             const setTemp=dir=>+clamp(+a.temperature+dir*step,min,max).toFixed(2);
             if(w.inspect){
               const arc=clamp((a.temperature-min)*100/(max-min),0,100);
@@ -1086,6 +1099,12 @@ class DomApplication extends HTMLElement {
             action("set_temperature","add","Увеличить",{temperature:setTemp(1)});
           }
           if(full && a.hvac_modes?.length)extra=select("set_hvac_mode","hvac_mode","Режим",a.hvac_modes,value);
+          if(type==="climate" && w.inspect){
+            const mode=a.hvac_modes?.length?extra:`<b>${esc(STATE[value]||value)}</b>`;
+            const presets=a.preset_modes?.length?`<label>Программа${select("set_preset_mode","preset_mode","Программа",a.preset_modes,a.preset_mode)}</label>`:
+              a.preset_mode?`<label>Программа<b>${esc(STATE[a.preset_mode]||a.preset_mode)}</b></label>`:"";
+            extra=`<div class="zone-modes"><label>Режим${mode}</label>${presets}</div>`;
+          }
         }
         if(["select","input_select"].includes(type) && a.options?.length)control=select("select_option","option","Выбор",a.options,value);
         if(["number","input_number"].includes(type))control=slider("set_value","value","Значение",value,a.min,a.max,a.step);
@@ -1262,7 +1281,7 @@ class DomApplication extends HTMLElement {
     const sensor=w.entities.some(e=>domainOf(e.id)==="sensor");
     this.showSheet("widget","Карточка",`<div class="preview">${this.tile(w,true)}</div>
       <label>Название<input data-prop="title" maxlength="64" placeholder="${esc(w.equipment?PLANT_NAMES[w.equipment]:this.nameOf(w.entities[0].id))}" value="${esc(w.title)}"></label>
-      ${w.entities[0]?.id.startsWith("vacuum.")?opt("mapEntity","Карта помещения",[["","Автоматически"],...Object.keys(this.h.states).filter(k=>/^(camera|image)\./.test(k)).map(k=>[k,this.nameOf(k)])],w.mapEntity||""):""}
+      ${w.entities.some(e=>e.id.startsWith("vacuum."))?vacuumOptions(this,w,opt):""}
       <div class="form">
         ${opt("room","Комната",rooms.map(id=>[id,this.roomName(id)]),w.room)}
         ${opt("mode","Наполнение",MODES,w.mode||"normal")}
@@ -1278,6 +1297,7 @@ class DomApplication extends HTMLElement {
       ${w.entities.map((e,i)=>`<div data-idx="${i}"><small>${esc(this.nameOf(e.id))} · ${esc(e.id)}</small>
         <div class="row"><input data-prop="label" placeholder="Подпись" maxlength="60" value="${esc(e.label)}">
           ${i?btn("raise","up","Выше"):""}${w.entities.length>1?btn("unpair","close","Убрать"):""}</div>
+        ${["switch","input_boolean","light","fan"].includes(domainOf(e.id))?opt("displayClass","Класс устройства",[["","Как в HA"],["light","Лампа"],["switch","Выключатель"],["fan","Вентилятор"]],e.displayClass||""):""}
         <label><span><input type="checkbox" data-prop="action" ${e.action==="info"?"":"checked"}> Управление на карточке</span></label></div>`).join("")}
       ${!w.equipment && w.entities.length<8?'<button data-ui="pair">Добавить устройство в карточку</button>':""}
       <div class="row spread"><button data-ui="remove">Удалить</button><button data-ui="clone">Копия</button><button class="primary" data-ui="close">Готово</button></div>`);
@@ -1453,7 +1473,9 @@ class DomApplication extends HTMLElement {
     }
     if(!prop || event.type!=="change")return;
     const w=this.selected,i=el.closest("[data-idx]")?.dataset.idx;
-    if(i!=null)w.entities[i][prop]=prop==="action"?(val?"auto":"info"):val;
+    if(i!=null && prop==="displayClass"){
+      for(const widget of this.draft.widgets)for(const e of widget.entities)if(e.id===w.entities[i].id)e.displayClass=val;
+    }else if(i!=null)w.entities[i][prop]=prop==="action"?(val?"auto":"info"):val;
     else if(["width","height","x","y"].includes(prop)){
       if(!el.checkValidity() || !val || !Number.isInteger(+val))return;
       this.position(w,{[prop]:+val-(["x","y"].includes(prop)?1:0)});
@@ -1782,6 +1804,7 @@ class DomApplication extends HTMLElement {
     }
     if(ui==="confirm" || (service==="turn_on" && ["scene","script"].includes(domainOf(entity)) && this.modal!=="confirm"))
       return this.showSheet("confirm",this.nameOf(entity),`<p>Запустить сценарий?</p><button class="primary" data-service="turn_on" data-entity="${esc(entity)}">Запустить</button>`);
+    if(button.dataset.move)return moveRobot(this,button.dataset.move,button.dataset.direction);
     if(service)return this.command(entity,service,JSON.parse(args||"{}"));
     if(ui==="close")return this.dismiss();
     if(ui==="retry"){this.enrich();return this.render();}

@@ -55,7 +55,7 @@ const path = require("node:path");
     }
     await page.setViewportSize({width:390,height:840});
     const pages=hero.locator(".facts");
-    assert.ok(await hero.evaluate(e=>e.clientHeight<=198));
+    assert.ok(await hero.evaluate(e=>e.clientHeight<=255));
     await pages.evaluate(e=>e.scrollBy({left:e.clientWidth,behavior:"instant"}));
     assert.ok(await pages.evaluate(e=>Math.abs(e.scrollLeft-e.clientWidth)<2));
     await shot("swipe");
@@ -78,6 +78,92 @@ const path = require("node:path");
     await page.evaluate(()=>{dom.weather=null;dom.plantConfig=null;dom.model={...dom.h,states:{"light.lamp":{state:"off",attributes:{}}}};});
     await hero.locator(".skycopy").getByText("22:30").waitFor();
     assert.equal(await hero.locator(".facts button").count(),1);
+    await hero.locator('.sky[data-lit=false]').waitFor();
+    const weather=async(state,temp,hours)=>{
+      await page.evaluate(({state,temp,hours})=>{
+        dom.model={...dom.h,states:{...dom.h.states,"weather.garden":{state,attributes:{temperature:temp,wind_speed:35}}}};
+        dom.render();
+        dom.garden.at-=hours*3600000;
+        dom.render();
+      },{state,temp,hours});
+      return hero.locator(".sky").evaluate(el=>[+el.dataset.depth,+el.dataset.water]);
+    };
+    const [snow]=await weather("snowy",-8,28);
+    assert.ok(snow>.8 && snow<=1);
+    await shot("snow");
+    const [melt,water]=await weather("rainy",10,48);
+    assert.ok(melt<.1 && water>.4);
+    await shot("rain");
+    assert.ok((await weather("sunny",22,4))[1]<.05);
+    await page.evaluate(()=>{
+      dom.model={...dom.h,states:{...dom.h.states,"light.extra":{state:"on",attributes:{}}}};
+    });
+    await hero.locator('.sky[data-lit=true]').waitFor();
+    // Simulated controller and independent devices sharing the same HA instance.
+    await page.evaluate(()=>{
+      dom.houseReady=true;
+      dom.saved={widgets:["switch.desk","vacuum.robot"].map(id=>({id,room:"",entities:[{id}],mode:"normal",height:2}))};
+      const H={"sensor/K8 Дом: средняя температура":"sensor.home","climate/Z1 Гостиная":"climate.room",
+        "sensor/Z1 Гостиная: температура пола":"sensor.floor","climate/Boiler Бойлер":"climate.tank",
+        "binary_sensor/Бойлер: идёт зарядка 5":"binary_sensor.hot","binary_sensor/Бойлер: приоритет активен 4":"binary_sensor.prio",
+        "sensor/Boiler Бойлер: температура":"sensor.tank","sensor/Подача (общая)":"sensor.out","sensor/Обратка (общая)":"sensor.in"};
+      dom.plantConfig={maps:{H},zones:[{name:"Гостиная",code:"Z1",base:"Гостиная"}]};
+      const states={};
+      for(const [id,state] of Object.entries({"switch.desk":"on","sensor.home":"22","sensor.tank":"49","sensor.out":"64","sensor.in":"47","sensor.floor":"25","binary_sensor.prio":"on","binary_sensor.hot":"on"}))
+        states[id]={state,attributes:{}};
+      states["climate.room"]={state:"heat",attributes:{friendly_name:"Гостиная",temperature:23,current_temperature:22.3,supported_features:1,hvac_modes:["heat","off"],preset_modes:["eco","comfort"],preset_mode:"eco"}};
+      states["climate.tank"]={state:"heat",attributes:{temperature:55,current_temperature:49,supported_features:1}};
+      states["sensor.runtime"]={state:"357",attributes:{device_class:"duration",unit_of_measurement:"min"}};
+      states["vacuum.robot"]={state:"cleaning",attributes:{friendly_name:"Пылесос",supported_features:20,robot_position:{x:12,y:25},
+        rooms:[{name:"Гостиная",x0:-3,y0:-3,x1:23,y1:30},{name:"Кухня",x0:23,y0:6,x1:44,y1:30}],charger_position:{x:0,y:0},path:[[0,0],[0,20],[20,20],[20,0],[5,0],[5,17],[8,17],[8,2],[11,2],[11,17],[14,17],[14,2],[17,2],[17,22],[12,25]]}};
+      const entities=Object.fromEntries([...Object.values(H),"sensor.runtime"].map(id=>[id,{device_id:"rp"}]));
+      entities["vacuum.robot"]={device_id:"rob",platform:"dreame_vacuum"};
+      const services={dreame_vacuum:{vacuum_remote_control_move_step:{fields:{velocity:{},rotation:{}}}}};
+      dom.model={...dom.h,states,entities,services,callService:async(...a)=>window.last=a};
+      dom.render();
+    });
+    const tap=sel=>page.locator(sel).first().tap();
+    const close=async()=>{await tap("dialog [data-ui=close]");await page.locator("dialog").waitFor({state:"hidden"});};
+    await tap("[data-ui=edit]");
+    await tap('[data-widget="switch.desk"] [data-ui=widget]');
+    await page.locator("[data-prop=displayClass]").selectOption("light");
+    await close();
+    await page.locator('[data-widget="switch.desk"][data-kind=light]').waitFor();
+    await page.evaluate(()=>{dom.saved=structuredClone(dom.draft);});
+    await tap("[data-ui=cancel]");
+    await hero.locator('.sky[data-lit=true]').waitFor();
+    await tap('[data-widget="switch.desk"] [data-service=toggle]');
+    assert.equal(await page.evaluate(()=>window.last[0]),"switch");
+    await tap("[data-plant=heat]");
+    await page.locator(".heat-path").getByText("Котёл → Бойлер").waitFor();
+    await shot("heating",true);
+    await page.evaluate(()=>{
+      dom.model={...dom.h,states:{...dom.h.states,"binary_sensor.hot":{state:"off",attributes:{}},"binary_sensor.prio":{state:"off",attributes:{}},"binary_sensor.demand":{state:"on",attributes:{}}}};
+      dom.plantConfig.maps.H["binary_sensor/Котёл: запрос тепла 6"]="binary_sensor.demand";
+      dom.render();
+    });
+    await page.locator(".heat-path").getByText("Котёл → Отопление").waitFor();
+    await tap('.zone-list [data-reading="climate.room"]');
+    await page.locator('.zone-modes [data-field=hvac_mode]').waitFor();
+    assert.match(await page.locator(".inspect").innerText(),/Пол/);
+    assert.doesNotMatch(await page.locator(".inspect").innerText(),/уборки|49°|357/);
+    await shot("thermostat",true);
+    await close();
+    await tap('[data-widget="vacuum.robot"] .visual');
+    await page.locator("dialog .track polyline").first().waitFor();
+    await page.locator("dialog").evaluate(e=>e.scrollTop=0);
+    await shot("track",true);
+    await tap("[data-direction=up]");
+    assert.deepEqual(await page.evaluate(()=>window.last),["dreame_vacuum","vacuum_remote_control_move_step",{entity_id:"vacuum.robot",velocity:100,rotation:0}]);
+    await page.evaluate(()=>{
+      dom.remotes.clear();
+      dom.h.entities["vacuum.robot"].platform="xiaomi_miio";
+      dom.h.services={xiaomi_miio:{vacuum_remote_control_move_step:{fields:{velocity:{},rotation:{},duration:{}}}}};
+    });
+    await close();
+    await tap('[data-widget="vacuum.robot"] .visual');
+    await tap("[data-direction=left]");
+    assert.deepEqual(await page.evaluate(()=>window.last),["xiaomi_miio","vacuum_remote_control_move_step",{entity_id:"vacuum.robot",velocity:0,rotation:30,duration:450}]);
     assert.deepEqual(errors,[]);
     console.log("Home summary passed");
   } finally {await browser.close();}
