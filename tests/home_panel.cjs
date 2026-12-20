@@ -149,6 +149,35 @@ const path = require("node:path");
     await page.waitForFunction(() => window.data.layout?.theme === "night");
     assert.deepEqual(await page.evaluate(() => window.data.systems), []);
     assert.deepEqual(await page.evaluate(() => window.unexpected), []);
+    // Upgrade an existing layout, then switch from two valves to a single salt valve.
+    await page.evaluate(() => {
+      const maps = {
+        H: { "sensor/K8 Дом: средняя температура": "sensor.temp" },
+        V: { "sensor/V12 Расход вытяжки": "sensor.flow" },
+        W: { "sensor/Oxidizer resource": "sensor.ox", "sensor/Softener resource": "sensor.soft",
+          "select/Water scheme": "select.scheme", "binary_sensor/Valve link": "binary_sensor.link" },
+      };
+      dom.h.callWS = async () => ({ maps });
+      const states = { ...ha.states };
+      for (const [id, state] of Object.entries({ "sensor.flow":"120", "sensor.ox":"78", "sensor.soft":"64",
+        "select.scheme":"Два клапана", "binary_sensor.link":"on" })) states[id] = {state, attributes:{}};
+      dom.model = { ...dom.h, states };
+      dom.enrich();
+    });
+    await page.locator("[data-plant=soft]").waitFor();
+    assert.equal(await page.locator("[data-plant]").count(), 4);
+    await page.locator("[data-plant=soft]").tap();
+    assert.match(await page.locator(".plant-details").innerText(), /64 %/);
+    await ui("close");
+    await page.locator("dialog").waitFor({ state: "hidden" });
+    await page.evaluate(() => {
+      dom.model = { ...dom.h, states: { ...dom.h.states,
+        "select.scheme": { state:"Один клапан с солью", attributes:{} },
+        "binary_sensor.link": { state:"off", attributes:{} } } };
+    });
+    await page.locator("[data-plant=ox]").waitFor({state:"detached"});
+    assert.match(await page.locator("[data-plant=soft]").innerText(), /78/);
+    assert.match(await page.locator("[data-plant=soft]").innerText(), /Нет связи/);
     assert.deepEqual(errors, []);
     console.log("Home dashboard checks passed");
   } finally {

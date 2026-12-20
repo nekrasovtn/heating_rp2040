@@ -261,3 +261,58 @@ dialog button{min-height:44px}
 .segments button{flex:auto;font-size:13px}
 .segments button[aria-pressed=true]{background:var(--ink);color:var(--solid)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* Boiler room instruments */
+.machine{background:radial-gradient(ellipse at 82% 28%,color-mix(in srgb,var(--machine) 23%,transparent),transparent 64%),var(--paper)}
+.machine>button{display:flex;flex-direction:column;align-items:stretch;justify-content:start;width:100%;height:100%;min-height:0;padding:14px 17px;text-align:left;gap:4px;background:none;border-radius:inherit;overflow:hidden}
+.machine-head,.machine-core,.machine-stats,.reading,.machine-cover{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.machine-head strong{font-size:17px;font-weight:650;letter-spacing:-.04em}
+.machine-head strong,.machine-state,.machine-stats b,.machine-core small,.machine-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.machine-state{color:var(--ink);font-weight:550;font-size:12px;max-width:48%;background:color-mix(in srgb,var(--machine) 16%,transparent);padding:5px 9px;border-radius:16px}
+.machine-state:before{content:"";display:inline-block;background:var(--machine);width:6px;height:6px;margin:0 6px 1px 0;border-radius:50%}
+.machine-state.alert{--machine:#ee6349}
+.machine-core{flex:1;min-height:0}
+.machine-core>span{min-width:0}
+.machine-value{font-size:33px;font-weight:610;line-height:1.2;letter-spacing:-.05em}
+.machine-value small{display:inline;color:inherit;font-size:17px;margin-left:4px}
+.machine-art{display:block;width:44%;max-width:165px;height:100%;max-height:154px}
+.machine-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line);padding-top:8px;gap:8px}
+.machine-stats>span{display:flex;align-items:baseline;gap:6px;min-width:0}
+.machine-stats>span:nth-child(even){justify-content:end}
+.machine-stats small{font-size:12px;white-space:nowrap}
+.machine-stats b{font-size:14px;font-weight:610}
+.machine-cover{justify-content:center;flex-direction:column;margin-bottom:16px;background:radial-gradient(closest-side,color-mix(in srgb,var(--machine) 22%,transparent),transparent)}
+.machine-cover svg{height:115px}
+.machine-cover .machine-state{max-width:100%}
+.reading{width:100%;min-height:49px;padding:8px 0;border-radius:0;background:none;text-align:left;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.reading b{text-align:right;font-weight:610}
+button.reading b{color:var(--pop)}
+.preview .machine{height:200px}
+.preview .machine.full{height:280px}
+.machine-art .flush,.machine-art .steam{opacity:0}
+.running .flush,.running .steam{opacity:.75}
+@container(max-width:325px){
+  .machine-stats>span{display:block}
+  .machine-stats>span:nth-child(even){text-align:right}
+  .machine-head strong{font-size:15px}
+  .machine-head .machine-state{font-size:11px}
+  .machine-value{font-size:28px}
+}
+@container(max-width:252px){
+  .machine-head,.machine-core{flex-direction:column;gap:3px;align-items:start}
+  .machine-head strong,.machine-head .machine-state{max-width:100%}
+  .machine-core .machine-art{align-self:center;width:92%;min-height:0;flex:1}
+  .machine-stats{display:none}
+  .machine-core>span{max-width:100%}
+  .machine-value{font-size:24px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .page:not([data-motion=off],[data-motion=soft]) .running .turbine{animation:rotate 3s linear infinite}
+  .page:not([data-motion=off],[data-motion=soft]) .running :is(.flush,.steam){animation:rise 2.2s ease-in-out infinite}
+}
+@keyframes rise{0%{opacity:0;transform:translateY(4px)}50%{opacity:.87}100%{opacity:0;transform:translateY(-7px)}}
+.install-offer{display:flex;align-items:center;background:var(--paper);border:1px solid var(--line);border-radius:20px;margin-bottom:14px;padding:5px}
+.install-offer [data-ui=install]{flex:1;background:none;justify-content:start;color:var(--pop);min-height:48px;font-weight:650}
+.plant-portrait{position:absolute;right:5%;top:12%;width:43%;height:76%}
+.plant-portrait .machine-art{width:100%}
+.machine.compact .machine-core .machine-art{max-height:110px}

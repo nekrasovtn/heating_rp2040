@@ -3547,7 +3547,7 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
     with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
         source = [b"(() => {", fh.read()]
     source.append(b"const STYLE = " + json.dumps(_dom_file("house.css").decode()).encode() + b";")
-    source.extend(_dom_file(name) for name in ("art.js", "app.js"))
+    source.extend(_dom_file(name) for name in ("art.js", "equipment.js", "app.js"))
     if embedded:
         source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
         with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:

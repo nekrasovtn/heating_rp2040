@@ -8,9 +8,25 @@
   let auth, connection;
   if ("serviceWorker" in navigator && isSecureContext)
     navigator.serviceWorker.register("./worker.js").catch(()=>{});
+  app.installed=matchMedia("(display-mode: standalone)").matches || navigator.standalone===true;
+  window.addEventListener("appinstalled",()=>{
+    app.installPrompt=null;
+    app.installed=true;
+    app.render();
+    app.note("«Мой дом» установлен");
+  });
   window.addEventListener("beforeinstallprompt",event=>{
+    if(app.installed)return;
     event.preventDefault();
     app.installPrompt=event;
+    if(app.modal==="install"){
+      const button=document.createElement("button");
+      button.className="primary";
+      button.dataset.ui="install";
+      button.textContent="Установить «Мой дом»";
+      app.sheet.querySelector("section").append(button);
+    }
+    app.refresh();
   });
   const saveTokens = data => data ? localStorage.setItem(key,JSON.stringify(data)) : localStorage.removeItem(key);
   async function logout() {

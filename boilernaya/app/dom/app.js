@@ -225,6 +225,7 @@ class DomApplication extends HTMLElement {
         if(key==="ui"){
           this.shared=data?.ui||{};
           this.weather=data?.weather;
+          this.plantConfig=data;
         }
         else if(key==="entities" && Array.isArray(data?.entities)){
           this.fallback.entities=Object.fromEntries(data.entities.map(e=>[e.ei,{area_id:e.ai,device_id:e.di,hidden:e.hb,entity_category:e.ec}]));
@@ -241,17 +242,24 @@ class DomApplication extends HTMLElement {
     const e=this.entities[id];
     return e?.area_id || this.devices[e?.device_id]?.area_id || "";
   }
-  roomName(id){return this.areas[id]?.name || id || "Без комнаты";}
+  roomName(id){return id===PLANT_ROOM?"Бойлерная":this.areas[id]?.name || id || "Без комнаты";}
   nameOf(id){return String(this.h.states[id]?.attributes?.friendly_name || id);}
   getLayout(){
-    const layout=this.draft || this.saved || (!this.houseReady && this.cfg.layout);
-    if(layout?.widgets)return layout;
+    if(this.draft)return this.draft;
+    const layout=this.saved || (!this.houseReady && this.cfg.layout);
+    // Keep existing positions. Once a user removes a detected card, do not reinsert it.
+    const known=layout?.equipmentSeen||[];
+    const extra=Object.keys(this.plants).filter(key=>!known.includes(key) &&
+      !layout?.widgets?.some(w=>w.equipment===key)).map(plantWidget);
+    if(layout?.widgets)return extra.length?{...layout,widgets:[...extra,...layout.widgets]}:layout;
     if(this.defaults)return this.defaults;
-    const states=this.h.states, groups=new Map(), system=(this.systems||this.cfg.systems||[]).filter(id=>states[id]);
+    const states=this.h.states, groups=new Map();
+    const covered=new Set(Object.values(this.plants).flatMap(p=>p.ids));
+    const system=(this.systems||this.cfg.systems||[]).filter(id=>states[id] && !covered.has(id));
     const priority=["light","climate","vacuum","fan","switch","humidifier","media_player","cover","sensor","weather","scene","input_boolean","binary_sensor","air_purifier","lock","camera","water_heater"];
     for(const [id,s] of Object.entries(states)){
       const reg=this.entities[id], type=domainOf(id);
-      if(!priority.includes(type) || reg?.hidden || reg?.hidden_by || reg?.entity_category || system.includes(id))continue;
+      if(!priority.includes(type) || reg?.hidden || reg?.hidden_by || reg?.entity_category || system.includes(id) || covered.has(id))continue;
       if(type==="sensor" && !SENSORS.has(s.attributes?.device_class))continue;
       if(type==="binary_sensor" && !["window","door","motion","smoke","moisture","opening"].includes(s.attributes?.device_class))continue;
       const room=this.roomOf(id);
@@ -269,6 +277,7 @@ class DomApplication extends HTMLElement {
       }
       for(const id of [...chosen,...more].slice(0,room?10:8))widgets.push(makeWidget(id,room,this.h));
     }
+    if(extra.length)widgets.unshift(...extra);
     if(system.length)widgets.splice(4,0,{id:"systems",room:"",width:"wide",title:"Бойлерная",mode:"normal",height:Math.max(2,system.length+1),entities:system.map(id=>({id}))});
     return this.defaults={theme:"boilernaya",widgets};
   }
@@ -339,13 +348,17 @@ class DomApplication extends HTMLElement {
     this.areas=registry(this.h.areas||this.fallback.areas,"area_id");
     this.entities=registry(this.h.entities||this.fallback.entities,"entity_id");
     this.devices=registry(this.h.devices||this.fallback.devices,"id");
+    this.plants=equipmentFor(this.plantConfig,this.h.states);
+    const scheme=this.plantConfig?.maps?.W?.["select/Water scheme"];
+    const signature=Object.keys(this.plants).join()+"/"+this.h.states[scheme]?.state;
+    if(signature!==this.plantSignature){this.plantSignature=signature;this.defaults=null;}
     const l=this.getLayout(), widgets=l.widgets, edit=!!this.draft;
     this.appearance(l);
     const rooms=[...new Set(widgets.map(w=>w.room||""))];
     if(edit || !rooms.includes(this.room))this.room=ALL;
     const filter=this.room!==ALL || this.favorites;
     const list=widgets.filter(w=>(this.room===ALL || w.room===this.room) && (!this.favorites || w.favorite));
-    this.watched=[...new Set(widgets.flatMap(w=>w.entities.map(e=>e.id)))];
+    this.watched=[...new Set([scheme,...widgets.flatMap(w=>this.widgetIds(w))].filter(Boolean))];
     this.placed=arrange(filter?list.map(w=>{
       const {width,height}=dimensions(w,this.cols);
       return {...w,grid:{[this.cols]:{width,height}}};
@@ -371,7 +384,10 @@ class DomApplication extends HTMLElement {
       <div class="grid" style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
       ${list.length?"":`<div class="blank"><h2>Пока нет устройств</h2><p>Выберите устройства, которые хотите видеть на экране.</p>${admin?'<button data-ui="edit">Настроить обзор</button>':""}</div>`}`;
     const key=[this.view,this.room,this.favorites,edit].join("/");
-    const markup=header+(this.offline?'<div class="offline">Восстанавливаем связь с домом. Показаны последние данные.</div>':"")+body;
+    const offer=this.cfg.standalone && this.installPrompt && !this.installDismissed && !this.installed && this.view==="home" && !edit?
+      `<aside class="install-offer"><button data-ui="install">${icon("add")} Установить «Мой дом»</button>
+       ${btn("dismiss-install","close","Скрыть предложение")}</aside>`:"";
+    const markup=header+offer+(this.offline?'<div class="offline">Восстанавливаем связь с домом. Показаны последние данные.</div>':"")+body;
     const change=key!==this.route;
     if(change || !this.lastMarkup){
       const scroll=this.main.querySelector("nav")?.scrollLeft||0;
@@ -389,19 +405,27 @@ class DomApplication extends HTMLElement {
     this.dock.hidden=edit;
     const dock=Object.entries(pages).map(([v,[glyph,label]])=>`<button data-page="${v}" aria-current="${this.view===v}">${icon(glyph)}${v==="home"?"Дом":label}</button>`).join("");
     if(this.dockMarkup!==dock){this.dock.innerHTML=dock;this.dockMarkup=dock;}
+    if(this.modal==="equipment")this.showEquipment(this.currentPlant,true);
     if(this.modal==="device")this.inspect(this.inspectId,true);
     void this.loadHistory();
+  }
+  widgetIds(w){
+    return w.equipment?this.plants[w.equipment]?.ids||[]:w.entities.map(e=>e.id);
   }
   roomCards(rooms,widgets){
     const colors=["#e9d8bd","#c6e2de","#d6d4ec","#c9dbe9","#f6d2bf"];
     return `<div class="rooms">${rooms.map((id,i)=>{
-      const ids=widgets.filter(w=>w.room===id).flatMap(w=>w.entities.map(e=>e.id));
+      const ids=widgets.filter(w=>w.room===id).flatMap(w=>this.widgetIds(w));
       const temp=ids.find(k=>this.h.states[k]?.attributes?.device_class==="temperature" && numeric(this.h.states[k]));
       const active=ids.filter(k=>["on","cleaning","playing","heat"].includes(this.h.states[k]?.state)).length;
+      const portrait=id===PLANT_ROOM && widgets.find(w=>w.room===id && this.plants[w.equipment]);
+      const caption=id===PLANT_ROOM?"Системы · "+widgets.filter(w=>w.room===id).length:`Активно · ${active} из ${ids.length}`;
       const lit=ids.some(id=>domainOf(id)==="light" && this.h.states[id]?.state==="on");
       return `<button class="room-card" style="--wash:${colors[i%colors.length]};--n:${i}" data-room="${esc(id)}">
-        <strong>${esc(this.roomName(id))}</strong>${interior(this.roomName(id),i,lit)}
-        <span>${temp?`<b>${fmt(this.h.states[temp].state)}°</b><br>`:""}<span class="small">Активно · ${active} из ${ids.length}</span></span></button>`;
+        <strong>${esc(this.roomName(id))}</strong>${portrait?
+          `<span class="plant-portrait" style="--machine:${this.plants[portrait.equipment].accent}">${plantArt(portrait.equipment,"boilerRoom",false)}</span>`:
+          interior(this.roomName(id),i,lit)}
+        <span>${temp?`<b>${fmt(this.h.states[temp].state)}°</b><br>`:""}<span class="small">${caption}</span></span></button>`;
     }).join("")}</div>`;
   }
   scenes(){
@@ -415,7 +439,7 @@ class DomApplication extends HTMLElement {
       ${this.h.user?.is_admin?`<button data-ui="edit">${icon("edit")} Раскладка устройств</button>
       <button data-ui="appearance">${icon("tune")} Оформление и анимации</button>`:""}
       <button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>
-      ${this.cfg.standalone?`<button data-ui="install">${icon("add")} На главный экран</button>
+      ${this.cfg.standalone?`${this.installed?"":`<button data-ui="install">${icon("add")} На главный экран</button>`}
       <button data-ui="logout">${icon("back")} Выйти из приложения</button>`:this.cfg.linked?'<a class="link" href="/local/boilernaya/dom/index.html" target="_blank" rel="noopener">Открыть отдельное приложение ↗</a>':""}
       <small>${esc(this.h.user?.name)} · ${this.offline?"Нет связи":"На связи"}</small></div>`;
   }
@@ -424,8 +448,9 @@ class DomApplication extends HTMLElement {
     const weather=available(states[this.weather])?this.weather:ids.find(id=>domainOf(id)==="weather" && available(states[id]));
     if(weather && !this.watched.includes(weather))this.watched.push(weather);
     const wa=states[weather]?.attributes;
-    const temp=ids.find(id=>numeric(states[id]) && /дом.*темпер|темпер.*дом/i.test(this.nameOf(id))) ||
-      ids.find(id=>numeric(states[id]) && states[id].attributes.device_class==="temperature");
+    const houseTemp=this.plantConfig?.maps?.H?.["sensor/K8 Дом: средняя температура"];
+    const temp=(numeric(states[houseTemp]) && ids.includes(houseTemp) && houseTemp) || ids.find(id=>numeric(states[id]) && /дом.*темпер|темпер.*дом/i.test(this.nameOf(id))) ||
+      ids.find(id=>numeric(states[id]) && states[id].attributes.device_class==="temperature" && !this.plants.heat?.ids.includes(id));
     const lights=ids.filter(id=>domainOf(id)==="light"&&available(states[id]));
     const humidity=ids.find(id=>states[id]?.attributes.device_class==="humidity" && numeric(states[id]));
     const windows=ids.filter(id=>["door","window","opening"].includes(states[id]?.attributes.device_class) && available(states[id]));
@@ -481,15 +506,42 @@ class DomApplication extends HTMLElement {
     try{if(this.h.formatEntityState)return this.h.formatEntityState(s);}catch{}
     return STATE[s.state]||s.state;
   }
+  showEquipment(key,update=false){
+    if(!update){
+      this.currentPlant=key;
+      this.showSheet("equipment",PLANT_NAMES[key],'<div class="plant-details"></div>');
+    }
+    const root=this.sheet.querySelector(".plant-details"),p=this.plants[key];
+    if(!root)return;
+    if(!p){root.textContent="Нет данных от системы";return;}
+    this.watched.push(...p.ids);
+    const view=plantView(p,this.h.states,this.offline);
+    const rows=p.metrics.map(m=>{
+      const [n,u]=plantReading(m,this.h.states),id=m[1];
+      const clickable=["climate","select"].includes(domainOf(id)) || numSensor(id,this.h);
+      const tag=clickable?"button":"div";
+      return `<${tag} class="reading" ${clickable?`data-reading="${esc(id)}"`:""}><span>${esc(m[0])}</span>
+        <b>${esc(n)} ${esc(u)}${clickable?" ›":""}</b></${tag}>`;
+    });
+    patchHTML(root,`<div class="machine-cover" style="--machine:${p.accent}">${plantArt(key,"detail",view.active)}
+      <span class="machine-state ${view.warn?"alert":""}">${esc(view.status)}</span></div>${rows.join("")}`);
+  }
   tile(w,preview=false,index=0){
     const multi=w.entities.length>1, mode=w.mode||"normal";
-    const first=this.h.states[w.entities[0].id],kind=domainOf(w.entities[0].id);
+    const id=w.entities[0]?.id,first=this.h.states[id],kind=w.equipment||domainOf(id);
     const tint=({vacuum:"#77c8be",fan:"#74c3d6",climate:"#ed9254",media_player:"#a295e4",light:"#ffa956"})[kind]||"var(--ok)";
     const style=(preview?"":gridStyle(this.placed.get(w.id)))+";--n:"+index+";--tint:"+tint;
     const handles=this.draft && !preview?`<div class="grip">
       ${btn("drag","drag","Переместить",'data-handle="move"')}
       ${btn("widget","edit","Изменить карточку")}
       ${btn("size","resize","Изменить размер",'class="size" data-handle="size"')}</div>`:"";
+    if(w.equipment){
+      const p=this.plants[kind];
+      const face=p?plantFace(p,this.h.states,this.offline,(preview?"preview":"plant")+this.uid++,w.title,mode):
+        `<strong>${esc(w.title||PLANT_NAMES[kind])}</strong>Нет данных`;
+      return `<article data-widget="${esc(w.id)}" class="machine ${esc(mode)}" style="${style};--machine:${p?.accent||"var(--muted)"}">
+        <button data-plant="${esc(kind)}" ${this.draft?"inert":""}>${face}</button>${handles}</article>`;
+    }
     return `<article class="${esc(mode)} ${multi?"multi":""}" data-widget="${esc(w.id)}" data-kind="${esc(kind)}" data-active="${["on","playing","cleaning","heat","cool"].includes(first?.state)}" style="${style}">
       <div class="body" ${this.draft?"inert":""}>${multi && w.title?`<h3>${esc(w.title)}</h3>`:""}
       ${w.entities.map(e=>this.device(w,e,multi,preview)).join("")}</div>${handles}</article>`;
@@ -695,13 +747,13 @@ class DomApplication extends HTMLElement {
   }
   widgetSheet(w){
     this.selected=w;
-    const rooms=[...new Set(["",...Object.keys(this.areas),...this.draft.widgets.map(w=>w.room||"")])];
+    const rooms=[...new Set(["",...Object.keys(this.areas),PLANT_ROOM,...this.draft.widgets.map(w=>w.room||"")])];
     const pos=dimensions(w,this.cols);
     const opt=(key,label,values,current)=>`<label>${label}<select data-prop="${key}">${options(values,String(current))}</select></label>`;
     const spans=n=>Array.from({length:n},(_,i)=>[String(i+1),String(i+1)]);
     const sensor=w.entities.some(e=>domainOf(e.id)==="sensor");
     this.showSheet("widget","Карточка",`<div class="preview">${this.tile(w,true)}</div>
-      <label>Название<input data-prop="title" maxlength="64" placeholder="${esc(this.nameOf(w.entities[0].id))}" value="${esc(w.title)}"></label>
+      <label>Название<input data-prop="title" maxlength="64" placeholder="${esc(w.equipment?PLANT_NAMES[w.equipment]:this.nameOf(w.entities[0].id))}" value="${esc(w.title)}"></label>
       <div class="form">
         ${opt("room","Комната",rooms.map(id=>[id,this.roomName(id)]),w.room)}
         ${opt("mode","Наполнение",MODES,w.mode||"normal")}
@@ -718,7 +770,7 @@ class DomApplication extends HTMLElement {
         <div class="row"><input data-prop="label" placeholder="Подпись" maxlength="60" value="${esc(e.label)}">
           ${i?btn("raise","up","Выше"):""}${w.entities.length>1?btn("unpair","close","Убрать"):""}</div>
         <label><span><input type="checkbox" data-prop="action" ${e.action==="info"?"":"checked"}> Управление на карточке</span></label></div>`).join("")}
-      ${w.entities.length<8?'<button data-ui="pair">Добавить устройство в карточку</button>':""}
+      ${!w.equipment && w.entities.length<8?'<button data-ui="pair">Добавить устройство в карточку</button>':""}
       <div class="row spread"><button data-ui="remove">Удалить</button><button data-ui="clone">Копия</button><button class="primary" data-ui="close">Готово</button></div>`);
   }
   picker(pair){
@@ -732,6 +784,11 @@ class DomApplication extends HTMLElement {
     const query=this.sheet.querySelector("[data-find]").value.toLowerCase().trim().split(/\s+/);
     const domain=this.sheet.querySelector("[data-domain]").value;
     const list=[];
+    if(this.modal==="add" && !domain)for(const key of Object.keys(this.plants)){
+      const title=PLANT_NAMES[key];
+      if(query.every(q=>(title+" Бойлерная").toLowerCase().includes(q)))
+        list.push(`<button data-ui="choose" data-equipment="${key}">${icon(key==="vent"?"fan":key==="heat"?"climate":"humidity")}<div>${title}<small>Бойлерная · Система</small></div></button>`);
+    }
     for(const id of Object.keys(this.h.states)){
       if(domain && domainOf(id)!==domain)continue;
       if(this.modal==="pair" && this.selected.entities.some(e=>e.id===id))continue;
@@ -845,6 +902,29 @@ class DomApplication extends HTMLElement {
     catch(err){if(this.sheet.open)this.sheet.close();this.note(err.message||"Не удалось выполнить команду");}
     finally{this.pending.delete(id);this.render();}
   }
+  async installApp(){
+    const prompt=this.installPrompt;
+    if(prompt){
+      this.installPrompt=null;
+      if(this.modal==="install")this.sheet.close();
+      try{
+        const result=await prompt.prompt();
+        if(result?.outcome==="accepted")this.note("Запрос на установку принят");
+        return;
+      }catch{ /* Prompt expired. Keep the manual steps available. */ }
+      finally{this.render();}
+    }
+    const ios=/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
+    const android=/Android/.test(navigator.userAgent);
+    const steps=ios?"В Safari нажмите «Поделиться» → «На экран Домой» → «Добавить».":
+      android?"Откройте страницу в Chrome. Нажмите ⋮ → «Добавить на главный экран» → «Добавить». Если появится выбор, нажмите «Установить» или «Создать ярлык».":
+      "Откройте меню браузера и выберите «Установить приложение» или «Создать ярлык».";
+    const hint=isSecureContext?"Если браузер предложит установку, подтвердите её на устройстве.":
+      "По HTTP доступен обычный ярлык, если его поддерживает браузер. Для установки в отдельном окне откройте дом по HTTPS. Используйте HTTP только в доверенной сети.";
+    this.showSheet("install","На главный экран",`<p>${steps}</p><small>${hint}</small>
+      <input aria-label="Адрес приложения" readonly value="${esc(location.origin+location.pathname)}">
+      <button data-ui="copy-link">Скопировать адрес</button>`);
+  }
   async setDefault(){
     this.sheet.close();
     try{
@@ -863,7 +943,7 @@ class DomApplication extends HTMLElement {
     this.note("Сохраняем обзор…");
     this.render();
     try {
-      const layout = {...this.draft,widgets:this.draft.widgets.filter(widget=>widget.entities.length)};
+      const layout = {...this.draft,widgets:this.draft.widgets.filter(widget=>widget.equipment || widget.entities.length)};
       await this.persist(layout);
       this.saved = layout;
       this.draft = null;
@@ -876,7 +956,7 @@ class DomApplication extends HTMLElement {
     }
   }
 
-  onClick(event){
+  async onClick(event){
     const button=event.target.closest("button");
     if(!button){
       const tile=event.target.closest(".device");
@@ -886,6 +966,8 @@ class DomApplication extends HTMLElement {
     }
     if(this.saving || this.sheet.classList.contains("leaving"))return;
     const {ui,room,details,entity,service,args}=button.dataset;
+    if(button.dataset.plant && !this.draft)return this.showEquipment(button.dataset.plant);
+    if(button.dataset.reading && this.modal==="equipment")return this.inspect(button.dataset.reading);
     if(details && !this.draft && !this.sheet.open)return this.inspect(details);
     if(button.dataset.page)return this.navigate(button.dataset.page);
     if(button.dataset.period){this.period=+button.dataset.period;this.inspect(this.inspectId,true);return this.loadHistory();}
@@ -895,9 +977,18 @@ class DomApplication extends HTMLElement {
     if(ui==="find")return this.picker(false);
     if(ui==="choose" && !this.draft)return this.inspect(entity);
     if(ui==="more")return this.search(this.limit+60);
-    if(ui==="install"){
-      if(this.installPrompt){this.installPrompt.prompt();this.installPrompt=null;return;}
-      return this.showSheet("install","На главный экран","<p>В Safari нажмите «Поделиться» и «На экран Домой». В Chrome откройте меню браузера и выберите «Установить приложение» или «Добавить на главный экран».</p><small>Для установки нужен HTTPS. Если значок уже добавлен, откройте его на телефоне.</small>");
+    if(ui==="dismiss-install"){this.installDismissed=true;return this.render();}
+    if(ui==="install")return this.installApp();
+    if(ui==="copy-link"){
+      const field=this.sheet.querySelector("input");
+      field.select();
+      let success=false;
+      try{
+        if(navigator.clipboard){await navigator.clipboard.writeText(field.value);success=true;}
+        else success=document.execCommand("copy");
+      }catch{}
+      button.textContent=success?"Адрес скопирован":"Удерживайте адрес, чтобы скопировать";
+      return;
     }
     if(ui==="confirm" || (service==="turn_on" && ["scene","script"].includes(domainOf(entity)) && this.modal!=="confirm"))
       return this.showSheet("confirm",this.nameOf(entity),`<p>Запустить сценарий?</p><button class="primary" data-service="turn_on" data-entity="${esc(entity)}">Запустить</button>`);
@@ -924,6 +1015,7 @@ class DomApplication extends HTMLElement {
       this.favorites=false;
       this.editBase=JSON.stringify(this.saved || (!this.houseReady && this.cfg.layout) || null);
       this.draft=copy(this.getLayout());
+      this.draft.equipmentSeen=[...new Set([...(this.draft.equipmentSeen||[]),...Object.keys(this.plants)])];
       this.undo=[];
       if(ui==="appearance"){this.render();this.remember();return this.appearanceSheet();}
     }else if(this.draft && this.h.user?.is_admin){
@@ -954,7 +1046,7 @@ class DomApplication extends HTMLElement {
       }
       if(ui==="clone" || ui==="choose" && this.modal==="add"){
         this.remember();
-        const item=ui==="clone"?copy(w):makeWidget(entity,this.roomOf(entity),this.h);
+        const item=ui==="clone"?copy(w):button.dataset.equipment?plantWidget(button.dataset.equipment):makeWidget(entity,this.roomOf(entity),this.h);
         item.id="widget-"+Date.now().toString(36);
         delete item.grid;
         list.push(item);
