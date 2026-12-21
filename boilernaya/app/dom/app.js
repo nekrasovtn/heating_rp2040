@@ -132,6 +132,7 @@ const symbols = {
   media_player:"M4 14v-3a8 8 0 0 1 16 0v3M4 13h4v7H6q-2 0-2-2zm16 0h-4v7h2q2 0 2-2z",
   sun:"M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
   weather:"M5 12a6 6 0 0 1 11-5M4 18a3 3 0 1 1 1-6 5 5 0 0 1 10-1 4 4 0 1 1 2 7z",
+  plant:"M3 19V9l6 3V8l6 3V4h5v15H3ZM7 16h1m4 0h1m4 0h1",
   energy:"M14 2 4 14H11L10 22 20 10H13Z",
   sensor:"M3 5v15h18M6 15l4-6 4 3 6-8",
   tune:"M4 7h6m4 0h6M4 17h10m4 0h2M10 5h4v4h-4zM14 15h4v4h-4z",
@@ -276,6 +277,7 @@ class DomApplication extends HTMLElement {
     this.cols=2;
     this.pending=new Set();
     this.remotes=new Map();
+    this.desiredSpeed=new Map();
     this.historyCache=new Map();
     this.fallback={};
     this.shared={};
@@ -328,6 +330,8 @@ class DomApplication extends HTMLElement {
         this.saved=this.draft=this.drag=this.selected=null;
         this.historyCache.clear();
         this.remotes.clear();
+        this.mapFrame=null;
+        this.desiredSpeed.clear();
         this.tracks?.clear();
         this.undo=[];
         this.view="home";
@@ -340,12 +344,7 @@ class DomApplication extends HTMLElement {
         this.sheet.close();
         this.defaults=this.plantConfig=this.shared=null;
       }
-      this.alertKey="boilernaya.alerts."+(h?.user?.id||"local");
-      this.hasFeed=false;
-      this.inbox=[];
-      this.outgoing=[];
-      this.deviceSnapshot=null;
-      try{this.inbox=JSON.parse(localStorage.getItem(this.alertKey)||"[]").slice(0,40);}catch{}
+      this.loadInbox(h?.user?.id);
       this.zoneKey="boilernaya.home.zones."+(h?.user?.id||"local");
       this.zoneChoice={};
       try{
@@ -362,7 +361,7 @@ class DomApplication extends HTMLElement {
       if(this.cfg?.standalone || this.cfg?.linked)void this.loadHouse();
     }else if(registryChanged || h.user!==prev.user || h.themes!==prev.themes || h.userData!==prev.userData ||
       !this.watched?.length || this.watched.some(id=>h.states[id]!==prev.states[id]) ||
-      Object.keys(h.states).some(id=>!prev.states[id] && /^(light|weather)\./.test(id)))this.refresh();
+      Object.keys(h.states).some(id=>!prev.states[id] && /^(light|weather|script|scene)\./.test(id)))this.refresh();
   }
   refresh(){
     if(!this.isConnected || this.frame || this.draft || this.drag)return;
@@ -572,22 +571,25 @@ class DomApplication extends HTMLElement {
     this.placed=arrange(this.gridItems(list),this.cols);
     this.requests=new Map();
     this.uid=0;
-    const pages={home:["home",l.title||"Мой дом"],rooms:["rooms","Комнаты"],scenes:["scene","Сценарии"],settings:["tune","Ещё"]};
-    const title=(this.view==="rooms" || edit) && filter?this.roomName(this.room):pages[this.view][1];
+    const pages={home:["home",l.title||"Мой дом"],plant:["plant","Бойлерная"],scenes:["scene","Сценарии"],settings:["tune","Ещё"]};
+    const title=(this.view==="rooms" || edit) && filter?this.roomName(this.room):this.view==="rooms"?"Комнаты":pages[this.view][1];
     const roomTab=(id,label)=>`<button data-room="${esc(id)}" aria-pressed="${this.room===id && !this.favorites}">${esc(label)}</button>`;
     const admin=this.canEdit;
     const unread=this.inbox.filter(n=>!n.read).length;
     const header=`<header><div class="row">${!edit && this.view==="rooms"&& filter?btn("rooms","back","К комнатам"):
       `<span class="brand"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="32" cy="18" r="7" fill="#ff8758"/><path d="M9 26 23 14 37 26M12 24v13h8v-9h6v9h10v-8" stroke="#fff9ed" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>`}
       <div><h1>${esc(title)}</h1>${edit?"":`<p class="small">${new Date().toLocaleDateString("ru",{weekday:"long",day:"numeric",month:"long"})}</p>`}</div></div>
-      <div class="row">${edit?`<button data-ui="cancel">Отмена</button><button class="primary" data-ui="save" ${this.saving?"disabled":""}>Сохранить</button>`:
-        btn("find","search","Найти устройство")+(admin && (this.view!=="rooms" || filter)?btn("edit","edit",filter?"Настроить комнату":"Настроить обзор"):"")+btn("menu","more","Меню обзора",unread?`data-unread="${unread}"`:"")}</div></header>`;
+      ${edit?"":`<div class="row">
+        ${btn("alerts","bell","Уведомления",unread?`data-unread="${unread}"`:"")}
+        ${admin && (this.view==="home"||this.view==="rooms"&&filter)?btn("edit","edit",filter?"Настроить комнату":"Настроить обзор"):""}
+        ${btn("menu","more","Меню обзора")}</div>`}</header>`;
     let body;
     if(this.view==="rooms" && !filter)body=this.roomCards(rooms,widgets);
+    else if(this.view==="plant")body=plantPage(this);
     else if(this.view==="scenes")body=this.scenes();
     else if(this.view==="settings")body=this.settings();
     else body=`${edit?`<div class="tools"><button data-ui="add">${icon("add")} Карточка</button><button data-ui="look">${icon("tune")} Вид</button>
-        ${btn("pack","resize","Убрать пробелы в сетке")}${btn("undo","back","Отменить действие",this.undo.length?"":"disabled")}</div>`:
+        <button data-ui="cancel">Отмена</button><button class="primary" data-ui="save" ${this.saving?"disabled":""}>Сохранить</button></div>`:
         this.view==="rooms"?"":`${l.hero===false?"":this.hero()}<nav>${roomTab(ALL,"Весь дом")}${widgets.some(w=>w.favorite)?`<button data-icon-only data-ui="favorites" aria-label="Избранное" aria-pressed="${!!this.favorites}">${icon("heart")}</button>`:""}${rooms.map(r=>roomTab(r,this.roomName(r))).join("")}</nav>`}
       <div class="grid" style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
       ${list.length?"":`<div class="blank"><h2>Пока нет устройств</h2><p>Выберите устройства, которые хотите видеть на экране.</p>${admin?'<button data-ui="edit">Настроить обзор</button>':""}</div>`}`;
@@ -612,7 +614,7 @@ class DomApplication extends HTMLElement {
     }else if(markup!==this.lastMarkup)patchHTML(this.main,markup);
     this.lastMarkup=markup;
     this.dock.hidden=edit;
-    const dock=Object.entries(pages).map(([v,[glyph,label]])=>`<button data-page="${v}" aria-current="${this.view===v}">${icon(glyph)}${v==="home"?"Дом":label}</button>`).join("");
+    const dock=Object.entries(pages).map(([v,[glyph,label]])=>`<button data-page="${v}" aria-current="${(this.view==="rooms"?"home":this.view)===v}">${icon(glyph)}${v==="home"?"Дом":label}</button>`).join("");
     if(this.dockMarkup!==dock){this.dock.innerHTML=dock;this.dockMarkup=dock;}
     if(this.modal==="equipment")this.showEquipment(this.currentPlant,true);
     if(this.modal==="device")this.inspect(this.inspectId,true);
@@ -640,14 +642,69 @@ class DomApplication extends HTMLElement {
   scenes(){
     const ids=Object.keys(this.h.states).filter(k=>!isLauncher(k) && ["scene","script"].includes(domainOf(k)));
     this.watched.push(...ids);
-    if(!ids.length)return '<div class="blank"><h2>Нет сценариев</h2><p>Здесь появятся ваши сцены и скрипты Home Assistant.</p></div>';
-    return `<div class="scenes">${ids.map((k,i)=>`<button data-ui="confirm" data-entity="${esc(k)}" style="--n:${i}" ${!available(this.h.states[k])||this.offline?"disabled":""}>${icon("scene")}<strong>${esc(this.nameOf(k))}</strong><small>${domainOf(k)==="scene"?"Сцена":"Скрипт"}</small></button>`).join("")}</div>`;
+    const create=this.h.user?.is_admin?`<button class="create-scene" data-ui="new-script">${icon("add")} Создать сценарий</button>`:"";
+    if(!ids.length)return create+'<div class="blank"><h2>Нет сценариев</h2><p>Здесь появятся ваши сцены и скрипты Home Assistant.</p></div>';
+    return create+`<div class="scenes">${ids.map((k,i)=>`<button data-ui="confirm" data-entity="${esc(k)}" style="--n:${i}" ${!available(this.h.states[k])||this.offline?"disabled":""}>${icon("scene")}<strong>${esc(this.nameOf(k))}</strong><small>${domainOf(k)==="scene"?"Сцена":"Скрипт"}</small></button>`).join("")}</div>`;
+  }
+  loadInbox(user){
+    this.alertKey="boilernaya.alerts."+(user||"local");
+    this.inbox=[];
+    this.hasFeed=false;
+    this.lastFeed=null;
+    this.deviceSnapshot=null;
+    try{
+      this.inbox=JSON.parse(localStorage.getItem(this.alertKey)||"[]").slice(0,40);
+      this.hasFeed=!!localStorage.getItem(this.alertKey+".feed");
+    }catch{}
+  }
+  backgroundAlerts(user,states,config,devices,notices){
+    this.loadInbox(user.id);
+    this.h={user,states,devices};
+    this.plantConfig=config;
+    this.plants=equipmentFor(config,states);
+    this.watched=[];
+    this.devices=registry(devices,"id");
+    this.collectAlerts();
+    if(notices)this.persistentBatch(notices,false);
+    return this.takeAlerts();
+  }
+  persistentBatch(notices,live){
+    let fresh=live;
+    try{
+      const key=this.alertKey+".persistent";
+      fresh ||= !!localStorage.getItem(key);
+      localStorage.setItem(key,"1");
+    }catch{}
+    for(const n of notices.slice(-40))this.persistent(n,fresh);
+  }
+  persistent(n,live){
+    const id="ha-"+n.notification_id+"-"+n.created_at;
+    this.alert(id,n.title||"Home Assistant",String(n.message||"").slice(0,1600),live);
+  }
+  takeAlerts(){
+    const items=this.inbox?.filter(n=>n.pending && !n.read && Date.now()-n.time<86400000) || [];
+    if(!items.length)return [];
+    for(const item of items)delete item.pending;
+    this.storeInbox();
+    return items.slice(0,5).reverse().map(n=>[n.title,n.message].filter(Boolean).join(" · ").slice(0,240));
   }
   alert(id,title,message="",fresh=true,device=null){
-    if(!this.inbox || this.inbox.some(n=>n.id===id))return;
-    this.inbox.unshift({id,title,message,device,time:Date.now(),read:false});
+    if(!this.inbox || this.inbox.some(n=>n.id===id || n.panelId===id))return;
+    // A boiler alert may arrive over both the panel feed and HA persistent notifications.
+    const fromPanel=id.startsWith("panel-");
+    if(fromPanel || id.startsWith("ha-")){
+      const caption=t=>t.replace(/^\d\d:\d\d · /,"").trim();
+      const other=this.inbox.find(n=>n.id.startsWith(fromPanel?"ha-":"panel-") &&
+        Date.now()-n.time<90000 && caption(n.title)===caption(title));
+      if(other){
+        if(fromPanel)other.panelId=id;
+        else Object.assign(other,{panelId:other.id,id,title,message});
+        this.storeInbox();
+        return;
+      }
+    }
+    this.inbox.unshift({id,title,message,device,time:Date.now(),read:false,pending:nativeHome && fresh});
     this.inbox.length=Math.min(40,this.inbox.length);
-    if(fresh && nativeHome)this.outgoing=[...this.outgoing.slice(-4),[title,message].filter(Boolean).join(" · ").slice(0,240)];
     this.storeInbox();
   }
   storeInbox(){
@@ -658,8 +715,10 @@ class DomApplication extends HTMLElement {
     const feed=this.plantConfig?.maps?.B?.panel_notices||"sensor.boilernaya_panel_notices";
     this.watched.push(feed);
     const lines=states[feed]?.attributes?.feed;
-    if(typeof lines==="string"){
-      for(const line of lines.split("\n").filter(Boolean).reverse())this.alert("panel-"+new Date().toDateString()+line,line,"Бойлерная",!!this.hasFeed);
+    if(typeof lines==="string" && lines!==this.lastFeed){
+      this.lastFeed=lines;
+      for(const line of lines.split("\n").filter(Boolean).reverse())this.alert("panel-"+line,line,"Бойлерная",!!this.hasFeed);
+      if(!this.hasFeed)try{localStorage.setItem(this.alertKey+".feed","1");}catch{}
       this.hasFeed=true;
     }
     for(const key of ["ox","soft"]){
@@ -706,16 +765,13 @@ class DomApplication extends HTMLElement {
     });
     patchHTML(root,items.join("")||"<small>Пока нет уведомлений</small>");
     if(this.inbox.some(n=>!n.read)){
-      this.inbox.forEach(n=>n.read=true);
+      this.inbox.forEach(n=>{n.read=true;delete n.pending;});
       this.storeInbox();
       this.refresh();
     }
   }
   settings(){
     return `<div class="settings">
-      <button data-ui="alerts">${icon("bell")} Уведомления</button>
-      ${this.canEdit?`<button data-ui="edit">${icon("edit")} Раскладка устройств</button>
-      <button data-ui="appearance">${icon("tune")} Оформление и анимации</button>`:""}
       ${nativeHome?`<button data-ui="server">${icon("home")} Сеть и адреса HA</button>
       <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
         `<button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>`}
@@ -792,9 +848,9 @@ class DomApplication extends HTMLElement {
     number(energy,Object.entries(H).find(([key])=>key.startsWith("sensor/K4 Дом: теряет сейчас"))?.[1],"home","Дом теряет","кВт");
     number("Отопление",this.plants.heat?.links.supply,"climate","Подача","°");
     number("Отопление",this.plants.heat?.links.returnLine,"climate","Обратка","°");
-    const pages=[];
-    for(let i=0;i<metrics.length;i+=6){
-      const items=metrics.slice(i,i+6);
+    const pages=[],visible=customFacts(this,metrics);
+    for(let i=0;i<visible.length;i+=6){
+      const items=visible.slice(i,i+6);
       const columns=items.length===4?2:Math.min(3,items.length);
       pages.push(`<div class="fact-page cols-${columns}">${items.map(m=>
         `<button title="${esc(this.nameOf(m.id))}" data-details="${esc(m.id)}">
@@ -804,6 +860,7 @@ class DomApplication extends HTMLElement {
     if(wa?.temperature!=null)add("На улице",weather,"weather",this.status(states[weather]),fmt(wa.temperature)+(wa.temperature_unit||"°"));
     if(wa?.wind_speed!=null)add("На улице",weather,"fan","Ветер",fmt(wa.wind_speed)+" "+(wa.wind_speed_unit||""));
     if(wa?.humidity!=null)add("На улице",weather,"humidity","Влажность",fmt(wa.humidity)+"%");
+    for(const m of visible)if(!metrics.some(v=>v.id===m.id && v.label===m.label))metrics.push(m);
     this.summaryMetrics=metrics;
     if(this.modal==="summary")this.showSummary(true);
     const clock=new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"});
@@ -832,7 +889,11 @@ class DomApplication extends HTMLElement {
     const s=this.h.states[id],a=s?.attributes||{};
     if(!update){
       this.inspectId=id;
-      if(id.startsWith("vacuum.") && !this.remotes.has(id))void loadRemote(this,id);
+      this.checkedMiot=null;
+      if(id.startsWith("vacuum.") && !this.remotes.has(id)){
+        if(miot1C(this,id))this.checkedMiot=id;
+        void loadRemote(this,id);
+      }
       this.period=24;
       this.showSheet("device",this.nameOf(id),'<div class="inspect"></div>');
     }
@@ -894,7 +955,7 @@ class DomApplication extends HTMLElement {
       if(!sensor)return "";
       this.watched.push(sensor);
       const s=this.h.states[sensor];
-      return numeric(s)?`<button data-reading="${esc(sensor)}"><small>${label} ›</small><b>${fmt(s.state)}°</b></button>`:"";
+      return numeric(s)?`<button class="zone-graph" data-reading="${esc(sensor)}"><small>${label} ›</small><b>${fmt(s.state)}°</b>${spark(this,sensor)}</button>`:"";
     }).join("");
     return items?`<div class="measurements">${items}</div>`:"";
   }
@@ -953,8 +1014,9 @@ class DomApplication extends HTMLElement {
       return `<${tag} class="reading" ${clickable?`data-reading="${esc(id)}"`:""}><span>${esc(m[0])}</span>
         <b>${esc(n)} ${esc(u)}${clickable?" ›":""}</b></${tag}>`;
     });
-    patchHTML(root,`<div class="machine-cover" style="--machine:${p.accent}">${plantArt(key,"detail",view.active,!this.offline && this.h.states[p.links.flame]?.state==="on",view.circuit)}
+    patchHTML(root,`<div class="machine-cover" style="--machine:${p.accent}">${plantArt(key,"detail",view.active,!this.offline && this.h.states[p.links.flame]?.state==="on",view.circuit,key==="septic"?loadFraction(p.links.today,p.links.max,this.h.states):null)}
       <span class="machine-state ${view.warn?"alert":""}">${esc(view.status)}</span></div>
+      ${key==="septic"?meterBars(this,p):key==="energy"?powerPicker(this,this.plants.heat):""}
       ${key==="heat"?heatDetails(p,this,view):""}
       ${zones.length?`<div class="zone-list"><h3>Зоны отопления</h3>${zones.map(z=>zoneControls(z,this)).join("")}</div>`:""}
       ${key==="heat"?"":plantActions(p,this,{})}${rows.join("")}`);
@@ -1041,10 +1103,17 @@ class DomApplication extends HTMLElement {
           if(full && has(512))action("locate","vacuum","Найти");
           const battery=this.measurements(id).get("battery")?.n;
           if(!compact && battery!=null)top=`<div class="battery" style="--pct:${clamp(battery,0,100)}%"><i></i>${clamp(battery,0,100)}%</div>`;
-          if(full && has(32) && a.fan_speed_list?.length){
-            extra=w.inspect ? `<small>Мощность уборки</small><div class="segments">${a.fan_speed_list.map(speed=>
-              `<button data-service="set_fan_speed" data-args="${esc(JSON.stringify({fan_speed:speed}))}" ${data} aria-pressed="${speed===a.fan_speed}">${esc(speedName(speed))}</button>`).join("")}</div>` :
-              select("set_fan_speed","fan_speed","Мощность уборки",a.fan_speed_list,a.fan_speed);
+          const speedControl=full && vacuumSpeed(this,id);
+          if(speedControl){
+            const {key,service,field,values,current}=speedControl;
+            this.watched.push(key);
+            const desired=this.desiredSpeed.get(key);
+            if(desired && (current===desired.speed || Date.now()>desired.until))this.desiredSpeed.delete(key);
+            const speedNow=this.desiredSpeed.get(key)?.speed??current;
+            const attrs=`data-entity="${esc(key)}" data-service="${service}" data-speed ${direct && available(this.h.states[key]) && !this.pending.has(key)?"":"disabled"}`;
+            extra=w.inspect ? `<small>Мощность уборки</small><div class="segments">${values.map(speed=>
+              `<button ${attrs} data-args="${esc(JSON.stringify({[field]:speed}))}" aria-pressed="${speed===speedNow}">${esc(speedName(speed))}</button>`).join("")}</div>` :
+              `<select ${attrs} data-field="${field}" aria-label="Мощность уборки">${options(values.map(v=>[v,speedName(v)]),speedNow)}</select>`;
           }
         }
         if(type==="vacuum" && w.inspect)extra+=vacuumPanel(this,id,direct);
@@ -1099,6 +1168,7 @@ class DomApplication extends HTMLElement {
             action("set_temperature","add","Увеличить",{temperature:setTemp(1)});
           }
           if(full && a.hvac_modes?.length)extra=select("set_hvac_mode","hvac_mode","Режим",a.hvac_modes,value);
+          if(type==="climate" && !w.inspect && full && !multi)extra+=this.zoneReadings(id);
           if(type==="climate" && w.inspect){
             const mode=a.hvac_modes?.length?extra:`<b>${esc(STATE[value]||value)}</b>`;
             const presets=a.preset_modes?.length?`<label>Программа${select("set_preset_mode","preset_mode","Программа",a.preset_modes,a.preset_mode)}</label>`:
@@ -1270,7 +1340,7 @@ class DomApplication extends HTMLElement {
       ${pick("accent","Акцент",AP.ACCENTS)}
       ${pick("palette","Графики",AP.PALETTES)}${pick("anim","Анимации",AP.ANIMS)}</div>
       <label><span><input type="checkbox" data-home="hero" ${l.hero!==false?"checked":""}> Сводка вверху</span></label>
-      <div class="row spread"><button data-ui="inherit">Как в Бойлерной</button><button class="primary" data-ui="close">Готово</button></div>`);
+      <div class="row spread"><button data-ui="metrics">Показатели дома</button><button class="primary" data-ui="close">Готово</button></div>`);
   }
   widgetSheet(w){
     this.selected=w;
@@ -1431,6 +1501,20 @@ class DomApplication extends HTMLElement {
     const el=event.target;
     const {service,entity,field,home,look,prop}=el.dataset;
     const val=el.type==="checkbox"?el.checked:el.value;
+    if(this.modal==="compose" && (el.hasAttribute("data-script-title") || el.dataset.part)){
+      if(el.tagName!=="SELECT"||event.type==="change")changeStep(this,el);
+      return;
+    }
+    if(this.draft && this.modal==="facts"){
+      if(el.hasAttribute("data-count") && event.type==="change"){
+        this.draft.factCount=val;metricSettings(this);
+      }else if(el.dataset.slot!=null || el.dataset.caption!=null){
+        const i=+(el.dataset.slot??el.dataset.caption);
+        const item=((this.draft.facts??=[])[i]??={});
+        item[el.dataset.slot!=null?"id":"label"]=val;
+      }
+      this.render();return;
+    }
     if(el.matches("[data-phone]")){
       this.sheet.querySelector("[data-ui=prepare-widget]").disabled=!isPhoneService(val);
       return;
@@ -1445,7 +1529,7 @@ class DomApplication extends HTMLElement {
       return;
     }
     if(field==="color_temp_kelvin")el.closest("label").querySelector("output").textContent=fmt(val)+" К";
-    if(service && field && event.type==="change")return this.command(entity,service,{[field]:el.type==="range"?Number(val):val});
+    if(service && field && event.type==="change")return this.command(entity,service,{[field]:el.type==="range"?Number(val):val},el.hasAttribute("data-speed"));
     if(event.type==="input" && el.matches("[data-find],[data-domain]"))return this.search();
     if(!this.draft || this.saving)return;
     if(el.hasAttribute("data-photo")){
@@ -1495,13 +1579,23 @@ class DomApplication extends HTMLElement {
     if(["mode","width","height","x","y"].includes(prop))this.widgetSheet(w);
     else this.sheet.querySelector(".preview").innerHTML=this.tile(w,true);
   }
-  async command(id,service,args){
+  async command(id,service,args,speed=false){
     if(this.offline || this.draft || this.pending.has(id) || !available(this.h.states[id]))return;
+    const requested=(speed || service==="set_fan_speed") && {speed:args.fan_speed??args.option,until:Date.now()+15000};
+    if(requested){
+      this.desiredSpeed.set(id,requested);
+      setTimeout(()=>{
+        if(this.desiredSpeed.get(id)!==requested)return;
+        this.desiredSpeed.delete(id);
+        if(this.modal==="device" && this.sheet.open)this.note("HA не подтвердил мощность уборки");
+        this.render();
+      },15000);
+    }
     this.pending.add(id);
     if(this.modal==="confirm")this.sheet.close();
     this.render();
     try{await this.h.callService(domainOf(id),service,{entity_id:id,...args});}
-    catch(err){if(this.sheet.open)this.sheet.close();this.note(err.message||"Не удалось выполнить команду");}
+    catch(err){if(requested)this.desiredSpeed.delete(id);if(this.sheet.open)this.sheet.close();this.note(err.message||"Не удалось выполнить команду");}
     finally{this.pending.delete(id);this.render();}
   }
   async componentPage(view){
@@ -1724,6 +1818,22 @@ class DomApplication extends HTMLElement {
     }
     if(this.saving || this.sheet.classList.contains("leaving"))return;
     const {ui,room,details,entity,service,args}=button.dataset;
+    if(button.dataset.systemTab){this.systemTab=button.dataset.systemTab;return this.render();}
+    if(ui==="new-script" && this.h.user?.is_admin){
+      this.composer={title:"",key:"moy_dom_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,8),steps:[{id:""}]};
+      return compose(this);
+    }
+    if(this.modal==="compose" && ["save-script","add-step","drop-step","earlier"].includes(ui)){
+      if(ui==="save-script")return saveScript(this,button);
+      const steps=this.composer.steps,i=+button.closest("[data-step]")?.dataset.step;
+      if(ui==="add-step")steps.push({id:""});
+      if(ui==="drop-step")steps.splice(i,1);
+      if(ui==="earlier")steps.splice(i-1,0,steps.splice(i,1)[0]);
+      compose(this);
+      if(ui==="add-step")this.sheet.scrollTop=this.sheet.scrollHeight;
+      return;
+    }
+    if(ui==="metrics" && this.draft)return metricSettings(this);
     if(!this.draft && button.dataset.quick){
       const id=button.dataset.quick;
       if(id===this.plants.vent?.links.mode && this.h.states[id]?.attributes.options?.length)
@@ -1754,15 +1864,15 @@ class DomApplication extends HTMLElement {
     }
     if(button.dataset.plant && !this.draft)return this.showEquipment(button.dataset.plant);
     if(ui==="summary" && !this.draft)return this.showSummary();
-    if(button.dataset.reading && ["summary","equipment","device"].includes(this.modal)){
+    if(button.dataset.reading && !this.draft && (["summary","equipment","device"].includes(this.modal)||this.view==="plant" || button.classList.contains("zone-graph"))){
       if(this.modal==="summary")this.fromSummary=true;
       if(this.modal==="device")this.parentDevice=this.inspectId;
       return this.inspect(button.dataset.reading);
     }
-    if(details && !this.draft && !this.sheet.open)return this.inspect(details);
+    if(details && !this.draft && (!this.sheet.open || this.modal==="equipment"))return this.inspect(details);
     if(button.dataset.page)return this.navigate(button.dataset.page);
     if(button.dataset.period){this.period=+button.dataset.period;this.inspect(this.inspectId,true);return this.loadHistory();}
-    if(ui==="rooms")return this.navigate("rooms");
+    if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
     if(ui==="server" && nativeHome)return location.assign("./settings");
     if(ui==="licenses" && nativeHome){
@@ -1805,17 +1915,17 @@ class DomApplication extends HTMLElement {
     if(ui==="confirm" || (service==="turn_on" && ["scene","script"].includes(domainOf(entity)) && this.modal!=="confirm"))
       return this.showSheet("confirm",this.nameOf(entity),`<p>Запустить сценарий?</p><button class="primary" data-service="turn_on" data-entity="${esc(entity)}">Запустить</button>`);
     if(button.dataset.move)return moveRobot(this,button.dataset.move,button.dataset.direction);
-    if(service)return this.command(entity,service,JSON.parse(args||"{}"));
+    if(service)return this.command(entity,service,JSON.parse(args||"{}"),button.hasAttribute("data-speed"));
     if(ui==="close")return this.dismiss();
     if(ui==="retry"){this.enrich();return this.render();}
     if(ui==="alerts")return this.showAlerts();
     if(ui==="menu" && this.personal){
       return this.showSheet("menu","Мой дом",`<div class="quick-menu">
-        <button data-ui="alerts">${icon("bell")} Уведомления</button>
+        <button data-ui="rooms">${icon("rooms")} Комнаты</button>
         <button data-ui="find">${icon("search")} Найти устройство</button>
-        <button data-ui="edit">${icon("edit")} Раскладка</button>
+        <button data-ui="facts-edit">${icon("sensor")} Показатели дома</button>
         <button data-ui="appearance">${icon("tune")} Оформление</button>
-        ${nativeHome?`<button data-ui="server">${icon("home")} Сеть и адреса HA</button>`:""}
+
         </div><small>Профиль · ${esc(this.h.user?.name||"Home Assistant")}</small>`);
     }
     if(ui==="menu"){
@@ -1829,7 +1939,7 @@ class DomApplication extends HTMLElement {
       this.room=room??ALL;
       this.favorites=ui==="favorites";
     }
-    if((ui==="edit"||ui==="appearance") && this.canEdit){
+    if((ui==="edit"||ui==="appearance"||ui==="facts-edit") && this.canEdit){
       if((this.cfg.linked||this.cfg.standalone) && !this.houseReady){
         this.note("Подождите загрузки раскладки");return this.loadHouse();
       }
@@ -1840,6 +1950,7 @@ class DomApplication extends HTMLElement {
       this.draft=copy(this.getLayout());
       this.draft.equipmentSeen=[...new Set([...(this.draft.equipmentSeen||[]),...Object.keys(this.plants)])];
       this.undo=[];
+      if(ui==="facts-edit"){this.view="home";this.room=ALL;this.render();return metricSettings(this);}
       if(ui==="appearance"){this.render();this.remember();return this.appearanceSheet();}
     }else if(this.draft && this.canEdit){
       const list=this.draft.widgets, w=this.selected;
@@ -1867,12 +1978,6 @@ class DomApplication extends HTMLElement {
         delete this.draft.look.bg_image;
         this.draft.look.bg="aurora";
         this.appearance(this.draft);
-        return this.appearanceSheet();
-      }
-      if(ui==="inherit"){
-        this.draft.theme="boilernaya";
-        delete this.draft.look;
-        this.render();
         return this.appearanceSheet();
       }
       if(ui==="add" || ui==="pair")return this.picker(ui==="pair");

@@ -36,7 +36,12 @@
     settings.onclick=()=>location.assign("./settings");
     launch.append(settings);
     window.domCanSwitch=()=>!app.draft && !app.sheet?.open && !app.pending?.size;
-    window.domTakeAlerts=()=>app.outgoing?.splice(0)||[];
+    window.domTakeAlerts=()=>app.takeAlerts();
+    window.addEventListener("storage",e=>{
+      if(e.key!==app.alertKey || !app.h?.user)return;
+      app.loadInbox(app.h.user.id);
+      app.refresh();
+    });
     window.domBack=()=>{
       if(app.hidden)return "server";
       if(app.sheet?.open)app.dismiss();
@@ -80,7 +85,12 @@
       const callWS=msg=>connection.sendMessagePromise(msg);
       const user=await HAWS.getUser(connection);
       const scheme=matchMedia("(prefers-color-scheme: dark)");
-      const snapshot={callWS,user,callService:(...args)=>HAWS.callService(connection,...args),logout};
+      const fetchWithAuth=async(path,opts={})=>{
+        if(!/^\/api\/(config\/script\/config\/[a-z0-9_]+|(?:image|camera)_proxy\/[a-z0-9_.]+)$/.test(path))throw Error("Некорректный адрес");
+        if(auth.expired)await auth.refreshAccessToken();
+        return fetch(path,{...opts,redirect:"error",headers:{...opts.headers,Authorization:"Bearer "+auth.accessToken}});
+      };
+      const snapshot={callWS,fetchWithAuth,user,callService:(...args)=>HAWS.callService(connection,...args),logout};
       const queued=[];
       const sync=()=>{
         if(!snapshot.states)return;
@@ -89,7 +99,7 @@
         app.hidden=false;
         if(snapshot.themes?.darkMode!==scheme.matches)snapshot.themes={darkMode:scheme.matches};
         app.model={...snapshot};
-        if(queued.length){for(const args of queued.splice(0))app.alert(...args);app.refresh();}
+        if(queued.length){for(const args of queued.splice(0))app.persistentBatch(...args);app.refresh();}
       };
       scheme.addEventListener("change",sync);
       app.configure({dashboard:"boilernaya-home",standalone:true});
@@ -106,11 +116,9 @@
         connection.subscribeEvents(registryChanged,type).catch(()=>{});
       connection.subscribeMessage(event=>{
         if(!["current","added","updated"].includes(event.type))return;
-        for(const n of Object.values(event.notifications||{})){
-          const args=["ha-"+n.notification_id+"-"+n.created_at,n.title||"Home Assistant",String(n.message||"").slice(0,1600),event.type!=="current"];
-          if(snapshot.states)app.alert(...args);
-          else if(queued.length<40)queued.push(args);
-        }
+        const args=[Object.values(event.notifications||{}),event.type!=="current"];
+        if(snapshot.states)app.persistentBatch(...args);
+        else if(queued.length<40)queued.push(args);
         app.refresh();
       },{type:"persistent_notification/subscribe"}).catch(()=>{});
     } catch (error) {

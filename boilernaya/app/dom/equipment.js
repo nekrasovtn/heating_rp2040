@@ -1,6 +1,6 @@
 // Bind by ESP registry keys. Entity IDs and translated HA names can change.
 const PLANT_ROOM=":boilernaya";
-const PLANT_NAMES={heat:"Отопление",vent:"Вентиляция",ox:"Оксидайзер",soft:"Умягчитель"};
+const PLANT_NAMES={septic:"Септик",energy:"Энергия",heat:"Отопление",vent:"Вентиляция",ox:"Оксидайзер",soft:"Умягчитель"};
 function plantWidget(key){
   return {id:"plant-"+key,equipment:key,room:PLANT_ROOM,entities:[],width:"wide",height:key==="heat"?3:2,mode:"normal"};
 }
@@ -10,11 +10,13 @@ function equipmentFor(config,states){
   const plants={};
   const add=(key,accent,metrics,links={})=>{
     const ids=[...new Set([...Object.values(links),...metrics.map(m=>m[1])].filter(Boolean))];
-    if(!ids.some(id=>states[id]))return;
+    if(!ids.some(id=>states[id]) || key==="septic" && !metrics.some(m=>states[m[1]]))return;
     plants[key]={key,accent,ids,links,metrics:metrics.filter(m=>states[m[1]])};
   };
   const zones=(config?.zones||[]).filter(z=>!z.inactive).map(z=>[z.name,H["climate/"+z.code+" "+z.base],"°"]);
-  const heat={demand:prefix(H,"binary_sensor/Котёл: запрос тепла"),flame:H["binary_sensor/BOIL6 Котёл: пламя"],
+  const level=H["select/Счётчик энергии: мощность котла"];
+  const power=[B.boiler_power,prefix(H,"sensor/BOIL10 ")].find(id=>numeric(states[id]));
+  const heat={level,power,master:H["switch/Отопление: общий выключатель"],scenario:H["select/Сценарий отопления"],demand:prefix(H,"binary_sensor/Котёл: запрос тепла"),flame:H["binary_sensor/BOIL6 Котёл: пламя"],
     house:H["sensor/K8 Дом: средняя температура"],supply:H["sensor/Подача (общая)"],returnLine:H["sensor/Обратка (общая)"],
     tank:H["sensor/Boiler Бойлер: температура"],dhw:H["climate/Boiler Бойлер"],
     charging:prefix(H,"binary_sensor/Бойлер: идёт зарядка"),priority:prefix(H,"binary_sensor/Бойлер: приоритет"),
@@ -27,7 +29,7 @@ function equipmentFor(config,states){
     ["Бойлер",H["sensor/Boiler Бойлер: температура"],"°"],
     ["Дом теряет",prefix(H,"sensor/K4 Дом: теряет сейчас"),"кВт"],
     ["Вода в котле",H["sensor/BOIL7 Котёл: температура воды"],"°"],
-    ["Мощность котла",prefix(H,"sensor/BOIL10 "),"кВт"],...zones
+    [power===B.boiler_power?"Мощность сейчас":"Мощность по оценке",power,"кВт"],...zones
   ],heat);
   const flow=prefix(V,"sensor/V12"),mode=prefix(V,"select/V02");
   if(flow || mode || prefix(V,"sensor/V13"))add("vent","#40b8a7",[
@@ -60,6 +62,19 @@ function equipmentFor(config,states){
     valve("ox",W,"Oxidizer");
     if(scheme!=="Один клапан без соли")valve("soft",S,"Softener");
   }
+  const today=available(states[W["sensor/Septic today"]])?W["sensor/Septic today"]:B.septic_day||W["sensor/Septic today"];
+  if(states[W["switch/Septic present"]]?.state!=="off")add("septic","#4bb6c7",[
+    ["С полуночи",today,"л"],["За час",W["sensor/Septic 1h"],"л"],["За 24 ч",W["sensor/Septic 24h"],"л"],
+    ["За месяц",B.septic_month,"л"],["Всего",W["sensor/Septic total"],"л"]
+  ],{today,hour:W["sensor/Septic 1h"],rolling:W["sensor/Septic 24h"],max:W["number/Septic 24h maximum"],
+    warn:W["number/Septic 24h warning"],hourMax:W["number/Septic 1h maximum"],hourWarn:W["number/Septic 1h warning"]});
+  add("energy","#dfa347",[
+    ["Сейчас",B.house_power,"кВт"],["Дом сегодня",B.house_kwh_day,"кВт·ч"],["Стоимость",B.house_rub_day,"₽"],
+    ["За месяц",B.house_kwh_month,"кВт·ч"],["Стоимость за месяц",B.house_rub_month,"₽"],
+    [power===B.boiler_power?"Котёл сейчас":"Котёл · оценка",power,"кВт"],["Котёл сегодня",B.kwh_day,"кВт·ч"],["Расходы котла",B.rub_day,"₽"],
+    ["Котёл за месяц",B.kwh_month,"кВт·ч"],["Без котла сегодня",B.other_kwh_day,"кВт·ч"],
+    ["Загрузка за сутки",B.boiler_load_24h,"%"],["Отопление всего",B.energy_heat,"кВт·ч"],["ГВС всего",B.energy_dhw,"кВт·ч"]
+  ]);
   return plants;
 }
 function plantReading(metric,states){
@@ -97,12 +112,18 @@ function plantView(p,states,offline){
     else if(rooms)status=burning||floor?"Отопление дома":"Запрос тепла";
     if([l.charging,l.priority,l.cylinder].some(id=>states[id]))circuit={water,rooms};
   }
+  if(key==="septic"){
+    const pct=loadFraction(l.today,l.max,states);
+    status=pct==null?"Сброс":fmt(pct*100)+"% лимита";
+  }
+  if(key==="energy")status="Электроэнергия";
   if(disconnected)status="Нет связи";
   const progress=washing?metrics.find(m=>m[1]===l.progress):null;
-  const main=progress || metrics[0];
+  const main=progress || metrics.find(m=>available(states[m[1]])) || metrics[0];
   const facts=metrics.filter(m=>m!==main);
   if(washing)facts.sort((a,b)=>Number(b[1]===l.left)-Number(a[1]===l.left));
-  return {active:active||!!(circuit?.water||circuit?.rooms),circuit,status,warn:disconnected||low,main,facts};
+  return {active:active||!!(circuit?.water||circuit?.rooms),circuit,status,warn:disconnected||low||
+    (key==="septic" && +state(l.warn)>0 && +state(l.today)>=+state(l.warn)),main,facts};
 }
 function plantFace(p,states,offline,uid,title,mode){
   const {active,status,warn,main,facts,circuit}=plantView(p,states,offline);
@@ -116,41 +137,56 @@ function plantFace(p,states,offline,uid,title,mode){
     <span class="machine-state ${warn?"alert":""}">${esc(status)}</span></span>
     <span class="machine-core"><span><small>${esc(main?.[0])}</small>
     <span class="machine-value">${esc(value)}<small>${esc(unit)}</small></span></span>
-    ${plantArt(p.key,uid,active,flame,circuit)}</span>
+    ${plantArt(p.key,uid,active,flame,circuit,p.key==="septic"?loadFraction(p.links.today,p.links.max,states):null)}</span>
     ${heating && mode!=="compact"?`<span class="heat-stats">${[p.links.supply,p.links.returnLine,p.links.tank]
       .map(id=>p.metrics.find(m=>m[1]===id)).filter(Boolean).map(stat).join("")}</span>`:""}
     ${heating||mode==="compact"||!facts.length?"":`<span class="machine-stats">${facts.slice(0,mode==="full"?4:2).map(stat).join("")}</span>`}`;
 }
 
 // Small purpose-drawn equipment portraits. Every gradient belongs to a single tile.
-function plantArt(key,id,active,flame=false,circuit=null){
+function plantArt(key,id,active,flame=false,circuit=null,fill=null){
   const paint=name=>"url(#"+id+name+")";
   const metal=paint("steel"),tint=paint("tank"),dark=paint("coal");
   const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join("");
   let art="";
-  if(key==="heat" && circuit){
+  if(key==="septic"){
+    const y=98-62*clamp(fill??0,0,1);
+    art=`<path d="M8 51h20m104 0h19" stroke="#627487" stroke-width="11"/><rect x="28" y="23" width="104" height="80" rx="20" fill="${metal}"/>
+      <path d="M40 23V13h25v10m29 0V13h25v10" fill="${dark}"/>
+      <clipPath id="${id}basin"><rect x="34" y="30" width="92" height="67" rx="15"/></clipPath>
+      <g clip-path="url(#${id}basin)"><rect x="34" y="30" width="92" height="67" fill="#20445b"/>
+      <path fill="${fill>=1?"#f07c61":"#50c6c6"}" d="M32 ${y}q23-7 47 0t49 0V103H32Z"/>
+      <path d="M64 30v52m32 15V43" stroke="#c1d9e3" stroke-width="4"/>
+      <path d="M42 54h10m-10 10h6m-6 10h10" stroke="#fff" stroke-width="2"/></g>`;
+  }else if(key==="energy"){
+    art=`<rect x="34" y="8" width="92" height="96" rx="18" fill="${metal}"/><rect x="42" y="17" width="76" height="77" rx="14" fill="${dark}"/>
+      <circle cx="80" cy="55" r="30" fill="none" stroke="#f4b861" stroke-width="4" stroke-dasharray="3 4"/>
+      <path d="M86 29 60 59h18l-6 23 28-33H82Z" fill="#ffca78"/>`;
+  }else if(key==="heat" && circuit){
     const {water,rooms}=circuit;
     const pipe=(path,on,color="#ff8b43")=>`<path d="${path}" stroke="${on?color:"#8c9aaa"}" stroke-width="4.3"/>
       ${on?`<path class="loop-flow" d="${path}" stroke="#fff" stroke-dasharray="3 8" stroke-width="1.6"/>`:""}`;
     art=`<g fill="none" stroke-linecap="round" stroke-linejoin="round">
       ${pipe("M15 73V95H62",water||rooms)}
-      ${pipe("M62 95V45H77",water)}
-      ${pipe("M62 95H151V78",rooms)}
-      ${pipe("M94 79V108H36V75",water,"#53abdb")}
-      ${pipe("M124 78V108H36V75",rooms,"#53abdb")}
+      ${pipe("M62 95V40H78",water)}
+      ${pipe("M62 95H124V78",rooms)}
+      ${pipe("M151 78V108H104",rooms,"#53abdb")}
+      <path d="M104 89V101M36 89V101" stroke="#29323d" stroke-width="8"/>
+      ${pipe("M104 79V108",water,"#53abdb")}
+      ${pipe("M104 108H36V75",rooms||water,"#53abdb")}
       </g>
       <rect x="2" y="12" width="47" height="65" rx="8" fill="${metal}"/>
       <rect x="7" y="20" width="37" height="35" rx="6" fill="${dark}"/>
-      <path d="M25 51C9 44 26 36 22 24Q33 28 31 39L36 33Q43 48 25 51" fill="${flame?"#ff8b43":"#8195a3"}"/>
+      <path class="${flame?"lit-flame":""}" d="M25 51C9 44 26 36 22 24Q33 28 31 39L36 33Q43 48 25 51" fill="${flame?"#ff8b43":"#8195a3"}"/>
       <path d="M16 65H34" stroke="${flame?"#f1793b":"#4f7994"}" stroke-width="4"/>
       <rect x="69" y="6" width="41" height="79" rx="14" fill="${metal}"/>
       <rect x="74" y="14" width="31" height="63" rx="10" fill="${water?"#ffd1a0":"#78bbdd"}"/>
       <path d="M74 47Q91 37 105 47V66Q105 76 95 76H84Q74 76 74 66" fill="#4898d6" opacity=".65"/>
-      <path d="M78 40H96Q104 44 96 48H82Q74 52 82 56H96Q104 60 96 64H82" fill="none" stroke="${water?"#ed682d":"#c1e8fa"}" stroke-width="4" stroke-linecap="round"/>
+      <path class="${water?"hot-coil":""}" d="M78 40H96Q104 44 96 48H82Q74 52 82 56H96Q104 60 96 64H82" fill="none" stroke="${water?"#ed682d":"#c1e8fa"}" stroke-width="4" stroke-linecap="round"/>
       <circle cx="89" cy="25" r="7" fill="${dark}"/><path d="M89 26l3-4" stroke="#fff" stroke-width="1.7"/>
       <circle cx="62" cy="95" r="9" fill="${dark}"/><path d="M56 95H62${water?"V89":rooms?"H68":""}" fill="none" stroke="#ffaf63" stroke-width="3"/>
       ${repeat(5,i=>`<rect x="${118+i*8}" y="37" width="7" height="44" rx="3" fill="${metal}"/><rect x="${120+i*8}" y="42" width="3" height="34" rx="1" fill="${rooms?"#ff954c":"#a1bbce"}"/>`)}
-      ${rooms?`<g stroke="#ef9a56" stroke-width="3" fill="none">${repeat(3,i=>`<path d="M${124+i*12} 30q-5-4 0-8t0-9"/>`)}</g>`:""}`;
+      ${rooms?`<g class="rising" stroke="#ef9a56" stroke-width="3" fill="none">${repeat(3,i=>`<path d="M${124+i*12} 30q-5-4 0-8t0-9"/>`)}</g>`:""}`;
   }else if(key==="heat"){
     const pipe=(path,color)=>`<path d="${path}" stroke="#1b2537" stroke-width="6" opacity=".34"/>
       <path d="${path}" stroke="${color}" stroke-width="4"/>
@@ -163,7 +199,7 @@ function plantArt(key,id,active,flame=false,circuit=null){
       <rect x="10" y="10" width="48" height="66" rx="8" fill="${metal}"/>
       <path d="M25 10V4h18v6" fill="${metal}"/>
       <rect x="15" y="17" width="38" height="34" rx="6" fill="#26303b"/>
-      <path class="burner" d="M33 46C18 40 33 31 30 21Q39 25 39 34l4-4Q50 44 33 46" fill="${flame?"#ff824a":"#65737e"}"/>
+      <path class="${flame?"lit-flame":""}" d="M33 46C18 40 33 31 30 21Q39 25 39 34l4-4Q50 44 33 46" fill="${flame?"#ff824a":"#65737e"}"/>
       <path d="M34 46q-5-3 1-12 8 10-1 12" fill="${flame?"#ffe59f":"#8c9aa8"}"/>
       <rect x="16" y="58" width="23" height="8" rx="2" fill="#4a6374"/>
       <circle cx="47" cy="62" r="4" fill="${dark}"/>
@@ -240,6 +276,8 @@ function heatDetails(p,app,view){
   return `<div class="heat-detail">
     <div class="heat-path"><b>${view.circuit?.water?"Котёл → Бойлер":view.circuit?.rooms?"Котёл → Отопление":"Контуры"}</b>${delta}</div>
     <div class="heat-badges">${badges}</div>
+    ${numeric(s[l.power])?`<button class="reading" data-details="${esc(l.power)}">${esc(p.metrics.find(m=>m[1]===l.power)?.[0])}<b>${esc(app.status(s[l.power]))}</b></button>`:""}
+    ${powerPicker(app,p)}
     ${zone?`<h3>Горячая вода</h3>${zoneControls(["Бойлер",l.dhw,"°"],app)}`:""}
     ${mode?.attributes?.options?.length?`<label>Рециркуляция<select data-entity="${esc(l.recMode)}" data-service="select_option" data-field="option" ${!available(mode)||app.offline||app.pending.has(l.recMode)?"disabled":""}>${options(mode.attributes.options.map(n=>[n,n]),mode.state)}</select></label>`:""}
   </div>`;
@@ -251,6 +289,7 @@ function plantActions(p,app,w){
   const group=(part,key,title)=>item(`data-section="${part}" data-system="${p.key}"`,key,title);
   const history=reading(l.flow,"sensor","Расход");
   let items="";
+  if(["septic","energy"].includes(p.key))return "";
   if(p.key==="heat"){
     const zones=heatZones(p);
     const zone=zones.find(m=>m[1]===app.zoneChoice?.[w.id]) || zones.find(m=>available(states[m[1]])) || zones[0];

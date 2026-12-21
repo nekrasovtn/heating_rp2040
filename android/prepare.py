@@ -15,3 +15,4 @@ for name in server.DOM_PUBLIC:
 (out / "house.js").write_bytes(server.dom_bundle())
 index = out / "index.html"
 index.write_text(index.read_text().replace("?v=__VERSION__", ""))
+shutil.copyfile(Path(__file__).with_name("notices.js"), out / "notices.js")

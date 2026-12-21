@@ -2,10 +2,6 @@ package ru.boilernaya.home
 
 import android.annotation.SuppressLint
 import android.Manifest.permission
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -61,12 +57,14 @@ class HomeActivity : Activity() {
     override fun onResume(){
         super.onResume()
         foreground=true
+        NoticeJob.visible=true
         updates.resume()
         root.post(monitor)
     }
     override fun onPause(){
         updates.pause()
         foreground=false
+        NoticeJob.visible=false
         root.removeCallbacks(monitor)
         super.onPause()
     }
@@ -95,15 +93,6 @@ class HomeActivity : Activity() {
                 }
             }
         }
-    }
-    private fun notifyHome(message:String){
-        val manager=getSystemService(NotificationManager::class.java)?:return
-        manager.createNotificationChannel(NotificationChannel("home","События дома",NotificationManager.IMPORTANCE_DEFAULT))
-        val launch=Intent(this,HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val tap=PendingIntent.getActivity(this,1,launch,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        manager.notify(message.hashCode(), Notification.Builder(this,"home").setSmallIcon(resources.getIdentifier("notice","drawable",packageName))
-            .setContentTitle("Мой дом").setContentText(message).setStyle(Notification.BigTextStyle().bigText(message))
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(tap).setAutoCancel(true).build())
     }
     private var discovery: Discovery? = null
     private val bg = Color.rgb(23,30,38)
@@ -242,7 +231,12 @@ class HomeActivity : Activity() {
         val notices=check("Уведомления при работе приложения","notifications")
         notificationOption=notices
         if(Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))notices.isChecked=false
+        val background=check("Проверять события в фоне","background")
+        background.isEnabled=notices.isChecked
+        label("В фоне нужен вход по HTTPS. При наличии внешнего адреса используется он. Проверка примерно раз в 15 минут, возможны задержки Android.",13,muted,6)
         notices.setOnCheckedChangeListener { _,yes->
+            background.isEnabled=yes
+            if(!yes)background.isChecked=false
             if(yes && Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))
                 requestPermissions(arrayOf(permission.POST_NOTIFICATIONS),32)
         }
@@ -264,6 +258,11 @@ class HomeActivity : Activity() {
                 warning.visibility=View.VISIBLE
                 return
             }
+            if(background.isChecked && outside==null && !server.startsWith("https://")){
+                warning.text="Для фоновой проверки нужен адрес HTTPS. Можно отключить проверку в фоне."
+                warning.visibility=View.VISIBLE
+                return
+            }
             fun saveAndOpen() {
                 if(ssid.isNotBlank() && !granted(permission.ACCESS_FINE_LOCATION)){
                     askWifi{
@@ -274,7 +273,9 @@ class HomeActivity : Activity() {
                 }
                 prefs.edit().putString("origin",server).putString("external",outside.orEmpty())
                     .putString("ssid",ssid).putBoolean("away",away.isChecked && ssid.isBlank())
+                    .putBoolean("background",background.isChecked)
                     .putBoolean("notifications",notices.isChecked && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))).apply()
+                NoticeJob.sync(this)
                 openHome(route(server))
             }
             if (server.startsWith("http://")) {
@@ -331,13 +332,14 @@ class HomeActivity : Activity() {
                     .setMessage("Сеансы на этом телефоне будут удалены. Для отзыва токена на сервере сначала выйдите из профиля в «Ещё».")
                     .setNegativeButton("Отмена",null).setPositiveButton("Удалить") { _,_ ->
                         prefs.edit().clear().apply()
+                        NoticeJob.sync(this@HomeActivity)
                         WebStorage.getInstance().deleteAllData()
                         CookieManager.getInstance().removeAllCookies(null)
                         setup("")
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.4.0",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.0",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -395,7 +397,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.4.0"
+            userAgentString += " BoilernayaAndroid/0.5.0"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){

@@ -582,3 +582,80 @@ article[data-kind=media_player]{background:radial-gradient(circle at 30% 10%,#98
 .vac-tools{gap:7px}.vac-tools h3{margin:6px 0 0}
 .vac-tools .remote-pad{gap:4px}
 .vac-tools .remote-pad button{min-height:44px}
+
+/* Home status and editor. Each surface follows the profile's glass setting. */
+.summary .facts,.summary:has(.night) .facts{background:none;backdrop-filter:none;border:0;margin:0;padding:0;gap:0;align-items:stretch}
+.summary .hero:after,.summary .hero.night:after{display:none}
+.summary{background:none;box-shadow:none;border:0;backdrop-filter:none}
+.summary .hero{border-radius:var(--radius)}
+.summary .fact-page{gap:6px;padding:7px 0 0}
+.summary .facts .fact-page button{background:var(--paper);color:var(--ink);border-radius:calc(var(--radius) * .68);backdrop-filter:blur(var(--blur));min-height:51px;gap:2px;box-shadow:inset 0 0 0 1px #98a1ac22}
+.summary .facts .fact-page button:before{display:none}
+.summary .facts .row{color:inherit;opacity:.76}
+header .row:first-child,header .row>div{min-width:0}
+header .row:last-child{flex-shrink:0}
+header h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header [data-ui=alerts][data-unread]:after{background:var(--pop);right:7px;top:7px}
+.tools{display:grid;grid-template-columns:1.04fr .62fr 1fr 1.21fr;gap:4px;padding:5px;border-radius:17px}
+.tools button{min-width:0;min-height:43px;gap:3px;padding:0 3px;border-radius:12px;font-size:clamp(11px,3.55cqi,15px)}
+.tools .icon{width:15px;height:15px}
+.tools [data-ui=look] .icon{display:none}
+.metric-slot{display:grid;grid-template-columns:20px 1.55fr 1fr;gap:6px;align-items:center}
+.metric-slot :is(input,select){min-width:0}
+.create-scene{width:100%;margin-bottom:14px;min-height:55px;background:var(--ink);color:var(--solid);gap:10px;border-radius:17px}
+.step,.system-face,.system-chart,.system-readings button,.system-page .heat-detail,.meters{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);backdrop-filter:blur(var(--blur));padding:16px;min-width:0}
+.step,.system-page,.system-water,.system-chart,.system-face{display:grid;gap:12px;min-width:0}
+.system-page{grid-template-columns:minmax(0,1fr)}
+.system-tabs{margin-top:0}
+.system-tabs button{font-size:13px;padding:0 12px}
+.system-page h3{margin:4px 0}
+.system-page .zone-list{margin:0}
+.system-page .zone-control{background:var(--paper);padding:8px}
+.system-page .machine-actions{margin:0;--machine:var(--pop)}
+.system-face{width:100%;text-align:left;background:radial-gradient(ellipse at 86% 27%,color-mix(in srgb,var(--machine) 27%,transparent),transparent 66%),var(--paper);grid-template-columns:minmax(0,1fr);justify-content:stretch}
+.system-face .machine-core{height:132px}
+.system-face .machine-art{width:60%;max-width:205px}
+.system-face .machine-value{font-size:37px}
+.system-face .machine-head strong{font-size:19px}
+.system-face .machine-stats{display:flex;justify-content:space-between}
+.system-face .machine-stats span{display:grid}
+.system-readings{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(144px,47%),1fr))}
+.system-readings:empty,.heat-badges:empty{display:none}
+.system-readings button{display:grid;gap:6px;justify-content:start;text-align:left;border-radius:18px;padding:14px;overflow-wrap:anywhere}
+.system-readings strong{font-size:18px}
+.system-chart{--tone:var(--pop);grid-template-columns:minmax(0,1fr);width:100%;text-align:left}
+.system-chart .chart{height:66px}
+.heat-detail,.power-picker{display:grid;gap:8px}
+.heat-detail .heat-path,.heat-detail h3{margin:4px 0}
+.heat-detail .power-picker{margin:5px 0}
+.meters{display:grid;gap:8px}
+.meters button{display:grid;gap:6px;text-align:left;padding:6px;background:none;justify-content:stretch;font-size:13px}
+.meter{height:8px;background:var(--chip);border-radius:8px;position:relative}
+.meter i,.meter em{display:block;height:100%;border-radius:8px}
+.meter em{position:absolute;top:-2px;height:12px;width:2px;background:var(--ink)}
+.zone-graph{--tone:#f68a4b;overflow:hidden}
+.zone-graph:nth-child(2){--tone:#6bb7df}
+.zone-graph .charts{width:100%;margin-top:3px}
+.zone-graph .chart{height:47px}
+.zone-graph .charts .small{font-size:10px}
+.machine[data-kind=septic]{--tint:#36b1b8}
+.machine[data-kind=energy]{--tint:#de9a41}
+.machine:is([data-kind=septic],[data-kind=energy]){background:radial-gradient(ellipse at 80% 18%,color-mix(in srgb,var(--tint) 18%,transparent),transparent 72%),var(--paper)}
+@container(min-width:710px){.system-page{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+@keyframes fire{from{transform:scale(.88,.77);opacity:.83}to{transform:scale(1.05,1.08);opacity:1}}
+@keyframes rise{from{transform:translateY(3px);opacity:.38}to{transform:translateY(-5px);opacity:1}}
+@keyframes hot{from{stroke:#ea752a}to{stroke:#fff2b7}}
+@media(prefers-reduced-motion:no-preference){
+ .page[data-motion=full] .lit-flame{transform-box:fill-box;transform-origin:center bottom;animation:fire .44s ease-in-out infinite alternate}
+ .page[data-motion=full] .hot-coil{animation:hot 1.3s ease-in-out infinite alternate}
+ .page[data-motion=full] .rising{animation:rise 1.4s ease-in-out infinite alternate}
+}
+
+article.full[data-kind=climate]:has(.zone-graph) .top{display:none}
+article.full[data-kind=climate] .measurements{margin:4px 0;gap:5px}
+article.full[data-kind=climate] .zone-graph{padding:7px;gap:1px}
+article.full[data-kind=climate] .zone-graph b{font-size:16px}
+article.full[data-kind=climate] .zone-graph .chart{height:30px}
+article.full[data-kind=climate] .zone-graph .small{display:none}
+.zone-graph:only-child{grid-column:1/-1}
+.system-page .reading{width:100%;margin:0}

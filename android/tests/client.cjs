@@ -10,11 +10,11 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.4.0",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.5.0",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
-      let logins=0, profile, account="tester";
+      let logins=0, profile, account="tester",background=false;
       const start=origin+"/boilernaya-android/index.html";
       await page.route("**/*",route=>{
         const url=new URL(route.request().url()), q=url.searchParams;
@@ -46,12 +46,13 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
           }
           if(m.type==="call_service")commands.push(m);
           if(m.type==="frontend/set_user_data")profile=m.value;
-          const result=m.type==="auth/current_user"?{name:"Дом",id:account,is_admin:account==="tester"}:
+          const result=m.type==="get_states"?[{entity_id:"sensor.boilernaya_panel_notices",state:"1",attributes:{feed:"Промывка завершена"}}]:
+            m.type==="auth/current_user"?{name:"Дом",id:account,is_admin:account==="tester"}:
             m.type==="frontend/get_user_data"?{value:account==="tester"?profile:null}:
             m.type==="frontend/get_system_data"?{value:{}}:m.type==="boilernaya/ui"?{ui:{theme:"graphite"}}:[];
           send({id:m.id,type:"result",success:true,result});
-          if(m.type==="persistent_notification/subscribe")send({id:m.id,type:"event",event:{type:"added",
-            notifications:[{notification_id:"regen",created_at:"2026-12-20",title:"Промывка",message:"Готово"}]}});
+          if(m.type==="persistent_notification/subscribe")send({id:m.id,type:"event",event:{type:background?"current":"added",
+            notifications:[{notification_id:background?"regen2":"regen",created_at:"2026-12-20",title:"Промывка",message:"Готово"}]}});
           if(m.type==="subscribe_entities")send({id:m.id,type:"event",event:{a:{
             "light.lamp":{s:"off",a:{friendly_name:"Торшер"},lc:1730000000,c:"test"},
             "sensor.indoor":{s:"21.8",a:{friendly_name:"Гостиная",unit_of_measurement:"°C",device_class:"temperature"},lc:1730000000,c:"test"}
@@ -65,10 +66,22 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await page.waitForFunction(()=>document.querySelector("dom-application").inbox.length);
       assert.deepEqual(await page.evaluate(()=>window.domTakeAlerts()),["Промывка · Готово"]);
       assert.deepEqual(await page.evaluate(()=>window.domTakeAlerts()),[]);
+      if(origin.startsWith("https:")){
+        background=true;
+        for(const expected of [["Промывка · Готово"],[]]){
+          await page.evaluate(()=>delete window.noticeResult);
+          await page.addScriptTag({url:origin+"/boilernaya-android/notices.js"});
+          await page.waitForFunction(()=>window.noticeResult);
+          assert.deepEqual(await page.evaluate(()=>window.noticeResult),expected);
+        }
+        background=false;
+      }
       await page.locator('[data-ui=menu]').tap();
       assert.equal(await page.locator('dialog [data-ui=default]').count(),0);
       assert.equal(await page.evaluate(()=>window.domCanSwitch()),false);
-      await page.locator('dialog [data-ui=alerts]').tap();
+      await page.evaluate(()=>window.domBack());
+      await page.locator("dialog").waitFor({state:"hidden"});
+      await page.locator('header [data-ui=alerts]').tap();
       await page.locator('dialog .inbox').getByText("Промывка").waitFor();
       await page.evaluate(()=>window.domBack());
       await page.locator("dialog").waitFor({state:"hidden"});

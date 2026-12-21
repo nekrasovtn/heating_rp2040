@@ -1,0 +1,110 @@
+package ru.boilernaya.home
+
+import android.annotation.SuppressLint
+import android.app.*
+import android.app.job.*
+import android.content.*
+import android.os.Handler
+import android.os.Looper
+import android.webkit.*
+import org.json.JSONArray
+import java.io.ByteArrayInputStream
+
+/** A short, opt-in HA check using the existing WebView session, without a second token store. */
+class NoticeJob : JobService() {
+    companion object {
+        private const val JOB=2501
+        var visible=false
+        private fun target(context: Context):String? {
+            val p=context.getSharedPreferences("home",MODE_PRIVATE)
+            if(!p.getBoolean("notifications",false) || !p.getBoolean("background",false))return null
+            val home=Server.origin(p.getString("origin","").orEmpty())?:return null
+            // No access to location or Wi-Fi names in the background.
+            val remote=Server.origin(p.getString("external","").orEmpty())
+            return (remote?:home).takeIf{it.startsWith("https://")}
+        }
+        fun sync(context:Context){
+            val scheduler=context.getSystemService(JobScheduler::class.java)?:return
+            if(target(context)==null)scheduler.cancel(JOB)
+            else if(scheduler.getPendingJob(JOB)==null)
+                scheduler.schedule(JobInfo.Builder(JOB,ComponentName(context,NoticeJob::class.java))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(900000L).setPersisted(true).build())
+        }
+    }
+    private var browser:WebView?=null
+    private val handler=Handler(Looper.getMainLooper())
+    private fun release(){
+        handler.removeCallbacksAndMessages(null)
+        browser?.destroy()
+        browser=null
+    }
+    override fun onStopJob(params:JobParameters):Boolean {release();return false}
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onStartJob(params:JobParameters):Boolean {
+        val origin=target(this)?:return false
+        if(visible || getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()!=true)return false
+        val web=runCatching{WebView(this)}.getOrNull()?:return false
+        browser=web
+        fun finish(){
+            if(web!==browser)return
+            release()
+            jobFinished(params,false)
+        }
+        web.settings.apply{
+            javaScriptEnabled=true
+            domStorageEnabled=true
+            allowFileAccess=false
+            allowContentAccess=false
+            userAgentString+=" BoilernayaAndroid/background"
+        }
+        val html="""<meta charset="utf-8"><script src="haws.js"></script><script src="house.js"></script><script src="notices.js"></script>"""
+        web.webViewClient=object:WebViewClient(){
+            override fun shouldOverrideUrlLoading(view:WebView,req:WebResourceRequest)=true
+            override fun shouldInterceptRequest(view:WebView,req:WebResourceRequest):WebResourceResponse?{
+                val url=req.url.toString()
+                val name=url.removePrefix(origin+Server.PATH)
+                return when{
+                    url==origin+Server.START -> WebResourceResponse("text/html","UTF-8",ByteArrayInputStream(html.toByteArray()))
+                    name in listOf("haws.js","house.js","notices.js") -> WebResourceResponse("text/javascript","UTF-8",assets.open(name))
+                    url==origin+"/auth/token" || url==origin+"/.well-known/oauth-authorization-server" -> null
+                    else -> WebResourceResponse("text/plain","UTF-8",null)
+                }
+            }
+            override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean{
+                handler.post{finish()}
+                return true
+            }
+        }
+        web.loadUrl(origin+Server.START)
+        handler.postDelayed({finish()},20000)
+        handler.postDelayed(object:Runnable{
+            override fun run(){
+                if(web!==browser)return
+                if(visible || target(this@NoticeJob)!=origin)return finish()
+                web.evaluateJavascript("window.noticeResult"){result->
+                    if(web!==browser)return@evaluateJavascript
+                    if(result?.startsWith("[")!=true)handler.postDelayed(this,600)
+                    else {
+                        if(target(this@NoticeJob)==origin)runCatching{
+                            val batch=JSONArray(result)
+                            for(i in 0 until batch.length())notifyHome(batch.getString(i))
+                        }
+                        finish()
+                    }
+                }
+            }
+        },800)
+        return true
+    }
+}
+
+fun Context.notifyHome(message:String){
+    val manager=getSystemService(NotificationManager::class.java)?:return
+    manager.createNotificationChannel(NotificationChannel("home","События дома",NotificationManager.IMPORTANCE_DEFAULT))
+    val launch=Intent(this,HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    val tap=PendingIntent.getActivity(this,1,launch,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    manager.notify(message.hashCode(), Notification.Builder(this,"home").setSmallIcon(resources.getIdentifier("notice","drawable",packageName))
+        .setContentTitle("Мой дом").setContentText(message).setStyle(Notification.BigTextStyle().bigText(message))
+        .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(tap).setAutoCancel(true).build())
+}

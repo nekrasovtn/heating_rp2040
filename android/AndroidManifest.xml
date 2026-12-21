@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.boilernaya.home.dev" android:versionCode="5" android:versionName="0.4.0">
+    package="ru.boilernaya.home.dev" android:versionCode="6" android:versionName="0.5.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
@@ -12,6 +13,7 @@
     <application android:label="Мой дом" android:icon="@mipmap/home" android:theme="@style/HomeTheme"
         android:allowBackup="false" android:usesCleartextTraffic="true" android:supportsRtl="true">
         <receiver android:name="ru.boilernaya.home.InstallResult" android:exported="false"/>
+        <service android:name="ru.boilernaya.home.NoticeJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <activity android:name="ru.boilernaya.home.HomeActivity" android:exported="true"
             android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode">

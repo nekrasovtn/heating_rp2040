@@ -19,17 +19,23 @@ function point(p){
   if(![x,y].every(v=>(typeof v==="number" || (typeof v==="string" && v.trim())) && Math.abs(+v)<1e9))return null;
   return [+x,+y];
 }
+function miot1C(app,id){
+  const device=app.devices[app.entities[id]?.device_id],a=app.h.states[id]?.attributes;
+  return [device?.model,device?.model_id,a?.model,a?.miot_model].some(m=>/\bdreame\.vacuum\.mc1808\b/i.test(m||""));
+}
 function routeData(app,id,prefs){
   const states=app.h.states,device=app.entities[id]?.device_id,robot=states[id];
   if(app.vacuumData.has(id))return app.vacuumData.get(id);
   const siblings=Object.keys(app.entities).filter(k=>device && app.entities[k]?.device_id===device && states[k]);
   const maps=Object.keys(states).filter(k=>/^(image|camera)\./.test(k) && (siblings.includes(k) ||
     [states[k].attributes?.vacuum_entity_id,states[k].attributes?.vacuum].includes(id)));
-  const map=prefs.mapEntity||maps.find(k=>/map|карт|地图/i.test(k+" "+app.nameOf(k)))||(maps.length===1?maps[0]:null);
+  const extractors=Object.keys(states).filter(k=>/^(image|camera)\./.test(k) && /xiaomi_cloud_map_extractor|vacuum_map|карта пылесоса/i.test(k+" "+app.nameOf(k)));
+  const unique=extractors.length===1 && Object.keys(states).filter(k=>k.startsWith("vacuum.")).length===1?extractors[0]:null;
+  const map=prefs.mapEntity||maps.find(k=>/map|карт|地图/i.test(k+" "+app.nameOf(k)))||(maps.length===1?maps[0]:unique);
   const position=prefs.positionEntity||siblings.find(k=>k.startsWith("sensor.") && /robot_position|vacuum_position|координаты/i.test(k+" "+app.nameOf(k)));
   const refs=[position,id,map].filter(Boolean);
   for(const key of refs)if(!app.watched.includes(key))app.watched.push(key);
-  const inputs=refs.filter(k=>available(states[k])).flatMap(k=>{
+  const inputs=refs.filter(k=>states[k] && states[k].state!=="unavailable").flatMap(k=>{
     const a=states[k].attributes||{};
     return [a.map_data,a].filter(Boolean);
   });
@@ -57,7 +63,9 @@ function routeData(app,id,prefs){
     track.points.push(xy);
     if(track.points.length>1200)track.points=track.points.filter((_,i)=>i%2);
   }
-  const picture=available(states[map]) && states[map].attributes?.entity_picture;
+  const mapState=states[map],a=mapState?.attributes||{};
+  const picture=mapState && mapState.state!=="unavailable" && (a.entity_picture ||
+    (a.access_token?`/api/${domainOf(map)}_proxy/${map}?token=${encodeURIComponent(a.access_token)}`:null));
   // Some map integrations expose room boundaries in the same frame as the vacuum.
   const rooms=Object.values(inputs.find(a=>a.rooms && typeof a.rooms==="object")?.rooms||{}).slice(0,50).flatMap(room=>{
     if(!room || typeof room!=="object")return [];
@@ -72,7 +80,7 @@ function routeData(app,id,prefs){
 }
 function liveRoute({xy,dock,path,rooms}){
   const pts=[...path,xy,dock,...rooms.flatMap(r=>[r.start,r.end])].filter(Boolean);
-  if(!pts.length)return "";
+  if(!xy && path.length<2 && !rooms.length)return "";
   const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
   const left=Math.min(...xs),bottom=Math.min(...ys),w=Math.max(...xs)-left,h=Math.max(...ys)-bottom;
   const scale=Math.min(278/(w||.001),146/(h||.001));
@@ -95,10 +103,21 @@ function liveRoute({xy,dock,path,rooms}){
 async function loadRemote(app,id){
   const account=app.h.user?.id;
   try{
-    const entry=app.entities[id],platform=(typeof entry?.platform==="string" && entry.platform)||(await app.h.callWS({type:"config/entity_registry/get",entity_id:id}))?.platform;
-    if(!["xiaomi_miio","dreame_vacuum"].includes(platform))return;
+    const entry=app.entities[id];
+    let platform=typeof entry?.platform==="string" && entry.platform;
+    if(!platform){
+      try{platform=(await app.h.callWS({type:"config/entity_registry/get",entity_id:id}))?.platform;}catch{}
+      if(!platform && miot1C(app,id))platform="xiaomi_miot";
+    }
+    if(!["xiaomi_miot","xiaomi_miio","dreame_vacuum"].includes(platform))return;
     const services=app.h.services||await app.h.callWS({type:"get_services"});
     const available=services[platform]||{};
+    if(platform==="xiaomi_miot"){
+      if(available.call_action && miot1C(app,id) && app.h.user?.id===account){
+        app.remotes.set(id,{platform,step:"call_action"});app.refresh();
+      }
+      return;
+    }
     const step=["vacuum_remote_control_move_step","remote_control_move_step"].find(k=>{
       const fields=available[k]?.fields;
       return fields && ["velocity","rotation"].every(f=>Object.hasOwn(fields,f)) && (platform==="dreame_vacuum" || !!fields.duration);
@@ -111,7 +130,29 @@ async function loadRemote(app,id){
 }
 async function moveRobot(app,id,dir){
   const remote=app.remotes?.get(id);
-  if(!remote || app.offline || app.draft || app.pending.has(id) || !available(app.h.states[id]) || app.inspectId!==id || app.modal!=="device")return;
+  if(!remote || app.offline || app.draft || (app.pending.has(id) && dir!=="stop") || !available(app.h.states[id]) || app.inspectId!==id || app.modal!=="device")return;
+  if(remote.platform==="xiaomi_miot" && miot1C(app,id)){
+    const send=(aiid,params=[])=>app.h.callService("xiaomi_miot","call_action",{entity_id:id,siid:21,aiid,params});
+    const step=({up:["0","140"],down:["0","-120"],left:["45","0"],right:["-45","0"]})[dir];
+    try{
+      if(dir==="stop")return await send(2);
+      if(!step)return;
+      app.pending.add(id);app.render();
+      // Issue stop independently of the HA response time.
+      let acknowledged=false;
+      const movement=send(1,step).then(()=>{acknowledged=true;},err=>err);
+      await new Promise(resolve=>setTimeout(resolve,480));
+      const delayed=!acknowledged;
+      await send(2);
+      if(delayed){
+        const error=await Promise.race([movement,new Promise(resolve=>setTimeout(()=>resolve(Error("Нет ответа Xiaomi Miot")),2500))]);
+        await send(2);
+        if(error)throw error;
+      }
+    }catch(e){app.note(e.message||"Нет ответа от Xiaomi Miot");}
+    finally{if(dir!=="stop"){app.pending.delete(id);app.render();}}
+    return;
+  }
   const dreame=remote.platform==="dreame_vacuum";
   const move={up:[dreame?100:.15,0],down:[dreame?-100:-.12,0],left:[0,30],right:[0,-30],stop:[0,0]}[dir];
   if(!move)return;
@@ -122,28 +163,58 @@ async function moveRobot(app,id,dir){
   }catch(e){app.note(e.message||"Нет ответа от пылесоса");}
   finally{app.pending.delete(id);app.render();}
 }
+function vacuumSpeed(app,id){
+  const a=app.h.states[id].attributes;
+  if((a.supported_features&32) && a.fan_speed_list?.length)
+    return {key:id,service:"set_fan_speed",field:"fan_speed",values:a.fan_speed_list,current:a.fan_speed};
+  const device=app.entities[id]?.device_id;
+  if(!device)return null;
+  const key=Object.keys(app.entities).find(k=>k.startsWith("select.") && app.entities[k]?.device_id===device &&
+    /fan_speed|suction|清扫模式|吸力|мощность всасывания|clean(?:ing)?[ _]mode/i.test(k+" "+app.nameOf(k)) && app.h.states[k]?.attributes.options?.length);
+  if(key)return {key,service:"select_option",field:"option",values:app.h.states[key].attributes.options,current:app.h.states[key].state};
+}
 function vacuumPanel(app,id,direct){
   const prefs=app.getLayout().widgets.find(w=>w.entities?.some(e=>e.id===id))||{};
   const data=routeData(app,id,prefs),route=liveRoute(data);
   const moving=["cleaning","returning"].includes(app.h.states[id].state);
-  const src=data.picture && (data.picture+(data.picture.includes("?")?"&":"?")+"v="+(moving?Math.floor(Date.now()/6000):encodeURIComponent(app.h.states[data.map].last_updated||"")));
+  let src=data.picture && (data.picture+(data.picture.includes("?")?"&":"?")+"v="+(moving?Math.floor(Date.now()/6000):encodeURIComponent(app.h.states[data.map].last_updated||"")));
+  if(!src && data.map && app.h.states[data.map] && app.h.states[data.map].state!=="unavailable" && app.h.fetchWithAuth){
+    const stamp=data.map+"-"+(moving?Math.floor(Date.now()/6000):app.h.states[data.map].last_updated);
+    if(app.mapFrame?.stamp!==stamp){
+      const frame=app.mapFrame={stamp};
+      void app.h.fetchWithAuth("/api/"+domainOf(data.map)+"_proxy/"+data.map).then(async response=>{
+        if(!response.ok)return;
+        const blob=await response.blob();
+        if(blob.size>5000000 || !/^image\/(png|jpeg|webp)$/.test(blob.type))return;
+        const reader=new FileReader();
+        reader.onload=()=>{if(app.mapFrame===frame){frame.url=reader.result;app.refresh();}};
+        reader.readAsDataURL(blob);
+      }).catch(()=>{});
+    }
+    src=app.mapFrame.url;
+  }
   clearTimeout(app.cameraTimer);
-  if(moving && src)app.cameraTimer=setTimeout(()=>{
+  if(moving && data.map)app.cameraTimer=setTimeout(()=>{
     if(app.isConnected && app.sheet.open && app.modal==="device" && app.inspectId===id && !document.hidden)app.refresh();
   },6100);
   let supported=false;
+  if(miot1C(app,id) && !app.remotes.has(id) && app.checkedMiot!==id){
+    app.checkedMiot=id;
+    void loadRemote(app,id);
+  }
   const keys=directions.map(([glyph,label,re])=>{
     const key=prefs["remote_"+glyph]||data.siblings.find(k=>/^(button|input_button)\./.test(k) && re.test(k+" "+app.nameOf(k)));
     if(key)app.watched.push(key);
     const script=key?.startsWith("script.");
     if(key || app.remotes.has(id))supported=true;
-    const enabled=direct && (key?/^(button|input_button|script)\./.test(key) && available(app.h.states[key]) && !app.pending.has(key):app.remotes.has(id));
+    const enabled=(direct || glyph==="stop" && !app.offline && app.pending.has(id)) && (key?/^(button|input_button|script)\./.test(key) && available(app.h.states[key]) && !app.pending.has(key):app.remotes.has(id));
     const action=key?`data-service="${script?"turn_on":"press"}" data-entity="${esc(key)}"`:`data-move="${esc(id)}"`;
     return `<button aria-label="${label}" data-direction="${glyph}" ${action} ${enabled?"":"disabled"}>${icon(glyph)}<span>${label}</span></button>`;
   });
   return `<section class="vac-tools"><h3>Карта уборки</h3>
     ${src?`<div data-map><img src="${esc(src)}" alt="Карта помещения"></div>`:""}${route}
-    ${!src&&!route?"<small>Через HA пока не поступают карта или координаты робота.</small>":""}
+    ${!src&&!route?`<small>${miot1C(app,id)?"Для Xiaomi 1C нужен источник карты в HA. Подключите Xiaomi Cloud Map Extractor. Единственная карта определится автоматически.":"Через HA пока не поступают карта или координаты робота."}</small>`:""}
+    ${miot1C(app,id)?`<small>Xiaomi Miot · 1C · короткие шаги</small>`:""}
     <h3>Пульт</h3><div class="remote-pad">${keys.join("")}</div>
     ${!supported?"<small>Движение недоступно. Для отдельных команд HA назначьте кнопки в «Карта и пульт пылесоса».</small>":""}</section>`;
 }
