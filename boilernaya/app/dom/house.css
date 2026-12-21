@@ -683,3 +683,7 @@ article.full[data-kind=climate] .zone-graph .small{display:none}
 .vac-tools [data-ui=map-size]{min-height:34px;border-radius:12px;padding:0 12px;font-size:12px}
 .map-large .vac-tools [data-map]{max-height:52dvh}
 .map-large .vac-tools [data-map] img,.map-large .map-scroll svg{max-height:none;max-width:none;width:180%}
+.vac-tools .map-status{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.vac-tools .map-status small{min-width:0;overflow-wrap:anywhere;color:var(--muted)}
+.vac-tools .map-status button{flex-shrink:0;min-height:36px;padding:0 12px;font-size:12px;border-radius:12px}
+.vac-tools [data-map]{background-color:#172a38;background-image:radial-gradient(#85b3c238 1px,transparent 1px);background-size:14px 14px}

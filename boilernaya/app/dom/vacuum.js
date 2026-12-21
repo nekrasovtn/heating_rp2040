@@ -24,18 +24,11 @@ function miot1C(app,id){
   return [device?.model,device?.model_id,a?.model,a?.miot_model].some(m=>/\bdreame\.vacuum\.mc1808\b/i.test(m||""));
 }
 function routeData(app,id,prefs){
-  const states=app.h.states,device=app.entities[id]?.device_id,robot=states[id];
+  const states=app.h.states,robot=states[id];
   if(app.vacuumData.has(id))return app.vacuumData.get(id);
-  const siblings=Object.keys(app.entities).filter(k=>device && app.entities[k]?.device_id===device && states[k]);
-  const maps=Object.keys(states).filter(k=>/^(image|camera)\./.test(k) && (siblings.includes(k) ||
-    [states[k].attributes?.vacuum_entity_id,states[k].attributes?.vacuum].includes(id)));
-  const extractors=Object.keys(states).filter(k=>/^(image|camera)\./.test(k) &&
-    (app.entities[k]?.platform==="xiaomi_cloud_map_extractor" || /xiaomi[ _]cloud[ _]map[ _]extractor|vacuum_map|карта пылесоса/i.test(k+" "+app.nameOf(k))));
-  const unique=extractors.length===1 && Object.keys(states).filter(k=>k.startsWith("vacuum.")).length===1?extractors[0]:null;
-  const map=prefs.mapEntity||maps.find(k=>/map|карт|地图/i.test(k+" "+app.nameOf(k)))||(maps.length===1?maps[0]:unique);
-  const position=prefs.positionEntity||siblings.find(k=>k.startsWith("sensor.") && /robot_position|vacuum_position|координаты/i.test(k+" "+app.nameOf(k)));
-  const refs=[position,map,id].filter(Boolean);
-  for(const key of refs)if(!app.watched.includes(key))app.watched.push(key);
+  const {siblings,map,position,ambiguous,watch,sensors}=VacuumMaps.sources(app,id,prefs);
+  const refs=[position,map,id,...sensors].filter(Boolean);
+  for(const key of [...refs,...watch])if(key && !app.watched.includes(key))app.watched.push(key);
   const inputs=refs.filter(k=>states[k] && states[k].state!=="unavailable").flatMap(k=>{
     const a=states[k].attributes||{};
     return [a.map_data,a].filter(Boolean);
@@ -76,7 +69,8 @@ function routeData(app,id,prefs){
     return [{start,end,name:String(room.name||"").slice(0,18)}];
   });
   const roomName=inputs.find(a=>typeof a.vacuum_room_name==="string")?.vacuum_room_name;
-  const result={siblings,map,xy,dock,rooms,roomName,path:path.length?path:track.points,
+  const vector=inputs.find(m=>Array.isArray(m.layers) && Array.isArray(m.entities) && m.pixelSize);
+  const result={siblings,map,ambiguous,vector,xy,dock,rooms,roomName,path:path.length?path:track.points,
     picture:/^\/api\/(image_proxy|camera_proxy)\//.test(picture)?picture:null};
   app.vacuumData.set(id,result);
   return result;
@@ -193,26 +187,11 @@ function vacuumPanel(app,id,direct){
   const prefs=app.getLayout().widgets.find(w=>w.entities?.some(e=>e.id===id))||{};
   const data=routeData(app,id,prefs),route=liveRoute(data);
   const moving=["cleaning","returning"].includes(app.h.states[id].state);
-  let src=data.picture && (data.picture+(data.picture.includes("?")?"&":"?")+"v="+(moving?Math.floor(Date.now()/6000):encodeURIComponent(app.h.states[data.map].last_updated||"")));
-  if(!src && data.map && app.h.states[data.map] && app.h.states[data.map].state!=="unavailable" && app.h.fetchWithAuth){
-    const stamp=data.map+"-"+(moving?Math.floor(Date.now()/6000):app.h.states[data.map].last_updated);
-    if(app.mapFrame?.stamp!==stamp){
-      const frame=app.mapFrame={stamp};
-      void app.h.fetchWithAuth("/api/"+domainOf(data.map)+"_proxy/"+data.map).then(async response=>{
-        if(!response.ok)return;
-        const blob=await response.blob();
-        if(blob.size>5000000 || !/^image\/(png|jpeg|webp)$/.test(blob.type))return;
-        const reader=new FileReader();
-        reader.onload=()=>{if(app.mapFrame===frame){frame.url=reader.result;app.refresh();}};
-        reader.readAsDataURL(blob);
-      }).catch(()=>{});
-    }
-    src=app.mapFrame.url;
-  }
+  const frame=VacuumMaps.current(app,id,data,moving),src=frame.url;
   clearTimeout(app.cameraTimer);
-  if(moving && data.map)app.cameraTimer=setTimeout(()=>{
+  if(moving && !frame.markerOnly && (data.map || frame.label))app.cameraTimer=setTimeout(()=>{
     if(app.isConnected && app.sheet.open && app.modal==="device" && app.inspectId===id && !document.hidden)app.refresh();
-  },6100);
+  },12100);
   let supported=false;
   if(miot1C(app,id) && !app.remotes.has(id) && app.checkedMiot!==id){
     app.checkedMiot=id;
@@ -233,8 +212,9 @@ function vacuumPanel(app,id,direct){
     ${src||route?`<button data-ui="map-size" aria-pressed="${large}">${large?"Уменьшить":"Увеличить"}</button>`:""}</div>
     ${src && route?`<div class="segments"><button data-ui="map-view" data-layer="camera" aria-pressed="${!!plan}">Карта</button><button data-ui="map-view" data-layer="route" aria-pressed="${!plan}">Маршрут</button></div>`:""}
     ${plan?`<div data-map><img src="${esc(src)}" alt="Карта помещения"></div>`:route}
-    ${!src&&!route?`<small>${data.map?"Источник карты пока не передал изображение.":miot1C(app,id)?"Для Mi Mop 1C нужна камера Xiaomi Cloud Map Extractor.":"Через HA пока не поступают карта или координаты робота."}</small>`:""}
-    ${!data.map && miot1C(app,id) && app.h.user?.is_admin?`<button data-ui="map-setup" ${app.offline?"disabled":""}>${icon("add")} Подключить карту</button>`:""}
+    <div class="map-status"><small role="status">${esc(frame.busy&&!src?"Проверяем источник карты…":src?frame.label:route?"Маршрут по данным HA":frame.message||"Нет координат или карты. Источник можно выбрать в редакторе карточки.")}</small>
+      <button data-ui="map-check" ${app.offline||frame.busy?"disabled":""}>${src||route?"Обновить":"Проверить"}</button></div>
+    ${!data.map && !data.ambiguous && !src && !route && miot1C(app,id) && app.h.user?.is_admin?`<button data-ui="map-setup" ${app.offline?"disabled":""}>${icon("add")} Подключить карту через Xiaomi Cloud</button>`:""}
     ${miot1C(app,id)?`<small>Xiaomi Miot · 1C · короткие шаги</small>`:""}
     <h3>Пульт</h3><div class="remote-pad">${keys.join("")}</div>
     ${!supported?"<small>Движение недоступно. Для отдельных команд HA назначьте кнопки в «Карта и пульт пылесоса».</small>":""}</section>`;

@@ -3555,7 +3555,7 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
         raise ValueError("Missing panel registration boundary")
     source.extend([b"(() => {", views.replace(b"import.meta.url", b"location.href"),
                    _dom_file("mobile-panel.js"), b"})();"])
-    source.extend(_dom_file(name) for name in ("art.js", "equipment.js", "vacuum.js", "systems.js", "app.js"))
+    source.extend(_dom_file(name) for name in ("art.js", "equipment.js", "vacuum-maps.js", "vacuum.js", "systems.js", "app.js"))
     if embedded:
         source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
         with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
@@ -3565,8 +3565,8 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.5.1"
-ANDROID_SHA256 = "144d63e2fd363ea37b7b69a2e76bdce44730b579ba1daafc004bd7d2779c862a"
+ANDROID_VERSION = "0.5.2"
+ANDROID_SHA256 = "564c9e803d44345b88d38a7852f99b2a69323ae956dbbfe661e921a320f63a41"
 
 
 @routes.get("/api/android/apk")

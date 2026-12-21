@@ -201,7 +201,15 @@ const path = require("node:path");
       dom.h.states["select.clean"]={state:"标准",attributes:{friendly_name:"clean 清扫模式",options:["安静","标准","强力","超强"]}};
       dom.h.states["vacuum.robot"].state="idle";
       dom.h.states["vacuum.robot"].attributes={friendly_name:"Xiaomi Miot Robot Cleaner",supported_features:8208};
-      dom.h.services={xiaomi_miot:{call_action:{}}};
+      dom.h.services={xiaomi_miot:{call_action:{},send_command:{}}};
+      const next=dom.h.callWS;
+      window.mapProbes=[];
+      dom.h.callWS=async m=>{
+        if(m.type!=="call_service")return next(m);
+        mapProbes.push(m);
+        // Shape observed on an idle mc1808 after a map request.
+        return {response:{result:[{siid:23,piid:3,code:-1},{siid:23,piid:1,code:0,value:"tmp"},{siid:18,piid:11,code:0}]}};
+      };
       window.commands=[];
       dom.model={...dom.h,devices:{rob:{model:"dreame.vacuum.mc1808"}},callService:async(...a)=>commands.push(a)};
       dom.render();
@@ -214,6 +222,14 @@ const path = require("node:path");
     await page.locator("dialog [data-speed]").filter({hasText:"Турбо"}).tap();
     assert.equal(await page.locator("dialog [data-speed][aria-pressed=true]").innerText(),"Турбо");
     assert.equal(await page.evaluate(()=>commands.at(-1)[2].option),"超强");
+    await page.locator(".map-status").filter({hasText:"не передал план"}).waitFor();
+    assert.equal(await page.locator("[data-map]").count(),0);
+    const requests=await page.evaluate(()=>mapProbes);
+    assert.equal(requests.length,1);
+    assert.deepEqual(requests[0],{type:"call_service",domain:"xiaomi_miot",service:"send_command",return_response:true,
+      service_data:{entity_id:"vacuum.robot",method:"get_properties",params:[[23,1],[23,3],[18,11]].map(([siid,piid])=>({did:"prop."+siid+"."+piid,siid,piid}))}});
+    await tap("[data-ui=map-check]");
+    await page.waitForFunction(()=>mapProbes.length===2);
     await shot("miot",true);
     await page.evaluate(()=>{
       const previous=dom.h.callWS;
@@ -237,6 +253,54 @@ const path = require("node:path");
     });
     await page.locator(".track svg").waitFor();
     assert.equal(await page.locator("[data-ui=map-setup]").count(),0);
+    await page.evaluate(()=>{
+      const {["camera.xiaomi_cloud_map_extractor"]:old,...states}=dom.h.states;
+      states["camera.garden"]={state:"idle",attributes:{friendly_name:"Garden"}};
+      dom.model={...dom.h,states,entities:{...dom.h.entities,"camera.garden":{device_id:"rob"}}};
+      dom.render();
+    });
+    assert.equal(await page.evaluate(()=>dom.vacuumData.get("vacuum.robot").map),null);
+    const rect=(type,x,y,w,h)=>({type,compressedPixels:Array.from({length:h},(_,i)=>[x,y+i,w]).flat()});
+    const plan={__class:"ValetudoMap",pixelSize:5,layers:[rect("segment",1,1,60,55),rect("segment",62,1,43,32),
+      rect("segment",62,34,43,22),rect("wall",61,1,1,26),rect("wall",61,37,1,19),rect("wall",70,33,35,1)],
+      entities:[{type:"robot_position",points:[415,78]},{type:"charger_location",points:[32,170]},
+        {type:"path",points:[32,170,32,33,74,33,74,245,114,245,114,33,154,33,154,245,195,245,195,33,243,33,243,149,352,149,352,78,415,78]}]};
+    plan.layers[1].metaData={name:"Кухня"};
+    plan.layers[2].metaData={name:"Холл"};
+    const zipped=require("node:zlib").deflateSync(JSON.stringify(plan)).toString("base64");
+    await page.evaluate(zipped=>{
+      window.mapLoads=[];
+      const bytes=Uint8Array.from(atob(zipped),c=>c.charCodeAt(0));
+      const png=new Uint8Array(33+bytes.length);
+      png.set([137,80,78,71,13,10,26,10]);
+      new DataView(png.buffer).setUint32(8,bytes.length+13);
+      png.set(new TextEncoder().encode("zTXtValetudoMap"),12);
+      png.set(bytes,29);
+      const fetchWithAuth=async path=>{mapLoads.push(path);return new Response(png,{headers:{"Content-Type":"image/png"}});};
+      dom.model={...dom.h,fetchWithAuth,states:{...dom.h.states,"camera.valetudo_map":{state:"idle",attributes:{vacuum_entity_id:"vacuum.robot"}}}};
+    },zipped);
+    await page.locator(".map-status").filter({hasText:"Valetudo"}).waitFor();
+    await page.waitForFunction(()=>dom.sheet.querySelector("[data-map] img")?.naturalWidth===960);
+    assert.deepEqual(await page.evaluate(()=>mapLoads),["/api/camera_proxy/camera.valetudo_map"]);
+    await shot("valetudo",true);
+    await page.evaluate(()=>{
+      const camera=dom.h.states["camera.valetudo_map"];
+      dom.model={...dom.h,states:{...dom.h.states,"image.robot_map":camera}};
+    });
+    await page.locator(".map-status").filter({hasText:"Несколько карт"}).waitFor();
+    assert.equal(await page.locator("[data-map]").count(),0);
+    await page.evaluate(()=>{
+      const {["camera.valetudo_map"]:unused,...states}=dom.h.states;
+      const canvas=document.createElement("canvas");
+      canvas.width=240;
+      const fetchWithAuth=async path=>{
+        mapLoads.push(path);
+        return new Response(await new Promise(resolve=>canvas.toBlob(resolve)),{headers:{"Content-Type":"image/png"}});
+      };
+      dom.model={...dom.h,states,fetchWithAuth};
+    });
+    await page.waitForFunction(()=>dom.sheet.querySelector("[data-map] img")?.naturalWidth===240);
+    assert.deepEqual(await page.evaluate(()=>mapLoads),["/api/camera_proxy/camera.valetudo_map","/api/image_proxy/image.robot_map"]);
     await close();
     await tap("[data-page=plant]");
     const panel=page.locator("dom-home-systems");

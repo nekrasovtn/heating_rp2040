@@ -320,6 +320,8 @@ class DomApplication extends HTMLElement {
     clearInterval(this.timer);
     clearTimeout(this.toastTimer);
     clearTimeout(this.cameraTimer);
+    this.mapFrame?.controller?.abort();
+    this.mapFrame=null;
     cancelAnimationFrame(this.frame);
     this.frame=0;
   }
@@ -332,6 +334,7 @@ class DomApplication extends HTMLElement {
         this.saved=this.draft=this.drag=this.selected=null;
         this.historyCache.clear();
         this.remotes.clear();
+        this.mapFrame?.controller?.abort();
         this.mapFrame=null;
         this.desiredSpeed.clear();
         this.tracks?.clear();
@@ -908,6 +911,8 @@ class DomApplication extends HTMLElement {
   inspect(id,update=false){
     const s=this.h.states[id],a=s?.attributes||{};
     if(!update){
+      this.mapFrame?.controller?.abort();
+      this.mapFrame=null;
       this.inspectId=id;
       this.page.classList.remove("map-large");
       this.routeOnly=false;
@@ -1966,6 +1971,11 @@ class DomApplication extends HTMLElement {
     }
     if(ui==="confirm" || (service==="turn_on" && ["scene","script"].includes(domainOf(entity)) && this.modal!=="confirm"))
       return this.showSheet("confirm",this.nameOf(entity),`<p>Запустить сценарий?</p><button class="primary" data-service="turn_on" data-entity="${esc(entity)}">Запустить</button>`);
+    if(ui==="map-check" && this.modal==="device" && !this.offline && !this.mapFrame?.busy){
+      this.mapFrame=null;
+      this.refresh();
+      return;
+    }
     if(ui==="map-size"){
       this.page.classList.toggle("map-large");
       button.setAttribute("aria-pressed",String(this.page.classList.contains("map-large")));
