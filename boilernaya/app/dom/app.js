@@ -407,6 +407,7 @@ class DomApplication extends HTMLElement {
         this.defaults=this.plantConfig=this.shared=null;
       }
       this.loadInbox(h?.user?.id);
+      androidPlant?.init(this,h?.user?.id);
       this.zoneKey="boilernaya.home.zones."+(h?.user?.id||"local");
       this.zoneChoice={};
       try{
@@ -581,6 +582,7 @@ class DomApplication extends HTMLElement {
   navigate(view,room=ALL){
     if(this.draft)return;
     this.view=view;
+    this.plantDetail=null;
     this.room=room;
     this.favorites=false;
     this.main.scrollIntoView({block:"start",behavior:"instant"});
@@ -644,10 +646,10 @@ class DomApplication extends HTMLElement {
       ${edit?"":`<div class="row">
         ${btn("alerts","bell","Уведомления",unread?`data-unread="${unread}"`:"")}
         ${admin && (this.view==="home"||this.view==="rooms"&&filter)?btn("edit","edit",filter?"Настроить комнату":"Настроить обзор"):""}
-        ${btn("menu","more","Меню обзора")}</div>`}</header>`;
+        ${this.view==="plant" && androidPlant?androidPlant.switcher(this):btn("menu","more","Меню обзора")}</div>`}</header>`;
     let body;
     if(this.view==="rooms" && !filter)body=this.roomCards(rooms,widgets);
-    else if(this.view==="plant")body=plantPage(this);
+    else if(this.view==="plant")body=androidPlant && !this.plantHA?androidPlant.screen(this):plantPage(this);
     else if(this.view==="scenes")body=this.scenes();
     else if(this.view==="settings")body=this.settings();
     else body=`${edit?`<div class="tools"><button data-ui="add">${icon("add")} Карточка</button><button data-ui="look">${icon("tune")} Вид</button>
@@ -979,7 +981,7 @@ class DomApplication extends HTMLElement {
     }
     patchHTML(root,[...groups].map(([title,items])=>`<h3>${title}</h3>${items.join("")}`).join("")||"Нет доступных показаний");
   }
-  inspect(id,update=false){
+  inspect(id,update=false,period=24){
     const s=this.h.states[id],a=s?.attributes||{};
     if(!update){
       this.mapFrame?.controller?.abort();
@@ -992,7 +994,7 @@ class DomApplication extends HTMLElement {
         if(miot1C(this,id))this.checkedMiot=id;
         void loadRemote(this,id);
       }
-      this.period=24;
+      this.period=period;
       this.showSheet("device",this.nameOf(id),'<div class="inspect"></div>');
     }
     if(!update && (this.parentDevice || this.fromSummary))this.sheet.querySelector(".spread button").outerHTML=btn("close","back",this.fromSummary?"К сводке":"К устройству");
@@ -1927,6 +1929,7 @@ class DomApplication extends HTMLElement {
       const strip=this.main.querySelector(".facts");
       return strip.scrollTo({left:strip.clientWidth*Number(button.dataset.factPage),behavior:this.ui.anim==="off"||matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
     }
+    if(androidPlant && this.view==="plant" && androidPlant.handle(this,button))return;
     if(button.dataset.systemTab){
       this.systemTab=button.dataset.systemTab;
       this.main.scrollIntoView({block:"start"});

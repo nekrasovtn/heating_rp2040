@@ -12,7 +12,7 @@ out.mkdir(exist_ok=True, parents=True)
 for name in server.DOM_PUBLIC:
     if name != "worker.js":
         shutil.copyfile(app / "dom" / name, out / name)
-(out / "house.js").write_bytes(server.dom_bundle())
+(out / "house.js").write_bytes(server.dom_bundle(android=True))
 index = out / "index.html"
 index.write_text(index.read_text().replace("?v=__VERSION__", ""))
 shutil.copyfile(Path(__file__).with_name("notices.js"), out / "notices.js")

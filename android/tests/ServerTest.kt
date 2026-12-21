@@ -10,11 +10,16 @@ fun main() {
         "https://a:70000", "", "http://192.168.3.8.evil.com")) check(Server.origin(value)==null) {value}
     val home = "http://192.168.10.3:8123"
     val remote = "https://home.example.org"
-    check(Server.route(home, remote, "Квартира", false, "Квартира") == home)
-    check(Server.route(home, remote, "Квартира", false, "Гости") == remote)
-    check(Server.route(home, remote, "Квартира", false, null) == remote)
-    check(Server.route(home, remote, "", false, null) == home)
-    check(Server.route(home, remote, "", true, null) == remote)
-    check(Server.route(home, "http://10.1.1.1", "", true, null) == home)
+    check(Server.route(home, remote, "Квартира", false, true, "Квартира") == home)
+    check(Server.route(home, remote, "Квартира", false, true, "Гости") == remote)
+    check(Server.route(home, remote, "Квартира", false, true, null) == remote)
+    check(Server.route(home, remote, "", false, true, null) == home)
+    check(Server.route(home, remote, "", true, true, null) == remote)
+    check(Server.route(home, "http://10.1.1.1", "", true, true, null) == home)
+    val outside="https://home.example.org:8443"
+    check(Server.route(home,outside,"",false,false,null)==outside)
+    check(Server.route(home,outside,"Квартира",false,false,"Квартира")==outside)
+    check(Server.route(home,outside,"Квартира",true,true,"Квартира")==outside)
+    check(Server.route(home,"","",false,false,null)==home)
     println("Server address checks passed")
 }

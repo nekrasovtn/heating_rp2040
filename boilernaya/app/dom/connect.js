@@ -35,7 +35,15 @@
     settings.style.cssText="background:transparent;color:inherit";
     settings.onclick=()=>location.assign("./settings");
     launch.append(settings);
-    window.domCanSwitch=()=>!app.draft && !app.sheet?.open && !app.pending?.size;
+    window.domCanSwitch=()=>!app.draft && !app.pending?.size &&
+      (!app.sheet?.open || ["device","equipment","summary","alerts","menu"].includes(app.modal));
+    // A socket bound to a lost network can stay OPEN until TCP times out.
+    window.domNetworkChanged=()=>{
+      if(app.pending?.size)return false;
+      if(connection?.connected)connection.reconnect(true);
+      else if(!connection && !launch.hidden && !forget.hidden)location.replace(here);
+      return true;
+    };
     window.domTakeAlerts=()=>app.takeAlerts();
     window.addEventListener("storage",e=>{
       if(e.key!==app.alertKey || !app.h?.user)return;
@@ -46,6 +54,7 @@
       if(app.hidden)return "server";
       if(app.sheet?.open)app.dismiss();
       else if(app.main.querySelector("dom-home-systems")?.back())return "handled";
+      else if(app.view==="plant" && app.plantDetail)app.main.querySelector("[data-ui=plant-back]")?.click();
       else if(app.draft)app.page.querySelector('[data-ui="cancel"]')?.click();
       else if(app.view==="rooms" && app.room!=="*")app.navigate("rooms");
       else if(app.view!=="home" || app.favorites || app.room!=="*")app.navigate("home");

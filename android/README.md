@@ -1,6 +1,6 @@
 # Мой дом для Android
 
-Тестовая версия 0.5.3, пакет `ru.boilernaya.home.dev`. Нужны Android 8 (API 26)
+Тестовая версия 0.5.4, пакет `ru.boilernaya.home.dev`. Нужны Android 8 (API 26)
 или новее и актуальный Android System WebView. Приложение совместимо с установленным
 HA Companion и не заменяет его. Инструкция по установке — в [документации](../boilernaya/DOCS.md).
 
@@ -21,8 +21,14 @@ HA Companion и не заменяет его. Инструкция по уста
 - В разделе «Ещё» → «Сеть и адреса HA» доступны домашний и внешний адреса.
   Для каждого адреса требуется отдельный вход. Если задана домашняя сеть Wi-Fi,
   Android запрашивает точную геолокацию для чтения SSID. Координаты приложение
-  не запрашивает. При неизвестной сети используется внешний HTTPS. Смена адреса
-  откладывается во время редактирования, открытого диалога или выполнения команды.
+  не запрашивает. Без SSID приложение выбирает домашний адрес на Wi-Fi и
+  настроенный внешний HTTPS на мобильном интернете. При заданном SSID внешний
+  адрес используется вне указанной сети. Смена адреса откладывается во время
+  редактирования и выполнения команды. При смене сети с прежним адресом
+  подключение WebSocket обновляется.
+- Вкладка «Бойлерная» использует android-plant.js и android-plant.css из dom
+  только в сборке APK. «Вид HA» возвращает прежний интерфейс для текущего
+  пользователя и адреса HA. Панели в самом HA не зависят от переключателя.
 - Уведомления в Android включаются по желанию. Приложение получает события
   через WebSocket HA и показывает системные уведомления на переднем плане.
   Если включить ещё и фоновую проверку, JobScheduler запрашивает состояние
@@ -66,6 +72,7 @@ KOTLIN_HOME. Android Gradle Plugin не требуется. Запуск из к
 ```bash
 kotlinc android/src/Server.kt android/tests/ServerTest.kt -include-runtime -d android/build/test.jar
 java -jar android/build/test.jar
+CHROMIUM_PATH=/usr/bin/chromium node android/tests/plant.cjs
 CHROMIUM_PATH=/usr/bin/chromium node android/tests/client.cjs android/build/moy-dom.apk
 adb install -r android/build/moy-dom.apk
 ```

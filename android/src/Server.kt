@@ -25,9 +25,9 @@ object Server {
         val defaultPort = if (scheme == "https") 443 else 80
         return "$scheme://$host" + if (uri.port in listOf(-1, defaultPort)) "" else ":${uri.port}"
     }
-    fun route(home: String, external: String, ssid: String, away: Boolean, connected: String?): String {
+    fun route(home: String, external: String, ssid: String, away: Boolean, wifi: Boolean, connected: String?): String {
         val outside = origin(external)?.takeIf { it.startsWith("https://") } ?: return home
-        val useExternal = if (ssid.isBlank()) away else ssid != connected
+        val useExternal = away || !wifi || (ssid.isNotBlank() && ssid != connected)
         return if (useExternal) outside else home
     }
     private fun local(host: String, parts: List<String>, numeric: Boolean): Boolean {

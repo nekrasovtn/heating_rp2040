@@ -9,8 +9,8 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
-    for(const origin of ["http://192.168.9.9:8123","https://home.test"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.5.3",hasTouch:true,viewport:{width:384,height:812}});
+    for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.5.4",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -78,7 +78,14 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       }
       await page.locator('[data-ui=menu]').tap();
       assert.equal(await page.locator('dialog [data-ui=default]').count(),0);
-      assert.equal(await page.evaluate(()=>window.domCanSwitch()),false);
+      assert.equal(await page.evaluate(()=>window.domCanSwitch()),true);
+      assert.equal(await page.evaluate(()=>{
+        const app=document.querySelector("dom-application");
+        app.pending.add("light.lamp");
+        const blocked=!domCanSwitch() && !domNetworkChanged();
+        app.pending.delete("light.lamp");
+        return blocked;
+      }),true);
       await page.evaluate(()=>window.domBack());
       await page.locator("dialog").waitFor({state:"hidden"});
       await page.locator('header [data-ui=alerts]').tap();
@@ -98,6 +105,9 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await tap("[data-ui=save]");
       await page.waitForFunction(()=>window.domCanSwitch());
       assert.equal(profile.layout.theme,"folio");
+      const before=await page.evaluate(()=>{window.prevSocket=document.querySelector("dom-application").h.connection.socket;return window.domNetworkChanged();});
+      assert.equal(before,true);
+      await page.waitForFunction(()=>{const app=document.querySelector("dom-application");return !app.offline && app.h.connection.connected && app.h.connection.socket!==window.prevSocket;});
       await page.reload();
       await page.locator(".photo[data-theme=folio]").waitFor();
       account="family";

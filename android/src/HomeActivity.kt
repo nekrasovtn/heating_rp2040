@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.Manifest.permission
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import org.json.JSONArray
@@ -37,8 +38,21 @@ class HomeActivity : Activity() {
     private var notificationOption:CheckBox?=null
     private var onWifiPermission: (() -> Unit)?=null
     private var foreground=false
-    private var lastNetwork=""
-    private var stable=0
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java)!! }
+    private var lastNetwork:Network?=null
+    private var listening=false
+    private val changes=object:ConnectivityManager.NetworkCallback(){
+        override fun onAvailable(network:Network)=schedule()
+        override fun onLost(network:Network)=schedule()
+        private fun schedule(){
+            root.post {
+                if(foreground){
+                    root.removeCallbacks(monitor)
+                    root.postDelayed(monitor,1200)
+                }
+            }
+        }
+    }
     private fun granted(name:String)=checkSelfPermission(name)==PackageManager.PERMISSION_GRANTED
     @Suppress("DEPRECATION")
     private fun wifiName():String? {
@@ -51,20 +65,24 @@ class HomeActivity : Activity() {
     }
     private fun route(home:String):String{
         val ssid=prefs.getString("ssid","").orEmpty()
+        val wifi=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true
         return Server.route(home, prefs.getString("external","").orEmpty(), ssid,
-            prefs.getBoolean("away",false), if(ssid.isBlank()) null else wifiName())
+            prefs.getBoolean("away",false),wifi,if(wifi && ssid.isNotBlank())wifiName() else null)
     }
     override fun onResume(){
         super.onResume()
         foreground=true
         NoticeJob.visible=true
         updates.resume()
+        listening=runCatching { connectivity.registerDefaultNetworkCallback(changes) }.isSuccess
         root.post(monitor)
     }
     override fun onPause(){
         updates.pause()
         foreground=false
         NoticeJob.visible=false
+        if(listening)connectivity.unregisterNetworkCallback(changes)
         root.removeCallbacks(monitor)
         super.onPause()
     }
@@ -74,15 +92,20 @@ class HomeActivity : Activity() {
             root.postDelayed(this,4500)
             val web=browser?:return
             val home=prefs.getString("origin",null)?:return
+            val network=connectivity.activeNetwork?:return
             val target=route(home)
-            stable=if(target==lastNetwork)stable+1 else 1
-            lastNetwork=target
-            if(web.url?.substringBefore('?')!=currentServer+Server.START)return
-            if(stable>=2 && currentServer!=target && files==null){
+            if(web.url?.substringBefore('?')?.substringBefore('#')!=currentServer+Server.START || files!=null)return
+            if(currentServer!=target){
                 web.evaluateJavascript("window.domCanSwitch?.()===true"){
-                    if(it=="true" && foreground && browser===web && route(home)==target)openHome(target)
+                    if(it=="true" && foreground && browser===web && files==null &&
+                        network==connectivity.activeNetwork && route(home)==target)openHome(target)
                 }
                 return
+            }
+            if(lastNetwork!=network){
+                web.evaluateJavascript("window.domNetworkChanged?.()===true"){
+                    if(it=="true" && browser===web)lastNetwork=network
+                }
             }
             if(prefs.getBoolean("notifications",false) && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))){
                 web.evaluateJavascript("window.domTakeAlerts?.()"){
@@ -220,14 +243,14 @@ class HomeActivity : Activity() {
         button("Выбрать текущую сеть"){
             if(granted(permission.ACCESS_FINE_LOCATION))fillNetwork() else askWifi{fillNetwork()}
         }
-        label("Для автоматического выбора адреса Android требует точную геолокацию. Читаем только имя сети. Если оно неизвестно, используем внешний адрес.",13,muted,9)
+        label("На мобильном интернете используем внешний адрес. Без имени сети на любом Wi-Fi выбираем домашний адрес. Укажите домашнюю сеть, чтобы на чужом Wi-Fi использовать HTTPS. Android требует точную геолокацию для чтения имени сети.",13,muted,9)
         fun check(text:String,key:String)=CheckBox(this).apply{
             this.text=text
             setTextColor(ink)
             isChecked=prefs.getBoolean(key,false)
             row(this,8)
         }
-        val away=check("Внешний адрес вручную · без имени Wi-Fi","away")
+        val away=check("Всегда использовать внешний адрес","away")
         val notices=check("Уведомления при работе приложения","notifications")
         notificationOption=notices
         if(Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))notices.isChecked=false
@@ -252,7 +275,7 @@ class HomeActivity : Activity() {
             }
             val remote=external.text.toString().trim()
             val outside=Server.origin(remote)
-            val ssid=network.text.toString().removeSurrounding("\"")
+            val ssid=network.text.toString().trim().removeSurrounding("\"")
             if((remote.isNotEmpty() || ssid.isNotBlank() || away.isChecked) && outside?.startsWith("https://")!=true){
                 warning.text="Укажите внешний адрес HTTPS или очистите поля сети и внешнего адреса."
                 warning.visibility=View.VISIBLE
@@ -264,7 +287,7 @@ class HomeActivity : Activity() {
                 return
             }
             fun saveAndOpen() {
-                if(ssid.isNotBlank() && !granted(permission.ACCESS_FINE_LOCATION)){
+                if(!away.isChecked && ssid.isNotBlank() && !granted(permission.ACCESS_FINE_LOCATION)){
                     askWifi{
                         if(granted(permission.ACCESS_FINE_LOCATION))connect()
                         else { warning.text="Для ручного выбора адреса очистите поле Wi-Fi.";warning.visibility=View.VISIBLE }
@@ -272,7 +295,7 @@ class HomeActivity : Activity() {
                     return
                 }
                 prefs.edit().putString("origin",server).putString("external",outside.orEmpty())
-                    .putString("ssid",ssid).putBoolean("away",away.isChecked && ssid.isBlank())
+                    .putString("ssid",ssid).putBoolean("away",away.isChecked)
                     .putBoolean("background",background.isChecked)
                     .putBoolean("notifications",notices.isChecked && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))).apply()
                 NoticeJob.sync(this)
@@ -339,7 +362,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.3",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.4",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -362,10 +385,10 @@ class HomeActivity : Activity() {
     private fun openHome(server: String) {
         notificationOption=null
         currentServer=server
-        stable=0
+        lastNetwork=connectivity.activeNetwork
         clearPage()
         val loading=TextView(this).apply {
-            text="Мой дом\nПодключаемся…"
+            text="Мой дом\nПодключаемся…\n$server"
             textSize=20f
             gravity=Gravity.CENTER
             setTextColor(ink)
@@ -397,7 +420,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.5.3"
+            userAgentString += " BoilernayaAndroid/0.5.4"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){

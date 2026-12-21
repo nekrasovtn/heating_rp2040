@@ -19,17 +19,21 @@ class HomeSystems extends BoilernayaPanel {
       .wrap .card,.wrap .tile{border-radius:calc(var(--radius) * .83);background-color:var(--paper);box-shadow:var(--shade)}
       .grid{gap:10px}.g-hero .tile{padding:12px}.wrap .sec{font-size:17px;font-weight:650;letter-spacing:-.03em;text-transform:none;color:var(--ink)}
       .cm{padding:12px;z-index:40}
+      :host([data-detail]) :is(.wrap>.top,.tabs){display:none}
+      :host([data-detail]) .pg{padding:0}
       @media(max-width:430px){.grid:not(.g-hero){grid-template-columns:minmax(0,1fr)}.vc{gap:10px}.card{padding:14px}.g-hero .val{font-size:20px}}
     `;
     this.shadowRoot.append(style);
   }
   bind(app){
     const kind=this.dataset.kind,cfg=app.plantConfig;
-    const changed=this.kind!==kind || this.owner!==app.h.user?.id || this.config!==cfg;
+    const detail=this.dataset.detail;
+    const changed=this.detail!==detail || this.kind!==kind || this.owner!==app.h.user?.id || this.config!==cfg;
     if(changed){
       this._resetForecast();
       this._chart=null;
-      this._page=PAGES[kind][0][0];
+      this.detail=detail;
+      this._page=PAGES[kind].some(([id])=>id===detail)?detail:PAGES[kind][0][0];
       this._pend={};
       this._unlocked=0;
       this._panel={config:{kind}};
@@ -66,6 +70,10 @@ class HomeSystems extends BoilernayaPanel {
     super._render();
   }
   _go(page){
+    if(this.detail && PAGES[this.kind].some(([id])=>id===page)){
+      this.dispatchEvent(new CustomEvent("plant-open",{detail:page,bubbles:true,composed:true}));
+      return;
+    }
     this._page=page;
     this._render();
     const tab=this._root.querySelector(".tab.on");
@@ -79,6 +87,7 @@ class HomeSystems extends BoilernayaPanel {
   }
   back(){
     if(this._chart)this._closeChart();
+    else if(this.detail)return false;
     else if(this._page!==PAGES[this.kind][0][0])this._go(PAGES[this.kind][0][0]);
     else return false;
     return true;
@@ -96,5 +105,6 @@ class HomeSystems extends BoilernayaPanel {
     clearTimeout(this._raf);this._raf=null;
   }
 }
+HomeSystems.pages=PAGES;
 HomeSystems.curves={linePath,thin,chartSummary};
 if(!customElements.get("dom-home-systems"))customElements.define("dom-home-systems",HomeSystems);

@@ -3543,11 +3543,15 @@ def _dom_file(name: str) -> bytes:
         return fh.read()
 
 
-def dom_bundle(*, embedded=False, linked=False) -> bytes:
+def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
     # One UI, two entry points. The phone build contains no dashboard adapter.
     with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
         source = [b"(() => {", fh.read()]
-    source.append(b"const STYLE = " + json.dumps(_dom_file("house.css").decode()).encode() + b";")
+    css = _dom_file("house.css")
+    if android:
+        css += b"\n" + _dom_file("android-plant.css")
+    source.append(b"const STYLE = " + json.dumps(css.decode()).encode() + b";")
+    source.append(_dom_file("android-plant.js") if android else b"const androidPlant = null;")
     # Reuse the shipped heating/water views in a private scope, without registering HA cards.
     with open(os.path.join(HERE, "integration", "www", "boilernaya-panel.js"), "rb") as fh:
         views, registration, _ = fh.read().partition(b'if (!customElements.get("boilernaya-panel"))')
@@ -3565,8 +3569,8 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.5.3"
-ANDROID_SHA256 = "515a8362573c52bd9caaf2a9deb72e60540d845432d3b155183fc89e7fe63e21"
+ANDROID_VERSION = "0.5.4"
+ANDROID_SHA256 = "979e9c1518006b805a8edc6d3838440c0c23fa462419fe5640da471616c740c7"
 
 
 @routes.get("/api/android/apk")
