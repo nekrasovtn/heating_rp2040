@@ -3548,6 +3548,13 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
     with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
         source = [b"(() => {", fh.read()]
     source.append(b"const STYLE = " + json.dumps(_dom_file("house.css").decode()).encode() + b";")
+    # Reuse the shipped heating/water views in a private scope, without registering HA cards.
+    with open(os.path.join(HERE, "integration", "www", "boilernaya-panel.js"), "rb") as fh:
+        views, registration, _ = fh.read().partition(b'if (!customElements.get("boilernaya-panel"))')
+    if not registration:
+        raise ValueError("Missing panel registration boundary")
+    source.extend([b"(() => {", views.replace(b"import.meta.url", b"location.href"),
+                   _dom_file("mobile-panel.js"), b"})();"])
     source.extend(_dom_file(name) for name in ("art.js", "equipment.js", "vacuum.js", "systems.js", "app.js"))
     if embedded:
         source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
@@ -3558,8 +3565,8 @@ def dom_bundle(*, embedded=False, linked=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.5.0"
-ANDROID_SHA256 = "79ac59ab499eb987a8aae68540c6569d3e59814cd9bc08bbb56425fda2486603"
+ANDROID_VERSION = "0.5.1"
+ANDROID_SHA256 = "144d63e2fd363ea37b7b69a2e76bdce44730b579ba1daafc004bd7d2779c862a"
 
 
 @routes.get("/api/android/apk")

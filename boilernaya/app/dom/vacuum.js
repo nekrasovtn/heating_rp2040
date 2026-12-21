@@ -29,11 +29,12 @@ function routeData(app,id,prefs){
   const siblings=Object.keys(app.entities).filter(k=>device && app.entities[k]?.device_id===device && states[k]);
   const maps=Object.keys(states).filter(k=>/^(image|camera)\./.test(k) && (siblings.includes(k) ||
     [states[k].attributes?.vacuum_entity_id,states[k].attributes?.vacuum].includes(id)));
-  const extractors=Object.keys(states).filter(k=>/^(image|camera)\./.test(k) && /xiaomi_cloud_map_extractor|vacuum_map|карта пылесоса/i.test(k+" "+app.nameOf(k)));
+  const extractors=Object.keys(states).filter(k=>/^(image|camera)\./.test(k) &&
+    (app.entities[k]?.platform==="xiaomi_cloud_map_extractor" || /xiaomi[ _]cloud[ _]map[ _]extractor|vacuum_map|карта пылесоса/i.test(k+" "+app.nameOf(k))));
   const unique=extractors.length===1 && Object.keys(states).filter(k=>k.startsWith("vacuum.")).length===1?extractors[0]:null;
   const map=prefs.mapEntity||maps.find(k=>/map|карт|地图/i.test(k+" "+app.nameOf(k)))||(maps.length===1?maps[0]:unique);
   const position=prefs.positionEntity||siblings.find(k=>k.startsWith("sensor.") && /robot_position|vacuum_position|координаты/i.test(k+" "+app.nameOf(k)));
-  const refs=[position,id,map].filter(Boolean);
+  const refs=[position,map,id].filter(Boolean);
   for(const key of refs)if(!app.watched.includes(key))app.watched.push(key);
   const inputs=refs.filter(k=>states[k] && states[k].state!=="unavailable").flatMap(k=>{
     const a=states[k].attributes||{};
@@ -44,7 +45,7 @@ function routeData(app,id,prefs){
     point(states[position]?.attributes)||point(states[position]?.state?.split(/[,; ]+/))||
     inputs.map(a=>point([a.robot_x??a.vacuum_x,a.robot_y??a.vacuum_y])).find(Boolean);
   const dock=locate(["charger_position","dock_position","charger","dock"]);
-  const raw=inputs.map(a=>a.path?.points??a.path??a.cleaning_path??a.trajectory).find(Array.isArray);
+  const raw=inputs.map(a=>a.path?.points??a.path?.path??a.path??a.cleaning_path??a.trajectory).find(Array.isArray);
   const path=[];
   if(raw)for(const p of raw.slice(-1200)){
     const v=point(p);
@@ -55,8 +56,9 @@ function routeData(app,id,prefs){
   app.tracks??=new Map();
   const floor=inputs.find(a=>a.map_id!=null)?.map_id;
   let track=app.tracks.get(id);
-  if(!track || track.floor!==floor || track.source!==position || (robot.state==="cleaning" && ["docked","idle","returning"].includes(track.state))){
-    track={points:[],floor,source:position};app.tracks.set(id,track);
+  const source=[position,map].join("/");
+  if(!track || track.floor!==floor || track.source!==source || (robot.state==="cleaning" && ["docked","idle","returning"].includes(track.state))){
+    track={points:[],floor,source};app.tracks.set(id,track);
   }
   track.state=robot.state;
   if(xy && ["cleaning","returning","paused"].includes(robot.state) && String(track.points.at(-1))!==String(xy)){
@@ -73,32 +75,46 @@ function routeData(app,id,prefs){
     if(!start||!end)return [];
     return [{start,end,name:String(room.name||"").slice(0,18)}];
   });
-  const result={siblings,map,xy,dock,rooms,path:path.length?path:track.points,
+  const roomName=inputs.find(a=>typeof a.vacuum_room_name==="string")?.vacuum_room_name;
+  const result={siblings,map,xy,dock,rooms,roomName,path:path.length?path:track.points,
     picture:/^\/api\/(image_proxy|camera_proxy)\//.test(picture)?picture:null};
   app.vacuumData.set(id,result);
   return result;
 }
-function liveRoute({xy,dock,path,rooms}){
-  const pts=[...path,xy,dock,...rooms.flatMap(r=>[r.start,r.end])].filter(Boolean);
+function liveRoute({xy,dock,path,rooms,roomName}){
   if(!xy && path.length<2 && !rooms.length)return "";
+  const pts=[...path,xy,dock,...rooms.flatMap(r=>[r.start,r.end])].filter(Boolean);
   const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
   const left=Math.min(...xs),bottom=Math.min(...ys),w=Math.max(...xs)-left,h=Math.max(...ys)-bottom;
-  const scale=Math.min(278/(w||.001),146/(h||.001));
-  const map=([x,y])=>[+(160+(x-left-w/2)*scale).toFixed(2),+(94-(y-bottom-h/2)*scale).toFixed(2)];
-  return `<div class="track"><div class="row spread"><strong>Маршрут</strong><small>${xy?"Позиция робота":"История пути"}</small></div>
-    <svg viewBox="0 0 320 188" role="img" aria-label="Маршрут уборки">
-    ${rooms.map(room=>{
-      const [x,y]=map(room.start),[x2,y2]=map(room.end);
-      const width=Math.abs(x2-x),height=Math.abs(y2-y);
-      return `<rect x="${Math.min(x,x2)}" y="${Math.min(y,y2)}" width="${width}" height="${height}" rx="3" fill="#435e7760" stroke="#8da7b7" stroke-width="2"/>
-      ${width>room.name.length*6 && height>26 && (!xy || Math.abs(map(xy)[1]-Math.min(y,y2)-14)>15 || map(xy)[0]<Math.min(x,x2) || map(xy)[0]>Math.max(x,x2))?`<text x="${(x+x2)/2}" y="${Math.min(y,y2)+14}" font-size="10" text-anchor="middle" fill="#d2e8fa">${esc(room.name)}</text>`:""}`;
-    }).join("")}
-    <g fill="none" stroke="#5dd5c4" stroke-linejoin="round" stroke-linecap="round">
-      <polyline stroke-width="10" opacity=".17" points="${path.map(map).join(" ")}"/>
-      <polyline stroke-width="2.4" points="${path.map(map).join(" ")}"/></g>
-    ${dock?`<g transform="translate(${map(dock)})"><rect x="-11" y="-8" width="22" height="16" rx="4" fill="#ffc16e"/><path d="M1-6-4 1H1L-1 6 5-2H0Z" fill="#563706"/></g>`:""}
-    ${xy?`<g transform="translate(${map(xy)})"><circle r="19" fill="#5dd5c43d"/><circle r="11" fill="#f3f8ff" stroke="#5dd5c4" stroke-width="2"/><circle r="4" cy="-2" fill="#354758"/></g>`:""}
-    </svg></div>`;
+  const scale=Math.min(278/(w||.001),169/(h||.001));
+  const map=([x,y])=>[+(160+(x-left-w/2)*scale).toFixed(2),+(104-(y-bottom-h/2)*scale).toFixed(2)];
+  const colors=["#69d6c3","#8bbdff","#e2ad84","#bd9cf2","#ef96b4"];
+  const layer=rooms.map((room,i)=>{
+    const [x,y]=map(room.start),[x2,y2]=map(room.end);
+    const width=Math.abs(x2-x),height=Math.abs(y2-y),l=Math.min(x,x2),t=Math.min(y,y2);
+    const active=roomName?room.name===roomName:xy && map(xy)[0]>=l && map(xy)[0]<=l+width && map(xy)[1]>=t && map(xy)[1]<=t+height;
+    const c=colors[i%colors.length];
+    const rect=`x="${l}" y="${t}" width="${width}" height="${height}" rx="5"`;
+    return `<rect ${rect} fill="${c}" fill-opacity="${active?.32:.15}" stroke="#0f1b28" stroke-width="5"/><rect ${rect} fill="none" stroke="${c}" stroke-opacity=".8" stroke-width="1.7"/>`;
+  }).join("");
+  const names=rooms.map((r,i)=>{
+    if(!r.name)return "";
+    const [x,y]=map(r.start),[x2,y2]=map(r.end);
+    const width=r.name.length*5.9+12,cx=(x+x2)/2,cy=Math.min(y,y2)+14;
+    if(width>Math.abs(x2-x)-3 || Math.abs(y2-y)<30 || [xy,dock].filter(Boolean).some(p=>Math.abs(map(p)[0]-cx)<width/2+12 && Math.abs(map(p)[1]-cy)<20))return "";
+    return `<g transform="translate(${cx} ${cy})"><rect x="${-width/2}" y="-8" width="${width}" height="16" rx="8" fill="#132433ee"/><text y="3.3" font-size="10" text-anchor="middle" fill="${colors[i%colors.length]}">${esc(r.name)}</text></g>`;
+  }).join("");
+  const points=path.map(map).join(" ");
+  return `<div class="track"><div class="row spread"><strong>${rooms.length?"План уборки":"Маршрут"}</strong><small>${esc(roomName||(xy?"Позиция робота":"История пути"))}</small></div>
+    <div class="map-scroll"><svg viewBox="0 0 320 208" role="img" aria-label="Маршрут уборки">
+    ${layer}
+    <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <polyline stroke="#66ead6" stroke-width="9" opacity=".18" points="${points}"/>
+      <polyline stroke="#89f8e9" stroke-width="2.2" points="${points}"/></g>${names}
+    ${dock?`<g transform="translate(${map(dock)})"><rect x="-12" y="-9" width="24" height="18" rx="6" fill="#ffbf74" stroke="#483b38" stroke-width="2"/><path d="M1-6-4 1H1L-1 6 5-2H0Z" fill="#563706"/></g>`:""}
+    ${xy?`<g transform="translate(${map(xy)})"><circle class="beacon" r="18" fill="#70ffdb50"/><circle r="12" fill="#152839" stroke="#88ffde" stroke-width="2"/><circle r="9" fill="#f3f8ff"/><circle r="3" cy="-3" fill="#354758"/><path d="M-4 4Q0 6 4 4" stroke="#58788c" stroke-width="1.5" fill="none"/></g>`:""}
+    </svg></div>
+    <div class="map-key">${xy?'<span class="robot-key">Робот</span>':""}${path.length>1?"<span>Путь</span>":""}${dock?'<span class="dock-key">База</span>':""}</div></div>`;
 }
 async function loadRemote(app,id){
   const account=app.h.user?.id;
@@ -211,10 +227,73 @@ function vacuumPanel(app,id,direct){
     const action=key?`data-service="${script?"turn_on":"press"}" data-entity="${esc(key)}"`:`data-move="${esc(id)}"`;
     return `<button aria-label="${label}" data-direction="${glyph}" ${action} ${enabled?"":"disabled"}>${icon(glyph)}<span>${label}</span></button>`;
   });
-  return `<section class="vac-tools"><h3>Карта уборки</h3>
-    ${src?`<div data-map><img src="${esc(src)}" alt="Карта помещения"></div>`:""}${route}
-    ${!src&&!route?`<small>${miot1C(app,id)?"Для Xiaomi 1C нужен источник карты в HA. Подключите Xiaomi Cloud Map Extractor. Единственная карта определится автоматически.":"Через HA пока не поступают карта или координаты робота."}</small>`:""}
+  const plan=src && (!route || !app.routeOnly);
+  const large=app.page.classList.contains("map-large");
+  return `<section class="vac-tools"><div class="row spread"><h3>Карта уборки</h3>
+    ${src||route?`<button data-ui="map-size" aria-pressed="${large}">${large?"Уменьшить":"Увеличить"}</button>`:""}</div>
+    ${src && route?`<div class="segments"><button data-ui="map-view" data-layer="camera" aria-pressed="${!!plan}">Карта</button><button data-ui="map-view" data-layer="route" aria-pressed="${!plan}">Маршрут</button></div>`:""}
+    ${plan?`<div data-map><img src="${esc(src)}" alt="Карта помещения"></div>`:route}
+    ${!src&&!route?`<small>${data.map?"Источник карты пока не передал изображение.":miot1C(app,id)?"Для Mi Mop 1C нужна камера Xiaomi Cloud Map Extractor.":"Через HA пока не поступают карта или координаты робота."}</small>`:""}
+    ${!data.map && miot1C(app,id) && app.h.user?.is_admin?`<button data-ui="map-setup" ${app.offline?"disabled":""}>${icon("add")} Подключить карту</button>`:""}
     ${miot1C(app,id)?`<small>Xiaomi Miot · 1C · короткие шаги</small>`:""}
     <h3>Пульт</h3><div class="remote-pad">${keys.join("")}</div>
     ${!supported?"<small>Движение недоступно. Для отдельных команд HA назначьте кнопки в «Карта и пульт пылесоса».</small>":""}</section>`;
+}
+
+// The integration is downloaded by the user's HACS. No Xiaomi credentials pass through the app.
+const extractorRepo="PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor";
+const extractorId="299753146";
+const cameraYaml=`camera:
+  - platform: xiaomi_cloud_map_extractor
+    name: Xiaomi Cloud Map Extractor
+    host: !secret xiaomi_vacuum_host
+    token: !secret xiaomi_vacuum_token
+    username: !secret xiaomi_cloud_username
+    password: !secret xiaomi_cloud_password
+    draw: ['all']
+    attributes:
+      - charger
+      - path
+      - rooms
+      - vacuum_position
+      - vacuum_room_name`;
+
+async function mapSetup(app,install=false){
+  const id=app.inspectId,h=app.h;
+  if(!h.user?.is_admin || app.offline || !miot1C(app,id) || app.mapBusy)return;
+  const valid=()=>app.modal==="map-setup" && app.sheet.open && app.h.user?.id===h.user.id && app.inspectId===id;
+  if(install && (!valid() || !app.mapOffer))return;
+  const version=app.mapOffer;
+  app.mapOffer=null;
+  app.mapBusy=true;
+  const display=html=>app.showSheet("map-setup","Карта Xiaomi",html);
+  display(`<p role="status">${install?"Устанавливаем через HACS…":"Проверяем источник карты в HACS…"}</p>`);
+  const config=`<h3>Подключение в Home Assistant</h3>
+    <p>В secrets.yaml задайте адрес робота, его локальный токен, логин и пароль Xiaomi. Названия ключей указаны после !secret.</p>
+    <small>В configuration.yaml добавьте камеру. Если раздел camera уже есть, добавьте только пункт списка.</small>
+    <pre class="map-config">${esc(cameraYaml)}</pre>
+    <button data-ui="copy-camera">Скопировать YAML</button>
+    <p>Проверьте конфигурацию и перезапустите HA. При одном роботе и одной карте она подключится автоматически. Если карт несколько, выберите нужную в редакторе карточки.</p>`;
+  try{
+    const info=await h.callWS({type:"hacs/repository/info",repository_id:extractorId});
+    if(!valid())return;
+    if(info.full_name?.toLowerCase()!==extractorRepo.toLowerCase() || info.category!=="integration" ||
+       (info.domain && info.domain!=="xiaomi_cloud_map_extractor"))throw Error();
+    if(info.installed)return display("<p>Xiaomi Cloud Map Extractor уже установлен.</p>"+config);
+    if(info.can_download===false || info.beta || !/^v?\d+\.\d+\.\d+$/.test(info.available_version)){
+      return display("<p>Проверьте доступность стабильной версии Xiaomi Cloud Map Extractor в HACS и её совместимость с вашим HA.</p>"+config);
+    }
+    if(!install || version!==info.available_version){
+      app.mapOffer=info.available_version;
+      return display(`<h3>Xiaomi Cloud Map Extractor · ${esc(app.mapOffer)}</h3>
+        <p>HACS загрузит стороннюю интеграцию PiotrMachowski на сервер HA. Она получает план из Xiaomi Cloud. Затем нужно один раз настроить камеру в HA.</p>
+        <button class="primary" data-ui="install-map">Установить через HACS</button>
+        <small>«Мой дом» не получает пароль Xiaomi и не перезапускает сервер.</small>`);
+    }
+    await h.callWS({type:"hacs/repository/download",repository:extractorId,version});
+    if(valid())display("<p>HACS загрузил Xiaomi Cloud Map Extractor.</p>"+config);
+  }catch{
+    if(valid())display(`<p>${install?"HACS не подтвердил установку. Проверьте состояние интеграции в HACS.":"Убедитесь, что HACS установлен и доступен. Найдите Xiaomi Cloud Map Extractor в каталоге интеграций."}</p>
+      <button data-ui="map-setup">Проверить ещё раз</button>`+config);
+  }finally{app.mapBusy=false;}
 }

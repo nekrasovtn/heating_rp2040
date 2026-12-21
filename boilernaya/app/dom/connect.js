@@ -45,6 +45,7 @@
     window.domBack=()=>{
       if(app.hidden)return "server";
       if(app.sheet?.open)app.dismiss();
+      else if(app.main.querySelector("dom-home-systems")?.back())return "handled";
       else if(app.draft)app.page.querySelector('[data-ui="cancel"]')?.click();
       else if(app.view==="rooms" && app.room!=="*")app.navigate("rooms");
       else if(app.view!=="home" || app.favorites || app.room!=="*")app.navigate("home");
@@ -90,7 +91,7 @@
         if(auth.expired)await auth.refreshAccessToken();
         return fetch(path,{...opts,redirect:"error",headers:{...opts.headers,Authorization:"Bearer "+auth.accessToken}});
       };
-      const snapshot={callWS,fetchWithAuth,user,callService:(...args)=>HAWS.callService(connection,...args),logout};
+      const snapshot={connection,callWS,fetchWithAuth,user,callService:(...args)=>HAWS.callService(connection,...args),logout};
       const queued=[];
       const sync=()=>{
         if(!snapshot.states)return;

@@ -299,7 +299,8 @@ class DomApplication extends HTMLElement {
       const r=this.sheet.getBoundingClientRect();
       if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)this.dismiss();
     });
-    this.sheet.addEventListener("close",()=>{if(this.sheet.open)return;this.modal=null;this.parentDevice=null;this.fromSummary=false;this.sheet.replaceChildren();this.render();});
+    this.sheet.addEventListener("close",()=>{if(this.sheet.open)return;if(this.quickFacts){this.quickFacts=false;this.draft=null;}
+      this.modal=null;this.parentDevice=null;this.fromSummary=false;this.sheet.replaceChildren();this.render();});
   }
 
   configure(config){
@@ -325,6 +326,7 @@ class DomApplication extends HTMLElement {
   set model(h){
     const prev=this.h;
     this.h=h;
+    if(this.view==="plant" && prev?.user?.id===h?.user?.id && h?.states)this.main.querySelector("dom-home-systems")?.bind(this);
     if(!prev || h?.user?.id!==prev.user?.id){
       if(prev){
         this.saved=this.draft=this.drag=this.selected=null;
@@ -334,6 +336,7 @@ class DomApplication extends HTMLElement {
         this.desiredSpeed.clear();
         this.tracks?.clear();
         this.undo=[];
+        this.main.querySelector("dom-home-systems")?.remove();
         this.view="home";
         this.room=ALL;
         this.favorites=false;
@@ -361,7 +364,7 @@ class DomApplication extends HTMLElement {
       if(this.cfg?.standalone || this.cfg?.linked)void this.loadHouse();
     }else if(registryChanged || h.user!==prev.user || h.themes!==prev.themes || h.userData!==prev.userData ||
       !this.watched?.length || this.watched.some(id=>h.states[id]!==prev.states[id]) ||
-      Object.keys(h.states).some(id=>!prev.states[id] && /^(light|weather|script|scene)\./.test(id)))this.refresh();
+      Object.keys(h.states).some(id=>!prev.states[id] && /^(light|weather|script|scene|camera|image)\./.test(id)))this.refresh();
   }
   refresh(){
     if(!this.isConnected || this.frame || this.draft || this.drag)return;
@@ -613,6 +616,7 @@ class DomApplication extends HTMLElement {
       }
     }else if(markup!==this.lastMarkup)patchHTML(this.main,markup);
     this.lastMarkup=markup;
+    if(this.view==="plant")this.main.querySelector("dom-home-systems")?.bind(this);
     this.dock.hidden=edit;
     const dock=Object.entries(pages).map(([v,[glyph,label]])=>`<button data-page="${v}" aria-current="${(this.view==="rooms"?"home":this.view)===v}">${icon(glyph)}${v==="home"?"Дом":label}</button>`).join("");
     if(this.dockMarkup!==dock){this.dock.innerHTML=dock;this.dockMarkup=dock;}
@@ -848,7 +852,19 @@ class DomApplication extends HTMLElement {
     number(energy,Object.entries(H).find(([key])=>key.startsWith("sensor/K4 Дом: теряет сейчас"))?.[1],"home","Дом теряет","кВт");
     number("Отопление",this.plants.heat?.links.supply,"climate","Подача","°");
     number("Отопление",this.plants.heat?.links.returnLine,"climate","Обратка","°");
-    const pages=[],visible=customFacts(this,metrics);
+    this.defaultFacts=metrics.slice();
+    // Fill an explicitly requested number of slots even when few automatic metrics exist.
+    const limit=Number(this.getLayout().factCount);
+    if(limit>metrics.length){
+      const seen=new Set([...metrics.map(m=>m.id),...(this.getLayout().facts||[]).map(m=>m?.id)]);
+      for(const [id,s] of Object.entries(states)){
+        if(this.defaultFacts.length>=limit)break;
+        if(!id.startsWith("sensor.") || seen.has(id) || !numeric(s) || this.entities[id]?.hidden || this.entities[id]?.entity_category)continue;
+        this.defaultFacts.push({section:"Датчики",id,label:this.nameOf(id),value:this.status(s),glyph:"sensor"});
+        watch(id);
+      }
+    }
+    const pages=[],visible=customFacts(this,this.defaultFacts);
     for(let i=0;i<visible.length;i+=6){
       const items=visible.slice(i,i+6);
       const columns=items.length===4?2:Math.min(3,items.length);
@@ -864,17 +880,21 @@ class DomApplication extends HTMLElement {
     this.summaryMetrics=metrics;
     if(this.modal==="summary")this.showSummary(true);
     const clock=new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"});
-    return `<section class="summary"><div class="hero ${dark?"night":""}">${scene(count(lights)>0,states[weather]?.state||"",hour,landscape(this,weather))}
+    const rows=visible.length>3?2:visible.length?1:0;
+    return `<section class="summary ${dark?"night":""}" data-rows="${rows}">
+      ${scene(count(lights)>0,states[weather]?.state||"",hour,landscape(this,weather),rows*98)}
+      <div class="hero ${dark?"night":""}">
       ${primary?`<button class="skycopy" data-details="${esc(primary)}">
       <span class="row">${icon(primary===weather?"weather":"climate")}${primary===weather?"На улице":"В доме"}</span>
       <span class="big">${fmt(primary===weather?wa.temperature:degrees)}°</span>
       <span class="forecast">${esc(primary===weather?this.status(states[weather]):this.roomName(this.roomOf(temp)))}</span></button>`:
       `<div class="skycopy"><span class="big">${clock}</span></div>`}
+      ${this.canEdit?`<button class="fact-settings" data-ui="facts-edit" aria-label="Выбрать датчики и количество">${icon("tune")} Датчики</button>`:""}
       ${metrics.length?`<button data-ui="summary" class="house-open" aria-label="Все показатели дома"><span>Все ${metrics.length} ›</span></button>`:""}
       </div>${pages.length?`<div class="facts" aria-label="Показатели дома">${pages.join("")}</div>`:""}</section>`;
   }
   showSummary(update=false){
-    if(!update)this.showSheet("summary","Состояние дома",'<div class="house-report"></div>');
+    if(!update)this.showSheet("summary","Состояние дома",`${this.canEdit?'<button data-ui="facts-edit">Настроить датчики дома</button>':""}<div class="house-report"></div>`);
     const root=this.sheet.querySelector(".house-report");
     if(!root)return;
     const groups=new Map();
@@ -889,6 +909,8 @@ class DomApplication extends HTMLElement {
     const s=this.h.states[id],a=s?.attributes||{};
     if(!update){
       this.inspectId=id;
+      this.page.classList.remove("map-large");
+      this.routeOnly=false;
       this.checkedMiot=null;
       if(id.startsWith("vacuum.") && !this.remotes.has(id)){
         if(miot1C(this,id))this.checkedMiot=id;
@@ -1260,6 +1282,8 @@ class DomApplication extends HTMLElement {
     return this.ui.anim!=="off" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
   dismiss(){
+    if(this.modal==="map-setup")return this.inspect(this.inspectId);
+    if(this.modal==="choose-fact")return metricSettings(this);
     if(this.modal==="device" && this.parentDevice){
       const parent=this.parentDevice;
       this.parentDevice=null;
@@ -1505,6 +1529,10 @@ class DomApplication extends HTMLElement {
       if(el.tagName!=="SELECT"||event.type==="change")changeStep(this,el);
       return;
     }
+    if(this.modal==="choose-fact" && el.hasAttribute("data-fact-query")){
+      if(event.type==="input")this.sheet.querySelector(".fact-results").innerHTML=factResults(this,val);
+      return;
+    }
     if(this.draft && this.modal==="facts"){
       if(el.hasAttribute("data-count") && event.type==="change"){
         this.draft.factCount=val;metricSettings(this);
@@ -1513,7 +1541,7 @@ class DomApplication extends HTMLElement {
         const item=((this.draft.facts??=[])[i]??={});
         item[el.dataset.slot!=null?"id":"label"]=val;
       }
-      this.render();return;
+      return;
     }
     if(el.matches("[data-phone]")){
       this.sheet.querySelector("[data-ui=prepare-widget]").disabled=!isPhoneService(val);
@@ -1818,7 +1846,11 @@ class DomApplication extends HTMLElement {
     }
     if(this.saving || this.sheet.classList.contains("leaving"))return;
     const {ui,room,details,entity,service,args}=button.dataset;
-    if(button.dataset.systemTab){this.systemTab=button.dataset.systemTab;return this.render();}
+    if(button.dataset.systemTab){
+      this.systemTab=button.dataset.systemTab;
+      this.main.scrollIntoView({block:"start"});
+      return this.render();
+    }
     if(ui==="new-script" && this.h.user?.is_admin){
       this.composer={title:"",key:"moy_dom_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,8),steps:[{id:""}]};
       return compose(this);
@@ -1833,7 +1865,27 @@ class DomApplication extends HTMLElement {
       if(ui==="add-step")this.sheet.scrollTop=this.sheet.scrollHeight;
       return;
     }
-    if(ui==="metrics" && this.draft)return metricSettings(this);
+    if(ui==="metrics" && this.draft){this.remember();return metricSettings(this);}
+    if(this.modal==="facts" && button.dataset.slot!=null){
+      this.factSlot=+button.dataset.slot;
+      this.showSheet("choose-fact","Выбор датчика",`<input type="search" data-fact-query placeholder="Поиск по названию или ID" aria-label="Поиск датчика">
+        <div class="fact-results">${factResults(this,"")}</div>`);
+      return;
+    }
+    if(this.modal==="choose-fact" && button.dataset.factId!=null){
+      const item=((this.draft.facts??=[])[this.factSlot]??={});
+      item.id=button.dataset.factId;
+      return metricSettings(this);
+    }
+    if(ui==="apply-facts" && this.modal==="facts"){
+      if(!this.quickFacts)return this.dismiss();
+      this.draft.hero=true;
+      button.disabled=true;
+      await this.save();
+      if(!this.draft){this.quickFacts=false;this.sheet.close();}
+      else {button.disabled=false;this.sheet.querySelector("[role=status]").textContent=this.page.querySelector(".toast").textContent;}
+      return;
+    }
     if(!this.draft && button.dataset.quick){
       const id=button.dataset.quick;
       if(id===this.plants.vent?.links.mode && this.h.states[id]?.attributes.options?.length)
@@ -1914,6 +1966,27 @@ class DomApplication extends HTMLElement {
     }
     if(ui==="confirm" || (service==="turn_on" && ["scene","script"].includes(domainOf(entity)) && this.modal!=="confirm"))
       return this.showSheet("confirm",this.nameOf(entity),`<p>Запустить сценарий?</p><button class="primary" data-service="turn_on" data-entity="${esc(entity)}">Запустить</button>`);
+    if(ui==="map-size"){
+      this.page.classList.toggle("map-large");
+      button.setAttribute("aria-pressed",String(this.page.classList.contains("map-large")));
+      button.textContent=this.page.classList.contains("map-large")?"Уменьшить":"Увеличить";
+      return;
+    }
+    if(ui==="map-setup" || ui==="install-map")return mapSetup(this,ui==="install-map");
+    if(ui==="copy-camera" && this.modal==="map-setup"){
+      try{await navigator.clipboard.writeText(cameraYaml);button.textContent="Скопировано";}
+      catch{
+        const selection=this.shadowRoot.getSelection?.()||window.getSelection();
+        selection.selectAllChildren(this.sheet.querySelector(".map-config"));
+        button.textContent=document.execCommand("copy")?"Скопировано":"Выделите текст долгим нажатием";
+      }
+      return;
+    }
+    if(ui==="map-view"){
+      this.routeOnly=button.dataset.layer==="route";
+      this.inspect(this.inspectId,true);
+      return;
+    }
     if(button.dataset.move)return moveRobot(this,button.dataset.move,button.dataset.direction);
     if(service)return this.command(entity,service,JSON.parse(args||"{}"),button.hasAttribute("data-speed"));
     if(ui==="close")return this.dismiss();
@@ -1950,7 +2023,7 @@ class DomApplication extends HTMLElement {
       this.draft=copy(this.getLayout());
       this.draft.equipmentSeen=[...new Set([...(this.draft.equipmentSeen||[]),...Object.keys(this.plants)])];
       this.undo=[];
-      if(ui==="facts-edit"){this.view="home";this.room=ALL;this.render();return metricSettings(this);}
+      if(ui==="facts-edit"){this.quickFacts=true;this.view="home";this.room=ALL;return metricSettings(this);}
       if(ui==="appearance"){this.render();this.remember();return this.appearanceSheet();}
     }else if(this.draft && this.canEdit){
       const list=this.draft.widgets, w=this.selected;

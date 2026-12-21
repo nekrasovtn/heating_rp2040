@@ -339,7 +339,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.0",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.1",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -397,7 +397,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.5.0"
+            userAgentString += " BoilernayaAndroid/0.5.1"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){

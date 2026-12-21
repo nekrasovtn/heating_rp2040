@@ -46,90 +46,165 @@ class Updates(private val host:Activity) {
     private val prefs=host.getSharedPreferences("home",Context.MODE_PRIVATE)
     private val pm=host.packageManager
     private val installed=pm.getPackageInfo(host.packageName,PackageManager.GET_SIGNATURES)
-    private var busy=false
-    private var awaiting=false
+    private val cache=File(host.cacheDir,"home-update.apk")
+    private var checking=false
+    private var manualRequest=false
     private var active=false
     private val startedAt=android.os.SystemClock.elapsedRealtime()
     private var firstResume=true
+    private var deferred:(()->Unit)?=null
     private fun toast(text:String)=Toast.makeText(host,text,Toast.LENGTH_LONG).show()
-    fun pause(){ active=false }
+    companion object {
+        // PackageInstaller replies through an explicit, non-exported receiver. Only
+        // a resumed screen may launch its confirmation, including on Android 15+.
+        private var foreground:Updates?=null
+        private var confirmation:Intent?=null
+        private var installing=false
+        fun result(context:Context,intent:Intent){
+            val status=intent.getIntExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE)
+            installing=false
+            confirmation=null
+            if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
+                confirmation=intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                if(confirmation!=null){
+                    foreground?.confirm()
+                    return
+                }
+            }
+            if(status==PackageInstaller.STATUS_SUCCESS)return
+            context.getSharedPreferences("home",Context.MODE_PRIVATE).edit().remove("lastCheck").apply()
+            val reason=when(status){
+                PackageInstaller.STATUS_FAILURE_ABORTED -> "Установка отменена"
+                PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android заблокировал установку. Проверьте разрешение на установку приложений."
+                PackageInstaller.STATUS_FAILURE_STORAGE -> "Недостаточно места для обновления"
+                PackageInstaller.STATUS_FAILURE_CONFLICT -> "Android обнаружил конфликт с установленной версией"
+                else -> "Android не установил обновление (код $status)"
+            }
+            Toast.makeText(context,reason,Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun confirm(){
+        val intent=confirmation?:return
+        if(!active || host.isFinishing || host.isDestroyed)return
+        try{
+            host.startActivity(intent)
+            confirmation=null
+        }catch(e:RuntimeException){
+            confirmation=null
+            prefs.edit().remove("lastCheck").apply()
+            toast("Android не открыл окно установки. Проверьте разрешение для «Моего дома».")
+        }
+    }
+    fun pause(){
+        active=false
+        if(foreground===this)foreground=null
+    }
     fun resume(){
         active=true
-        if(awaiting){
-            awaiting=false
-            if(pm.canRequestPackageInstalls())checkNow(true)
-        }else checkNow(false,firstResume)
+        foreground=this
+        val startup=firstResume
         firstResume=false
+        if(confirmation!=null)return confirm()
+        val pending=deferred
+        deferred=null
+        if(pending!=null)return pending()
+        val time=prefs.getLong("installAfterPermission",0)
+        if(time!=0L){
+            prefs.edit().remove("installAfterPermission").apply()
+            if(System.currentTimeMillis()-time in 0..600000L){
+                if(pm.canRequestPackageInstalls())checkNow(true,approved=true)
+                else toast("Нет разрешения на установку приложений")
+                return
+            }
+        }
+        checkNow(false,startup)
     }
-    fun checkNow(manual:Boolean,startup:Boolean=false){
-        if(busy)return
+    private fun verified(meta:JSONObject):Pair<String,ByteArray>{
+        val code=meta.getInt("versionCode")
+        val hash=meta.getString("sha256")
+        require(code>installed.versionCode && hash.matches(Regex("[a-f0-9]{64}")))
+        fun valid(data:ByteArray)=MessageDigest.getInstance("SHA-256").digest(data).joinToString(""){"%02x".format(it)}==hash
+        val saved=if(cache.length() in 1..LIMIT.toLong())cache.readBytes().takeIf(::valid) else null
+        val apk=saved?:fetch("moy-dom.apk?v=$hash",LIMIT)
+        check(valid(apk))
+        if(saved==null)cache.writeBytes(apk)
+        val info=checkNotNull(pm.getPackageArchiveInfo(cache.path,PackageManager.GET_SIGNATURES))
+        check(info.packageName==host.packageName && info.versionCode==code)
+        check(info.signatures?.singleOrNull()==checkNotNull(installed.signatures).single())
+        prefs.edit().putString("verifiedUpdate",meta.toString()).apply()
+        return Pair(info.versionName ?: code.toString(),apk)
+    }
+    fun checkNow(manual:Boolean,startup:Boolean=false,approved:Boolean=false){
+        if(confirmation!=null)return confirm()
+        if(installing){if(manual)toast("Обновление передано Android");return}
+        if(checking){
+            if(manual){manualRequest=true;toast("Проверяем обновления…")}
+            return
+        }
         val now=System.currentTimeMillis()
         if(!manual && (!prefs.getBoolean("autoUpdate",true) || now-prefs.getLong("lastCheck",0) in 0 until 21600000L))return
-        busy=true
-        if(manual)toast("Проверяем обновления «Моего дома»…")
+        checking=true
+        manualRequest=manual
+        if(manual)toast(if(approved)"Подготовка установки…" else "Проверяем обновления «Моего дома»…")
         Thread {
             val result=runCatching {
-                val meta=JSONObject(String(fetch("update.json",4096),Charsets.UTF_8))
-                val code=meta.getInt("versionCode")
-                if(code<=installed.versionCode)return@runCatching null
-                val apk=fetch("moy-dom.apk",LIMIT)
-                val digest=MessageDigest.getInstance("SHA-256").digest(apk).joinToString(""){"%02x".format(it)}
-                check(digest==meta.getString("sha256"))
-                val file=File.createTempFile("verified-", ".apk",host.cacheDir)
-                try{
-                    file.writeBytes(apk)
-                    val info=checkNotNull(pm.getPackageArchiveInfo(file.path,PackageManager.GET_SIGNATURES))
-                    check(info.packageName==host.packageName && info.versionCode==code)
-                    val signer=checkNotNull(installed.signatures).single()
-                    check(info.signatures?.singleOrNull()==signer)
-                    Pair(info.versionName ?: code.toString(),apk)
-                }finally{file.delete()}
+                val meta=if(approved)JSONObject(checkNotNull(prefs.getString("verifiedUpdate",null)))
+                    else JSONObject(String(fetch("update.json?t="+now/60000,4096),Charsets.UTF_8))
+                if(meta.getInt("versionCode")<=installed.versionCode){
+                    cache.delete()
+                    return@runCatching null
+                }
+                verified(meta)
             }
             host.runOnUiThread{
-                busy=false
-                if(!active || host.isDestroyed || host.isFinishing)return@runOnUiThread
-                if(result.isFailure){
-                    if(manual)toast("Не удалось проверить обновление. Проверьте доступ к GitHub.")
-                    return@runOnUiThread
-                }
-                if(!manual && !prefs.getBoolean("autoUpdate",true))return@runOnUiThread
-                prefs.edit().putLong("lastCheck",now).apply()
-                val update=result.getOrNull()
-                if(update==null){
-                    if(manual)toast("Установлена актуальная версия")
-                    return@runOnUiThread
-                }
-                val (version,bytes)=update
-                val allowed=pm.canRequestPackageInstalls()
-                if(startup && allowed && prefs.getBoolean("installOnStart",false) &&
-                    android.os.SystemClock.elapsedRealtime()-startedAt<12000){
-                    toast("Устанавливаем «Мой дом» $version")
-                    install(bytes)
-                    return@runOnUiThread
-                }
-                AlertDialog.Builder(host).setTitle("Мой дом $version")
-                    .setMessage(if(allowed)"Обновление загружено, подпись проверена. Приложение перезапустится. Сохраните изменения перед установкой."
-                        else "Обновление готово. Разрешите «Моему дому» устанавливать приложения в настройках Android. После возврата продолжим установку.")
-                    .setNegativeButton("Позже",null)
-                    .setPositiveButton(if(allowed)"Установить" else "Разрешить"){ _,_->
-                        if(allowed)install(bytes) else {
-                            awaiting=true
-                            runCatching {host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+host.packageName)))}
-                                .onFailure{awaiting=false;toast("Откройте настройки установки приложений Android")}
-                        }
-                    }.show()
+                checking=false
+                if(host.isDestroyed || host.isFinishing)return@runOnUiThread
+                val requested=manualRequest
+                val display={showResult(result,requested,startup,approved)}
+                if(active)display() else deferred=display
             }
         }.start()
     }
-    private fun install(bytes:ByteArray){
-        busy=true
+    private fun showResult(result:Result<Pair<String,ByteArray>?>,manual:Boolean,startup:Boolean,approved:Boolean){
+        if(!manual && !prefs.getBoolean("autoUpdate",true))return
+        if(result.isFailure){
+            if(manual)toast("Не удалось загрузить или проверить обновление. Проверьте доступ к GitHub.")
+            return
+        }
+        val update=result.getOrNull()
+        if(update==null){
+            prefs.edit().putLong("lastCheck",System.currentTimeMillis()).apply()
+            if(manual)toast("Установлена актуальная версия")
+            return
+        }
+        val (version,bytes)=update
+        val allowed=pm.canRequestPackageInstalls()
+        val auto=startup && !manual && prefs.getBoolean("installOnStart",false) &&
+            android.os.SystemClock.elapsedRealtime()-startedAt<12000
+        if(allowed && (approved || auto))return install(bytes,auto)
+        AlertDialog.Builder(host).setTitle("Мой дом $version")
+            .setMessage(if(allowed)"Подпись проверена. Сохраните изменения перед установкой."
+                else "Разрешите «Моему дому» устанавливать приложения в настройках Android. По возвращении откроется установка.")
+            .setNegativeButton("Позже"){_,_->prefs.edit().putLong("lastCheck",System.currentTimeMillis()).apply()}
+            .setPositiveButton(if(allowed)"Установить" else "Разрешить и установить"){ _,_->
+                if(allowed)install(bytes,false) else {
+                    prefs.edit().putLong("installAfterPermission",System.currentTimeMillis()).apply()
+                    runCatching {host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+host.packageName)))}
+                        .onFailure{prefs.edit().remove("installAfterPermission").apply();toast("Откройте настройки установки приложений Android")}
+                }
+            }.show()
+    }
+    private fun install(bytes:ByteArray,auto:Boolean){
+        if(installing)return
+        installing=true
+        toast("Передаём обновление Android…")
         Thread {
             val installer=pm.packageInstaller
             val result=runCatching {
                 val params=PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setAppPackageName(host.packageName)
                 params.setSize(bytes.size.toLong())
-                if(Build.VERSION.SDK_INT>=31)params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                if(Build.VERSION.SDK_INT>=31)params.setRequireUserAction(if(auto)PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
                 val id=installer.createSession(params)
                 try {
                     installer.openSession(id).use{ session ->
@@ -140,21 +215,15 @@ class Updates(private val host:Activity) {
                     }
                 }catch(e:Exception){installer.abandonSession(id);throw e}
             }
-            host.runOnUiThread{busy=false;if(result.isFailure)toast("Android не смог установить обновление")}
+            if(result.isFailure)host.runOnUiThread{
+                installing=false
+                prefs.edit().remove("lastCheck").apply()
+                toast("Android не смог подготовить установку")
+            }
         }.start()
     }
 }
 
 class InstallResult:BroadcastReceiver(){
-    @Suppress("DEPRECATION")
-    override fun onReceive(context:Context,intent:Intent){
-        when(intent.getIntExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE)){
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm=intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?:return
-                context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-            PackageInstaller.STATUS_SUCCESS -> Unit
-            else -> Toast.makeText(context,"Обновление не установлено. Повторите проверку в настройках.",Toast.LENGTH_LONG).show()
-        }
-    }
+    override fun onReceive(context:Context,intent:Intent)=Updates.result(context,intent)
 }

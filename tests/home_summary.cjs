@@ -73,7 +73,7 @@ const path = require("node:path");
     await page.locator("dialog").waitFor({state:"hidden"});
     await page.clock.setFixedTime(new Date(2026,11,20,22,30));
     await page.evaluate(()=>{dom.model={...dom.h,themes:{darkMode:true},states:{...dom.h.states,"weather.local":{...dom.h.states["weather.local"],state:"snowy"}}};});
-    await page.locator(".hero.night .drops").waitFor();
+    await page.locator(".summary.night .drops").waitFor();
     await shot("night",true);
     await page.evaluate(()=>{dom.weather=null;dom.plantConfig=null;dom.model={...dom.h,states:{"light.lamp":{state:"off",attributes:{}}}};});
     await hero.locator(".skycopy").getByText("22:30").waitFor();
@@ -120,6 +120,20 @@ const path = require("node:path");
       states["binary_sensor.burner"]={state:"on",attributes:{}};
       for(const [k,n] of Object.entries({power:7.2,total:48.2,boiler:6,air:22.3,day:410,hour:50,rolling:688,water:451,max:950}))
         states[(k==="max"?"number.":"sensor.")+k]={state:String(n),attributes:{unit_of_measurement:k==="air"?"°C":k==="total"?"кВт·ч":["boiler","power"].includes(k)?"кВт":"л"}};
+      H["binary_sensor/Связь: RP2040 8"]="binary_sensor.link";
+      H["sensor/K1 Улица: температура"]="sensor.outdoor";
+      H["sensor/K4 Дом: теряет сейчас"]="sensor.loss";
+      Object.assign(B,{kwh_day:"sensor.day_power",kwh_month:"sensor.month_power",rub_day:"sensor.cost",rub_month:"sensor.month_cost"});
+      Object.assign(W,{"sensor/Oxidizer resource":"sensor.ox","sensor/Remaining volume":"sensor.left","sensor/Flow rate":"sensor.rate",
+        "text_sensor/Oxidizer next regeneration":"sensor.next","binary_sensor/Valve link":"binary_sensor.valve","sensor/BB20 in resource":"sensor.filter",
+        "sensor/Softener resource":"sensor.soft","sensor/Salt level":"sensor.salt","sensor/Septic 24h warning":"sensor.warn"});
+      dom.plantConfig.maps.S={"sensor/Remaining volume":"sensor.soft_left","sensor/Flow rate":"sensor.soft_rate","binary_sensor/Valve link":"binary_sensor.valve"};
+      for(const [name,state,unit] of [["outdoor",-5.1,"°C"],["loss",3.2,"kW"],["day_power",36.1,"кВт·ч"],["month_power",621,"кВт·ч"],["cost",184,"₽"],["month_cost",3090,"₽"],["ox",74,"%"],["left",2.4,"м³"],["rate",3.1,"л/мин"],["soft",53,"%"],["soft_left",1.3,"м³"],["soft_rate",1.8,"л/мин"],["salt",68,"%"],["filter",88,"%"],["warn",750,"л"]])
+        states["sensor."+name]={state:String(state),attributes:{unit_of_measurement:unit}};
+      for(const id of ["home","floor","in","out","tank"])states["sensor."+id].attributes.unit_of_measurement="°C";
+      states["binary_sensor.link"]={state:"off",attributes:{}};
+      states["binary_sensor.valve"]={state:"on",attributes:{}};
+      states["sensor.next"]={state:"Завтра в 03:00",attributes:{}};
       dom.historyCache.clear();
       states["climate.room"]={state:"heat",attributes:{friendly_name:"Гостиная",temperature:23,current_temperature:22.3,supported_features:1,hvac_modes:["heat","off"],preset_modes:["eco","comfort"],preset_mode:"eco"}};
       states["climate.tank"]={state:"heat",attributes:{temperature:55,current_temperature:49,supported_features:1}};
@@ -129,7 +143,7 @@ const path = require("node:path");
       const entities=Object.fromEntries([...Object.values(H),"sensor.runtime"].map(id=>[id,{device_id:"rp"}]));
       entities["vacuum.robot"]={device_id:"rob",platform:"dreame_vacuum"};
       const services={dreame_vacuum:{vacuum_remote_control_move_step:{fields:{velocity:{},rotation:{}}}}};
-      const callWS=async m=>m.type==="frontend/get_user_data"?{value:{layout:dom.saved}}:m.entity_ids?Object.fromEntries(m.entity_ids.map(id=>[id,Array.from({length:48},(_,i)=>({lu:Date.now()/1000-(48-i)*1800,s:String(+states[id].state+Math.sin(i/3)+.4*Math.sin(i/1.3))}))])):{};
+      const callWS=async m=>m.type==="frontend/get_user_data"?{value:{layout:dom.saved}}:m.entity_ids?Object.fromEntries(m.entity_ids.map(id=>[id,Array.from({length:48},(_,i)=>({lu:Date.now()/1000-(48-i)*1800,s:String(+dom.h.states[id].state+Math.sin(i/3)+.4*Math.sin(i/1.3))}))])):{};
       dom.model={...dom.h,states,entities,services,callWS,callService:async(...a)=>window.last=a};
       dom.render();
     });
@@ -165,6 +179,9 @@ const path = require("node:path");
     await page.locator("dialog .track polyline").first().waitFor();
     await page.locator("dialog").evaluate(e=>e.scrollTop=0);
     await shot("track",true);
+    await tap("[data-ui=map-size]");
+    assert.ok(await page.locator(".map-scroll").evaluate(el=>el.scrollWidth>el.clientWidth));
+    await tap("[data-ui=map-size]");
     await tap("[data-direction=up]");
     assert.deepEqual(await page.evaluate(()=>window.last),["dreame_vacuum","vacuum_remote_control_move_step",{entity_id:"vacuum.robot",velocity:100,rotation:0}]);
     await page.evaluate(()=>{
@@ -198,13 +215,53 @@ const path = require("node:path");
     assert.equal(await page.locator("dialog [data-speed][aria-pressed=true]").innerText(),"Турбо");
     assert.equal(await page.evaluate(()=>commands.at(-1)[2].option),"超强");
     await shot("miot",true);
+    await page.evaluate(()=>{
+      const previous=dom.h.callWS;
+      window.downloads=[];
+      dom.h.callWS=async m=>{
+        if(m.type==="hacs/repository/info")return {full_name:"PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor",category:"integration",available_version:"v2.2.5"};
+        if(m.type==="hacs/repository/download"){downloads.push(m);return {};}
+        return previous(m);
+      };
+    });
+    await tap("[data-ui=map-setup]");
+    await page.locator("[data-ui=install-map]").waitFor();
+    assert.equal(await page.evaluate(()=>downloads.length),0);
+    await tap("[data-ui=install-map]");
+    await page.locator(".map-config").waitFor();
+    assert.deepEqual(await page.evaluate(()=>downloads),[{type:"hacs/repository/download",repository:"299753146",version:"v2.2.5"}]);
+    await tap("[data-ui=close]");
+    await page.evaluate(()=>{
+      const camera={state:"unknown",attributes:{path:{points:[[0,0],[4,2],[8,2]]},vacuum_position:{x:8,y:2},charger:[0,0]}};
+      dom.model={...dom.h,states:{...dom.h.states,"camera.xiaomi_cloud_map_extractor":camera}};
+    });
+    await page.locator(".track svg").waitFor();
+    assert.equal(await page.locator("[data-ui=map-setup]").count(),0);
     await close();
     await tap("[data-page=plant]");
-    await page.locator(".system-face .lit-flame").waitFor();
+    const panel=page.locator("dom-home-systems");
+    await panel.locator(".g-hero .tile").first().waitFor();
+    await panel.locator(".tabs .on").waitFor();
+    await page.waitForFunction(()=>dom.main.querySelector("dom-home-systems")._hist.data["sensor.home"]?.length);
     await shot("plant",true);
+    await tap('dom-home-systems [data-page="scheme"]');
+    await panel.locator(".schcard svg").first().waitFor();
+    await shot("scheme",true);
     await tap("[data-system-tab=water]");
-    await page.locator(".meters").getByText(/410/).first().waitFor();
+    await panel.getByText(/410/).first().waitFor();
     await shot("water",true);
+    await tap('dom-home-systems [data-page="w_scheme"]');
+    await panel.locator(".schcard svg").first().waitFor();
+    await shot("water-scheme",true);
+    for(const kind of ["water","heat","vent"]){
+      await tap("[data-system-tab="+kind+"]");
+      const tabs=await panel.locator(".tab").evaluateAll(els=>els.map(el=>el.dataset.page));
+      for(const tab of tabs){
+        await tap('dom-home-systems [data-page="'+tab+'"]');
+        await panel.locator('main[data-k="pg-'+tab+'"]').waitFor();
+        assert.doesNotMatch(await panel.locator("main").innerText(),/Ошибка страницы/);
+      }
+    }
     await tap("[data-system-tab=energy]");
     await page.locator(".power-picker").getByText("6 кВт").waitFor();
     await shot("energy",true);
@@ -225,14 +282,16 @@ const path = require("node:path");
     assert.deepEqual(await page.evaluate(()=>script.sequence),[{action:"climate.set_temperature",target:{entity_id:"climate.room"},data:{temperature:23}},{delay:{seconds:60}}]);
     await page.locator("dialog").waitFor({state:"hidden"});
     await tap("[data-page=home]");
-    await tap("[data-ui=menu]");
-    await tap("[data-ui=facts-edit]");
+    await tap(".hero [data-ui=facts-edit]");
+    await shot("sensors",true);
     await page.locator("[data-count]").selectOption("2");
-    await page.locator("[data-slot]").first().selectOption("sensor.floor");
+    await tap("[data-slot]");
+    await page.locator("[data-fact-query]").fill("floor");
+    await tap('[data-fact-id="sensor.floor"]');
     await page.locator("[data-caption]").first().fill("Тёплый пол");
-    await close();
-    await tap("[data-ui=save]");
+    await tap("[data-ui=apply-facts]");
     await hero.getByText("Тёплый пол").waitFor();
+    assert.equal(await hero.locator(".facts button").count(),2);
     assert.deepEqual(errors,[]);
     console.log("Home summary passed");
   } finally {await browser.close();}

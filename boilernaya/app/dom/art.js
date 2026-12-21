@@ -62,7 +62,7 @@ function landscape(app,id){
   }
   return {wind:g.wind,depth:Math.round(g.depth*100)/100,pool:Math.round(g.pool*100)/100};
 }
-function scene(lit,weather,hour,{depth=0,pool=0,wind=0}={}) {
+function scene(lit,weather,hour,{depth=0,pool=0,wind=0}={},yard=0) {
   const night=hour<6 || hour>=21 || weather==="clear-night";
   const snow=weather.startsWith("snow"), wet=/rain|pouring|lightning|snow/.test(weather);
   const season=Math.floor((new Date().getMonth()+1)%12/3);
@@ -78,7 +78,7 @@ function scene(lit,weather,hour,{depth=0,pool=0,wind=0}={}) {
     ${frost?'<path d="M-8-41 0-63 9-39 2-43-1-40-4-44ZM-12-27l9-10-2 7 3 2-8-1Z" fill="#ecf8ff" opacity=".8"/>':""}
     <path d="M0-57v43l16 5-11-12 8 2-11-11 7 1-7-12 4 1Z" fill="#121e2d" opacity=".23"/></g></g>`;
   const grove=(y,n,c)=>Array.from({length:31},(_,i)=>pine(i*24,y+Math.sin(i*.48)*11,n*(.7+Math.sin(i*15)*.27),c)).join("");
-  return `<svg class="sky" data-season="${season}" data-depth="${depth}" data-water="${pool}" data-lit="${lit}" style="--lean:${Math.min(wind*.52,9)}deg;--gust:${(4.5-3*Math.min(1,wind/16)).toFixed(2)}s" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="none">
+  return `<svg class="sky" data-season="${season}" data-depth="${depth}" data-water="${pool}" data-lit="${lit}" style="--lean:${Math.min(wind*.52,9)}deg;--gust:${(4.5-3*Math.min(1,wind/16)).toFixed(2)}s" viewBox="0 0 720 ${338+yard}" aria-hidden="true" preserveAspectRatio="none">
     <defs>
       <linearGradient id="sky" x2="0" y2="1">${sky.map((c,i)=>`<stop offset="${i*.38}" stop-color="${c}"/>`).join("")}</linearGradient>
       <radialGradient id="halo"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffeba5" stop-opacity="0"/></radialGradient>
@@ -160,6 +160,21 @@ function scene(lit,weather,hour,{depth=0,pool=0,wind=0}={}) {
     ${pine(716,303,3.5,"#193439")}${pine(251,286,2.48,"#213938")}
     ${weather==="fog"?'<rect width="720" height="338" fill="#dbe4ed" opacity=".36"/>':""}
     <rect width="720" height="338" fill="url(#haze)"/>
+    ${yard?`<g transform="translate(0 337)">
+      <path d="M0 0H720V201H0Z" fill="${frost?"#c5d5e0":season===3?"#865338":"#34544d"}"/>
+      <path d="M0 0H245L92 201H0ZM525 0H720V201H671Z" fill="${frost?"#a3b9cd":season===3?"#654437":"#233f40"}"/>
+      <path d="M256 0H436L214 201H-75Z" fill="${night?"#76707c":"#d4b597"}"/>
+      <path d="M221 21H411M166 56H374M96 99H326M4 155H264" stroke="#544a4a" opacity=".34" stroke-width="4"/>
+      <path d="M437 66Q500 8 726 30V201H237Z" fill="${frost?"#e1e9ee":"#80925e"}" opacity=".5"/>
+      <rect width="720" height="201" fill="url(#haze)"/>
+    </g>`:""}
+    <g class="garden-edge">
+      <rect x="719" width="640" height="338" fill="url(#sky)"/>
+      <path d="M719 139L821 80L942 157L1080 66L1280 182V338H719Z" fill="#778c97" opacity=".8"/>
+      <path d="M719 185Q977 150 1360 197V338H719Z" fill="#486a71"/>
+      ${[761,823,883,940,995,1050,1120,1192,1274].map((x,i)=>pine(x,275,[2.6,3.8,2.4,3.1][i%4],"#274749")).join("")}
+      <path d="M719 265Q950 304 1360 247V338H719Z" fill="${frost?"#c5d5e0":season===3?"#865338":"#34544d"}"/>
+    </g>
     ${wet?`<g class="drops ${snow?"snow":""}" stroke="#fff9" stroke-linecap="round" stroke-width="${snow?5:2}">${Array.from({length:65},(_,i)=>`<path d="M${i*59%720} ${i*83%420-70}${snow?"v1":"l-4 12"}"/>`).join("")}</g>`:""}
   </svg>`;
 }

@@ -28,10 +28,15 @@ function meterBars(app,p){
 }
 function plantPage(app){
   const plants=app.plants,states=app.h.states,heat=plants.heat;
-  const {B={},W={}}=app.plantConfig?.maps||{};
-  const pages=[["heat","Отопление"],["water","Водоснабжение"],["energy","Энергия"],["vent","Воздух"]];
+  const {B={}}=app.plantConfig?.maps||{};
+  const pages=[["heat","Отопление"],["water","Вода"],["energy","Энергия"],["vent","Воздух"]];
   const tab=app.systemTab||"heat";
   const nav=`<nav class="system-tabs">${pages.map(([id,label])=>`<button data-system-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</nav>`;
+  if(tab!=="energy"){
+    if(!app.plantConfig?.maps)return nav+'<div class="blank">Нет данных от интеграции «Бойлерная». Проверьте подключение к HA.</div>';
+    const kind=({heat:"heating",water:"water",vent:"ventilation"})[tab];
+    return nav+`<dom-home-systems data-kind="${kind}"></dom-home-systems>`;
+  }
   const ids=new Set(Object.values(plants).flatMap(p=>p.ids));
   const open=(p)=>`<button class="system-face" data-plant="${p.key}" style="--machine:${p.accent}">${plantFace(p,states,app.offline,"system-"+p.key,null,"normal")}</button>`;
   const readings=items=>`<div class="system-readings">${items.filter(([,id])=>states[id]).map(m=>{
@@ -40,27 +45,10 @@ function plantPage(app){
   }).join("")}</div>`;
   const chart=(title,id)=>numeric(states[id])?`<button class="system-chart" data-details="${esc(id)}"><span class="row spread">${title}<b>${esc(app.status(states[id]))}</b></span>${spark(app,id)}</button>`:"";
   let html="";
-  if(tab==="heat" && heat){
-    const l=heat.links;
-    html=open(heat)+heatDetails(heat,app,plantView(heat,states,app.offline))+
-      `<div class="zone-list"><h3>Зоны отопления</h3>${heatZones(heat).map(z=>zoneControls(z,app)).join("")||"<small>Зоны не настроены</small>"}</div>`+
-      readings([["Общий выключатель",l.master],["Сценарий",l.scenario],...heat.metrics.filter(m=>!m[1].startsWith("climate.") && ![l.supply,l.returnLine,l.tank,l.house,l.power].includes(m[1]))])+
-      chart("Температура дома",l.house)+chart("Подача",l.supply)+chart("Обратка",l.returnLine);
-  }else if(tab==="water"){
-    const flow=W["sensor/Flow rate"];
-    const summary=[["Вода сегодня",B.water_ox_day,"л"],["За месяц",B.water_ox_month,"л"],["После умягчителя",B.water_so_day,"л"],["Расход",flow,"л/мин"]];
-    if(summary.some(([,id])=>states[id]))html=readings(summary)+chart("Расход воды",flow);
-    for(const p of [plants.ox,plants.soft].filter(Boolean)){
-      html+=`<section class="system-water">${open(p)}${plantActions(p,app,{})}${readings(p.metrics.slice(1,5))}</section>`;
-    }
-    if(plants.septic)html+=open(plants.septic)+meterBars(app,plants.septic);
-  }else if(tab==="energy" && plants.energy){
+  if(plants.energy){
     const e=plants.energy,main=plantView(e,states,app.offline).main;
     html=open(e)+chart("Мощность дома",B.house_power)+chart("Мощность котла",heat?.links.power)+
       readings(e.metrics.filter(m=>m!==main).slice(2))+powerPicker(app,heat);
-  }else if(tab==="vent" && plants.vent){
-    const v=plants.vent;
-    html=open(v)+plantActions(v,app,{})+chart("Расход",v.links.flow)+readings(v.metrics);
   }
   app.watched.push(...ids);
   return nav+`<div class="system-page">${html||'<div class="blank">Нет данных. Проверьте подключение этого оборудования в «Бойлерной».</div>'}</div>`;
@@ -130,22 +118,40 @@ async function saveScript(app,button){
     app.note("Сценарий сохранён в HA");app.refresh();
   }catch(e){button.disabled=false;notice.textContent=e.message;}
 }
+function factResults(app,query){
+  const words=query.toLowerCase().trim().split(/\s+/);
+  const hits=app.factChoices.filter(item=>words.every(w=>item.text.includes(w)));
+  return (query?"":'<button data-fact-id="">Подбирать автоматически</button>')+
+    hits.slice(0,100).map(({id,label})=>`<button data-fact-id="${esc(id)}">${esc(label)}<small>${esc(id)}</small></button>`).join("")+
+    (hits.length>100?`<small>Найдено ${hits.length}. Уточните поиск.</small>`:hits.length?"":"<small>Ничего не найдено</small>");
+}
 function metricSettings(app){
   const layout=app.draft;
-  const ids=Object.keys(app.h.states).filter(id=>/^(sensor|binary_sensor|number|input_number|climate)\./.test(id)).sort((a,b)=>app.nameOf(a).localeCompare(app.nameOf(b),"ru"));
+  app.factChoices=Object.keys(app.h.states).filter(id=>/^(sensor|binary_sensor|number|input_number|climate)\./.test(id))
+    .map(id=>{const label=app.nameOf(id);return {id,label,text:(label+" "+id).toLowerCase()};})
+    .sort((a,b)=>a.label.localeCompare(b.label,"ru"));
   const count=layout.factCount??"auto";
-  const n=count==="auto"?0:Number(count);
+  const n=count==="auto"?Math.min(12,Math.max(6,app.defaultFacts?.length||0)):Number(count);
   const fields=Array.from({length:n},(_,i)=>{
-    const choice=layout.facts?.[i]||{};
-    return `<div class="metric-slot"><span>${i+1}</span><select data-slot="${i}" aria-label="Показатель ${i+1}">${options([["","Автоматически"],...ids.map(id=>[id,app.nameOf(id)+" · "+id])],choice.id||"")}</select>
+    const choice=layout.facts?.[i]||{},name=choice.id?app.nameOf(choice.id):app.defaultFacts?.[i]?.label||"Выбрать датчик";
+    return `<div class="metric-slot"><span>${i+1}</span><button data-slot="${i}"><strong>${esc(name)}</strong> ›</button>
       <input data-caption="${i}" aria-label="Подпись ${i+1}" maxlength="24" placeholder="Подпись" value="${esc(choice.label)}"></div>`;
   }).join("");
-  app.showSheet("facts","Показатели дома",`<label>Количество датчиков<select data-count>${options([["auto","Автоматически"],...Array.from({length:13},(_,i)=>[String(i),i?String(i):"Скрыть"])],String(count))}</select></label>
-    ${fields}<button class="primary" data-ui="close">Готово</button>`);
+  app.showSheet("facts","Датчики на доме",`<label>Количество датчиков<select data-count>${options([["auto","Автоматически"],...Array.from({length:13},(_,i)=>[String(i),i?String(i):"Скрыть"])],String(count))}</select></label>
+    <small>Нажмите на название, чтобы выбрать датчик. На каждой странице до шести показателей.</small>
+    ${fields}<div role="status"></div><button class="primary" data-ui="apply-facts">${app.quickFacts?"Сохранить":"Готово"}</button>`);
+  if(app.factSlot!=null){
+    app.sheet.querySelector(`[data-slot="${app.factSlot}"]`)?.scrollIntoView({block:"nearest"});
+    app.factSlot=null;
+  }
 }
 function customFacts(app,metrics){
-  const layout=app.getLayout(),count=layout.factCount;
-  if(count==null||count==="auto")return metrics;
+  const layout=app.getLayout();
+  let count=layout.factCount;
+  if(count==null||count==="auto"){
+    if(!layout.facts?.some(f=>f?.id||f?.label))return metrics;
+    count=Math.max(metrics.length,layout.facts.length);
+  }
   return Array.from({length:clamp(count,0,12)},(_,i)=>{
     const choice=layout.facts?.[i],id=choice?.id;
     if(!id)return metrics[i]?{...metrics[i],label:choice?.label||metrics[i].label}:null;
