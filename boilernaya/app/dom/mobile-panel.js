@@ -96,4 +96,5 @@ class HomeSystems extends BoilernayaPanel {
     clearTimeout(this._raf);this._raf=null;
   }
 }
+HomeSystems.curves={linePath,thin,chartSummary};
 if(!customElements.get("dom-home-systems"))customElements.define("dom-home-systems",HomeSystems);

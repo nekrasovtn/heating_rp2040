@@ -9,13 +9,13 @@ function powerPicker(app,p){
   return `<div class="power-picker"><h3>Мощность котла</h3><small>Ступень для расчёта энергии</small>
     <div class="segments">${(s.attributes.options||[]).map(option=>`<button data-entity="${esc(id)}" data-service="select_option" data-args="${esc(JSON.stringify({option}))}" aria-pressed="${s.state===option}" ${disabled?"disabled":""}>${esc(option)}</button>`).join("")||esc(app.status(s))}</div></div>`;
 }
-function spark(app,id,hours=24){
+function spark(app,id,hours=24,target=null){
   if(!numeric(app.h.states[id]))return "";
   const key=hours+":"+id;
   app.requests.set(key,{id,hours});
   const cached=app.historyCache.get(key),points=cached?.points||[];
   if(!points.length)return `<small>${cached?.ready||cached?.error?"Нет истории":"Загрузка истории…"}</small>`;
-  return plot([...points,[Date.now(),+app.h.states[id].state]],hours,"line","curve"+(++app.uid));
+  return plot([...points,[Date.now(),+app.h.states[id].state]],hours,"line","curve"+(++app.uid),{unit:app.h.states[id].attributes.unit_of_measurement,target});
 }
 function meterBars(app,p){
   const l=p.links,states=app.h.states;
@@ -25,6 +25,31 @@ function meterBars(app,p){
     return `<button data-details="${esc(id)}"><span class="row spread">${label}<b>${esc(app.status(states[id]))}${ratio!=null?" / "+esc(app.status(states[max])):""}</b></span>
       ${ratio==null?"":`<span class="meter"><i style="width:${clamp(ratio*100,0,100)}%;background:${ratio>=1?"#ea7151":limit!=null&&ratio>=limit?"#f7ad52":"#45b79c"}"></i>${limit!=null?`<em style="left:${clamp(limit*100,0,100)}%"></em>`:""}</span>`}</button>`;
   }).join("")}</div>`;
+}
+function utilityDetails(app,p,utility){
+  const l=p.links,states=app.h.states,water=p.key==="septic";
+  const history=water?[l.hour,l.today,l.rolling]:[l.house,l.power,l.day,l.boilerDay];
+  const id=history.find(k=>numeric(states[k]));
+  const label=p.metrics.find(m=>m[1]===id)?.[0];
+  const title=id===l.house?"Мощность дома":water?"Сброс · "+label:label;
+  const chart=id?`<button class="system-chart" data-reading="${esc(id)}" style="--tone:${p.accent}"><span class="row spread">${esc(title)} ›<b>${esc(app.status(states[id]))}</b></span>${spark(app,id)}</button>`:"";
+  let info="";
+  if(water){
+    const value=utility.remaining;
+    if(value!=null)info=`<div class="row spread">${value<0?"Сверх нормы за день":"До дневного лимита"}<b>${fmt(Math.abs(value))} л</b></div>`;
+    info+=meterBars(app,p);
+  }else{
+    if(utility.ratio!=null){
+      const other=states[l.day].state-states[l.boilerDay].state;
+      info=`<div class="usage-share"><small>Расход с полуночи · кВт·ч</small>
+        <div class="row spread"><b>Котёл · ${fmt(states[l.boilerDay].state)}</b><b>Остальное · ${fmt(other)}</b></div>
+        <span class="meter"><i style="width:${utility.ratio*100}%"></i></span></div>`;
+    }
+    const phases=states[l.power]?.attributes?.фазы_кВт;
+    if(Array.isArray(phases) && phases.length>1 && phases.some(Number.isFinite))
+      info+=`<div class="usage-share"><small>Мощность котла по фазам · кВт</small><span class="row spread">${phases.map((v,i)=>`<b>L${i+1} · ${Number.isFinite(v)?fmt(v):"—"}</b>`).join("")}</span></div>`;
+  }
+  return `<div class="utility-details">${info}${chart}${water?"":powerPicker(app,app.plants.heat)}</div>`;
 }
 function plantPage(app){
   const plants=app.plants,states=app.h.states,heat=plants.heat;
@@ -48,7 +73,7 @@ function plantPage(app){
   if(plants.energy){
     const e=plants.energy,main=plantView(e,states,app.offline).main;
     html=open(e)+chart("Мощность дома",B.house_power)+chart("Мощность котла",heat?.links.power)+
-      readings(e.metrics.filter(m=>m!==main).slice(2))+powerPicker(app,heat);
+      readings(e.metrics.filter(m=>m!==main && ![e.links.house,e.links.power].includes(m[1])))+powerPicker(app,heat);
   }
   app.watched.push(...ids);
   return nav+`<div class="system-page">${html||'<div class="blank">Нет данных. Проверьте подключение этого оборудования в «Бойлерной».</div>'}</div>`;

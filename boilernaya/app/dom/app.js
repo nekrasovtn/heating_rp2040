@@ -182,21 +182,75 @@ function makeWidget(id,room,h) {
   const type=domainOf(id), plot=numSensor(id,h), big=type==="vacuum" || plot;
   return {id,room,entities:[{id}],mode:big?"full":"normal",width:big?"wide":"normal",height:big?3:2};
 }
-function plot(points,hours,style,uid) {
-  const now=Date.now(), start=now-hours*3600000;
-  let min=Infinity,max=-Infinity;
-  for (const [,v] of points) { min=Math.min(min,v); max=Math.max(max,v); }
-  const parts=[];
-  for(const [t,v] of points) {
-    const x=clamp(300*(t-start)/(now-start),0,300).toFixed(1),y=(max===min?30:54-48*(v-min)/(max-min)).toFixed(1);
-    parts.push(parts.length ? style==="step"?`H${x}V${y}`:`L${x} ${y}` : `M${x} ${y}`);
+const curves=customElements.get("dom-home-systems").curves;
+function chartTime(t,date=false){
+  return new Date(t).toLocaleString("ru",date?{day:"2-digit",month:"2-digit"}:{hour:"2-digit",minute:"2-digit"});
+}
+// Reduce long recorder streams once per fetch. Keep their time-weighted mean
+// separately because a short power spike can survive thinning but not its duration.
+function historySeries(raw,hours){
+  const time=Date.now(),start=time-hours*3600000;
+  let mean=null;
+  if(raw.length>240){
+    let area=0,duration=0;
+    for(let i=0;i<raw.length;i++){
+      const dt=Math.min(time,raw[i+1]?.[0]??time)-Math.max(start,raw[i][0]);
+      if(dt>0){area+=dt*raw[i][1];duration+=dt;}
+    }
+    if(duration)mean=area/duration;
   }
-  const path=parts.join("");
-  return `<div class="charts"><svg class="chart" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true">
-    <defs><linearGradient id="${uid}" x2="0" y2="1"><stop stop-color="var(--tone)" stop-opacity=".36"/><stop offset="1" stop-color="var(--tone)" stop-opacity=".02"/></linearGradient></defs>
-    <path d="${path}V60H${clamp(300*(points[0][0]-start)/(now-start),0,300)}Z" fill="url(#${uid})"/>
-    <path d="${path}" stroke="var(--tone)" stroke-linejoin="round" fill="none" stroke-width="2.1" vector-effect="non-scaling-stroke"/></svg>
-    <div class="row spread small"><span>${hours} ч</span><span>${fmt(min)} — ${fmt(max)}</span></div></div>`;
+  return {time,points:curves.thin(raw,240),mean,ready:true};
+}
+function plot(raw,hours,style,uid,{unit="",big=false,target=null,mean=null}={}){
+  const now=Date.now(),start=now-hours*3600000;
+  const {min,max,avg}=curves.chartSummary(raw,start,now,true);
+  if(min==null)return "";
+  const pts=raw.filter(([t])=>t>=start);
+  const prev=raw[raw.length-pts.length-1];
+  if(prev && pts[0]?.[0]!==start)pts.unshift([start,prev[1]]);
+  const lo=Math.min(min,target??min),hi=Math.max(max,target??max);
+  const pad=lo===hi?Math.max(.5,Math.abs(hi)*.02):0;
+  const left=big?48:2,right=big?324:298,top=big?30:6,bottom=big?136:54;
+  const x=t=>left+(right-left)*clamp((t-start)/(now-start),0,1),y=v=>bottom-(bottom-top)*(v-lo+pad)/(hi-lo+2*pad);
+  const coords=pts.map(([t,v])=>[x(t),y(v)]);
+  const path=curves.linePath(coords,style!=="step");
+  const [endX,endY]=coords.at(-1);
+  const grid=[hi+pad,(hi+lo)/2,lo-pad].map(v=>
+    `<path d="M${left} ${y(v)}H${right}" stroke="currentColor" opacity=".14" stroke-dasharray="3 4"/>
+    ${big?`<text x="42" y="${y(v)+4}" text-anchor="end">${fmt(v)}</text>`:""}`).join("");
+  const times=big?[0,1,2,3].map(i=>{
+    const t=start+(now-start)*i/3;
+    return `<text x="${x(t)}" y="156" text-anchor="${i===3?"end":i?"middle":"start"}">${chartTime(t,hours>24)}</text>`;
+  }).join(""):"";
+  const cursor=big?`<g class="cursor" visibility="hidden"><path stroke="currentColor" stroke-dasharray="2 3" opacity=".6"/>
+    <circle r="4" fill="var(--tone)" stroke="currentColor"/><text x="185" y="15" text-anchor="middle"></text></g>`:"";
+  const summary=big?`<div class="chart-summary">${[["Минимум",min],["Среднее",mean??avg],["Максимум",max]].map(([label,v])=>
+    `<span><small>${label}</small><b>${v==null?"—":fmt(v)+" "+esc(unit)}</b></span>`).join("")}</div>`:
+    `<div class="row spread small"><span>${hours} ч</span><span>${fmt(min)} – ${fmt(max)} ${esc(unit)}</span></div>`;
+  return `<div class="charts ${big?"history-detail":""}"><svg class="chart" viewBox="${big?"0 0 330 164":"0 0 300 60"}" preserveAspectRatio="none" aria-hidden="true"
+    ${big?`data-samples="${JSON.stringify(pts.map(([t,v],i)=>[t,v,...coords[i]]))}" data-unit="${esc(unit)}"`:""}>
+    <defs><linearGradient id="${uid}" x2="0" y2="1"><stop stop-color="var(--tone)" stop-opacity=".38"/><stop offset="1" stop-color="var(--tone)" stop-opacity=".02"/></linearGradient></defs>
+    ${grid}${times}<path d="${path}V${bottom}H${coords[0][0]}Z" fill="url(#${uid})"/>
+    ${target==null?"":`<path class="target-line" d="M${left} ${y(target)}H${right}" stroke="currentColor" opacity=".7" stroke-width="1.5" stroke-dasharray="5 4"/>`}
+    <path d="${path}" stroke="var(--tone)" stroke-linejoin="round" fill="none" stroke-width="2.1" vector-effect="non-scaling-stroke"/>
+    <circle cx="${endX}" cy="${endY}" r="2" fill="var(--tone)"/>${cursor}</svg>${summary}</div>`;
+}
+function chartCursor(e){
+  const svg=e.target.closest("svg[data-samples]");
+  if(!svg)return;
+  const box=svg.getBoundingClientRect(),at=(e.clientX-box.left)*330/box.width;
+  if(svg.lastData!==svg.dataset.samples){
+    svg.lastData=svg.dataset.samples;
+    svg.samples=JSON.parse(svg.lastData);
+  }
+  const samples=svg.samples;
+  const [t,v,x,y]=samples.reduce((a,b)=>Math.abs(a[2]-at)<Math.abs(b[2]-at)?a:b);
+  const cursor=svg.querySelector(".cursor");
+  cursor.setAttribute("visibility","visible");
+  cursor.querySelector("path").setAttribute("d","M"+x+" 25V137");
+  cursor.querySelector("circle").setAttribute("cx",x);
+  cursor.querySelector("circle").setAttribute("cy",y);
+  cursor.querySelector("text").textContent=chartTime(t,true)+" · "+chartTime(t)+"   "+fmt(v)+" "+svg.dataset.unit;
 }
 // Keep native focus, pointer capture, SVG transitions and playing animations across state updates.
 function patchHTML(root,html){
@@ -293,6 +347,8 @@ class DomApplication extends HTMLElement {
     this.page.addEventListener("pointermove",e=>this.dragMove(e));
     for(const ev of ["pointerup","pointercancel","lostpointercapture"])
       this.page.addEventListener(ev,e=>this.endDrag(e));
+    this.sheet.addEventListener("pointerdown",chartCursor);
+    this.sheet.addEventListener("pointermove",chartCursor);
     this.sheet.addEventListener("cancel",e=>{e.preventDefault();this.dismiss();});
     this.sheet.addEventListener("click",e=>{
       if(e.target!==this.sheet)return;
@@ -619,6 +675,18 @@ class DomApplication extends HTMLElement {
       }
     }else if(markup!==this.lastMarkup)patchHTML(this.main,markup);
     this.lastMarkup=markup;
+    if(markup.includes('class="sky"'))moveSky(this);
+    const strip=this.main.querySelector(".facts");
+    if(strip && strip.nextElementSibling){
+      const updatePage=()=>{
+        const index=Math.round(strip.scrollLeft/(strip.clientWidth||1));
+        const pager=strip.nextElementSibling;
+        if(!pager)return;
+        pager.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-pressed",String(i===index)));
+      };
+      strip.onscroll=updatePage;
+      updatePage();
+    }
     if(this.view==="plant")this.main.querySelector("dom-home-systems")?.bind(this);
     this.dock.hidden=edit;
     const dock=Object.entries(pages).map(([v,[glyph,label]])=>`<button data-page="${v}" aria-current="${(this.view==="rooms"?"home":this.view)===v}">${icon(glyph)}${v==="home"?"Дом":label}</button>`).join("");
@@ -812,7 +880,7 @@ class DomApplication extends HTMLElement {
     lights.forEach(watch);
     const windows=ids.filter(id=>["door","window","opening"].includes(states[id]?.attributes?.device_class) && available(states[id]));
     const count=group=>group.filter(id=>states[id]?.state==="on").length;
-    const hour=new Date().getHours(),dark=hour<6 || hour>=21 || states[weather]?.state==="clear-night";
+    const sun=daylight(states[watch("sun.sun")],states[weather]?.state),dark=sun.night;
     const primary=wa?.temperature!=null?weather:temp;
     const metrics=[];
     const add=(section,id,glyph,label,value)=>{
@@ -885,7 +953,7 @@ class DomApplication extends HTMLElement {
     const clock=new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"});
     const rows=visible.length>3?2:visible.length?1:0;
     return `<section class="summary ${dark?"night":""}" data-rows="${rows}">
-      ${scene(count(lights)>0,states[weather]?.state||"",hour,landscape(this,weather),rows*98)}
+      ${scene(count(lights)>0,states[weather]?.state||"",sun,landscape(this,weather),rows*98+(pages.length>1?36:0),wa?.wind_bearing)}
       <div class="hero ${dark?"night":""}">
       ${primary?`<button class="skycopy" data-details="${esc(primary)}">
       <span class="row">${icon(primary===weather?"weather":"climate")}${primary===weather?"На улице":"В доме"}</span>
@@ -894,7 +962,10 @@ class DomApplication extends HTMLElement {
       `<div class="skycopy"><span class="big">${clock}</span></div>`}
       ${this.canEdit?`<button class="fact-settings" data-ui="facts-edit" aria-label="Выбрать датчики и количество">${icon("tune")} Датчики</button>`:""}
       ${metrics.length?`<button data-ui="summary" class="house-open" aria-label="Все показатели дома"><span>Все ${metrics.length} ›</span></button>`:""}
-      </div>${pages.length?`<div class="facts" aria-label="Показатели дома">${pages.join("")}</div>`:""}</section>`;
+      </div>${pages.length?`<div class="facts" aria-label="Показатели дома">${pages.join("")}</div>`:""}
+      ${pages.length>1?`<div class="fact-pager" aria-label="Страницы датчиков">
+        ${pages.map((_,i)=>`<button data-fact-page="${i}" aria-label="Показатели ${i+1} из ${pages.length}"><i></i></button>`).join("")}
+        <span>Листайте ↔</span></div>`:""}</section>`;
   }
   showSummary(update=false){
     if(!update)this.showSheet("summary","Состояние дома",`${this.canEdit?'<button data-ui="facts-edit">Настроить датчики дома</button>':""}<div class="house-report"></div>`);
@@ -976,13 +1047,17 @@ class DomApplication extends HTMLElement {
   zoneReadings(id){
     const H=this.plantConfig?.maps?.H||{};
     const stem=Object.keys(H).find(k=>H[k]===id && k.startsWith("climate/"))?.slice(8);
-    if(!stem || stem.startsWith("Boiler "))return "";
-    const items=[["Воздух","температура воздуха"],["Пол","температура пола"]].map(([label,key])=>{
-      const sensor=H["sensor/"+stem+": "+key];
+    if(!stem)return "";
+    const water=stem.startsWith("Boiler ");
+    const target=this.h.states[id]?.attributes.temperature;
+    const sources=water?[["Вода в бойлере",this.plants.heat?.links.tank||H["sensor/"+stem+": температура"]]]:
+      [["Воздух",H["sensor/"+stem+": температура воздуха"]],["Пол",H["sensor/"+stem+": температура пола"]]];
+    const items=sources.map(([label,sensor])=>{
       if(!sensor)return "";
       this.watched.push(sensor);
       const s=this.h.states[sensor];
-      return numeric(s)?`<button class="zone-graph" data-reading="${esc(sensor)}"><small>${label} ›</small><b>${fmt(s.state)}°</b>${spark(this,sensor)}</button>`:"";
+      const ref=water && Number.isFinite(target)?target:null;
+      return numeric(s)?`<button class="zone-graph" data-reading="${esc(sensor)}"><small class="row spread">${label} ›${ref==null?"":`<span>┄ Цель ${fmt(ref)}°</span>`}</small><b>${fmt(s.state)}°</b>${spark(this,sensor,24,ref)}</button>`:"";
     }).join("");
     return items?`<div class="measurements">${items}</div>`:"";
   }
@@ -1034,7 +1109,8 @@ class DomApplication extends HTMLElement {
     if(this.plantPart!=="overview")return patchHTML(root,waterDetails(p,this.plantPart,this));
     const view=plantView(p,this.h.states,this.offline);
     const zones=heatZones(p);
-    const rows=p.metrics.filter(m=>domainOf(m[1])!=="climate").map(m=>{
+    const inMeters=key==="septic"?[p.links.today,p.links.hour,p.links.rolling]:[];
+    const rows=p.metrics.filter(m=>domainOf(m[1])!=="climate" && !inMeters.includes(m[1])).map(m=>{
       const [n,u]=plantReading(m,this.h.states),id=m[1];
       const clickable=["climate","select"].includes(domainOf(id)) || numSensor(id,this.h);
       const tag=clickable?"button":"div";
@@ -1043,10 +1119,11 @@ class DomApplication extends HTMLElement {
     });
     patchHTML(root,`<div class="machine-cover" style="--machine:${p.accent}">${plantArt(key,"detail",view.active,!this.offline && this.h.states[p.links.flame]?.state==="on",view.circuit,key==="septic"?loadFraction(p.links.today,p.links.max,this.h.states):null)}
       <span class="machine-state ${view.warn?"alert":""}">${esc(view.status)}</span></div>
-      ${key==="septic"?meterBars(this,p):key==="energy"?powerPicker(this,this.plants.heat):""}
+      ${view.utility?utilityDetails(this,p,view.utility):""}
       ${key==="heat"?heatDetails(p,this,view):""}
       ${zones.length?`<div class="zone-list"><h3>Зоны отопления</h3>${zones.map(z=>zoneControls(z,this)).join("")}</div>`:""}
       ${key==="heat"?"":plantActions(p,this,{})}${rows.join("")}`);
+    if(view.utility && !update)void this.loadHistory();
   }
   tile(w,preview=false,index=0){
     const multi=w.entities.length>1, mode=w.mode||"normal";
@@ -1228,13 +1305,9 @@ class DomApplication extends HTMLElement {
       const hours=Number(w.hours)||24, key=hours+":"+id;
       if(!preview)this.requests.set(key,{id,hours});
       const cached=this.historyCache.get(key);
-      const begin=Date.now()-hours*3600000;
-      const raw=cached?.points||[];
-      const points=raw.filter(([t])=>t>=begin);
-      const previous=raw[raw.length-points.length-1];
-      if(previous)points.unshift([begin,previous[1]]);
+      const points=[...cached?.points||[]];
       if(numeric(s))points.push([Date.now(),Number(value)]);
-      extra=points.length>1?plot(points,hours,w.chart||this.ui.chart,"shade"+(++this.uid)):
+      extra=points.length>1?plot(points,hours,w.chart||this.ui.chart,"shade"+(++this.uid),{unit:a.unit_of_measurement,big:w.inspect,mean:cached?.mean}):
         `<small>${cached?.error?"История недоступна":cached?.ready?"Нет истории за "+hours+" ч":"История · "+hours+" ч"}</small>`;
     }
     if(full && !extra && !showPlot && !display && s?.last_changed){
@@ -1269,8 +1342,7 @@ class DomApplication extends HTMLElement {
           entity_ids:ids,minimal_response:true,no_attributes:true,significant_changes_only:false});
         for(const id of ids){
           const raw=(data[id]||[]).map(p=>[(p.lu??p.lc)*1000,parseFloat(p.s)]).filter(p=>p.every(Number.isFinite));
-          const points=raw.filter((_,i)=>!(i%Math.ceil(raw.length/240)) || i===raw.length-1);
-          this.historyCache.set(hours+":"+id,{time:Date.now(),points,ready:true});
+          this.historyCache.set(hours+":"+id,historySeries(raw,hours));
         }
       }catch{
         for(const id of ids)this.historyCache.set(hours+":"+id,{time:Date.now(),error:true});
@@ -1851,6 +1923,10 @@ class DomApplication extends HTMLElement {
     }
     if(this.saving || this.sheet.classList.contains("leaving"))return;
     const {ui,room,details,entity,service,args}=button.dataset;
+    if(button.dataset.factPage!=null){
+      const strip=this.main.querySelector(".facts");
+      return strip.scrollTo({left:strip.clientWidth*Number(button.dataset.factPage),behavior:this.ui.anim==="off"||matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+    }
     if(button.dataset.systemTab){
       this.systemTab=button.dataset.systemTab;
       this.main.scrollIntoView({block:"start"});

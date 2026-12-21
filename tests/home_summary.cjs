@@ -47,6 +47,25 @@ const path = require("node:path");
     };
     await hero.waitFor();
     assert.equal(await hero.locator(".fact-page").first().locator("button").count(),6);
+    await hero.locator('.fact-pager [aria-pressed=true]').waitFor();
+    assert.equal(await hero.locator(".drift").evaluateAll(nodes=>nodes.filter(n=>n.getAnimations().length).length),6);
+    const motion=await hero.evaluate(e=>{
+      const cloud=e.querySelector(".drift"),flight=cloud.flight;
+      const current=dom.h.states["weather.local"];
+      const revise=(bearing,azimuth)=>{
+        dom.model={...dom.h,states:{...dom.h.states,
+          "sun.sun":{state:"above_horizon",attributes:{azimuth,elevation:29}},
+          "weather.local":{...current,attributes:{...current.attributes,wind_bearing:bearing}}}};
+        dom.render();
+      };
+      const previous=e.querySelector(".sun-body").dataset.x;
+      revise(75,105);
+      const west=flight.effect.getTiming().direction;
+      const moved=e.querySelector(".sun-body").dataset.x!==previous;
+      revise(250,220);
+      return [west,moved,cloud===e.querySelector(".drift") && flight===cloud.flight,flight.effect.getTiming().direction];
+    });
+    assert.deepEqual(motion,["reverse",true,true,"normal"]);
     await shot("home",true);
     for(const width of [320,390,768,1280]){
       await page.setViewportSize({width,height:840});
@@ -58,8 +77,10 @@ const path = require("node:path");
     assert.ok(await hero.evaluate(e=>e.clientHeight<=282));
     await pages.evaluate(e=>e.scrollBy({left:e.clientWidth,behavior:"instant"}));
     assert.ok(await pages.evaluate(e=>Math.abs(e.scrollLeft-e.clientWidth)<2));
+    await hero.locator('[data-fact-page="1"][aria-pressed=true]').waitFor();
     await shot("swipe");
-    await pages.evaluate(e=>e.scrollLeft=0);
+    await hero.locator('[data-fact-page="0"]').tap();
+    await hero.locator('[data-fact-page="0"][aria-pressed=true]').waitFor();
     await page.locator("[data-ui=summary]").tap();
     await page.locator(".house-report").getByText("Бойлер",{exact:true}).first().waitFor();
     await shot("metrics",true);
@@ -72,7 +93,7 @@ const path = require("node:path");
     await page.locator("dialog [data-ui=close]").tap();
     await page.locator("dialog").waitFor({state:"hidden"});
     await page.clock.setFixedTime(new Date(2026,11,20,22,30));
-    await page.evaluate(()=>{dom.model={...dom.h,themes:{darkMode:true},states:{...dom.h.states,"weather.local":{...dom.h.states["weather.local"],state:"snowy"}}};});
+    await page.evaluate(()=>{dom.model={...dom.h,themes:{darkMode:true},states:{...dom.h.states,"sun.sun":{state:"below_horizon",attributes:{elevation:-10,azimuth:310}},"weather.local":{...dom.h.states["weather.local"],state:"snowy"}}};});
     await page.locator(".summary.night .drops").waitFor();
     await shot("night",true);
     await page.evaluate(()=>{dom.weather=null;dom.plantConfig=null;dom.model={...dom.h,states:{"light.lamp":{state:"off",attributes:{}}}};});
@@ -131,12 +152,16 @@ const path = require("node:path");
       for(const [name,state,unit] of [["outdoor",-5.1,"°C"],["loss",3.2,"kW"],["day_power",36.1,"кВт·ч"],["month_power",621,"кВт·ч"],["cost",184,"₽"],["month_cost",3090,"₽"],["ox",74,"%"],["left",2.4,"м³"],["rate",3.1,"л/мин"],["soft",53,"%"],["soft_left",1.3,"м³"],["soft_rate",1.8,"л/мин"],["salt",68,"%"],["filter",88,"%"],["warn",750,"л"]])
         states["sensor."+name]={state:String(state),attributes:{unit_of_measurement:unit}};
       for(const id of ["home","floor","in","out","tank"])states["sensor."+id].attributes.unit_of_measurement="°C";
+      states["sensor.house_cost"]={state:"251",attributes:{unit_of_measurement:"RUB"}};
+      B.house_rub_day="sensor.house_cost";
+      states["sensor.boiler"].attributes.фазы_кВт=[2.1,2,1.9];
+      states["sensor.tank"].attributes.friendly_name="Температура воды";
       states["binary_sensor.link"]={state:"off",attributes:{}};
       states["binary_sensor.valve"]={state:"on",attributes:{}};
       states["sensor.next"]={state:"Завтра в 03:00",attributes:{}};
       dom.historyCache.clear();
       states["climate.room"]={state:"heat",attributes:{friendly_name:"Гостиная",temperature:23,current_temperature:22.3,supported_features:1,hvac_modes:["heat","off"],preset_modes:["eco","comfort"],preset_mode:"eco"}};
-      states["climate.tank"]={state:"heat",attributes:{temperature:55,current_temperature:49,supported_features:1}};
+      states["climate.tank"]={state:"heat",attributes:{friendly_name:"Бойлер",temperature:55,current_temperature:49,supported_features:1}};
       states["sensor.runtime"]={state:"357",attributes:{device_class:"duration",unit_of_measurement:"min"}};
       states["vacuum.robot"]={state:"cleaning",attributes:{friendly_name:"Пылесос",supported_features:20,robot_position:{x:12,y:25},
         rooms:[{name:"Гостиная",x0:-3,y0:-3,x1:23,y1:30},{name:"Кухня",x0:23,y0:6,x1:44,y1:30}],charger_position:{x:0,y:0},path:[[0,0],[0,20],[20,20],[20,0],[5,0],[5,17],[8,17],[8,2],[11,2],[11,17],[14,17],[14,2],[17,2],[17,22],[12,25]]}};
@@ -175,6 +200,38 @@ const path = require("node:path");
     await page.locator(".zone-graph .chart").nth(1).waitFor();
     await shot("thermostat",true);
     await close();
+    await tap("[data-plant=heat]");
+    await tap('.plant-details [data-reading="climate.tank"]');
+    await page.locator('.zone-graph[data-reading="sensor.tank"] .target-line').waitFor({state:"attached"});
+    assert.equal(await page.locator(".zone-graph").count(),1);
+    await shot("boiler",true);
+    await tap(".zone-graph");
+    await page.locator(".chart-summary").getByText("Среднее").waitFor();
+    await tap(".history-detail .chart");
+    await page.locator('.cursor[visibility=visible]').waitFor();
+    await shot("history",true);
+    await page.evaluate(()=>{
+      const previous=dom.h.callWS;
+      dom.h.callWS=async m=>m.entity_ids?.length===1 && m.entity_ids[0]==="sensor.tank"?
+        {"sensor.tank":Array.from({length:360},(_,i)=>({lu:Date.now()/1000-(360-i)*60,s:i===101?"80":"50"}))}:previous(m);
+    });
+    await tap('[data-period="6"]');
+    await page.locator(".chart-summary").getByText("80 °C").waitFor();
+    assert.match(await page.locator(".chart-summary").innerText(),/50,1 °C/);
+    await tap("dialog [data-ui=close]");
+    await close();
+    for(const [key,text,art] of [["septic","540 л",".swell"],["energy","251 ₽",".arc"]]){
+      const tile=page.locator("[data-plant="+key+"]").first();
+      await tile.getByText(text).waitFor();
+      await tile.locator(".running "+art).first().waitFor();
+      await tile.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+      if(process.env.SHOTS)await tile.screenshot({path:path.join(process.env.SHOTS,key+"-tile.png")});
+      await tile.tap();
+      await page.locator(".utility-details .chart").waitFor();
+      if(key==="energy")await page.locator(".utility-details").getByText("L3 · 1,9").waitFor();
+      await shot(key+"-detail",true);
+      await close();
+    }
     await tap('[data-widget="vacuum.robot"] .visual');
     await page.locator("dialog .track polyline").first().waitFor();
     await page.locator("dialog").evaluate(e=>e.scrollTop=0);

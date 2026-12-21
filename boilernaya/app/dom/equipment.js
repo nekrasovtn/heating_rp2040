@@ -67,14 +67,15 @@ function equipmentFor(config,states){
     ["С полуночи",today,"л"],["За час",W["sensor/Septic 1h"],"л"],["За 24 ч",W["sensor/Septic 24h"],"л"],
     ["За месяц",B.septic_month,"л"],["Всего",W["sensor/Septic total"],"л"]
   ],{today,hour:W["sensor/Septic 1h"],rolling:W["sensor/Septic 24h"],max:W["number/Septic 24h maximum"],
-    warn:W["number/Septic 24h warning"],hourMax:W["number/Septic 1h maximum"],hourWarn:W["number/Septic 1h warning"]});
+    warn:W["number/Septic 24h warning"]||W["sensor/Septic 24h warning"],hourMax:W["number/Septic 1h maximum"],hourWarn:W["number/Septic 1h warning"]||W["sensor/Septic 1h warning"]});
   add("energy","#dfa347",[
     ["Сейчас",B.house_power,"кВт"],["Дом сегодня",B.house_kwh_day,"кВт·ч"],["Стоимость",B.house_rub_day,"₽"],
     ["За месяц",B.house_kwh_month,"кВт·ч"],["Стоимость за месяц",B.house_rub_month,"₽"],
     [power===B.boiler_power?"Котёл сейчас":"Котёл · оценка",power,"кВт"],["Котёл сегодня",B.kwh_day,"кВт·ч"],["Расходы котла",B.rub_day,"₽"],
     ["Котёл за месяц",B.kwh_month,"кВт·ч"],["Без котла сегодня",B.other_kwh_day,"кВт·ч"],
-    ["Загрузка за сутки",B.boiler_load_24h,"%"],["Отопление всего",B.energy_heat,"кВт·ч"],["ГВС всего",B.energy_dhw,"кВт·ч"]
-  ]);
+    ["Загрузка за сутки",B.boiler_load_24h,"%"],["Отопление всего",B.energy_heat,"кВт·ч"],["ГВС всего",B.energy_dhw,"кВт·ч"],
+    ["Счётчик дома",B.house_energy,"кВт·ч"],["Стоимость всего",B.house_cost_total,"₽"]
+  ],{house:B.house_power,day:B.house_kwh_day,cost:B.house_rub_day,power,boilerDay:B.kwh_day});
   return plants;
 }
 function plantReading(metric,states){
@@ -86,14 +87,31 @@ function plantReading(metric,states){
   if(!Number.isFinite(+raw))return [raw,""];
   const unit=s.attributes.unit_of_measurement || defaultUnit;
   return [(+raw).toLocaleString("ru",{maximumFractionDigits:digits}),
-    ({"°C":"°","℃":"°","m³":"м³","L":"л","m³/h":"м³/ч","L/min":"л/мин",W:"Вт",kW:"кВт",min:"мин",kg:"кг"})[unit]||unit];
+    ({"°C":"°","℃":"°","m³":"м³","L":"л","m³/h":"м³/ч","L/min":"л/мин",W:"Вт",kW:"кВт",kWh:"кВт·ч",RUB:"₽",min:"мин",kg:"кг"})[unit]||unit];
+}
+function utilitySummary(p,states){
+  const l=p.links;
+  if(p.key==="septic"){
+    const ratio=loadFraction(l.today,l.max,states);
+    const alert=[[l.hour,l.hourWarn,l.hourMax,"За час"],[l.rolling,l.warn,l.max,"За 24 ч"],[l.today,l.warn,l.max,"За день"]]
+      .find(([id,warn,max])=>[warn,max].some(limit=>loadFraction(id,limit,states)>=1));
+    const remaining=ratio==null?null:states[l.max].state-states[l.today].state;
+    return {ratio,remaining,alert:alert?.[3],status:ratio==null?"Сброс":fmt(ratio*100)+"% за день"};
+  }
+  if(p.key==="energy"){
+    const share=loadFraction(l.boilerDay,l.day,states);
+    // Meters with different reset times need not agree. Never show an impossible split.
+    const ratio=share!=null && share>=0 && share<=1?share:null;
+    return {ratio,status:ratio==null?"Электроэнергия":"Котёл · "+fmt(ratio*100)+"% за день"};
+  }
 }
 function plantView(p,states,offline){
   const {key,metrics,links:l}=p;
   const state=id=>available(states[id])?states[id].state:null;
   const disconnected=offline || (l.link && state(l.link)!=="on") || !p.ids.some(id=>available(states[id]));
   const washing=state(l.reg)==="on";
-  const active=!disconnected && (state(l.demand)==="on" || washing ||
+  const active=!disconnected && (key==="septic" && loadFraction(l.today,l.max,states)>0 ||
+    key==="energy" && +(state(l.house)??state(l.power))>0 || state(l.demand)==="on" || washing ||
     ((key!=="vent" || !l.demand) && +state(l.flow)>0));
   const low=state(l.salt)!=null && +state(l.salt)<15;
   let status=key==="heat"?(active?"Запрос тепла":"Ожидание"):
@@ -112,27 +130,33 @@ function plantView(p,states,offline){
     else if(rooms)status=burning||floor?"Отопление дома":"Запрос тепла";
     if([l.charging,l.priority,l.cylinder].some(id=>states[id]))circuit={water,rooms};
   }
-  if(key==="septic"){
-    const pct=loadFraction(l.today,l.max,states);
-    status=pct==null?"Сброс":fmt(pct*100)+"% лимита";
-  }
-  if(key==="energy")status="Электроэнергия";
+  const utility=utilitySummary(p,states);
+  if(utility)status=utility.alert?utility.alert+" · порог":utility.status;
   if(disconnected)status="Нет связи";
   const progress=washing?metrics.find(m=>m[1]===l.progress):null;
   const main=progress || metrics.find(m=>available(states[m[1]])) || metrics[0];
   const facts=metrics.filter(m=>m!==main);
   if(washing)facts.sort((a,b)=>Number(b[1]===l.left)-Number(a[1]===l.left));
-  return {active:active||!!(circuit?.water||circuit?.rooms),circuit,status,warn:disconnected||low||
-    (key==="septic" && +state(l.warn)>0 && +state(l.today)>=+state(l.warn)),main,facts};
+  return {active:active||!!(circuit?.water||circuit?.rooms),circuit,status,warn:disconnected||low||!!utility?.alert,main,facts,utility};
 }
 function plantFace(p,states,offline,uid,title,mode){
-  const {active,status,warn,main,facts,circuit}=plantView(p,states,offline);
+  const {active,status,warn,main,facts,circuit,utility}=plantView(p,states,offline);
   const [value,unit]=plantReading(main,states);
   const heating=p.key==="heat",flame=heating && !offline && states[p.links.flame]?.state==="on";
   const stat=m=>{
     const [n,u]=plantReading(m,states);
     return `<span><small>${esc(m[0])}</small><b>${esc(n)} ${esc(u)}</b></span>`;
   };
+  let stats="";
+  if(utility && mode!=="compact"){
+    const l=p.links,remaining=utility.remaining;
+    const preferred=p.key==="septic"?[l.hour,l.rolling]:[l.day,l.cost,l.power,l.boilerDay];
+    const priority=m=>preferred.includes(m[1])?preferred.indexOf(m[1]):99;
+    const entries=facts.filter(m=>numeric(states[m[1]])).sort((a,b)=>priority(a)-priority(b)).map(stat);
+    if(remaining!=null)entries.unshift(`<span><small>${remaining<0?"Превышение":"До лимита"}</small><b>${fmt(Math.abs(remaining))} л</b></span>`);
+    const bar=utility.ratio==null?"":`<i style="--pct:${clamp(utility.ratio*100,0,100)}%;--fill:${warn?"#ef794b":"var(--machine)"}"></i>`;
+    stats=`<span class="utility-stats">${bar}${entries.slice(0,mode==="full"?6:3).join("")}</span>`;
+  }
   return `<span class="machine-head"><strong>${esc(title||PLANT_NAMES[p.key])}</strong>
     <span class="machine-state ${warn?"alert":""}">${esc(status)}</span></span>
     <span class="machine-core"><span><small>${esc(main?.[0])}</small>
@@ -140,7 +164,8 @@ function plantFace(p,states,offline,uid,title,mode){
     ${plantArt(p.key,uid,active,flame,circuit,p.key==="septic"?loadFraction(p.links.today,p.links.max,states):null)}</span>
     ${heating && mode!=="compact"?`<span class="heat-stats">${[p.links.supply,p.links.returnLine,p.links.tank]
       .map(id=>p.metrics.find(m=>m[1]===id)).filter(Boolean).map(stat).join("")}</span>`:""}
-    ${heating||mode==="compact"||!facts.length?"":`<span class="machine-stats">${facts.slice(0,mode==="full"?4:2).map(stat).join("")}</span>`}`;
+    ${stats}
+    ${utility||heating||mode==="compact"||!facts.length?"":`<span class="machine-stats">${facts.slice(0,mode==="full"?4:2).map(stat).join("")}</span>`}`;
 }
 
 // Small purpose-drawn equipment portraits. Every gradient belongs to a single tile.
@@ -150,18 +175,25 @@ function plantArt(key,id,active,flame=false,circuit=null,fill=null){
   const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join("");
   let art="";
   if(key==="septic"){
-    const y=98-62*clamp(fill??0,0,1);
+    const y=97-67*clamp(fill??0,0,1);
+    const wave=`M-62 ${y}q23-6 46 0t46 0t46 0t46 0t46 0t46 0V104H-62Z`;
     art=`<path d="M8 51h20m104 0h19" stroke="#627487" stroke-width="11"/><rect x="28" y="23" width="104" height="80" rx="20" fill="${metal}"/>
       <path d="M40 23V13h25v10m29 0V13h25v10" fill="${dark}"/>
       <clipPath id="${id}basin"><rect x="34" y="30" width="92" height="67" rx="15"/></clipPath>
       <g clip-path="url(#${id}basin)"><rect x="34" y="30" width="92" height="67" fill="#20445b"/>
-      <path fill="${fill>=1?"#f07c61":"#50c6c6"}" d="M32 ${y}q23-7 47 0t49 0V103H32Z"/>
+      ${fill>0?`<path class="swell" fill="#a2e8fa" d="${wave}"/>
+      <path class="swell fore" fill="${fill>=1?"#f07c61":"#40b8bf"}" d="${wave}"/>
+      ${repeat(6,i=>`<circle class="aerate" cx="${43+i*14}" cy="97" r="${i%2+1.4}" fill="#ecffff" style="--lift:${y-96}px;animation-delay:-${i*.93}s"/>`)}`:""}
       <path d="M64 30v52m32 15V43" stroke="#c1d9e3" stroke-width="4"/>
       <path d="M42 54h10m-10 10h6m-6 10h10" stroke="#fff" stroke-width="2"/></g>`;
   }else if(key==="energy"){
     art=`<rect x="34" y="8" width="92" height="96" rx="18" fill="${metal}"/><rect x="42" y="17" width="76" height="77" rx="14" fill="${dark}"/>
-      <circle cx="80" cy="55" r="30" fill="none" stroke="#f4b861" stroke-width="4" stroke-dasharray="3 4"/>
-      <path d="M86 29 60 59h18l-6 23 28-33H82Z" fill="#ffca78"/>`;
+      <circle cx="80" cy="55" r="30" fill="none" stroke="#f4b861" stroke-width="4" opacity=".65" stroke-dasharray="3 4"/>
+      <circle class="arc" cx="80" cy="55" r="30" fill="none" stroke="#fff1ba" stroke-width="4" stroke-linecap="round" stroke-dasharray="31 158"/>
+      <path class="surge" d="M86 33 63 59h15l-6 19 25-29H82Z" fill="#ffca78"/>
+      ${repeat(2,i=>`<g transform="translate(${i?160:0} 0) scale(${i?-1:1} 1)" fill="none" stroke-linecap="round">
+      <path d="M7 67h9l8-21h10M4 78h17l8-10h5" stroke="#e6ab55" stroke-width="3" opacity=".65"/>
+      <path class="current" d="M7 67h9l8-21h10M4 78h17l8-10h5" stroke="#fff0bc" stroke-width="2.5" stroke-dasharray="4 40"/></g>`)}`;
   }else if(key==="heat" && circuit){
     const {water,rooms}=circuit;
     const pipe=(path,on,color="#ff8b43")=>`<path d="${path}" stroke="${on?color:"#8c9aaa"}" stroke-width="4.3"/>

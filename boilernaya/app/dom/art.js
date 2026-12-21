@@ -62,8 +62,62 @@ function landscape(app,id){
   }
   return {wind:g.wind,depth:Math.round(g.depth*100)/100,pool:Math.round(g.pool*100)/100};
 }
-function scene(lit,weather,hour,{depth=0,pool=0,wind=0}={},yard=0) {
-  const night=hour<6 || hour>=21 || weather==="clear-night";
+// The horizon follows the HA sun entity. Use local clock time without that integration.
+function daylight(sun,weather){
+  const now=new Date(),hour=now.getHours()+now.getMinutes()/60;
+  const a=sun?.attributes||{},angle=Number(a.azimuth),alt=Number(a.elevation);
+  const known=a.elevation!=null && a.azimuth!=null && Number.isFinite(alt) && Number.isFinite(angle) && available(sun);
+  const night=known?alt<0:weather==="clear-night"||hour<6||hour>=21;
+  const phase=night?((hour+3)%24)/9:known?(angle-60)/240:(hour-6)/15;
+  const t=clamp(phase,0,1);
+  const height=known&&!night?clamp(alt/55,0,1):Math.sin(t*Math.PI);
+  return {night,x:Math.round((222+279*t)*10)/10,y:Math.round((80-height*46)*10)/10};
+}
+
+// Each cloud crosses the whole scene off-screen before returning. Wind changes
+// affect speed without jumping back to the beginning when new HA states arrive.
+function moveSky(app){
+  const svg=app.main.querySelector(".sky");
+  if(!svg || !svg.animate)return;
+  const motion=app.page.dataset.motion;
+  const still=motion==="off" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const wind=+svg.dataset.wind||0;
+  for(const cloud of svg.querySelectorAll(".drift")){
+    const i=+cloud.dataset.layer;
+    if(still){cloud.flight?.cancel();cloud.flight=null;continue;}
+    if(!cloud.flight){
+      const offset=+cloud.dataset.offset;
+      const duration=1000*(148-i*13.7);
+      const path=Array.from({length:9},(_,j)=>({
+        transform:"translate("+(j*135-180-offset)+"px,"+(Math.sin(j*Math.PI/2+i)*4).toFixed(2)+"px)"
+      }));
+      cloud.flight=cloud.animate(path,{duration,iterations:Infinity});
+      cloud.flight.currentTime=duration*(180+offset)/1080;
+    }
+    const flight=cloud.flight,direction=+svg.dataset.dir<0?"reverse":"normal";
+    if(flight.effect.getTiming().direction!==direction){
+      const duration=flight.effect.getTiming().duration;
+      const phase=flight.currentTime%duration;
+      flight.effect.updateTiming({direction});
+      flight.currentTime=duration-phase;
+    }
+    const speed=(motion==="soft"?.55:1)*(.68+Math.min(wind,16)*.16);
+    if(flight.playbackRate!==speed)flight.playbackRate=speed;
+  }
+  // Interpolate changes in HA solar coordinates between minute ticks.
+  const body=svg.querySelector(".sun-body");
+  if(!body)return;
+  const x=+body.dataset.x,y=+body.dataset.y;
+  if(still){body.travel?.cancel();body.travel=null;return;}
+  if(body.travel && body.destination===x+","+y)return;
+  const prev=body.travel?getComputedStyle(body).transform:"translate("+x+"px,"+y+"px)";
+  body.travel?.cancel();
+  body.destination=x+","+y;
+  body.travel=body.animate([{transform:prev},{transform:"translate("+x+"px,"+y+"px)"}],{duration:57000,fill:"forwards"});
+}
+
+function scene(lit,weather,sun,{depth=0,pool=0,wind=0}={},yard=0,bearing=270) {
+  const {night}=sun;
   const snow=weather.startsWith("snow"), wet=/rain|pouring|lightning|snow/.test(weather);
   const season=Math.floor((new Date().getMonth()+1)%12/3);
   const frost=depth>.06;
@@ -78,7 +132,7 @@ function scene(lit,weather,hour,{depth=0,pool=0,wind=0}={},yard=0) {
     ${frost?'<path d="M-8-41 0-63 9-39 2-43-1-40-4-44ZM-12-27l9-10-2 7 3 2-8-1Z" fill="#ecf8ff" opacity=".8"/>':""}
     <path d="M0-57v43l16 5-11-12 8 2-11-11 7 1-7-12 4 1Z" fill="#121e2d" opacity=".23"/></g></g>`;
   const grove=(y,n,c)=>Array.from({length:31},(_,i)=>pine(i*24,y+Math.sin(i*.48)*11,n*(.7+Math.sin(i*15)*.27),c)).join("");
-  return `<svg class="sky" data-season="${season}" data-depth="${depth}" data-water="${pool}" data-lit="${lit}" style="--lean:${Math.min(wind*.52,9)}deg;--gust:${(4.5-3*Math.min(1,wind/16)).toFixed(2)}s" viewBox="0 0 720 ${338+yard}" aria-hidden="true" preserveAspectRatio="none">
+  return `<svg class="sky" data-season="${season}" data-dir="${+bearing>0 && +bearing<180?-1:1}" data-wind="${wind}" data-depth="${depth}" data-water="${pool}" data-lit="${lit}" style="--lean:${Math.min(wind*.52,9)}deg;--gust:${(4.5-3*Math.min(1,wind/16)).toFixed(2)}s" viewBox="0 0 720 ${338+yard}" aria-hidden="true" preserveAspectRatio="none">
     <defs>
       <linearGradient id="sky" x2="0" y2="1">${sky.map((c,i)=>`<stop offset="${i*.38}" stop-color="${c}"/>`).join("")}</linearGradient>
       <radialGradient id="halo"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffeba5" stop-opacity="0"/></radialGradient>
@@ -91,62 +145,73 @@ function scene(lit,weather,hour,{depth=0,pool=0,wind=0}={},yard=0) {
       <pattern id="wood" width="7" height="8" patternUnits="userSpaceOnUse"><rect width="7" height="8" fill="${night?"#80503d":"#bf8354"}"/><path d="M1 0V8" stroke="#674638" stroke-width="2"/><path d="M3 0V8" stroke="#ffca87" opacity=".6"/></pattern>
     </defs>
     <rect width="720" height="338" fill="url(#sky)"/>
-    <circle cx="338" cy="78" r="123" fill="url(#halo)" opacity="${night?.25:.76}"/>
-    <circle cx="338" cy="78" r="${night?19:31}" fill="#fff5d5" opacity="${wet || overcast?.22:1}"/>
     ${night?Array.from({length:35},(_,i)=>`<circle cx="${i*103%710}" cy="${i*41%111}" r="${i%2+.65}" fill="#fffae8"/>`).join(""):""}
-    <g class="breeze" fill="#fff" opacity=".46"><path d="M208 109q36-9 85-9 24-31 63-13 22-4 42 17l-62 4Z"/><path d="M530 69q28-11 43-7 32-27 53 0 42 0 64 7Z"/></g>
-    ${overcast||wet?'<path class="breeze" fill="#eaf3fa" opacity=".58" d="M98 98Q151 50 202 78Q243 19 307 64Q349 42 407 95ZM434 48Q493 18 527 38Q576-10 668 44Z"/>':""}
+    <g class="sun-body" transform="translate(${sun.x} ${sun.y})" data-x="${sun.x}" data-y="${sun.y}" opacity="${wet?.22:weather==="cloudy"?.43:1}">
+      <circle class="corona" r="115" fill="url(#halo)" opacity="${night?.25:.84}"/>
+      <circle r="${night?17:25}" fill="${night?"#f5f8ff":"#fff7cf"}"/>
+      ${night?'<path d="M-3-17A17 17 0 0 1-3 17Q17 2-3-17" fill="#b5c3de"/>':
+        '<g class="rays" stroke="#fffbe0" stroke-linecap="round" fill="none"><circle r="34" stroke-width="2" opacity=".36"/><path d="M-59 0H-31M31 0H51M0 30V42M0-30V-48M23 23L45 45M-23-23L-41-41M-22 22L-36 36M22-22L37-37" stroke-width="3" opacity=".55"/></g>'}
+    </g>
+    ${[[105,66,.68],[391,55,.52],[608,85,.93],[245,100,.88],[-65,32,.74],[500,18,.44]].map(([x,y,k],i)=>
+      `<g transform="translate(${x} ${y})"><g class="drift" data-offset="${x}" data-layer="${i}">
+        <g transform="scale(${k*(overcast||wet?1.26:1)})" opacity="${(night?.24:wet?.82:overcast?.77:.52)*(1-i%3*.13)}">
+        <path d="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10" fill="${night?"#a2b9de":wet?"#dee7f2":"#fff9ef"}"/>
+        <path d="M-92 10Q-55 1-26 5Q-4-8 19 0Q41-13 65 4L101 10Q-12 21-92 10" fill="#89a3bf" opacity=".35"/>
+      </g></g></g>`).join("")}
     <path fill="#958c99" opacity=".44" d="M0 218 162 122 209 162 302 118l31 15 28-18 83 54 86-47 38 3 62-47 90 72v163H0Z"/>
     <path fill="#697e8a" opacity=".62" d="M0 235l100-86 76 41 130-40 92 43 90-26 48 20 130-89 54 14v166H0Z"/>
     <path fill="#486a71" d="M0 208Q118 164 299 207T720 142V330H0Z"/>
     <g opacity=".8">${grove(235,1.1,"#425f65")}</g>
     <path fill="#304e52" d="M0 257Q280 188 510 242L720 180V338H0Z"/>
-    ${[247,279,377,430,478,511,558,605,663,693].map((x,i)=>pine(x,258,[2.5,3.55,2.4,2.9,3.55,2.72,3.25,2.05,3,3.95][i],"#274749")).join("")}
-    ${!frost?[255,285,529,583,671].map((x,i)=>`<g transform="translate(${x} ${130-(i%3)*15})"><path d="M0 130V5" stroke="#483738" stroke-width="6"/><path d="M0 45Q-65 41-37-15Q-38-48 1-56Q38-60 37-19Q68 29 0 45" fill="${night?"#243449":season===3?["#ad4e31","#da843c","#efae4c"][i%3]:season===1?"#dfa4a3":"#437967"}"/><circle cx="-11" cy="-19" r="26" fill="#fff1ba" opacity=".26"/></g>`).join(""):""}
+    ${[247,279,377,430,478,511,558,605,663,693].map((x,i)=>pine(x,258,[2.2,2.8,1.9,2.35,2.2,2.02,2.5,2.05,2.8,3.45][i],"#274749")).join("")}
+    ${!frost?[245,273,599,652,682].map((x,i)=>`<g transform="translate(${x} ${130-(i%3)*15})"><path d="M0 130V5" stroke="#483738" stroke-width="6"/><path d="M0 45Q-65 41-37-15Q-38-48 1-56Q38-60 37-19Q68 29 0 45" fill="${night?"#243449":season===3?["#ad4e31","#da843c","#efae4c"][i%3]:season===1?"#dfa4a3":"#437967"}"/><circle cx="-11" cy="-19" r="26" fill="#fff1ba" opacity=".26"/></g>`).join(""):""}
     <path fill="${frost?"#dce4ec":night?"#27414b":season===3?"#b4844e":"#718867"}" d="M0 298Q90 245 340 248L720 260V338H0Z"/>
     <path fill="#193033" opacity=".65" d="M189 288 346 241 694 261 550 292Z"/>
     <g class="villa">
-      <!-- Timber return wall and deep, sheltered entrance. -->
-      <path d="M307 149 391 126V273L307 255Z" fill="url(#wood)"/>
-      <path d="M307 149 391 126V273L307 255Z" fill="#281f29" opacity=".36"/>
-      <path d="M332 174 346 171V230L332 228Z" fill="url(#glass)" stroke="#19282d" stroke-width="4"/>
-      <path d="M376 144 546 150 545 263 376 271Z" fill="url(#concrete)"/>
-      <path d="M380 156 410 168V265L380 273Z" fill="url(#wood)"/>
-      <path d="M413 173 437 174V230H413Z" fill="url(#glass)" stroke="#1b292d" stroke-width="5"/>
-      <path d="M441 164H482V266H441Z" fill="url(#wood)"/>
-      <path d="M479 193H508V265H479Z" fill="#1e282f"/><path d="M483 197V261H495V197Z" fill="#334048"/>
-      <path d="M488 222V240" stroke="#e8c298" stroke-width="2"/>
-      <path fill="#3c3a3b" d="M380 143 553 155 533 176 410 168Z"/>
-      <path fill="url(#plaster)" d="M508 168 561 163V267L508 268Z"/>
-      <path fill="#443d42" opacity=".33" d="M508 168 561 163V181L508 206Z"/>
-      <!-- Panoramic window with dark mullions, reflected sky and a warm interior. -->
-      <path d="M550 145 672 158V256L550 266Z" fill="url(#concrete)"/>
-      <path d="M557 180 634 182V253L557 258Z" fill="url(#glass)"/>
-      <path class="windows" opacity="${lit?1:0}" d="M557 180 634 182V253L557 258ZM414 175H435V228H414ZM334 176L344 174V228L334 226Z" fill="url(#warm)"/>
-      <path fill="#fcf0dc" opacity=".21" d="M559 181H590L566 256H559ZM607 183H623L598 255H586Z"/>
-      <path fill="#19282c" opacity=".51" d="M565 258V239H577V249H611V235H630V254Z"/>
-      <path d="M556 179 634 181V254L556 259ZM583 180V257M613 181V255" fill="none" stroke="#172930" stroke-width="5"/>
-      <path d="M656 177H672V256H656Z" fill="url(#wood)"/>
-      <!-- Two stepped flat parapets and the projecting white pier. -->
-      <path d="M536 129 683 143V172L536 163Z" fill="url(#plaster)"/>
-      <path d="M536 163 683 172 672 182 536 175Z" fill="#353638"/>
-      <path d="M632 133 653 135V263H632Z" fill="url(#plaster)"/>
-      <path d="M623 139 632 133V263L623 259Z" fill="${night?"#495370":"#aa9f94"}"/>
-      <path d="M285 131 385 97V142L285 168Z" fill="${night?"#545e76":"#c3baae"}"/>
-      <path d="M285 168 385 142 410 168 307 181Z" fill="#403739" opacity=".88"/>
-      <path d="M385 97 551 119V158L385 142Z" fill="url(#plaster)"/>
-      <path d="M285 131 385 97 551 119M552 130 683 143" stroke="${frost?"#f6fcff":"#ffdeb1"}" stroke-width="${2+depth*14}" fill="none"/>
-      <path d="M370 142H385V273L370 270Z" fill="url(#plaster)"/>
-      <path d="M385 142 405 167V265L385 273Z" fill="url(#wood)"/>
-      <path d="M386 265 511 260 524 270 382 278Z" fill="#c6ab91"/>
-      <path d="M382 278 524 270V277L382 286Z" fill="#67605e"/>
-      <path d="M443 287 505 283 436 338H256Z" fill="${night?"#76707c":"#d4b597"}"/>
-      <path d="M413 295 494 292M369 307 480 303M313 323 461 318" stroke="#544a4a" opacity=".6" stroke-width="3"/>
+      <!-- Front-left view. Side glazing, timber return and recessed porch. -->
+      <path d="M259 251 402 287 687 266 648 246 306 236Z" fill="#152934" opacity=".56"/>
+      <path d="M268 165 398 127V277L268 248Z" fill="url(#concrete)"/>
+      <path d="M268 166 398 128V277L268 248Z" fill="#223144" opacity=".26"/>
+      <path d="M283 177 303 173V222L283 220ZM316 171 335 166V225L316 223Z" fill="url(#glass)" stroke="#19282d" stroke-width="4"/>
+      <path d="M342 145 417 125V277L342 265Z" fill="url(#wood)"/>
+      <path d="M342 145 417 125V277L342 265Z" fill="#493037" opacity=".22"/>
+      <path d="M402 123 674 151V256L402 277Z" fill="url(#concrete)"/>
+      <path d="M414 145 455 154V270L414 275ZM482 158 517 158V267L482 270Z" fill="url(#wood)"/>
+      <path d="M457 177 479 178V229H457Z" fill="url(#glass)" stroke="#1b292d" stroke-width="5"/>
+      <path d="M517 189H542V264L517 266Z" fill="#182632"/><path d="M521 193V263L532 262V193Z" fill="#35414b"/>
+      <path d="M526 222V240" stroke="#f6dbac" stroke-width="2.5"/>
+      <path d="M417 147 565 159 547 218 436 178Z" fill="#201e2b" opacity=".21"/>
+      <path d="M546 159 586 164V265L546 268Z" fill="url(#plaster)"/>
+      <path d="M546 158 586 159V180L546 203Z" fill="#554f55" opacity=".32"/>
+      <path d="M585 163 676 168V256L585 262Z" fill="url(#glass)"/>
+      <path class="windows" opacity="${lit?1:0}" d="M585 175 669 179V254L585 260ZM458 179 477 180V228H458ZM285 179 301 175V220L285 218ZM318 173 333 169V223L318 221Z" fill="url(#warm)"/>
+      <path d="M587 176H614L589 252H587ZM631 177H653L620 256H606Z" fill="#fff9df" opacity=".19"/>
+      <path d="M586 260V237H603V243H641V233H662V255Z" fill="#19282c" opacity=".55"/>
+      <path d="M585 174 668 178V254L585 261ZM612 175V258M646 177V256" fill="none" stroke="#162930" stroke-width="5"/>
+      <path d="M262 145 343 125V152L262 170Z" fill="${night?"#555e77":"#c3bab0"}"/>
+      <path d="M262 170 343 152 357 164 268 181Z" fill="#31303b"/>
+      <path d="M551 133 697 148V172L551 163Z" fill="url(#plaster)"/>
+      <path d="M550 163 697 172 674 185 580 178Z" fill="#37373d"/>
+      <path d="M676 176H686V256H676Z" fill="url(#wood)"/>
+      <path d="M658 139 678 141V260L658 262Z" fill="url(#plaster)"/>
+      <path d="M650 145 658 139V262L650 257Z" fill="${night?"#4e5471":"#a69b90"}"/>
+      <path d="M330 117 417 94V135L330 155Z" fill="${night?"#565f7a":"#d2c8bc"}"/>
+      <path d="M330 155 417 135 567 151 545 174 438 166Z" fill="#383339"/>
+      <path d="M417 94 565 114V151L417 135Z" fill="url(#plaster)"/>
+      <path d="M332 154V264L342 266V156Z" fill="url(#plaster)"/>
+      <path d="M415 135 437 164V269L415 277Z" fill="url(#wood)"/>
+      <path d="M415 135 437 164V269L415 277Z" fill="#30202a" opacity=".42"/>
+      <path d="M260 145 330 128M330 117 417 94 565 114M565 134 697 148" stroke="${frost?"#f6fcff":"#ffe6c0"}" stroke-width="${2+depth*12}" stroke-linejoin="round" fill="none"/>
+      <path d="M413 269 545 261 554 268 405 280Z" fill="#d2c7ba"/>
+      <path d="M405 280 554 268V277L405 290Z" fill="#716b68"/>
+      <path d="M441 287 532 279 436 338H256Z" fill="${night?"#76707c":"#d4c6b7"}"/>
+      <path d="M417 294 518 286M366 307 489 299M310 323 461 317M488 284 349 337" stroke="#615657" opacity=".44" stroke-width="2"/>
       <g class="windows" opacity="${lit?1:0}">
-        <path d="M528 212 505 263H552Z" fill="url(#beam)"/><path d="M528 205 509 170H547Z" fill="url(#beam)"/>
-        <ellipse cx="451" cy="157" rx="6" ry="2" fill="#ffe5ab"/>
+        <path d="M563 207 545 265H585Z" fill="url(#beam)"/><path d="M563 201 548 171H581Z" fill="url(#beam)"/>
+        <ellipse cx="474" cy="152" rx="6" ry="2" fill="#ffe5ab"/>
+        <ellipse cx="526" cy="158" rx="5" ry="2" fill="#ffe5ab"/>
       </g>
-      <rect x="524" y="201" width="8" height="13" rx="1" fill="#273338"/>
+      <rect x="559" y="198" width="8" height="14" rx="1" fill="#273338"/>
     </g>
     <path fill="${frost?"#c5d5e0":season===3?"#865338":"#34544d"}" d="M0 248 Q206 204 369 297L221 338H0ZM490 338Q522 272 720 265V338Z"/>
     <path fill="${frost?"#a3b9cd":season===3?"#654437":"#233f40"}" d="M525 338Q598 270 720 285V338ZM0 306Q212 264 292 316L244 338H0Z"/>

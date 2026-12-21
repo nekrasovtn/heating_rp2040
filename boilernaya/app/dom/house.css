@@ -201,7 +201,7 @@ dialog button{min-height:44px}
   .active .wind{animation:wind 1.8s ease-in-out infinite}
   .active .bar{transform-origin:bottom;transform-box:fill-box;animation:sound .85s ease-in-out infinite alternate}
   .active .sweep{animation:sweep 3s ease-in-out infinite alternate}
-  .breeze{animation:breeze 35s ease-in-out infinite alternate}
+
   .drops{animation:rain .95s linear infinite}
   .drops.snow{animation-duration:4s}
   .moving article,.moving .room-card,.moving .scenes button{animation:arrive .32s cubic-bezier(.2,.8,.24,1) both;animation-delay:calc(min(var(--n,0),7) * 28ms)}
@@ -209,7 +209,7 @@ dialog button{min-height:44px}
   .page:not([data-motion=off]) dialog.leaving::backdrop{animation:undim .155s ease-in both}
   dialog[open]{animation:enter .29s cubic-bezier(.17,.8,.28,1)}
   .dock button[aria-current=true] svg{animation:pop .35s ease-out}
-  .moving .chart path[stroke]{animation:trace .72s ease-out both;stroke-dasharray:520}
+  .moving .chart path[vector-effect]{animation:trace .72s ease-out both;stroke-dasharray:520}
 }
 @keyframes dim{from{opacity:0}to{opacity:1}}
 @keyframes undim{from{opacity:1}to{opacity:0}}
@@ -221,7 +221,7 @@ dialog button{min-height:44px}
 @keyframes wind{0%{opacity:0;transform:translateY(6px)}45%{opacity:1}100%{opacity:0;transform:translateY(-12px)}}
 @keyframes sound{from{transform:scaleY(.28)}to{transform:scaleY(1.1)}}
 @keyframes sweep{from{transform:translateX(-6px) rotate(-4deg);transform-origin:center}to{transform:translateX(6px) rotate(4deg);transform-origin:center}}
-@keyframes breeze{to{transform:translateX(50px)}}
+
 @keyframes rain{to{transform:translate(-15px,54px)}}
 @media(hover:hover){button:hover:not(:disabled){filter:brightness(.96)}}
 
@@ -583,8 +583,8 @@ article[data-kind=media_player]{background:radial-gradient(circle at 30% 10%,#98
 .summary.night .facts button,.summary.night .hero .fact-settings{color:#f7fbff;background:#172534a1;box-shadow:inset 0 0 0 1px #ffffff27}
 .summary .hero .fact-settings{position:absolute;right:9px;top:8px;display:flex;align-items:center;gap:5px;font-weight:600;z-index:2;min-height:32px;padding:0 10px;font-size:12px;background:#ffffffb8;border-radius:18px;color:#21363e;backdrop-filter:blur(6px)}
 .fact-settings .icon{width:15px;height:15px}
-.summary .house-open span{left:10px;right:auto;top:8px}
-.summary .hero .skycopy{padding-top:8px}
+.summary .house-open span{left:calc(-66.667% + 13px);top:6px;right:auto;z-index:2}
+.summary .hero .skycopy{padding-top:18px}
 @container(min-width:670px){
  .summary{display:grid;grid-template-columns:1.35fr 1fr;gap:8px}
  .summary>.sky{width:58%;height:calc(100% + var(--crop,58%));left:0;overflow:visible}
@@ -687,3 +687,53 @@ article.full[data-kind=climate] .zone-graph .small{display:none}
 .vac-tools .map-status small{min-width:0;overflow-wrap:anywhere;color:var(--muted)}
 .vac-tools .map-status button{flex-shrink:0;min-height:36px;padding:0 12px;font-size:12px;border-radius:12px}
 .vac-tools [data-map]{background-color:#172a38;background-image:radial-gradient(#85b3c238 1px,transparent 1px);background-size:14px 14px}
+
+.summary:has(.fact-pager) .fact-page{padding-bottom:5px}
+@container(max-width:340px){.summary .hero .skycopy{padding-top:23px}.summary .hero .skycopy .big{margin:0}}
+.fact-pager{display:flex;align-items:center;justify-content:center;gap:0;align-self:center;justify-self:center;position:relative;margin:-5px auto 4px;height:20px;background:#10293baa;border-radius:20px;width:fit-content;color:#fff;padding-inline:4px 10px}
+.fact-pager button{min-height:28px;width:30px;padding:0;background:none;color:inherit}
+.fact-pager i{height:6px;width:6px;background:#fff8;border-radius:8px;transition:width .24s}
+.fact-pager [aria-pressed=true] i{width:21px;background:white}
+.fact-pager span{font-size:11px;letter-spacing:0;margin-inline-start:5px}
+@container(min-width:670px){
+ .summary:has(.fact-pager) .hero{grid-row:1/3}
+ .summary:has(.fact-pager) .facts{align-self:end}
+ .summary .fact-pager{grid-column:2}
+ .summary:has(.fact-pager)>.sky{--crop:69%}
+}
+@media(prefers-reduced-motion:no-preference){
+ .page[data-motion=full] .rays{transform-origin:0 0;animation:rotate 79s linear infinite}
+ .page[data-motion=full] .corona{transform-box:fill-box;transform-origin:center;animation:light-haze 13s ease-in-out alternate infinite}
+}
+@keyframes light-haze{0%{transform:scale(.88)}38%{transform:scale(1.09)}74%{transform:scale(.96)}100%{transform:scale(1.18)}}
+
+.history-detail .chart{height:auto;aspect-ratio:330/164;touch-action:pan-y;cursor:crosshair;user-select:none;max-height:265px}
+.history-detail text{fill:var(--muted);font:12px system-ui}
+.history-detail .cursor text{fill:currentColor;font-weight:600;font-size:14px}
+.chart-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:8px;font-variant-numeric:tabular-nums}
+.chart-summary>span{display:grid;gap:4px;background:var(--chip);padding:10px 4px;border-radius:12px;text-align:center;overflow-wrap:anywhere}
+.chart-summary b{font-size:14px;font-weight:550}
+.chart-summary small{font-size:11px}
+.utility-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;line-height:1.3}
+.utility-stats i{grid-column:1/-1;height:4px;border-radius:4px;background:linear-gradient(to right,var(--fill) var(--pct),var(--line) 0)}
+.utility-stats span{display:grid;min-width:0;gap:2px}
+.utility-stats b,.utility-stats small{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.utility-stats b{font-size:14px;font-weight:580}
+.utility-details,.usage-share{display:grid;gap:12px;margin-bottom:12px;font-size:14px}
+.usage-share{gap:8px;padding:14px;border-radius:18px;background:var(--chip);margin:0}
+.usage-share .meter{background:#75afc3}.usage-share .meter i{background:#dfa347}
+@container(max-width:252px){.machine .utility-stats{display:none}}
+.machine:is([data-kind=septic],[data-kind=energy]){container-type:size}
+@container(max-height:215px){.utility-stats span:nth-of-type(n+4){display:none}}
+@media(prefers-reduced-motion:no-preference){
+ .page[data-motion=full] .running .swell{animation:tide 5.3s linear infinite}
+ .page[data-motion=full] .running .swell.fore{animation:tide 4.1s linear infinite reverse}
+ .page[data-motion=full] .running .aerate{animation-name:aerate;animation-duration:3.2s;animation-iteration-count:infinite}
+ .page[data-motion=full] .running .arc{transform-box:fill-box;transform-origin:center;animation:rotate 4.2s linear infinite}
+ .page[data-motion=full] .running .current{animation:current 1.65s linear infinite}
+ .page[data-motion=full] .running .surge{animation:surge 2.8s ease-in-out infinite alternate}
+}
+@keyframes tide{to{transform:translateX(92px)}}
+@keyframes aerate{0%,95%,100%{opacity:0}40%{opacity:.9}100%{transform:translateY(var(--lift))}}
+@keyframes current{to{stroke-dashoffset:-44}}
+@keyframes surge{to{fill:#fff4b1}}
