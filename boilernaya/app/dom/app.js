@@ -372,6 +372,8 @@ class DomApplication extends HTMLElement {
     this.timer=setInterval(()=>{if(!document.hidden)this.refresh();},60000);
   }
   disconnectedCallback(){
+    this.family?.stop();
+    this.family=null;
     this.resizeObserver.disconnect();
     clearInterval(this.timer);
     clearTimeout(this.toastTimer);
@@ -678,6 +680,7 @@ class DomApplication extends HTMLElement {
     }else if(markup!==this.lastMarkup)patchHTML(this.main,markup);
     this.lastMarkup=markup;
     if(markup.includes('class="sky"'))moveSky(this);
+    syncFamily(this);
     const strip=this.main.querySelector(".facts");
     if(strip && strip.nextElementSibling){
       const updatePage=()=>{
@@ -955,7 +958,7 @@ class DomApplication extends HTMLElement {
     const clock=new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"});
     const rows=visible.length>3?2:visible.length?1:0;
     return `<section class="summary ${dark?"night":""}" data-rows="${rows}">
-      ${scene(count(lights)>0,states[weather]?.state||"",sun,landscape(this,weather),rows*98+(pages.length>1?36:0),wa?.wind_bearing)}
+      ${scene(count(lights)>0,states[weather]?.state||"",sun,landscape(this,weather,watch(H["sensor/K1 Улица: температура"])),rows*98+(pages.length>1?36:0),wa?.wind_bearing)}
       <div class="hero ${dark?"night":""}">
       ${primary?`<button class="skycopy" data-details="${esc(primary)}">
       <span class="row">${icon(primary===weather?"weather":"climate")}${primary===weather?"На улице":"В доме"}</span>

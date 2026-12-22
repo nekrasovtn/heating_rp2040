@@ -573,7 +573,9 @@ article[data-kind=media_player]{background:radial-gradient(circle at 30% 10%,#98
 
 /* Home status and editor. Each surface follows the profile's glass setting. */
 .summary{display:block;position:relative;isolation:isolate;overflow:hidden;border:0;background:#d9e3ea;backdrop-filter:none}
-.summary>.sky{width:100%;height:100%;mask-image:none}
+.summary>.sky,.family-film{width:100%;height:clamp(130px,42cqi,194px);mask-image:none;overflow:visible}
+.family-film{position:absolute;inset:0 auto auto 0;z-index:-1;pointer-events:none;overflow:hidden}
+.family-film canvas{position:absolute;left:22.22222%;top:43.19527%;width:77.77778%;height:56.80473%}
 .summary .hero{height:clamp(130px,42cqi,194px);padding-top:12px;background:none;border:0;box-shadow:none;backdrop-filter:none}
 .summary .hero:before{display:none}
 .summary .facts{align-items:stretch;gap:0;padding:0}
@@ -587,8 +589,7 @@ article[data-kind=media_player]{background:radial-gradient(circle at 30% 10%,#98
 .summary .hero .skycopy{padding-top:18px}
 @container(min-width:670px){
  .summary{display:grid;grid-template-columns:1.35fr 1fr;gap:8px}
- .summary>.sky{width:58%;height:calc(100% + var(--crop,58%));left:0;overflow:visible}
- .summary[data-rows="1"]{--crop:29%}.summary[data-rows="0"]{--crop:0%}
+ .summary>.sky,.family-film{width:58%;left:0}
  .summary.night{background:#213147}.summary .hero .fact-settings{right:4px}
  .summary .fact-page{padding:10px 12px 10px 6px}
 }
@@ -699,7 +700,6 @@ article.full[data-kind=climate] .zone-graph .small{display:none}
  .summary:has(.fact-pager) .hero{grid-row:1/3}
  .summary:has(.fact-pager) .facts{align-self:end}
  .summary .fact-pager{grid-column:2}
- .summary:has(.fact-pager)>.sky{--crop:69%}
 }
 @media(prefers-reduced-motion:no-preference){
  .page[data-motion=full] .rays{transform-origin:0 0;animation:rotate 79s linear infinite}
