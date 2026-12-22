@@ -1,0 +1,27 @@
+[Unit]
+Description=Boilernaya Connect HTTPS tunnel endpoint
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chisel
+Group=chisel
+ExecStart=/usr/local/bin/chisel server --host 127.0.0.1 --port 9443 --reverse --authfile /etc/boilernaya-connect/users.json --keyfile /etc/boilernaya-connect/chisel-key.pem --keepalive 25s
+Restart=always
+RestartSec=3
+LimitNOFILE=200000
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

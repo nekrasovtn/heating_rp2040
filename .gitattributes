@@ -1,0 +1,2 @@
+*.sh text eol=lf
+connect/infra/** text eol=lf
