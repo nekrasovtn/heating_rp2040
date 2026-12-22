@@ -132,15 +132,20 @@ const path = require("node:path");
         document.documentElement.dataset.household=size;
         dom.render();
         const seen=new Set(),kids=new Set();
-        for(const start of [0,302,721,1080,2160]){
+        for(const start of [0,302,721,1080,1801,2462]){
           f.moves.clear();
+          const active=new Set();
           for(const at of [.4,3.8,7.2,12,16,19,30,39,44]){
             f.draw(start+at);
             if(!f.count)continue;
+            for(const [slot,pose] of f.moves){
+              if(!pose.inside && pose.act)active.add(slot);
+            }
             for(const a of f.cast.filter(Boolean)){
               seen.add(a.id);if(a.kid)kids.add(a.id);
             }
           }
+          if(f.count && active.size!==f.plan.group)throw Error("Idle resident "+size+" "+start);
         }
         result.push([seen.size,kids.size]);
       }
@@ -150,6 +155,31 @@ const path = require("node:path");
       return result;
     });
     assert.deepEqual(groups,[[0,0],[1,0],[2,1],[3,0],[3,1],[5,2],[12,4]]);
+    const stories=await page.evaluate(()=>{
+      document.documentElement.dataset.household="3,1";
+      dom.render();
+      const f=dom.family;
+      const stories=new Set(),sizes=new Set(),leaders=new Set();
+      for(const season of ["shovel","mow","leaves","play","splash","build"]){
+        f.activity=season;
+        for(let v=0;v<18;v++){
+          const start=Math.floor(v/3)*1080+[0,302,721][v%3];
+          f.draw(start+15);
+          const plan=f.plan;
+          if(plan.cast[0].kid)throw Error("Child operating equipment");
+          if(plan.group===1)leaders.add(plan.cast[0].id);
+          sizes.add(plan.group);
+          stories.add(plan.story);
+          f.draw(start+18);
+          if(f.plan!==plan)throw Error("Story changed mid-outing");
+        }
+      }
+      return {names:[...stories],sizes:[...sizes].sort(),leaders:leaders.size};
+    });
+    assert.deepEqual(stories.sizes,[1,2,3]);
+    assert.equal(stories.leaders,2);
+    for(const name of ["birds","tea","photo","water","ball","snowballs","lawn","clear","rake","rain","sculpt"])
+      assert.ok(stories.names.includes(name),name);
     await page.evaluate(()=>{dom.family.clock=()=>84;});
     await page.emulateMedia({reducedMotion:"no-preference"});
     await page.waitForFunction(()=>dom.family.sleep && !dom.family.frame);
