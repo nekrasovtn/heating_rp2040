@@ -19,6 +19,7 @@ for item in \
   [[ -e "$item" ]] && cp -a --parents "$item" "$WORK/rootfs/"
 done
 cp -a /etc/ufw "$WORK/rootfs/etc/"
+[[ ! -d /etc/letsencrypt ]] || cp -a /etc/letsencrypt "$WORK/rootfs/etc/"
 
 {
   echo "format=1"

@@ -110,7 +110,7 @@ FCM улучшает доставку, но Android, DND и ограничени
 
 ## 9. Миграция
 
-`backup.sh` уже создаёт root-only архив базового узла: секреты, Chisel key/auth, активные конфигурации Nginx, SSH/fail2ban/UFW/sysctl, копию `infra/` и манифест. После появления PostgreSQL сценарий обязан атомарно добавлять database dump; до этого момент БД и пользовательских подписок на сервере нет.
+`backup.sh` уже создаёт root-only архив базового узла: секреты, Chisel key/auth, активные конфигурации Nginx, Let’s Encrypt и renewal hooks, SSH/fail2ban/UFW/sysctl, копию `infra/` и манифест. После появления PostgreSQL сценарий обязан атомарно добавлять database dump; до этого момент БД и пользовательских подписок на сервере нет.
 
 На новом сервере:
 

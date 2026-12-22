@@ -4,6 +4,10 @@ set -euo pipefail
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "OK: $*"; }
 
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=/dev/null
+source "$ROOT/versions.env"
+
 [[ ${EUID:-$(id -u)} -eq 0 ]] || fail "run as root"
 sshd -t
 effective_ssh="$(sshd -T)"
@@ -34,9 +38,23 @@ ok "chisel listens only on 127.0.0.1:9443"
 code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1/healthz)"
 [[ "$code" == 200 ]] || fail "nginx health endpoint returned $code"
 code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1/)"
-[[ "$code" == 404 ]] || fail "default nginx endpoint returned $code instead of 404"
+expected_root=404
+[[ -n ${CONNECT_DOMAIN:-} && -s "/etc/letsencrypt/live/$CONNECT_DOMAIN/fullchain.pem" ]] && expected_root=308
+[[ "$code" == "$expected_root" ]] || fail "default nginx endpoint returned $code instead of $expected_root"
 ok "nginx exposes no default application"
 
 [[ -s /etc/boilernaya-connect/chisel-key.pem ]] || fail "chisel key is missing"
 [[ "$(stat -c '%a' /etc/boilernaya-connect/chisel-key.pem)" == 640 ]] || fail "unexpected chisel key permissions"
 ok "persistent tunnel key is present"
+
+if [[ -n ${CONNECT_DOMAIN:-} ]]; then
+  cert="/etc/letsencrypt/live/$CONNECT_DOMAIN/fullchain.pem"
+  [[ -s "$cert" ]] || fail "TLS certificate is missing"
+  openssl x509 -checkend 86400 -noout -in "$cert" || fail "TLS certificate expires within 24 hours"
+  systemctl is-active --quiet certbot.timer || fail "certbot timer is inactive"
+  code="$(curl -sS --resolve "$CONNECT_DOMAIN:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$CONNECT_DOMAIN/healthz")"
+  [[ "$code" == 200 ]] || fail "HTTPS health endpoint returned $code"
+  headers="$(curl -sS --resolve "$CONNECT_DOMAIN:443:127.0.0.1" -o /dev/null -D - "https://$CONNECT_DOMAIN/")"
+  grep -qi '^Strict-Transport-Security: max-age=31536000' <<<"$headers" || fail "HSTS is missing"
+  ok "HTTPS certificate, renewal timer and HSTS"
+fi

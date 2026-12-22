@@ -13,7 +13,7 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 
 apt-get update
 apt-get install -y ca-certificates curl jq gzip zstd nginx fail2ban ufw \
-  docker.io docker-compose-v2 unattended-upgrades conntrack
+  docker.io docker-compose-v2 unattended-upgrades conntrack certbot
 
 systemctl enable --now docker
 
@@ -39,12 +39,30 @@ ufw allow 80/tcp comment 'Connect HTTP'
 ufw allow 443/tcp comment 'Connect HTTPS and tunnel'
 ufw --force enable
 
+install -d -m 0755 /var/www/boilernaya-connect
 install -D -m 0644 "$ROOT/nginx/connect.conf" /etc/nginx/sites-available/boilernaya-connect.conf
 ln -sfn /etc/nginx/sites-available/boilernaya-connect.conf /etc/nginx/sites-enabled/boilernaya-connect.conf
 rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx
+
+if [[ -n ${CONNECT_DOMAIN:-} ]]; then
+  [[ "$CONNECT_DOMAIN" =~ ^[a-z0-9.-]+$ ]] || { echo "Invalid CONNECT_DOMAIN" >&2; exit 1; }
+  cert_dir="/etc/letsencrypt/live/$CONNECT_DOMAIN"
+  if [[ ! -s "$cert_dir/fullchain.pem" ]]; then
+    certbot certonly --webroot --webroot-path /var/www/boilernaya-connect \
+      --domain "$CONNECT_DOMAIN" --preferred-challenges http --non-interactive \
+      --agree-tos --register-unsafely-without-email --keep-until-expiring
+  fi
+  sed "s/@CONNECT_DOMAIN@/$CONNECT_DOMAIN/g" "$ROOT/nginx/connect-tls.conf" \
+    > /etc/nginx/sites-available/boilernaya-connect.conf
+  install -D -m 0755 "$ROOT/scripts/renewal-hook.sh" \
+    /etc/letsencrypt/renewal-hooks/deploy/boilernaya-connect-nginx.sh
+  nginx -t
+  systemctl reload nginx
+  systemctl enable --now certbot.timer
+fi
 
 if ! id chisel >/dev/null 2>&1; then
   useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin chisel
