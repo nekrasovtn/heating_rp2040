@@ -39,14 +39,14 @@ const path = require("node:path");
           [{lu:t-96*3600,s:"-4"},{lu:t-48*3600,s:"2"}]};
       }};
     });
-    await page.waitForFunction(()=>dom.family?.frame && dom.garden.depth>.8);
+    await page.waitForFunction(()=>dom.family?.visible && dom.garden.depth>.8);
     await page.evaluate(()=>{
       dom.plantConfig={maps:{H:{"sensor/K1 Улица: температура":"sensor.out"}}};
       dom.render();
     });
-    await page.waitForFunction(()=>dom.garden.depth<.3 && dom.family.temp===2);
+    await page.waitForFunction(()=>dom.garden.depth<.9 && dom.family.temp===2);
     const thaw=await page.evaluate(()=>({depth:dom.garden.depth,pool:dom.garden.pool,queries}));
-    assert.ok(thaw.depth>.15 && thaw.pool>.05,JSON.stringify(thaw));
+    assert.ok(thaw.depth>.72 && thaw.pool>.05,JSON.stringify(thaw));
     assert.deepEqual(thaw.queries,["weather.local","sensor.out"]);
     const summary=page.locator(".summary");
     const shoot=async name=>{
@@ -64,12 +64,26 @@ const path = require("node:path");
       },{state,temp,depth,t,wind});
       assert.equal(activity,kind);
     };
+    const motion=await page.evaluate(()=>{
+      const f=dom.family;
+      let turn=0,steps=0,previous;
+      for(let n=0;n<8*60;n++){
+        f.draw(n/60);
+        const pose=f.moves.get(1);
+        if(!pose || pose.inside)continue;
+        if(previous)turn=Math.max(turn,Math.abs(pose.face-previous.face));
+        if(pose.walk>.6)steps++;
+        previous=pose;
+      }
+      return {turn,steps};
+    });
+    assert.ok(motion.steps>50 && motion.turn>0 && motion.turn<.35,JSON.stringify(motion));
     await page.emulateMedia({reducedMotion:"reduce"});
     await page.waitForFunction(()=>!dom.family.frame);
-    await scene("build","sunny",2,thaw.depth);
+    await scene("shovel","sunny",2,thaw.depth);
     await shoot("thaw");
     await scene("shovel","snowy",-2,.96);
-    assert.ok(await page.locator(".banks g").count()>=5);
+    assert.ok(await page.locator(".banks g[transform]").count()>=5);
     await page.evaluate(()=>dom.family.draw(25));
     assert.ok(await page.evaluate(()=>JSON.parse(localStorage.getItem(dom.garden.key)).snowman>.9));
     await shoot("snowman");
@@ -84,7 +98,7 @@ const path = require("node:path");
     await scene("leaves","partlycloudy",10,0,9);
     await shoot("leaves");
     await scene("play","sunny",5,0);
-    assert.equal(await page.locator(".banks g").count(),0);
+    assert.equal(await page.locator(".banks g[transform]").count(),0);
     await shoot("dry");
     // Reopen after two warm days with only local data and an unavailable Recorder.
     const fallback=await page.evaluate(async()=>{
@@ -98,16 +112,54 @@ const path = require("node:path");
       await new Promise(resolve=>requestAnimationFrame(resolve));
       return {temp:dom.garden.temp,depth:dom.garden.depth};
     });
-    assert.deepEqual(fallback,{temp:3,depth:0});
+    assert.ok(fallback.temp===3 && fallback.depth>.6 && fallback.depth<.75);
+    await page.evaluate(()=>{
+      dom.garden.depth=.2;
+      dom.garden.model=2;
+      localStorage.setItem(dom.garden.key,JSON.stringify(dom.garden));
+      dom.garden=null;
+      dom.render();
+    });
+    assert.ok(await page.evaluate(()=>dom.garden.depth>.7 && dom.garden.model===3));
+    await page.locator(".house-open").tap();
+    await page.locator('[data-ui="snow-cover"]').tap();
+    await page.locator('[data-ui="set-snow"][data-level="2"]').tap();
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem(dom.garden.key)).depth),.78);
+    const groups=await page.evaluate(()=>{
+      const f=dom.family;
+      const result=[];
+      for(const size of ["0,0","1,0","2,1","3,0","3,1","5,2","12,4"]){
+        document.documentElement.dataset.household=size;
+        dom.render();
+        const seen=new Set(),kids=new Set();
+        for(const start of [0,302,721,1080,2160]){
+          f.moves.clear();
+          for(const at of [.4,3.8,7.2,12,16,19,30,39,44]){
+            f.draw(start+at);
+            if(!f.count)continue;
+            for(const a of f.cast.filter(Boolean)){
+              seen.add(a.id);if(a.kid)kids.add(a.id);
+            }
+          }
+        }
+        result.push([seen.size,kids.size]);
+      }
+      f.garden.snowman=0;
+      f.draw(75);
+      if(f.next<=0 || f.c.getImageData(0,0,f.canvas.width,f.canvas.height).data.some(v=>v))throw Error("Yard should be empty");
+      return result;
+    });
+    assert.deepEqual(groups,[[0,0],[1,0],[2,1],[3,0],[3,1],[5,2],[12,4]]);
+    await page.evaluate(()=>{dom.family.clock=()=>84;});
     await page.emulateMedia({reducedMotion:"no-preference"});
-    await page.waitForFunction(()=>dom.family.frame);
+    await page.waitForFunction(()=>dom.family.sleep && !dom.family.frame);
     await page.evaluate(()=>{
       window.oldFamily=dom.family;
       dom.main.querySelector(".summary").style.display="none";
     });
-    await page.waitForFunction(()=>!dom.family.frame && !dom.family.visible);
+    await page.waitForFunction(()=>!dom.family.frame && !dom.family.sleep && !dom.family.visible);
     await page.evaluate(()=>dom.main.querySelector(".summary").style.display="");
-    await page.waitForFunction(()=>dom.family.frame);
+    await page.waitForFunction(()=>dom.family.sleep && !dom.family.frame);
     await page.evaluate(()=>dom.remove());
     assert.equal(await page.evaluate(()=>oldFamily.visible || !!dom.family),false);
     assert.deepEqual(errors,[]);

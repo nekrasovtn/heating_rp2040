@@ -128,6 +128,102 @@ class HomeActivity : Activity() {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
+    private fun household() = "${prefs.getInt("residents",3)},${prefs.getInt("kids",1)}"
+
+    private fun chooseFamily(first:Boolean=false) {
+        var total=prefs.getInt("residents",3)
+        var kids=prefs.getInt("kids",1)
+        val dialog=android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val form=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            background=rounded(bg,26)
+            setPadding(dp(20),dp(22),dp(20),dp(14))
+        }
+        fun add(view:View,gap:Int) {
+            form.addView(view,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply{topMargin=dp(gap)})
+        }
+        fun caption(value:String,size:Int,color:Int)=TextView(this).apply{
+            text=value
+            textSize=size.toFloat()
+            setTextColor(color)
+            setLineSpacing(dp(2).toFloat(),1f)
+        }
+        add(caption("МОЙ ДОМ   /   ПЕРСОНАЖИ",12,accent),0)
+        add(caption("Сколько человек живёт в доме?",25,ink),12)
+        add(caption("Так мы подберём персонажей для карточки дома. Выбор хранится только на этом телефоне.",15,muted),8)
+        val note=caption("",14,muted)
+        val updates=mutableListOf<()->Unit>()
+        fun redraw(){
+            updates.forEach { it() }
+            note.text=when {
+                total==0 -> "Дом будет без персонажей."
+                total>6 -> "Чтобы всем хватило места, жильцы будут выходить по очереди."
+                else -> "Изменить выбор можно в «Ещё → Жильцы дома»."
+            }
+        }
+        fun counter(title:String,read:()->Int,limit:()->Int,change:(Int)->Unit) {
+            val strip=LinearLayout(this).apply {
+                gravity=Gravity.CENTER_VERTICAL
+                background=rounded(panel,18)
+                setPadding(dp(14),dp(5),dp(5),dp(5))
+            }
+            strip.addView(caption(title,15,ink),LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
+            val number=caption("",19,ink).apply {
+                gravity=Gravity.CENTER
+                accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            for(delta in listOf(-1,1)){
+                val key=Button(this).apply {
+                    text=if(delta<0)"−" else "+"
+                    textSize=22f
+                    setTextColor(accent)
+                    setPadding(0,0,0,0)
+                    background=rounded(bg,15)
+                    contentDescription=title+if(delta<0)" — уменьшить" else " — увеличить"
+                    setOnClickListener{ change((read()+delta).coerceIn(0,limit()));redraw() }
+                }
+                strip.addView(key,dp(48),dp(48))
+                if(delta<0)strip.addView(number,dp(40),WRAP_CONTENT)
+                updates.add {
+                    number.text=read().toString()
+                    key.isEnabled=read()+delta in 0..limit()
+                    key.alpha=if(key.isEnabled)1f else .32f
+                }
+            }
+            add(strip,12)
+        }
+        counter("Всего",{total},{12}){total=it;kids=minOf(kids,maxOf(0,total-1))}
+        counter("Из них детей",{kids},{maxOf(0,total-1)}){kids=it}
+        add(note,12)
+        redraw()
+        add(Button(this).apply {
+            text=if(first)"Продолжить" else "Сохранить"
+            isAllCaps=false
+            textSize=16f
+            background=rounded(accent,17)
+            setTextColor(bg)
+            setOnClickListener {
+                prefs.edit().putInt("residents",total).putInt("kids",kids).apply()
+                dialog.dismiss()
+                browser?.takeIf{it.url?.substringBefore('?')?.substringBefore('#')==currentServer+Server.START}
+                    ?.evaluateJavascript("document.documentElement.dataset.household='${household()}';document.querySelector('dom-application')?.render?.()",null)
+            }
+        },20)
+        add(Button(this).apply {
+            text=if(first)"Позже" else "Отмена"
+            isAllCaps=false
+            setTextColor(muted)
+            background=rounded(bg,16)
+            setOnClickListener { dialog.dismiss() }
+        },4)
+        dialog.setContentView(ScrollView(this).apply{addView(form)})
+        dialog.window?.setBackgroundDrawable(rounded(bg,26))
+        dialog.setCanceledOnTouchOutside(!first)
+        dialog.show()
+        dialog.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(24),dp(416)),WRAP_CONTENT)
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         root.setBackgroundColor(bg)
@@ -150,6 +246,7 @@ class HomeActivity : Activity() {
             setup(Server.origin(link.getQueryParameter("server") ?: "") ?: saved.orEmpty())
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
         else if (saved != null) openHome(route(saved)) else setup("")
+        if(saved==null && !prefs.contains("residents"))chooseFamily(first=true)
     }
 
     private fun clearPage() {
@@ -362,7 +459,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.5",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.6",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -420,7 +517,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.5.5"
+            userAgentString += " BoilernayaAndroid/0.5.6"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
@@ -458,6 +555,12 @@ class HomeActivity : Activity() {
                     if(req.isForMainFrame) Toast.makeText(this@HomeActivity,"Переход на другой сервер заблокирован",Toast.LENGTH_LONG).show()
                     return true
                 }
+                if(req.isForMainFrame && req.url.path==Server.PATH+"family"){
+                    view.post {
+                        if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START)chooseFamily()
+                    }
+                    return true
+                }
                 if(req.isForMainFrame && req.url.path==Server.PATH+"settings") {
                     view.post { if(browser===view) setup(prefs.getString("origin",server).orEmpty()) }
                     return true
@@ -471,7 +574,12 @@ class HomeActivity : Activity() {
                 if (!path.startsWith(Server.PATH)) return null
                 val name=path.removePrefix(Server.PATH)
                 val mime=assetsByName[name] ?: return blocked()
-                val stream=try { assets.open(name) } catch (_: java.io.IOException) { return blocked() }
+                val stream=try {
+                    val asset=assets.open(name)
+                    if(name=="index.html" && req.isForMainFrame)asset.bufferedReader().use {
+                        it.readText().replaceFirst("<html ","<html data-household=\"${household()}\" ").byteInputStream()
+                    } else asset
+                } catch (_: java.io.IOException) { return blocked() }
                 return WebResourceResponse(mime,if(mime.startsWith("text/")) "utf-8" else null,
                     200,"OK",mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),stream)
             }

@@ -11,19 +11,20 @@ function weatherSample(state,a={}){
 }
 const gardenHour=3600000;
 function advanceWeather(g,to){
-  const h=clamp((to-g.at)/gardenHour,0,120);
+  const h=clamp((to-g.at)/gardenHour,0,168);
   if(!h)return;
   const temp=g.temp??0,sun=g.state==="sunny";
   const snow=g.state.startsWith("snow"),rain=/rain|pouring/.test(g.state);
   // Warm sleet cannot replenish the snowpack faster than it thaws.
   const rate=snow?clamp((2-temp)/2,0,1)*(rain?.06:.16):0;
-  const melt=Math.max(0,temp)*.0055*(sun?1.32:1)+(rain && temp>=0?.018:0);
-  const old=g.depth,k=rate+.0025;
+  // About 4% of a full pack per positive degree-day. Rain accelerates runoff.
+  const melt=Math.max(0,temp)*.00145*(sun?1.17:1)+(rain && temp>=0?.009:0);
+  const old=g.depth,k=rate+.0006;
   g.depth=clamp(old+((rate-melt)/k-old)*(-Math.expm1(-k*h)),0,1);
   if(g.snowman && g.depth<.12)g.snowman=0;
   // Separate drying after the last of the snow has melted from active run-off.
   const dry=(sun?.82:.095)+g.wind*.015+Math.max(0,temp)*.009;
-  const source=rain?.68:melt*7;
+  const source=rain?.68:melt*22;
   const wet=rain || g.depth>0?h:old && melt>rate?clamp(Math.log1p(k*old/(melt-rate))/k,0,h):0;
   const equilibrium=source/(source+dry);
   g.pool=clamp((equilibrium+(g.pool-equilibrium)*Math.exp(-(source+dry)*wet))*Math.exp(-dry*(h-wet)),0,1);
@@ -50,7 +51,7 @@ async function replayWeather(app,g,id,outdoor,replay){
   if(g!==app.garden || replay!==app.gardenReplay || replay.outdoor!==outdoor)return;
   if(!conditions.length && !temperatures.length)return;
   // Never extrapolate today's precipitation over days with no history.
-  if(!base.saved)past.state="";
+  if(!base.saved || replay.upgrading)past.state="";
   const unit=app.h.states[outdoor]?.attributes?.unit_of_measurement;
   let wi=0,ti=0,measured=null,forecast=past.temp;
   const stamp=r=>r?Number(r.lu??r.lc)*1000:Infinity;
@@ -72,7 +73,10 @@ async function replayWeather(app,g,id,outdoor,replay){
   }
   advanceWeather(past,to);
   if(!past.snowman && base.snowman)g.snowman=0;
-  g.depth=past.depth;
+  // On migration the replay can miss the preceding storm. Keep the corrected
+  // local estimate if the recorder has no evidence of that snowfall.
+  if(replay.upgrading)replay.floor??=g.depth;
+  g.depth=Math.max(replay.floor??0,past.depth);
   g.pool=past.pool;
   saveGarden(g);
   app.refresh();
@@ -82,21 +86,27 @@ function landscape(app,id,outdoor){
   const sample=available(s)?weatherSample(s.state,s.attributes):{wind:0,temp:null,state:""};
   if(numeric(probe))sample.temp=degreesC(probe.state,probe.attributes?.unit_of_measurement)??sample.temp;
   const key=app.alertKey+".garden."+(id||outdoor||"local");
-  let from;
+  let from,upgrading=false;
   if(app.garden?.key!==key){
     let prev;
     try{prev=JSON.parse(localStorage.getItem(key));}catch{}
     const valid=prev && typeof prev.state==="string" && [prev.at,prev.depth,prev.wind,prev.pool].every(Number.isFinite) && prev.at<=now;
     app.gardenReplay=null;
     app.garden=valid?{...prev,key}:{...sample,key,depth:0,pool:0,at:now};
-    // Reconstruct recent thaws once when upgrading from the old binary snow cover.
-    if(!valid || prev.model!==2)from=now-96*gardenHour;
-    app.garden.model=2;
+    upgrading=valid && prev.model!==3;
+    if(!valid || upgrading)from=now-168*gardenHour;
+    // v2 removed roughly four times too much in a thaw. Only infer a winter
+    // base where there is still snow and the stored estimate is recent.
+    if(upgrading && prev.depth>0 && now-prev.at<168*gardenHour &&
+        [11,0,1].includes(new Date(now).getMonth()) && (sample.temp??0)<6){
+      app.garden.depth=Math.max(prev.depth,.68+.28*prev.depth);
+    }
+    app.garden.model=3;
   }
   const g=app.garden;
-  if(now-g.at>2*gardenHour)from=Math.max(now-120*gardenHour,g.at);
+  if(from==null && now-g.at>2*gardenHour)from=Math.max(now-168*gardenHour,g.at);
   if(from!=null && app.h.callWS && (id || outdoor)){
-    app.gardenReplay={base:{...g},from,to:now};
+    app.gardenReplay={base:{...g},from,to:now,upgrading};
     void replayWeather(app,g,id,outdoor,app.gardenReplay);
   }else if(app.gardenReplay){
     // The Boilernaya sensor mapping can arrive after the initial HA states.
@@ -107,7 +117,7 @@ function landscape(app,id,outdoor){
   if(from!=null)Object.assign(g,sample);
   advanceWeather(g,now);
   Object.assign(g,sample);
-  if(changed || !g.saved || now-g.saved>300000)saveGarden(g);
+  if(upgrading || changed || !g.saved || now-g.saved>300000)saveGarden(g);
   return {wind:g.wind,temp:g.temp,depth:Math.round(g.depth*1000)/1000,pool:Math.round(g.pool*100)/100};
 }
 // Snow shrinks toward the shaded edges, revealing gravel, grass and thaw pools.
@@ -121,11 +131,16 @@ function frontGarden(depth,pool,season,night,grassColor){
        <path d="M0-1Q4-27 27-29Q43-49 63-31C77-23 91-31 100-5Q90-12 72-8Q49-17 30-7Q13-13 0-1" fill="${snow}"/>
        <path d="M15-19Q33-32 48-23M61-19Q70-22 81-16" stroke="${shade}" opacity=".72" stroke-width="2.2" fill="none"/></g>`;
   };
-  const cover=clamp(depth*1.35,0,1);
+  const cover=clamp(depth*1.12,0,1);
+  const patches=clamp((.97-depth)*3.5,0,1)*clamp((depth-.25)*3,0,1);
   const grass=[251,282,304,339,573,609,651,680].map((x,i)=>`<path transform="translate(${x} ${293+17*(i%3)}) scale(${1-cover*.8})"
     d="M-14 0Q-16-16-4-7L-10-19 1-9 5-23 9-9Q22-22 15-1Z" fill="${season===0?"#685d43":"#395d45"}"/>`).join("");
   return `<path fill="${grassColor}" d="M0 248 Q206 204 369 297L221 338H0ZM490 338Q522 272 720 265V338Z"/>
     <path d="M0 261Q211 219 380 289L255 338H0ZM457 338Q542 275 720 261V338Z" fill="${shade}" opacity="${clamp((depth-.18)*1.8,0,1)}"/>
+    <g fill="${grassColor}" opacity="${patches}">
+      <path d="M253 327q34-30 70-12t-8 15q-33-8-62-3M520 318q4-28 37-27t-5 25Z"/>
+      <ellipse cx="648" cy="331" rx="33" ry="7"/>
+    </g>
     ${grass}
     <g class="banks">
       ${bank(702,304,186,55,cover,-1)}${bank(174,301,199,62,depth)}
@@ -133,6 +148,10 @@ function frontGarden(depth,pool,season,night,grassColor){
       ${bank(689,328,163,28,clamp(depth*1.65,0,1),-1)}
       ${bank(368,303,56,11,clamp((depth-.38)*2,0,1))}
       ${bank(542,299,48,13,clamp((depth-.2)*1.5,0,1),-1)}
+      <g fill="${grassColor}" opacity="${patches}">
+        <path d="M283 324q8-11 20-9t17 8q-8 5-15 2t-22-1M590 327q8-16 24-9t21 10q-24-5-45-1"/>
+        <ellipse cx="344" cy="298" rx="13" ry="4"/>
+      </g>
     </g>
     ${pool>.005?`<g class="melt-pools" fill="${night?"#6584a5":"#87c5dc"}" stroke="#e4f6ff" stroke-width="2">
       <g transform="translate(406 310) scale(${Math.sqrt(pool)})">

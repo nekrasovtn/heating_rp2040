@@ -10,7 +10,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.5.5",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.5.6",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -32,7 +32,9 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         if(url.pathname==="/.well-known/oauth-authorization-server")return route.fulfill({json:{code_challenge_methods_supported:["S256"]}});
         if(url.pathname.startsWith("/boilernaya-android/")){
           const name=url.pathname.split("/").pop();
-          return route.fulfill({body:get(name),contentType:types[name.split(".").pop()]||"text/plain"});
+          const bytes=get(name);
+          const body=name==="index.html"?bytes.toString().replace("<html ",'<html data-household="4,2" '):bytes;
+          return route.fulfill({body,contentType:types[name.split(".").pop()]||"text/plain"});
         }
         return route.abort();
       });
@@ -123,11 +125,16 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await page.reload();
       await page.locator('[data-widget="light.lamp"]').waitFor();
       assert.equal(logins,1);
+      assert.deepEqual(await page.evaluate(()=>{
+        const f=document.querySelector("dom-application").family;
+        return [f.count,f.children];
+      }),[4,2]);
       await page.locator('[data-widget="light.lamp"] [data-service]').first().tap();
       await page.waitForTimeout(100);
       assert.equal(commands.at(-1)?.domain,"light");
       await page.locator('[data-page="settings"]').tap();
       await page.locator('[data-ui="server"]').waitFor();
+      await page.locator('[data-ui="family"]').waitFor();
       assert.equal(await page.locator('[data-ui="install"]').count(),0);
       await page.locator('[data-ui="licenses"]').tap();
       await page.locator("dialog").waitFor();

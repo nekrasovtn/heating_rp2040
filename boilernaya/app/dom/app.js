@@ -852,7 +852,8 @@ class DomApplication extends HTMLElement {
   }
   settings(){
     return `<div class="settings">
-      ${nativeHome?`<button data-ui="server">${icon("home")} Сеть и адреса HA</button>
+      ${nativeHome?`<button data-ui="family">${icon("home")} Жильцы дома</button>
+      <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
       <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
         `<button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>`}
       ${this.h.user?.is_admin?`<button data-ui="service">${icon("service")} Сервисные настройки</button>
@@ -973,7 +974,7 @@ class DomApplication extends HTMLElement {
         <span>Листайте ↔</span></div>`:""}</section>`;
   }
   showSummary(update=false){
-    if(!update)this.showSheet("summary","Состояние дома",`${this.canEdit?'<button data-ui="facts-edit">Настроить датчики дома</button>':""}<div class="house-report"></div>`);
+    if(!update)this.showSheet("summary","Состояние дома",`${this.canEdit?'<button data-ui="facts-edit">Настроить датчики дома</button>':""}<button data-ui="snow-cover">Уточнить снег во дворе</button><div class="house-report"></div>`);
     const root=this.sheet.querySelector(".house-report");
     if(!root)return;
     const groups=new Map();
@@ -2003,6 +2004,21 @@ class DomApplication extends HTMLElement {
     }
     if(button.dataset.plant && !this.draft)return this.showEquipment(button.dataset.plant);
     if(ui==="summary" && !this.draft)return this.showSummary();
+    if(ui==="snow-cover" && this.garden){
+      return this.showSheet("snow-cover","Снег во дворе",`<p>Как выглядит двор сейчас? Дальше снег будет меняться по погоде.</p>
+        ${["Снега нет","Остались островки","Местами проталины","Глубокий снег"].map((label,i)=>
+          `<button data-ui="set-snow" data-level="${i}">${label}</button>`).join("")}`);
+    }
+    if(ui==="set-snow" && this.garden){
+      const depth=[0,.22,.78,1][Number(button.dataset.level)];
+      if(depth==null)return;
+      this.gardenReplay=null;
+      Object.assign(this.garden,{depth,at:Date.now(),snowman:depth?this.garden.snowman:0});
+      saveGarden(this.garden);
+      this.sheet.close();
+      this.render();
+      return;
+    }
     if(button.dataset.reading && !this.draft && (["summary","equipment","device"].includes(this.modal)||this.view==="plant" || button.classList.contains("zone-graph"))){
       if(this.modal==="summary")this.fromSummary=true;
       if(this.modal==="device")this.parentDevice=this.inspectId;
@@ -2013,6 +2029,7 @@ class DomApplication extends HTMLElement {
     if(button.dataset.period){this.period=+button.dataset.period;this.inspect(this.inspectId,true);return this.loadHistory();}
     if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
+    if(ui==="family" && nativeHome)return location.assign("./family");
     if(ui==="server" && nativeHome)return location.assign("./settings");
     if(ui==="licenses" && nativeHome){
       const files=["THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt"];
