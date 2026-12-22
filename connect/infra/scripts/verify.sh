@@ -26,7 +26,20 @@ systemctl is-active --quiet nginx || fail "nginx is inactive"
 systemctl is-active --quiet fail2ban || fail "fail2ban is inactive"
 systemctl is-active --quiet docker || fail "docker is inactive"
 systemctl is-active --quiet boilernaya-chisel || fail "chisel is inactive"
+systemctl is-active --quiet boilernaya-connect-api || fail "Connect API is inactive"
+systemctl is-active --quiet boilernaya-connect-reconcile || fail "Connect reconciler is inactive"
+docker compose --env-file /etc/boilernaya-connect/connect.env -f "$ROOT/docker-compose.yml" \
+  exec -T postgres pg_isready -U connect -d connect >/dev/null || fail "PostgreSQL is not ready"
 ok "required services are active"
+
+# A restarted systemd service can be active before Uvicorn binds its socket.
+for attempt in {1..30}; do
+  code="$(curl -sS -H "Host: $CONNECT_DOMAIN" -o /dev/null -w '%{http_code}' \
+    http://127.0.0.1:8080/connect/api/v1/health 2>/dev/null || true)"
+  [[ "$code" == 200 ]] && break
+  [[ $attempt -lt 30 ]] || fail "Connect API did not become healthy"
+  sleep 1
+done
 
 listeners="$(ss -ltn)"
 grep -q '127.0.0.1:9443' <<<"$listeners" || fail "chisel is not listening on loopback"
@@ -34,6 +47,14 @@ if grep -Eq '(^|[[:space:]])(0\.0\.0\.0|\[::\]|:::|\*):9443[[:space:]]' <<<"$lis
   fail "chisel is publicly exposed"
 fi
 ok "chisel listens only on 127.0.0.1:9443"
+grep -q '127.0.0.1:8080' <<<"$listeners" || fail "Connect API is not listening on loopback"
+grep -q '127.0.0.1:5432' <<<"$listeners" || fail "PostgreSQL is not listening on loopback"
+if grep -Eq '(^|[[:space:]])(0\.0\.0\.0|\[::\]|:::|\*):(8080|5432)[[:space:]]' <<<"$listeners"; then
+  fail "API or PostgreSQL is publicly exposed"
+fi
+code="$(curl -sS -H "Host: $CONNECT_DOMAIN" -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/connect/api/v1/health)"
+[[ "$code" == 200 ]] || fail "Connect API health returned $code"
+ok "API and PostgreSQL listen only on loopback"
 
 code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1/healthz)"
 [[ "$code" == 200 ]] || fail "nginx health endpoint returned $code"
@@ -56,5 +77,7 @@ if [[ -n ${CONNECT_DOMAIN:-} ]]; then
   [[ "$code" == 200 ]] || fail "HTTPS health endpoint returned $code"
   headers="$(curl -sS --resolve "$CONNECT_DOMAIN:443:127.0.0.1" -o /dev/null -D - "https://$CONNECT_DOMAIN/")"
   grep -qi '^Strict-Transport-Security: max-age=31536000' <<<"$headers" || fail "HSTS is missing"
+  code="$(curl -sS --resolve "$CONNECT_DOMAIN:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$CONNECT_DOMAIN/connect/admin/login")"
+  [[ "$code" == 200 ]] || fail "Connect admin login returned $code"
   ok "HTTPS certificate, renewal timer and HSTS"
 fi

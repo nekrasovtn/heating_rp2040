@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Вход — Бойлерная Connect{% endblock %}
+{% block content %}
+<section class="login-shell">
+  <div class="login-intro">
+    <span class="brand-mark large" aria-hidden="true">Б</span>
+    <p class="overline">Управление сервером</p>
+    <h1>Бойлерная Connect</h1>
+    <p>Дома, подписки и удалённый доступ — в одном защищённом интерфейсе.</p>
+  </div>
+  <form class="login-form" method="post" action="/connect/admin/login">
+    <h2>Вход администратора</h2>
+    {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+    <label>Логин<input name="username" type="text" autocomplete="username" required maxlength="32" autofocus></label>
+    <label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+    <label>Код двухфакторной защиты<input name="totp" type="text" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required minlength="6" maxlength="6"></label>
+    <button class="button-primary" type="submit">Войти</button>
+  </form>
+</section>
+{% endblock %}

@@ -13,7 +13,7 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 
 apt-get update
 apt-get install -y ca-certificates curl jq gzip zstd nginx fail2ban ufw \
-  docker.io docker-compose-v2 unattended-upgrades conntrack certbot
+  docker.io docker-compose-v2 unattended-upgrades conntrack certbot python3-venv
 
 systemctl enable --now docker
 
@@ -40,6 +40,10 @@ ufw allow 443/tcp comment 'Connect HTTPS and tunnel'
 ufw --force enable
 
 install -d -m 0755 /var/www/boilernaya-connect
+install -D -m 0644 "$ROOT/nginx/connect-runtime.conf" /etc/nginx/conf.d/connect-runtime.conf
+if [[ ! -s /etc/nginx/conf.d/connect-homes.conf ]]; then
+  install -D -m 0644 "$ROOT/nginx/connect-homes.conf" /etc/nginx/conf.d/connect-homes.conf
+fi
 install -D -m 0644 "$ROOT/nginx/connect.conf" /etc/nginx/sites-available/boilernaya-connect.conf
 ln -sfn /etc/nginx/sites-available/boilernaya-connect.conf /etc/nginx/sites-enabled/boilernaya-connect.conf
 rm -f /etc/nginx/sites-enabled/default
@@ -96,9 +100,77 @@ chown root:chisel /etc/boilernaya-connect/chisel-key.pem /etc/boilernaya-connect
 chmod 0640 /etc/boilernaya-connect/chisel-key.pem /etc/boilernaya-connect/users.json
 
 install -D -m 0644 "$ROOT/systemd/chisel.service" /etc/systemd/system/boilernaya-chisel.service
+install -D -m 0644 "$ROOT/systemd/api.service" /etc/systemd/system/boilernaya-connect-api.service
+install -D -m 0644 "$ROOT/systemd/reconcile.service" /etc/systemd/system/boilernaya-connect-reconcile.service
 systemctl daemon-reload
 systemctl enable --now boilernaya-chisel
 systemctl restart boilernaya-chisel
+
+SERVER="$ROOT/../server"
+[[ -d "$SERVER/app" && -d "$SERVER/migrations" ]] || { echo "Connect server sources are missing" >&2; exit 1; }
+if ! id connect >/dev/null 2>&1; then
+  useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin connect
+fi
+install -d -o root -g connect -m 0750 /var/lib/boilernaya-connect
+install -d -o connect -g connect -m 0750 /var/lib/boilernaya-connect/outbox
+chown -R root:connect "$SERVER"
+
+if [[ ! -x /opt/boilernaya-connect/venv/bin/python ]]; then
+  python3 -m venv /opt/boilernaya-connect/venv
+fi
+requirements="$SERVER/requirements.lock"
+[[ -s "$requirements" ]] || requirements="$SERVER/requirements.txt"
+/opt/boilernaya-connect/venv/bin/pip install --disable-pip-version-check --no-cache-dir -r "$requirements"
+
+target_domain="$CONNECT_DOMAIN"
+target_node="$CONNECT_NODE"
+if [[ -s /etc/boilernaya-connect/connect.env ]]; then
+  set -a
+  source /etc/boilernaya-connect/connect.env
+  set +a
+fi
+CONNECT_DOMAIN="$target_domain"
+CONNECT_NODE="$target_node"
+: "${CONNECT_DB_PASSWORD:=$(openssl rand -hex 32)}"
+: "${CONNECT_LEASE_KEY:=$(openssl rand 32 | base64 -w0)}"
+CONNECT_DATABASE_URL="postgresql://connect:$CONNECT_DB_PASSWORD@127.0.0.1:5432/connect"
+# Chisel uses its own PEM encoding; the canonical SHA-256 fingerprint is
+# emitted by the running server and is safe to read from its journal.
+fingerprint="$(journalctl -u boilernaya-chisel --no-pager -o cat \
+  | sed -n 's/.*server: Fingerprint \([A-Za-z0-9+\/=]\{44\}\)$/\1/p' \
+  | tail -n 1)"
+[[ ${#fingerprint} -eq 44 ]] || { echo "Chisel fingerprint is missing or malformed" >&2; exit 1; }
+[[ "$(printf '%s' "$fingerprint" | base64 -d 2>/dev/null | wc -c)" -eq 32 ]] \
+  || { echo "Chisel fingerprint is not a SHA-256 value" >&2; exit 1; }
+CONNECT_CHISEL_FINGERPRINT="$fingerprint"
+CONNECT_OUTBOX=/var/lib/boilernaya-connect/outbox
+umask 0077
+cat > /etc/boilernaya-connect/connect.env <<EOF
+CONNECT_DB_PASSWORD=$CONNECT_DB_PASSWORD
+CONNECT_DATABASE_URL=$CONNECT_DATABASE_URL
+CONNECT_DOMAIN=$CONNECT_DOMAIN
+CONNECT_NODE=$CONNECT_NODE
+CONNECT_LEASE_KEY=$CONNECT_LEASE_KEY
+CONNECT_CHISEL_FINGERPRINT=$CONNECT_CHISEL_FINGERPRINT
+CONNECT_OUTBOX=$CONNECT_OUTBOX
+EOF
+chown root:connect /etc/boilernaya-connect/connect.env
+chmod 0640 /etc/boilernaya-connect/connect.env
+
+export COMPOSE_FILE="$ROOT/docker-compose.yml"
+docker compose --env-file /etc/boilernaya-connect/connect.env -f "$COMPOSE_FILE" up -d --wait postgres
+"$ROOT/scripts/admin.sh" migrate
+systemctl enable --now boilernaya-connect-api
+systemctl restart boilernaya-connect-api
+for attempt in {1..30}; do
+  if curl -fsS -H "Host: $CONNECT_DOMAIN" http://127.0.0.1:8080/connect/api/v1/health >/dev/null; then
+    break
+  fi
+  [[ $attempt -lt 30 ]] || { echo "Connect API did not become healthy" >&2; exit 1; }
+  sleep 1
+done
+systemctl enable --now boilernaya-connect-reconcile
+systemctl restart boilernaya-connect-reconcile
 
 systemctl enable --now unattended-upgrades
 "$ROOT/scripts/verify.sh"

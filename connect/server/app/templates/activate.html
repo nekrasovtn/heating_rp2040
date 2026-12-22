@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Активация Connect{% endblock %}
+{% block content %}
+<section class="public-activation">
+  <span class="brand-mark large" aria-hidden="true">Б</span>
+  <p class="overline">Бойлерная Connect</p>
+  <h1>Подключение дома</h1>
+  <p>Откройте одноразовый код в приложении «Бойлерная». Код не содержит пароля от Home Assistant.</p>
+  <a class="button-primary" href="{{ deep_link }}">Открыть в приложении</a>
+  <label>Код активации<div class="copy-row"><input id="activation-code" readonly value="{{ code }}"><button class="button-secondary" type="button" data-copy-target="activation-code">Копировать</button></div></label>
+  <p class="muted">Если приложение не открылось, установите или обновите «Мой дом», затем повторите сканирование.</p>
+</section>
+{% endblock %}
