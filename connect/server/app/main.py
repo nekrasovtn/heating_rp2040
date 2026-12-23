@@ -80,7 +80,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path = request.url.path
         if request.method == "POST" and path.startswith("/connect/admin/"):
             origin = request.headers.get("origin", "")
-            if origin != config.public_url:
+            fetch_site = request.headers.get("sec-fetch-site", "").lower()
+            # Некоторые мобильные браузеры не отправляют Origin даже для same-origin форм.
+            # Неверный Origin всегда запрещён; остальные действия дополнительно требуют
+            # SameSite admin session и действительный CSRF token, login — пароль и TOTP.
+            if origin and origin != config.public_url:
+                return JSONResponse(status_code=403, content={"detail": "invalid_origin"})
+            if not origin and fetch_site not in {"", "same-origin", "none"}:
                 return JSONResponse(status_code=403, content={"detail": "invalid_origin"})
         if request.method == "POST" and path == "/connect/api/v1/homes/activate":
             if not limiter.allow("activation", request_ip(request), 10):
