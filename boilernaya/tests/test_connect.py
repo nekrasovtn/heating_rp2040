@@ -65,6 +65,50 @@ class ConfigurationTests(unittest.TestCase):
             connect.update_proxy_configuration("http:\n  use_x_forwarded_for: true\n  trusted_proxies: [10.0.0.1]\n")
 
 
+class ModernHTTPTests(unittest.TestCase):
+    def test_migrate_yaml_and_preserve_ui_settings(self):
+        original, _ = connect.update_proxy_configuration("homeassistant:\n  name: Home\n")
+        stable = {
+            "server_port": 8123,
+            "ssl_certificate": "/ssl/fullchain.pem",
+            "cors_allowed_origins": ["https://example.ru"],
+            "use_x_forwarded_for": True,
+            "trusted_proxies": ["127.0.0.1/32"],
+            "created_at": "2026-12-23T00:00:00+00:00",
+        }
+
+        class HA:
+            def __init__(self):
+                self.pending = None
+
+            async def call(self, _message):
+                return {"stable": stable, "pending": self.pending}
+
+            async def rest(self, *_args):
+                return {"result": "valid"}
+
+        with tempfile.TemporaryDirectory() as folder:
+            configuration = Path(folder) / "configuration.yaml"
+            configuration.write_text(original, encoding="utf-8")
+            ha = HA()
+            manager = connect.ConnectManager(ha, str(Path(folder) / "connect.json"), str(configuration))
+            preparation = asyncio.run(manager._prepare_ha())
+            self.assertEqual(preparation["mode"], "websocket")
+            self.assertFalse(preparation["http_changed"])
+            self.assertEqual(preparation["http_desired"]["server_port"], 8123)
+            self.assertEqual(preparation["http_desired"]["ssl_certificate"], "/ssl/fullchain.pem")
+            self.assertNotIn("created_at", preparation["http_desired"])
+            self.assertEqual(configuration.read_text(encoding="utf-8"), "homeassistant:\n  name: Home\n")
+            removed = connect._without_connect_proxy(preparation["http_desired"], True, True)
+            self.assertEqual(removed["trusted_proxies"], [])
+            self.assertFalse(removed["use_x_forwarded_for"])
+
+            configuration.write_text(original, encoding="utf-8")
+            ha.pending = {**stable, "error": "not_promoted"}
+            preparation = asyncio.run(manager._prepare_ha())
+            self.assertTrue(preparation["http_changed"])  # Очищается откатившийся импорт YAML.
+
+
 class ChiselInstallTests(unittest.TestCase):
     def test_verified_runtime_install(self):
         binary = b"\x7fELF" + b"test-chisel" * 200

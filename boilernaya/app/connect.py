@@ -227,6 +227,43 @@ def update_proxy_configuration(text: str) -> tuple[str, bool]:
     return result, result != text
 
 
+def _clean_http_config(config: dict) -> dict:
+    if not isinstance(config, dict):
+        raise ConnectError("Home Assistant вернул неверные настройки HTTP", 502)
+    return {key: value for key, value in config.items() if key not in {"created_at", "error", "error_message"}}
+
+
+def _connect_proxy_config(stable: dict, previously_managed: bool = False) -> tuple[dict, bool, bool]:
+    """Добавляет только loopback, сохраняя полную UI-конфигурацию HTTP."""
+    desired = dict(stable)
+    proxies = list(stable.get("trusted_proxies") or [])
+    try:
+        covered = any(ipaddress.ip_address("127.0.0.1") in ipaddress.ip_network(item) for item in proxies)
+    except ValueError as exc:
+        raise ConnectError("Home Assistant вернул неверный список доверенных прокси", 502) from exc
+    added = previously_managed or not covered
+    enabled_forwarded = previously_managed or stable.get("use_x_forwarded_for") is not True
+    if not covered:
+        proxies.append("127.0.0.1/32")
+    desired["trusted_proxies"] = proxies
+    desired["use_x_forwarded_for"] = True
+    return desired, added, enabled_forwarded
+
+
+def _without_connect_proxy(stable: dict, added: bool, enabled_forwarded: bool) -> dict:
+    desired = dict(stable)
+    proxies = list(stable.get("trusted_proxies") or [])
+    if added:
+        try:
+            proxies = [item for item in proxies if ipaddress.ip_network(item) != ipaddress.ip_network("127.0.0.1/32")]
+        except ValueError as exc:
+            raise ConnectError("Home Assistant вернул неверный список доверенных прокси", 502) from exc
+    desired["trusted_proxies"] = proxies
+    if enabled_forwarded and not proxies:
+        desired["use_x_forwarded_for"] = False
+    return desired
+
+
 def _validate_tunnel(tunnel: dict, home_id: str, access_token: str, origin: str) -> dict:
     if not isinstance(tunnel, dict):
         raise ConnectError("Сервер не вернул параметры туннеля")
@@ -287,6 +324,8 @@ class ConnectManager:
         self._process: asyncio.subprocess.Process | None = None
         self._lease_task: asyncio.Task | None = None
         self._tunnel_task: asyncio.Task | None = None
+        self._migration_task: asyncio.Task | None = None
+        self._http_confirmation_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._stopping = False
         self._runtime_error = ""
@@ -414,6 +453,7 @@ class ConnectManager:
             "next_lease_at": state.get("next_lease_at") if enabled else None,
             "lease_expires_at": iso(datetime.fromtimestamp(payload["expires_at"], timezone.utc)) if enabled and isinstance(payload.get("expires_at"), int) else None,
             "restart_required": bool(enabled and state.get("restart_required")),
+            "http_confirmation_required": bool(enabled and state.get("http_confirmation_required")),
             "last_error": self._runtime_error or (state.get("last_error") if enabled else ""),
             "cleanup_required": bool(state.get("cleanup_required")),
             "chisel_available": bool(self._chisel_path()),
@@ -423,6 +463,10 @@ class ConnectManager:
         self._stopping = False
         if self._state.get("enabled"):
             self._start_runtime()
+            if not self._state.get("http_mode"):
+                self._migration_task = asyncio.create_task(self._migrate_ha(), name="boilernaya-connect-http-migration")
+            if self._state.get("http_confirmation_required") and self._state.get("http_desired"):
+                self._schedule_http_confirmation(self._state["http_desired"])
 
     def _start_runtime(self) -> None:
         if not self._lease_task or self._lease_task.done():
@@ -442,6 +486,12 @@ class ConnectManager:
 
     async def stop(self) -> None:
         self._stopping = True
+        tasks = [task for task in (self._migration_task, self._http_confirmation_task) if task]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._migration_task = self._http_confirmation_task = None
         await self._stop_runtime()
 
     async def _stop_process(self) -> None:
@@ -506,7 +556,10 @@ class ConnectManager:
         mode = stat.S_IMODE(self.configuration_path.stat().st_mode) if self.configuration_path.exists() else 0o644
         fd, temporary = tempfile.mkstemp(prefix=".configuration-connect-", dir=self.configuration_path.parent)
         try:
-            os.fchmod(fd, mode)
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, mode)
+            else:
+                os.chmod(temporary, mode)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text)
                 handle.flush()
@@ -523,22 +576,145 @@ class ConnectManager:
         if (result or {}).get("result") != "valid":
             raise ConnectError("Проверка configuration.yaml не прошла: " + str((result or {}).get("errors") or "неизвестная ошибка"))
 
-    async def _prepare_ha(self) -> tuple[str | None, bool]:
+    async def _read_http_config(self) -> dict | None:
+        """Возвращает UI-настройки HTTP либо None на HA старше 2026.8."""
         try:
-            original = self.configuration_path.read_text(encoding="utf-8") if self.configuration_path.exists() else ""
-            updated, changed = update_proxy_configuration(original)
-            if changed:
+            result = await self.ha.call({"type": "http/config"})
+        except Exception as exc:
+            code = str(getattr(exc, "code", ""))
+            message = str(exc).lower()
+            if code == "unknown_command" or "unknown command" in message or "unknown_command" in message:
+                return None
+            raise ConnectError("Не удалось прочитать сетевые настройки Home Assistant") from exc
+        if not isinstance(result, dict) or not isinstance(result.get("stable"), dict):
+            raise ConnectError("Home Assistant вернул неверные сетевые настройки", 502)
+        return result
+
+    def _store_http_preparation(self, preparation: dict) -> None:
+        changed = preparation["http_changed"]
+        self._state.update({
+            "http_mode": preparation["mode"],
+            "http_added_loopback": preparation["added_loopback"],
+            "http_enabled_forwarded": preparation["enabled_forwarded"],
+            "http_desired": preparation["http_desired"] if changed else None,
+            "http_confirmation_required": False,
+            "restart_required": preparation["yaml_changed"] and (preparation["mode"] == "yaml" or not changed),
+        })
+
+    async def _apply_ha(self, preparation: dict) -> None:
+        if preparation["mode"] != "websocket" or not preparation["http_changed"]:
+            return
+        desired = preparation["http_desired"]
+        await self.ha.call({"type": "http/config/configure", "config": desired}, timeout=30)
+        self._state["http_confirmation_required"] = True
+        self._save()
+        self._schedule_http_confirmation(desired)
+
+    async def _migrate_ha_locked(self) -> None:
+        if not self._state.get("enabled") or self._state.get("http_mode"):
+            return
+        preparation = await self._prepare_ha()
+        self._store_http_preparation(preparation)
+        self._save()
+        await self._apply_ha(preparation)
+
+    async def _migrate_ha(self) -> None:
+        async with self._lock:
+            try:
+                await self._migrate_ha_locked()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOG.warning("Миграция сетевых настроек Connect отложена: %s", exc)
+                self._state["last_error"] = str(exc) if isinstance(exc, ConnectError) else "Не удалось обновить сетевые настройки HA. Нажмите «Проверить сейчас»"
+                try:
+                    self._save()
+                except OSError:
+                    LOG.exception("Не удалось сохранить состояние миграции Connect")
+
+    def _schedule_http_confirmation(self, desired: dict) -> None:
+        if self._http_confirmation_task and not self._http_confirmation_task.done():
+            self._http_confirmation_task.cancel()
+        self._http_confirmation_task = asyncio.create_task(self._confirm_http_config(desired), name="boilernaya-connect-http-confirm")
+
+    async def _confirm_http_config(self, desired: dict) -> None:
+        await asyncio.sleep(3)
+        deadline = time.monotonic() + 240
+        last_error = "Home Assistant ещё перезапускается"
+        while time.monotonic() < deadline and not self._stopping:
+            try:
+                current = await self._read_http_config()
+                if current is None:
+                    return
+                pending = current.get("pending")
+                if pending is None:
+                    if _clean_http_config(current["stable"]) != desired:
+                        raise ConnectError("Home Assistant не применил настройки прокси Connect", 409)
+                else:
+                    if _clean_http_config(pending) != desired or pending.get("error"):
+                        raise ConnectError("В Home Assistant изменились ожидающие сетевые настройки; подтвердите их вручную", 409)
+                    await self.ha.call({"type": "http/config/promote"}, timeout=15)
+                if self._state.get("http_desired") == desired:
+                    self._state.update({"http_confirmation_required": False, "http_desired": None})
+                    self._save()
+                LOG.info("Сетевые настройки Connect подтверждены после перезапуска HA")
+                return
+            except asyncio.CancelledError:
+                raise
+            except ConnectError as exc:
+                last_error = str(exc)
+                if exc.status == 409:
+                    break
+            except Exception:
+                last_error = "Home Assistant ещё недоступен после перезапуска"
+            await asyncio.sleep(3)
+        if self._state.get("http_desired") == desired:
+            self._state.update({
+                "http_confirmation_required": False,
+                "http_desired": None,
+                "http_mode": None,
+                "last_error": last_error + ". Нажмите «Проверить сейчас» для повторной настройки",
+            })
+            try:
+                self._save()
+            except OSError:
+                LOG.exception("Не удалось сохранить результат подтверждения HTTP")
+
+    async def _prepare_ha(self) -> dict:
+        original = self.configuration_path.read_text(encoding="utf-8") if self.configuration_path.exists() else ""
+        modern = await self._read_http_config()
+        if modern is None:
+            updated, yaml_changed = update_proxy_configuration(original)
+            mode = "yaml"
+            stable = desired = None
+            added = enabled = clear_failed_pending = False
+        else:
+            pending = modern.get("pending")
+            if pending is not None and not pending.get("error"):
+                raise ConnectError("В HA есть неподтверждённые настройки HTTP. Откройте Настройки → Система → Сеть и завершите их подтверждение", 409)
+            updated = remove_proxy_configuration(original)
+            yaml_changed = updated != original
+            mode = "websocket"
+            stable = _clean_http_config(modern["stable"])
+            desired, added, enabled = _connect_proxy_config(stable, previously_managed=yaml_changed)
+            clear_failed_pending = bool(pending and pending.get("error") and yaml_changed)
+        try:
+            if yaml_changed:
                 self._write_configuration(updated)
                 try:
                     await self._check_configuration()
                 except Exception:
                     self._write_configuration(original)
                     raise
-            return original if changed else None, changed
         except ConnectError:
             raise
         except OSError as exc:
             raise ConnectError(f"Не удалось подготовить configuration.yaml: {exc}") from exc
+        return {
+            "original": original, "yaml_changed": yaml_changed, "mode": mode,
+            "http_before": stable, "http_desired": desired, "http_changed": desired != stable or clear_failed_pending,
+            "added_loopback": added, "enabled_forwarded": enabled,
+        }
 
     async def _restore_original(self, original: str | None) -> None:
         if original is not None:
@@ -559,7 +735,8 @@ class ConnectManager:
             if self._state.get("enabled"):
                 raise ConnectError("Connect уже активирован. Сначала отключите текущий дом")
             origin, code = parse_activation(activation, server)
-            original, restart_required = await self._prepare_ha()
+            preparation = await self._prepare_ha()
+            original = preparation["original"] if preparation["yaml_changed"] else None
             previous_state = dict(self._state)
             response = None
             external_before = None
@@ -589,12 +766,14 @@ class ConnectManager:
                     "plan": payload["plan"], "subscription_until": parse_time(response.get("subscription_until")).isoformat() if parse_time(response.get("subscription_until")) else None,
                     "config_version": payload["config_version"], "last_lease_at": iso(now),
                     "next_lease_at": iso(now + timedelta(hours=24, seconds=random.randint(0, 1800))),
-                    "restart_required": restart_required, "previous_external_url": previous_external,
+                    "previous_external_url": previous_external,
                     "access_blocked": False, "last_error": "",
                 }
                 if not self._state["subscription_until"]:
                     raise ConnectError("Сервер не вернул срок подписки")
+                self._store_http_preparation(preparation)
                 self._save()
+                await self._apply_ha(preparation)
                 self._runtime_error = ""
                 self._start_runtime()
                 return self.status()
@@ -620,6 +799,7 @@ class ConnectManager:
             if not self._state.get("enabled"):
                 raise ConnectError("Connect ещё не активирован")
             state = self._state
+            await self._migrate_ha_locked()
             try:
                 response = await self._request(state["origin"], "/connect/api/v1/homes/lease", token=state["access_token"])
                 key = str(response["lease_public_key"])
@@ -732,6 +912,37 @@ class ConnectManager:
             self._state["restart_required"] = False
             self._save()
 
+    async def _cleanup_modern_http(self, state: dict, yaml_managed: bool) -> bool:
+        if state.get("http_mode") == "yaml":
+            return False
+        current = await self._read_http_config()
+        if current is None:
+            return False
+        pending = current.get("pending")
+        own_pending = state.get("http_desired")
+        if pending is not None and not pending.get("error") and (not own_pending or _clean_http_config(pending) != own_pending):
+            raise ConnectError("В HA есть неподтверждённые настройки HTTP; сначала завершите их в настройках сети")
+        if self._http_confirmation_task and not self._http_confirmation_task.done():
+            self._http_confirmation_task.cancel()
+        stable = _clean_http_config(current["stable"])
+        desired = _without_connect_proxy(
+            stable,
+            bool(state.get("http_added_loopback", yaml_managed)),
+            bool(state.get("http_enabled_forwarded", yaml_managed)),
+        )
+        if desired == stable and pending is None:
+            return False
+        await self.ha.call({"type": "http/config/configure", "config": desired}, timeout=30)
+        self._schedule_http_confirmation(desired)
+        return True
+
+    async def _restart_ha_later(self) -> None:
+        await asyncio.sleep(1)
+        try:
+            await self.ha.rest("POST", "/services/homeassistant/restart", {})
+        except Exception:
+            pass  # Соединение штатно разрывается при перезапуске HA.
+
     async def disable(self) -> dict:
         async with self._lock:
             state = dict(self._state)
@@ -743,10 +954,12 @@ class ConnectManager:
                     await self._request(state["origin"], "/connect/api/v1/homes/disconnect", token=state["access_token"], timeout=10)
                 except ConnectError as exc:
                     warnings.append("Серверный отзыв не подтверждён: " + str(exc))
+            yaml_managed = False
             try:
                 original = self.configuration_path.read_text(encoding="utf-8") if self.configuration_path.exists() else ""
                 cleaned = remove_proxy_configuration(original)
-                if cleaned != original:
+                yaml_managed = cleaned != original
+                if yaml_managed:
                     self._write_configuration(cleaned)
                     await self._check_configuration()
             except Exception as exc:
@@ -758,6 +971,13 @@ class ConnectManager:
                         await self.ha.call({"type": "config/core/update", "external_url": state.get("previous_external_url")})
                 except Exception:
                     warnings.append("Внешний адрес HA не восстановлен автоматически")
+            modern_restart = False
+            try:
+                modern_restart = await self._cleanup_modern_http(state, yaml_managed)
+                if yaml_managed and not modern_restart and state.get("http_mode") != "yaml":
+                    asyncio.create_task(self._restart_ha_later())
+            except Exception as exc:
+                warnings.append("Настройки прокси Connect в HA не удалены автоматически: " + str(exc))
             self._state = {"enabled": False, "origin": state.get("origin", DEFAULT_SERVER)}
             self.secret_path.unlink(missing_ok=True)
             self._runtime_error = "; ".join(warnings)

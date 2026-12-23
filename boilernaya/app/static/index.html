@@ -3668,12 +3668,12 @@ function secConnect() {
       <label class="field"><span>Ссылка из QR-кода или код активации</span><input type="text" id="connect-activation" required maxlength="4096" autocomplete="off" spellcheck="false" placeholder="https://…/connect/activate?code=…"></label></div>
       <div class="row"><button type="submit" id="connect-activate">Подключить</button><span class="hint">HA будет настроен автоматически</span></div>
     </form>
-    <h3>Как это работает</h3><p class="hint">Приложение добавит только доверенный loopback-прокси, проверит конфигурацию и создаст один защищённый reverse-туннель на порт 443. VPN и открытый SOCKS-прокси не создаются. Подписка проверяется раз в сутки. Доступ можно полностью отключить здесь в любой момент.</p>`;
+    <h3>Как это работает</h3><p class="hint">Приложение сохранит только доверенный loopback-прокси в актуальных сетевых настройках HA и создаст один защищённый reverse-туннель на порт 443. VPN и открытый SOCKS-прокси не создаются. Подписка проверяется раз в сутки. Доступ можно полностью отключить здесь в любой момент.</p>`;
   const plan = {trial:"Пробный",standard:"Стандартный"}[c.plan] || c.plan || "—";
   const tunnel = c.tunnel_running ? ["ok","Туннель работает"] : ["warn","Туннель не подключён"];
   return `<div class="secthead"><div class="ico">⌁</div><div><h2>Подписка Connect</h2><div class="hint">Дом ${esc(c.home_id || "")}</div></div></div>
     ${warning}${!c.subscription_active?'<div class="card banner bad"><div><b>Подписка не активна</b><div class="hint">Внешний доступ закрыт сервером. Для продления создайте новый срок в административной панели Connect.</div></div></div>':""}
-    ${c.restart_required?'<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Настройки доверенного прокси сохранены и проверены. Они полностью применятся после перезапуска.</div></div><button id="connect-restart">Перезапустить</button></div>':""}
+    ${c.restart_required?'<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Сетевые настройки сохранены, а устаревший YAML-блок Connect удалён. Перезапустите HA для завершения.</div></div><button id="connect-restart">Перезапустить</button></div>':""}
     <div class="chips"><span class="chip"><span class="dot ${c.subscription_active?"ok":"bad"}"></span>${c.subscription_active?"Подписка активна":"Подписка не активна"}</span><span class="chip"><span class="dot ${tunnel[0]}"></span>${tunnel[1]}</span>${c.chisel_available?"":'<span class="chip"><span class="dot bad"></span>Chisel не найден</span>'}</div>
     <div class="grid2"><div class="stat"><span>Тариф</span><b>${esc(plan)}</b></div><div class="stat"><span>Подписка до</span><b>${esc(date(c.subscription_until))}</b></div></div>
     <div class="item-row"><div class="lbl">Последняя проверка подписки<small>Подпись Ed25519 проверяется локально</small></div><div class="ro">${esc(date(c.last_lease_at))}</div></div>
