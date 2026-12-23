@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}QR создан — Бойлерная Connect{% endblock %}
 {% block content %}
-<header class="page-header"><div><p class="overline">До {{ activation.expires_at|dt }}</p><h1>Отсканируйте в приложении</h1><p>Этот код показывается только сейчас. Обновление страницы не восстановит его.</p></div></header>
+<header class="page-header"><div><p class="overline">До {{ activation.expires_at|dt }}</p><h1>Отсканируйте камерой телефона</h1><p>Откроется «Мой дом». Этот код показывается только сейчас; обновление страницы не восстановит его.</p></div></header>
 <section class="activation-result">
   <div class="qr-frame">{{ qr_svg|safe }}</div>
   <div class="activation-details">

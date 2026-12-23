@@ -1748,6 +1748,8 @@ async def api_connect(req):
             result = await connect_manager.activate(str(body.get("activation", "")), str(body.get("server", "") or connect_client.DEFAULT_SERVER))
         elif action == "refresh":
             result = await connect_manager.refresh()
+        elif action == "status":
+            result = connect_manager.status()
         elif action == "disable":
             result = await connect_manager.disable()
         else:

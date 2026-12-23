@@ -6,6 +6,18 @@
   const key = "boilernaya.dom.session";
   const here = location.origin + location.pathname;
   const androidClient=location.pathname==="/boilernaya-android/index.html" && /BoilernayaAndroid\//.test(navigator.userAgent);
+  const qrStorage="boilernaya.connect.pending";
+  let qrConnect=null;
+  if(androidClient)try{
+    const query=new URLSearchParams(location.search).get("connect");
+    const raw=query || sessionStorage.getItem(qrStorage);
+    const data=JSON.parse(raw || "null");
+    if(data && typeof data.server==="string" && /^https:\/\//.test(data.server) &&
+      typeof data.activation==="string" && /^[A-Za-z0-9_-]{40,128}$/.test(data.activation)){
+      qrConnect={server:data.server,activation:data.activation};
+      if(query)sessionStorage.setItem(qrStorage,raw);
+    }
+  }catch{/* Native code validates the QR again before binding. */}
   let auth, connection;
   if (!androidClient && "serviceWorker" in navigator && isSecureContext)
     navigator.serviceWorker.register("./worker.js").catch(()=>{});
@@ -82,6 +94,45 @@
     enter.onclick=()=>retry?location.replace(here):start();
     forget.onclick=logout;
   }
+  async function activateConnect(callWS,user){
+    const progress=text=>{document.querySelector("#message").textContent=text;};
+    if(!user.is_admin)throw new Error("Активацию Connect должен выполнить администратор Home Assistant");
+    const read=async msg=>{
+      let timer;
+      try{return await Promise.race([callWS(msg),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("Home Assistant не ответил")),12000);})]);}
+      finally{clearTimeout(timer);}
+    };
+    progress("Настраиваем Бойлерную Connect…");
+    const {addons}=await read({type:"supervisor/api",method:"GET",endpoint:"/addons"});
+    const matches=addons.filter(a=>/^(?:[a-z0-9_]+_)?boilernaya$/.test(a.slug) && a.state==="started");
+    if(matches.length!==1)throw new Error("Запустите приложение «Бойлерная» и повторите активацию");
+    const slug=matches[0].slug;
+    const info=await read({type:"supervisor/ingress/info",slug});
+    if(info.slug!==slug || !/^\/api\/hassio_ingress\/[a-zA-Z0-9_-]+=*\/?$/.test(info.ingress_url))
+      throw new Error("Home Assistant не открыл защищённый доступ к Бойлерной");
+    const {session}=await read({type:"supervisor/ingress/session",slug});
+    if(!session || /[;\s]/.test(session))throw new Error("Не удалось создать сеанс Бойлерной");
+    document.cookie=`ingress_session=${session};path=/api/hassio_ingress/;SameSite=Strict${location.protocol==="https:"?";Secure":""}`;
+    const base=info.ingress_url.replace(/\/?$/,"/");
+    const request=async body=>{
+      const response=await fetch(base+"api/connect",{method:"POST",credentials:"same-origin",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      const payload=await response.json().catch(()=>null);
+      if(!response.ok || !payload?.ok)throw new Error(payload?.error || "Сервер Бойлерной не ответил");
+      return payload.data || {};
+    };
+    let status=await request({action:"status"});
+    if(!status.enabled){
+      progress("Активируем подписку и настраиваем HA…");
+      status=await request({action:"activate",activation:qrConnect.activation,server:qrConnect.server});
+    }
+    if(!status.enabled || status.server!==qrConnect.server ||
+      status.external_url!==`${qrConnect.server}/connect/home/${status.home_id}`)
+      throw new Error("В HA уже настроен другой сервер Connect или получен неверный адрес дома");
+    sessionStorage.removeItem(qrStorage);
+    progress("Дом активирован. Привязываем приложение…");
+    location.assign("./bind?entry="+encodeURIComponent(status.external_url));
+  }
   async function start(){
     enter.hidden=forget.hidden=true;
     if(androidClient)sessionStorage.removeItem("dom.loggedOut");
@@ -117,6 +168,7 @@
       connection.addEventListener("ready",()=>{app.setOnline(true);app.enrich();});
       connection.addEventListener("reconnect-error",()=>promptUser("Подключение прервано. Проверьте доступ к дому.",true));
       HAWS.subscribeEntityStates(connection,states=>{snapshot.states=states;sync();});
+      if(qrConnect)activateConnect(callWS,user).catch(error=>app.note("Connect: "+(error.message || "не удалось активировать дом")));
       let refreshRegistry;
       const registryChanged=()=>{
         clearTimeout(refreshRegistry);

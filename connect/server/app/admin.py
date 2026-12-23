@@ -194,7 +194,8 @@ async def activation_create(
         raise HTTPException(status_code=400, detail="invalid_activation_parameters")
     activation = await create_activation(request.app.state.pool, admin["id"], plan, duration_days)
     link = f"{request.app.state.settings.public_url}/connect/activate?code={activation['code']}"
-    image = qrcode.make(link, image_factory=qrcode.image.svg.SvgPathImage, box_size=16, border=2)
+    deep_link = f"boilernaya://connect?server={quote(request.app.state.settings.public_url, safe='')}&activation={quote(activation['code'], safe='')}"
+    image = qrcode.make(deep_link, image_factory=qrcode.image.svg.SvgPathImage, box_size=16, border=2)
     qr_svg = image.to_string().decode("utf-8")
     return page(request, "activation-created.html", admin, activation=activation, link=link, qr_svg=qr_svg)
 

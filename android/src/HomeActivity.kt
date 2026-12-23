@@ -36,6 +36,7 @@ class HomeActivity : Activity() {
     private var currentServer=""
     private var files: ValueCallback<Array<Uri>>?=null
     private var notificationOption:CheckBox?=null
+    private var connectingHome=false
     private var onWifiPermission: (() -> Unit)?=null
     private var foreground=false
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java)!! }
@@ -242,11 +243,67 @@ class HomeActivity : Activity() {
         val link = intent.data
         val saved = Server.origin(prefs.getString("origin", "") ?: "")
         if (intent.action == Intent.ACTION_VIEW && link?.scheme == "boilernaya" && link.host == "connect") {
-            // External links can only fill the form. Never switch accounts or connect on delivery.
-            setup(Server.origin(link.getQueryParameter("server") ?: "") ?: saved.orEmpty())
+            receiveConnect(link)
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
         else if (saved != null) openHome(route(saved)) else setup("")
         if(saved==null && !prefs.contains("residents"))chooseFamily(first=true)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link=intent.data
+        if(intent.action==Intent.ACTION_VIEW && link?.scheme=="boilernaya" && link.host=="connect")receiveConnect(link)
+    }
+
+    private fun receiveConnect(link: Uri) {
+        val saved=Server.origin(prefs.getString("origin","").orEmpty())
+        val pending=Connect.create(link.getQueryParameter("server").orEmpty(),link.getQueryParameter("activation").orEmpty())
+        if(pending==null) {
+            setup(saved.orEmpty(),"QR не содержит корректный одноразовый код Connect. Создайте новый код.")
+            return
+        }
+        // QR never selects an HA server: activation applies only to the home chosen by the user.
+        prefs.edit().putString(Connect.PENDING,pending).apply()
+        if(saved==null)setup("","QR сохранён. Один раз подключите домашний HA и войдите администратором — подписка и внешний адрес настроятся автоматически.")
+        else openHome(route(saved))
+    }
+
+    private fun bindConnect(rawEntry: String?) {
+        if(connectingHome)return
+        val pending=Connect.read(prefs.getString(Connect.PENDING,null)) ?: return
+        val entry=Connect.entry(rawEntry,pending.server)
+        if(entry==null) {
+            Toast.makeText(this,"Бойлерная вернула неверный адрес дома",Toast.LENGTH_LONG).show()
+            return
+        }
+        val homeId=entry.substringAfterLast('/')
+        connectingHome=true
+        Toast.makeText(this,"Привязываем дом к «Моему дому»…",Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val cookie=Connect.cookie(entry,homeId)
+                root.post {
+                    if(isFinishing || isDestroyed)return@post
+                    CookieManager.getInstance().setCookie(pending.server,cookie) {
+                        CookieManager.getInstance().flush()
+                        prefs.edit().putString("external",pending.server).putString("connectHome",homeId)
+                            .putString("connectServer",pending.server).remove(Connect.PENDING).apply()
+                        NoticeJob.sync(this)
+                        connectingHome=false
+                        Toast.makeText(this,"Дом привязан. Вне дома подключение выполнится автоматически.",Toast.LENGTH_LONG).show()
+                        val home=prefs.getString("origin","").orEmpty()
+                        if(home.isNotEmpty())openHome(route(home))
+                    }
+                }
+            } catch (_: Exception) {
+                root.post {
+                    connectingHome=false
+                    if(!isFinishing && !isDestroyed)Toast.makeText(this,
+                        "Не удалось привязать дом. Проверьте сеть и подписку, затем повторите или создайте новый QR.",Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun clearPage() {
@@ -360,7 +417,13 @@ class HomeActivity : Activity() {
             if(yes && Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))
                 requestPermissions(arrayOf(permission.POST_NOTIFICATIONS),32)
         }
-        label("Бойлерная Connect   ·   в разработке",15,muted,14,true)
+        label(when {
+            Connect.read(prefs.getString(Connect.PENDING,null))!=null ->
+                "Бойлерная Connect · активация начнётся после входа администратора"
+            !prefs.getString("connectHome","").isNullOrEmpty() ->
+                "Бойлерная Connect · дом привязан, внешний адрес настроен"
+            else -> "Бойлерная Connect · автоматическая настройка по QR"
+        },15,muted,14,true)
         val warning=label(error.orEmpty(),14,accent,10)
         warning.visibility=if(error==null) View.GONE else View.VISIBLE
         fun connect() {
@@ -459,7 +522,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.7",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.8",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -517,7 +580,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.5.7"
+            userAgentString += " BoilernayaAndroid/0.5.8"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
@@ -553,6 +616,10 @@ class HomeActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 if (!same(req.url)) {
                     if(req.isForMainFrame) Toast.makeText(this@HomeActivity,"Переход на другой сервер заблокирован",Toast.LENGTH_LONG).show()
+                    return true
+                }
+                if(req.isForMainFrame && req.url.path==Server.PATH+"bind") {
+                    view.post { if(browser===view)bindConnect(req.url.getQueryParameter("entry")) }
                     return true
                 }
                 if(req.isForMainFrame && req.url.path==Server.PATH+"family"){
@@ -593,7 +660,9 @@ class HomeActivity : Activity() {
                     view.post { if(browser===view) setup(prefs.getString("origin",server).orEmpty(),"Сервер вернул ошибку ${res.statusCode}. Проверьте адрес HA.") }
             }
         }
-        web.loadUrl(server+Server.START)
+        val pending=Connect.read(prefs.getString(Connect.PENDING,null))
+        val start=if(pending==null)server+Server.START else server+Server.START+"?connect="+Uri.encode(prefs.getString(Connect.PENDING,""))
+        web.loadUrl(start)
         loading.postDelayed({
             if(browser===web && loading.parent===root) rendererFailed(server)
         },60000)
