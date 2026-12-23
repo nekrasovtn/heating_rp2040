@@ -28,6 +28,7 @@ import aiohttp
 from aiohttp import web
 
 import generator
+import connect as connect_client
 
 LOG = logging.getLogger("boilernaya")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -168,6 +169,7 @@ class HAError(Exception):
 
 
 ha = HA()
+connect_manager = connect_client.ConnectManager(ha)
 
 
 # ------------------------------------------------------------------ helpers
@@ -1712,7 +1714,8 @@ async def index(_req):
 @routes.get("/api/state")
 async def api_state(_req):
     files = integration_files_state()
-    res = {"files": files, "dom": dom_status(), "settings": load_settings(), "ha": None, "error": None, "app": await app_info()}
+    res = {"files": files, "dom": dom_status(), "settings": load_settings(), "ha": None, "error": None,
+           "app": await app_info(), "connect": connect_manager.status()}
     try:
         res["ha"] = await collect()
         dashes = await ha.call({"type": "lovelace/dashboards/list"})
@@ -1734,6 +1737,30 @@ async def api_state(_req):
         LOG.exception("collect")
         res["error"] = str(err)
     return ok(res)
+
+
+@routes.post("/api/connect")
+async def api_connect(req):
+    try:
+        body = await req.json()
+        action = body.get("action")
+        if action == "activate":
+            result = await connect_manager.activate(str(body.get("activation", "")), str(body.get("server", "") or connect_client.DEFAULT_SERVER))
+        elif action == "refresh":
+            result = await connect_manager.refresh()
+        elif action == "disable":
+            result = await connect_manager.disable()
+        else:
+            return fail("Неизвестное действие Connect")
+        return ok(result)
+    except connect_client.ConnectError as err:
+        return fail(str(err), err.status)
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as err:
+        LOG.info("Некорректный запрос Connect: %s", type(err).__name__)
+        return fail("Некорректные параметры Connect")
+    except Exception:
+        LOG.exception("Операция Connect не выполнена")
+        return fail("Операция Connect не выполнена. Подробности — в журнале приложения", 500)
 
 
 async def refresh_panels() -> None:
@@ -1776,6 +1803,7 @@ async def api_restart(_req):
     s = load_settings()
     s["restart_needed"] = False
     save_settings(s)
+    connect_manager.mark_restarted()
     try:
         await ha.rest("POST", "/services/homeassistant/restart", {})
     except Exception:  # noqa: BLE001 - соединение рвётся при перезапуске
@@ -3808,6 +3836,7 @@ async def api_esptool(_req):
 
 async def on_startup(_app) -> None:
     await ha.start()
+    await connect_manager.start()
     asyncio.get_running_loop().create_task(esptool_js())      # заранее, пока есть интернет
     asyncio.get_running_loop().call_later(60, lambda: asyncio.ensure_future(sync_channel_to_integration()))
     asyncio.get_running_loop().create_task(notify_updates_loop())
@@ -3830,11 +3859,18 @@ async def on_startup(_app) -> None:
         LOG.exception("Обзор дома не зарегистрирован")
 
 
+async def on_cleanup(_app) -> None:
+    await connect_manager.stop()
+    if ha.session:
+        await ha.session.close()
+
+
 def main() -> None:
     app = web.Application(client_max_size=4 * 1024 * 1024)
     app.add_routes(routes)
     app.router.add_static("/static/", os.path.join(HERE, "static"))
     app.on_startup.append(on_startup)
+    app.on_cleanup.append(on_cleanup)
     web.run_app(app, host="0.0.0.0", port=8099, access_log=None)
 
 

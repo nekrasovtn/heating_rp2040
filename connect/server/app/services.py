@@ -13,6 +13,17 @@ from .outbox import queue_secret
 from .security import LeaseSigner, digest, new_token, utcnow
 
 
+def home_credentials(access_token: str) -> tuple[uuid.UUID, str]:
+    try:
+        home_text, secret = access_token.split(".", 1)
+        home_id = uuid.UUID(home_text)
+    except (ValueError, AttributeError) as exc:
+        raise LeaseError("invalid_home_credentials") from exc
+    if len(secret) < 40:
+        raise LeaseError("invalid_home_credentials")
+    return home_id, secret
+
+
 class ActivationError(ValueError):
     pass
 
@@ -115,13 +126,7 @@ async def activate_home(pool: asyncpg.Pool, settings: Settings, code: str, label
 
 
 async def issue_lease(pool: asyncpg.Pool, settings: Settings, access_token: str) -> dict:
-    try:
-        home_text, secret = access_token.split(".", 1)
-        home_id = uuid.UUID(home_text)
-    except (ValueError, AttributeError) as exc:
-        raise LeaseError("invalid_home_credentials") from exc
-    if len(secret) < 40:
-        raise LeaseError("invalid_home_credentials")
+    home_id, secret = home_credentials(access_token)
     now = utcnow()
     async with pool.acquire() as connection:
         home = await connection.fetchrow("SELECT * FROM homes WHERE id=$1", home_id)
@@ -147,3 +152,21 @@ async def issue_lease(pool: asyncpg.Pool, settings: Settings, access_token: str)
         "external_url": f"{settings.public_url}/connect/home/{home_id}",
         "origin": settings.public_url,
     }
+
+
+async def disconnect_home(pool: asyncpg.Pool, access_token: str) -> dict:
+    """Окончательно отзывает дом по его Bearer token; повторный вызов идемпотентен."""
+    home_id, secret = home_credentials(access_token)
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            home = await connection.fetchrow("SELECT * FROM homes WHERE id=$1 FOR UPDATE", home_id)
+            if not home or not hmac.compare_digest(home["secret_hash"], digest(secret)):
+                raise LeaseError("invalid_home_credentials")
+            if home["status"] != "revoked":
+                await connection.execute(
+                    "UPDATE homes SET status='revoked',revoked_at=now(),config_version=config_version+1,"
+                    "tunnel_online=false WHERE id=$1",
+                    home_id,
+                )
+                await audit(connection, "home_disconnected", home_id=home_id)
+    return {"status": "revoked", "home_id": str(home_id)}

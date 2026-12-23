@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .config import Settings
 from .security import LeaseSigner
-from .services import ActivationError, LeaseError, activate_home, issue_lease
+from .services import ActivationError, LeaseError, activate_home, disconnect_home, issue_lease
 from .web import templates
 
 router = APIRouter()
@@ -82,6 +82,16 @@ async def lease(request: Request, credentials: HTTPAuthorizationCredentials | No
     except LeaseError as exc:
         status = 403 if str(exc) == "subscription_inactive" else 401
         raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.post("/connect/api/v1/homes/disconnect")
+async def disconnect(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    if not credentials or credentials.scheme.lower() != "bearer":
+        raise HTTPException(status_code=401, detail="home_bearer_token_required")
+    try:
+        return await disconnect_home(request.app.state.pool, credentials.credentials)
+    except LeaseError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
 
 
 @router.get("/connect/home/{home_id}")

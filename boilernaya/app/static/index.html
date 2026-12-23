@@ -3652,6 +3652,37 @@ function secTpp06Entities() {
     <section class="ccard"><h3>Погода</h3>${row("weather","Источник прогноза",["weather"])}</section></div>`;
 }
 
+function secConnect() {
+  const c = S.connect || {enabled:false,server:"https://boilernaia.duckdns.org"};
+  const date = value => {
+    if (!value) return "—";
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  };
+  const warning = c.last_error ? `<div class="card banner bad"><div><b>Требуется внимание</b><div class="hint">${esc(c.last_error)}</div></div></div>` : "";
+  if (!c.enabled) return `<div class="secthead"><div class="ico">⌁</div><div><h2>Бойлерная Connect</h2><div class="hint">Удалённый доступ к этому Home Assistant по подписке</div></div></div>
+    ${warning}${c.cleanup_required?'<div class="card banner bad"><div><b>Локальная конфигурация повреждена</b><div class="hint">Нажмите «Отключить Connect», чтобы удалить маркированные настройки, затем активируйте дом заново.</div></div><button class="secondary" id="connect-disable">Отключить Connect</button></div>':""}
+    <p class="hint">Отсканируйте QR-код камерой или вставьте сюда его ссылку либо только код. Одноразовый код действует 10 минут и не содержит пароль от Home Assistant.</p>
+    <form id="connect-form">
+      <div class="grid2"><label class="field"><span>Сервер Connect</span><input type="text" id="connect-server" required maxlength="300" value="${esc(c.server || "https://boilernaia.duckdns.org")}" placeholder="https://boilernaia.duckdns.org"></label>
+      <label class="field"><span>Ссылка из QR-кода или код активации</span><input type="text" id="connect-activation" required maxlength="4096" autocomplete="off" spellcheck="false" placeholder="https://…/connect/activate?code=…"></label></div>
+      <div class="row"><button type="submit" id="connect-activate">Подключить</button><span class="hint">HA будет настроен автоматически</span></div>
+    </form>
+    <h3>Как это работает</h3><p class="hint">Приложение добавит только доверенный loopback-прокси, проверит конфигурацию и создаст один защищённый reverse-туннель на порт 443. VPN и открытый SOCKS-прокси не создаются. Подписка проверяется раз в сутки. Доступ можно полностью отключить здесь в любой момент.</p>`;
+  const plan = {trial:"Пробный",standard:"Стандартный"}[c.plan] || c.plan || "—";
+  const tunnel = c.tunnel_running ? ["ok","Туннель работает"] : ["warn","Туннель не подключён"];
+  return `<div class="secthead"><div class="ico">⌁</div><div><h2>Подписка Connect</h2><div class="hint">Дом ${esc(c.home_id || "")}</div></div></div>
+    ${warning}${!c.subscription_active?'<div class="card banner bad"><div><b>Подписка не активна</b><div class="hint">Внешний доступ закрыт сервером. Для продления создайте новый срок в административной панели Connect.</div></div></div>':""}
+    ${c.restart_required?'<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Настройки доверенного прокси сохранены и проверены. Они полностью применятся после перезапуска.</div></div><button id="connect-restart">Перезапустить</button></div>':""}
+    <div class="chips"><span class="chip"><span class="dot ${c.subscription_active?"ok":"bad"}"></span>${c.subscription_active?"Подписка активна":"Подписка не активна"}</span><span class="chip"><span class="dot ${tunnel[0]}"></span>${tunnel[1]}</span>${c.chisel_available?"":'<span class="chip"><span class="dot bad"></span>Chisel не найден</span>'}</div>
+    <div class="grid2"><div class="stat"><span>Тариф</span><b>${esc(plan)}</b></div><div class="stat"><span>Подписка до</span><b>${esc(date(c.subscription_until))}</b></div></div>
+    <div class="item-row"><div class="lbl">Последняя проверка подписки<small>Подпись Ed25519 проверяется локально</small></div><div class="ro">${esc(date(c.last_lease_at))}</div></div>
+    <div class="item-row"><div class="lbl">Следующая проверка<small>Обычно раз в 24 часа со случайным сдвигом</small></div><div class="ro">${esc(date(c.next_lease_at))}</div></div>
+    <div class="item-row"><div class="lbl">Сервер<small>Передаётся только технический идентификатор дома</small></div><div class="ro">${esc(c.server)}</div></div>
+    <div class="row" style="margin-top:16px"><button class="secondary" id="connect-refresh">Проверить сейчас</button>${c.external_url?`<a class="btn" href="${esc(c.external_url)}" target="_blank" rel="noopener noreferrer">Открыть дом</a>`:""}<button class="secondary" id="connect-disable">Отключить Connect</button></div>
+    <p class="hint">При отключении туннель остановится, серверный доступ будет отозван, секреты и маркированные настройки Connect удалятся. Остальные настройки Home Assistant не изменятся.</p>`;
+}
+
 // Service tiles share the add-on pages and their validation, save and live-control handlers.
 const serviceSections={
   ctrlH:["Отопление","Контроллер и выходы","#ec8350","M13 2C14 9 6 8 6 15a6 6 0 1 0 12 0c0-3-1-5-2-6l-2 2c1-3 1-6-1-9Z"],
@@ -3663,6 +3694,7 @@ const serviceSections={
   energy:["Энергия","Котёл и счётчики","#d8a041","M14 2 4 14H11L10 22 20 10H13Z"],
   notify:["Уведомления","События и тексты","#df7581","M5 17Q7 15 7 10a5 5 0 1 1 10 0q0 5 2 7ZM10 20q2 2 4 0"],
   extras:["Алиса","Голосовые команды","#9872e8","M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v3"],
+  connect:["Подписка","Удалённый доступ Connect","#4d9bc4","M12 3 4 7v5c0 5 3.5 8 8 9 4.5-1 8-4 8-9V7ZM8 12l3 3 5-6"],
   devices:["Устройства","Подключение и состав","#668aa8","M3 4H11V12H3ZM15 4H21V10H15ZM3 16H11V20H3ZM15 14H21V20H15Z"]
 };
 function serviceTiles(tabs){
@@ -3683,18 +3715,18 @@ function render() {
   else if (ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
     if (!ha.entry || rewiz) h += wizard();
     else {
-      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
+      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["connect","Подписка"], ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (S.app?.channel === "developer") T.push(["tpp06Entities", "Настройки TPP06"]);
       if(serviceView && tab!=="service" && !T.some(t=>t[0]===tab))tab="service";
       if(serviceView && tab==="service")h+=serviceTiles(T);
       else {
       if (!T.some(t => t[0] === tab)) tab = "overview";
       if(serviceView)h+='<button hidden data-service-back data-tab="service"></button>';
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
+      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, connect: secConnect, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       if(!serviceView && !updatesView)h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive || switchingChannel ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
-      const noSave = ["ctrlH", "ctrlW", "ctrlV", "upd", "dash", "devices", "tpp06Entities"].includes(tab);
+      const noSave = ["ctrlH", "ctrlW", "ctrlV", "connect", "upd", "dash", "devices", "tpp06Entities"].includes(tab);
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
       }
     }
@@ -3890,6 +3922,51 @@ function render() {
   on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("restart", async () => { busy = true; render(); try { await api("api/reboot_ha", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
+  const connectForm = $("#connect-form");
+  if (connectForm) connectForm.onsubmit = async ev => {
+    ev.preventDefault();
+    const button = $("#connect-activate"), server = $("#connect-server"), activation = $("#connect-activation");
+    button.disabled = server.disabled = activation.disabled = true;
+    button.textContent = "Подключаем…";
+    try {
+      S.connect = await api("api/connect", {action:"activate", server:server.value, activation:activation.value});
+      render();
+      toast("Connect активирован. Подписка и туннель настроены");
+    } catch (e) {
+      toast(e.message, true);
+      button.disabled = server.disabled = activation.disabled = false;
+      button.textContent = "Подключить";
+    }
+  };
+  on("connect-refresh", async () => {
+    const button = $("#connect-refresh"); button.disabled = true;
+    try {
+      S.connect = await api("api/connect", {action:"refresh"});
+      render(); toast("Подписка проверена");
+    } catch (e) {
+      try { S.connect = (await api("api/state?light=1")).connect; render(); } catch (_) { button.disabled = false; }
+      toast(e.message, true);
+    }
+  });
+  on("connect-disable", async () => {
+    if (!confirm("Отключить удалённый доступ Connect? Туннель, серверный доступ, секреты и настройки прокси Connect будут удалены.")) return;
+    const button = $("#connect-disable"); button.disabled = true;
+    try {
+      S.connect = await api("api/connect", {action:"disable"});
+      render();
+      toast(S.connect.last_error ? "Локальный Connect отключён, но есть предупреждения" : "Connect полностью отключён", !!S.connect.last_error);
+    } catch (e) { toast(e.message, true); button.disabled = false; }
+  });
+  on("connect-restart", async () => {
+    if (!confirm("Перезапустить Home Assistant сейчас?")) return;
+    const button = $("#connect-restart"); button.disabled = true;
+    try {
+      await api("api/reboot_ha", {});
+      S.connect.restart_required = false; render();
+      toast("Home Assistant перезапускается — около минуты");
+      setTimeout(refresh, 20000);
+    } catch (e) { toast(e.message, true); button.disabled = false; }
+  });
   on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
   on("next", () => {
     if (step === 0) { const u = draft.use || {}; if (!rolesAll().some(([k]) => u[k])) return toast("Нажмите хотя бы на одно устройство", true); }

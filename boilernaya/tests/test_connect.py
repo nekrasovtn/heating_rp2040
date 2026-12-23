@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import base64
+import importlib.util
+import json
+import sys
+import types
+import unittest
+import uuid
+from pathlib import Path
+
+if importlib.util.find_spec("aiohttp") is None:
+    sys.modules["aiohttp"] = types.ModuleType("aiohttp")  # Чистые функции тестируются без сетевого runtime дополнения.
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+
+import connect
+
+
+class ActivationTests(unittest.TestCase):
+    def test_code_and_deep_link(self):
+        code = "a" * 43
+        self.assertEqual(connect.parse_activation(code), (connect.DEFAULT_SERVER, code))
+        link = f"boilernaya://connect?server=https%3A%2F%2Fboilernaia.duckdns.org&activation={code}"
+        self.assertEqual(connect.parse_activation(link), (connect.DEFAULT_SERVER, code))
+        self.assertEqual(connect.parse_activation(f"https://boilernaia.duckdns.org/connect/activate?code={code}"), (connect.DEFAULT_SERVER, code))
+        with self.assertRaises(connect.ConnectError):
+            connect.parse_activation(f"http://boilernaia.duckdns.org/connect/activate?code={code}")
+
+
+class ConfigurationTests(unittest.TestCase):
+    def test_add_and_remove_complete_block(self):
+        updated, changed = connect.update_proxy_configuration("homeassistant:\n  name: Home\n")
+        self.assertTrue(changed)
+        self.assertIn("use_x_forwarded_for: true", updated)
+        self.assertIn("- 127.0.0.1", updated)
+        self.assertEqual(connect.remove_proxy_configuration(updated), "homeassistant:\n  name: Home\n")
+
+    def test_merge_existing_http_without_rewriting(self):
+        original = "http:\n  server_port: 8123\nhomeassistant:\n  name: Home\n"
+        updated, changed = connect.update_proxy_configuration(original)
+        self.assertTrue(changed)
+        self.assertIn("  server_port: 8123\n", updated)
+        self.assertIn("  use_x_forwarded_for: true\n", updated)
+        self.assertEqual(connect.remove_proxy_configuration(updated), original)
+
+    def test_add_loopback_to_existing_proxy_list(self):
+        original = "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 10.0.0.1\nhomeassistant:\n"
+        updated, _ = connect.update_proxy_configuration(original)
+        self.assertIn("    - 10.0.0.1\n    # BEGIN BOILERNAYA CONNECT\n    - 127.0.0.1", updated)
+        self.assertEqual(connect.remove_proxy_configuration(updated), original)
+
+    def test_fail_closed_on_conflicting_proxy(self):
+        with self.assertRaises(connect.ConnectError):
+            connect.update_proxy_configuration("http:\n  use_x_forwarded_for: false\n")
+        with self.assertRaises(connect.ConnectError):
+            connect.update_proxy_configuration("http:\n  use_x_forwarded_for: true\n  trusted_proxies: [10.0.0.1]\n")
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("cryptography"), "cryptography не установлена в локальном runtime")
+class LeaseTests(unittest.TestCase):
+    def test_signature_and_tamper(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+        private = Ed25519PrivateKey.generate()
+        home_id = str(uuid.uuid4())
+        now = connect.utcnow()
+        payload = {"home_id": home_id, "plan": "standard", "issued_at": int(now.timestamp()),
+                   "expires_at": int(now.timestamp()) + 3600, "lease_id": str(uuid.uuid4()), "config_version": 1}
+        packed = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        signature = private.sign(packed)
+        encode = lambda value: base64.urlsafe_b64encode(value).rstrip(b"=").decode()
+        token = f"{encode(packed)}.{encode(signature)}"
+        public = base64.b64encode(private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
+        self.assertEqual(connect.verify_lease(token, public, home_id), payload)
+        with self.assertRaises(connect.ConnectError):
+            connect.verify_lease(token + "x", public, home_id)
+
+
+if __name__ == "__main__":
+    unittest.main()
