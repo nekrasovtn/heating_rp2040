@@ -8,10 +8,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import gzip
+import hashlib
+import hmac
 import ipaddress
 import json
 import logging
 import os
+import platform
 import random
 import re
 import shutil
@@ -29,6 +33,7 @@ LOG = logging.getLogger("boilernaya.connect")
 BEGIN = "# BEGIN BOILERNAYA CONNECT"
 END = "# END BOILERNAYA CONNECT"
 DEFAULT_SERVER = "https://boilernaia.duckdns.org"
+CHISEL_VERSION = "1.13.1"
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{40,128}$")
 REMOTE_RE = re.compile(r"^R:127\.0\.0\.1:(\d+):127\.0\.0\.1:8123$")
 
@@ -318,6 +323,75 @@ class ConnectManager:
         finally:
             Path(temporary).unlink(missing_ok=True)
 
+    def _chisel_path(self) -> str | None:
+        system = shutil.which("chisel")
+        if system:
+            return system
+        if os.access("/usr/local/bin/chisel", os.X_OK):
+            return "/usr/local/bin/chisel"
+        local = self.secret_path.parent / "bin" / "chisel"
+        try:
+            if local.is_file() and os.access(local, os.X_OK) and (local.parent / "chisel-version").read_text().strip() == CHISEL_VERSION:
+                return str(local)
+        except OSError:
+            pass
+        return None
+
+    async def _download(self, url: str, maximum: int) -> bytes:
+        if not self.ha.session:
+            raise ConnectError("Соединение для загрузки Chisel ещё не готово", 503)
+        try:
+            async with self.ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as response:
+                if response.status != 200:
+                    raise ConnectError(f"Не удалось загрузить Chisel (HTTP {response.status})", 503)
+                content = await response.content.read(maximum + 1)
+                if len(content) > maximum:
+                    raise ConnectError("Загруженный файл Chisel слишком большой", 502)
+                return content
+        except ConnectError:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise ConnectError("Не удалось загрузить Chisel. Проверьте доступ к GitHub", 503) from exc
+
+    async def _ensure_chisel(self) -> str:
+        existing = self._chisel_path()
+        if existing:
+            return existing
+        architectures = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64", "armv7l": "armv7"}
+        architecture = architectures.get(platform.machine().lower())
+        if not architecture:
+            raise ConnectError(f"Chisel не поддерживает архитектуру {platform.machine()}", 503)
+        archive_name = f"chisel_{CHISEL_VERSION}_linux_{architecture}.gz"
+        base = f"https://github.com/jpillora/chisel/releases/download/v{CHISEL_VERSION}"
+        checksums, archive = await self._download(f"{base}/chisel_{CHISEL_VERSION}_checksums.txt", 131072), None
+        match = re.search(rf"(?m)^([0-9a-fA-F]{{64}})\s+\*?{re.escape(archive_name)}$", checksums.decode("ascii", errors="ignore"))
+        if not match:
+            raise ConnectError("Официальная контрольная сумма Chisel не найдена", 502)
+        archive = await self._download(f"{base}/{archive_name}", 20 * 1024 * 1024)
+        if not hmac.compare_digest(hashlib.sha256(archive).hexdigest(), match.group(1).lower()):
+            raise ConnectError("Контрольная сумма Chisel не совпала; файл не установлен", 502)
+        binary = gzip.decompress(archive)
+        if not 1024 < len(binary) <= 100 * 1024 * 1024 or not binary.startswith(b"\x7fELF"):
+            raise ConnectError("Загруженный Chisel имеет неверный формат", 502)
+        folder = self.secret_path.parent / "bin"
+        folder.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=".chisel-", dir=folder)
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o755)
+            else:
+                os.chmod(temporary, 0o755)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(binary)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, folder / "chisel")
+            (folder / "chisel-version").write_text(CHISEL_VERSION + "\n", encoding="ascii")
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        LOG.info("Chisel %s для %s установлен после проверки SHA-256", CHISEL_VERSION, architecture)
+        return str(folder / "chisel")
+
     def status(self) -> dict:
         state = self._state
         enabled = state.get("enabled") is True
@@ -338,7 +412,7 @@ class ConnectManager:
             "restart_required": bool(enabled and state.get("restart_required")),
             "last_error": self._runtime_error or (state.get("last_error") if enabled else ""),
             "cleanup_required": bool(state.get("cleanup_required")),
-            "chisel_available": bool(shutil.which("chisel") or os.path.isfile("/usr/local/bin/chisel")),
+            "chisel_available": bool(self._chisel_path()),
         }
 
     async def start(self) -> None:
@@ -620,10 +694,10 @@ class ConnectManager:
             if not self._lease_valid_now():
                 await asyncio.sleep(15)
                 continue
-            executable = shutil.which("chisel") or "/usr/local/bin/chisel"
             tunnel = self._state["tunnel"]
             started = time.monotonic()
             try:
+                executable = await self._ensure_chisel()
                 self._process = await asyncio.create_subprocess_exec(
                     executable, "client", "--auth", tunnel["auth"], "--fingerprint", tunnel["fingerprint"],
                     "--keepalive", "25s", tunnel["url"], tunnel["remote"],
@@ -638,6 +712,10 @@ class ConnectManager:
                 self._runtime_error = f"Туннель остановился (код {code}); выполняется переподключение"
             except asyncio.CancelledError:
                 raise
+            except ConnectError as exc:
+                self._process = None
+                failures += 1
+                self._runtime_error = str(exc)
             except OSError:
                 self._process = None
                 failures += 1

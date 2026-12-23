@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 import base64
+import asyncio
+import gzip
+import hashlib
 import importlib.util
 import json
 import sys
+import tempfile
 import types
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 if importlib.util.find_spec("aiohttp") is None:
-    sys.modules["aiohttp"] = types.ModuleType("aiohttp")  # Чистые функции тестируются без сетевого runtime дополнения.
+    aiohttp_module = types.ModuleType("aiohttp")  # Чистые функции тестируются без сетевого runtime дополнения.
+    aiohttp_module.ClientTimeout = lambda **kwargs: kwargs
+    aiohttp_module.ClientError = OSError
+    sys.modules["aiohttp"] = aiohttp_module
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
@@ -55,6 +63,41 @@ class ConfigurationTests(unittest.TestCase):
             connect.update_proxy_configuration("http:\n  use_x_forwarded_for: false\n")
         with self.assertRaises(connect.ConnectError):
             connect.update_proxy_configuration("http:\n  use_x_forwarded_for: true\n  trusted_proxies: [10.0.0.1]\n")
+
+
+class ChiselInstallTests(unittest.TestCase):
+    def test_verified_runtime_install(self):
+        binary = b"\x7fELF" + b"test-chisel" * 200
+        archive = gzip.compress(binary)
+        architecture = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64", "armv7l": "armv7"}.get(connect.platform.machine().lower())
+        if not architecture:
+            self.skipTest("неподдерживаемая архитектура тестового узла")
+        name = f"chisel_{connect.CHISEL_VERSION}_linux_{architecture}.gz"
+        checksum = hashlib.sha256(archive).hexdigest().encode() + b"  " + name.encode() + b"\n"
+
+        class Content:
+            def __init__(self, value): self.value = value
+            async def read(self, _limit): return self.value
+
+        class Response:
+            status = 200
+            def __init__(self, value): self.content = Content(value)
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): return None
+
+        class Session:
+            def get(self, url, **_kwargs):
+                return Response(checksum if url.endswith("checksums.txt") else archive)
+
+        with tempfile.TemporaryDirectory() as folder:
+            real_access = connect.os.access
+            with mock.patch.object(connect.shutil, "which", return_value=None), mock.patch.object(
+                connect.os, "access", side_effect=lambda path, mode: False if path == "/usr/local/bin/chisel" else real_access(path, mode)
+            ):
+                manager = connect.ConnectManager(types.SimpleNamespace(session=Session()), str(Path(folder) / "connect.json"), str(Path(folder) / "configuration.yaml"))
+                executable = asyncio.run(manager._ensure_chisel())
+                self.assertEqual(Path(executable).read_bytes(), binary)
+                self.assertEqual(manager._chisel_path(), executable)
 
 
 @unittest.skipUnless(__import__("importlib").util.find_spec("cryptography"), "cryptography не установлена в локальном runtime")
