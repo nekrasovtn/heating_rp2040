@@ -76,8 +76,11 @@ class ChiselInstallTests(unittest.TestCase):
         checksum = hashlib.sha256(archive).hexdigest().encode() + b"  " + name.encode() + b"\n"
 
         class Content:
-            def __init__(self, value): self.value = value
-            async def read(self, _limit): return self.value
+            def __init__(self, value):
+                self.chunks = [value[:3], value[3:]]  # Ответ сети может прийти несколькими фрагментами.
+
+            async def read(self, _limit):
+                return self.chunks.pop(0) if self.chunks else b""
 
         class Response:
             status = 200

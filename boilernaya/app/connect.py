@@ -344,10 +344,14 @@ class ConnectManager:
             async with self.ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as response:
                 if response.status != 200:
                     raise ConnectError(f"Не удалось загрузить Chisel (HTTP {response.status})", 503)
-                content = await response.content.read(maximum + 1)
-                if len(content) > maximum:
-                    raise ConnectError("Загруженный файл Chisel слишком большой", 502)
-                return content
+                parts = []
+                size = 0
+                while chunk := await response.content.read(65536):
+                    size += len(chunk)
+                    if size > maximum:
+                        raise ConnectError("Загруженный файл Chisel слишком большой", 502)
+                    parts.append(chunk)
+                return b"".join(parts)
         except ConnectError:
             raise
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
