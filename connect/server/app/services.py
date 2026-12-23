@@ -122,6 +122,7 @@ async def activate_home(pool: asyncpg.Pool, settings: Settings, code: str, label
         "origin": settings.public_url,
         "lease": lease,
         "lease_public_key": LeaseSigner(settings.lease_key).public_key,
+        "subscription_until": home["subscription_until"],
     }
 
 
