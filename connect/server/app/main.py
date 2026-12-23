@@ -5,6 +5,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -52,6 +53,21 @@ def request_ip(request: Request) -> str:
     return direct
 
 
+def same_origin(origin: str, public_url: str) -> bool:
+    """Сравнивает origin по смыслу, допуская '/' и явный порт по умолчанию."""
+    try:
+        actual, expected = urlsplit(origin), urlsplit(public_url)
+        if actual.path not in ("", "/") or actual.query or actual.fragment or not actual.hostname:
+            return False
+        actual_port = actual.port or (443 if actual.scheme.lower() == "https" else 80)
+        expected_port = expected.port or (443 if expected.scheme.lower() == "https" else 80)
+        return (actual.scheme.lower(), actual.hostname.lower(), actual_port) == (
+            expected.scheme.lower(), expected.hostname.lower(), expected_port
+        )
+    except (ValueError, TypeError):
+        return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     pool = await create_pool(app.state.settings.database_url)
@@ -81,12 +97,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.method == "POST" and path.startswith("/connect/admin/"):
             origin = request.headers.get("origin", "")
             fetch_site = request.headers.get("sec-fetch-site", "").lower()
-            # Некоторые мобильные браузеры не отправляют Origin даже для same-origin форм.
-            # Неверный Origin всегда запрещён; остальные действия дополнительно требуют
-            # SameSite admin session и действительный CSRF token, login — пароль и TOTP.
-            if origin and origin != config.public_url:
+            # Некоторые мобильные браузеры отправляют Origin=null или не отправляют его.
+            # Неверный непустой Origin всегда запрещён; остальные действия дополнительно
+            # требуют SameSite admin session и действительный CSRF token, login — пароль и TOTP.
+            missing_origin = origin.lower() in {"", "null"}
+            if not missing_origin and not same_origin(origin, config.public_url):
                 return JSONResponse(status_code=403, content={"detail": "invalid_origin"})
-            if not origin and fetch_site not in {"", "same-origin", "none"}:
+            if missing_origin and fetch_site not in {"", "same-origin", "same-site", "none"}:
                 return JSONResponse(status_code=403, content={"detail": "invalid_origin"})
         if request.method == "POST" and path == "/connect/api/v1/homes/activate":
             if not limiter.allow("activation", request_ip(request), 10):
