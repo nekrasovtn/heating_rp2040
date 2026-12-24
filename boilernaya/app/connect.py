@@ -882,9 +882,12 @@ class ConnectManager:
             started = time.monotonic()
             try:
                 executable = await self._ensure_chisel()
+                # Chisel 1.13.1 expects an HTTP(S) URL and converts it to WebSocket
+                # internally. The signed subscription keeps the canonical WSS URL.
+                chisel_url = tunnel["url"].replace("wss://", "https://", 1)
                 self._process = await asyncio.create_subprocess_exec(
                     executable, "client", "--auth", tunnel["auth"], "--fingerprint", tunnel["fingerprint"],
-                    "--keepalive", "25s", tunnel["url"], tunnel["remote"],
+                    "--keepalive", "25s", chisel_url, tunnel["remote"],
                     stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
                 )
                 self._runtime_error = ""
