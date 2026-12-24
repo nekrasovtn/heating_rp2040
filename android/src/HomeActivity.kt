@@ -269,6 +269,37 @@ class HomeActivity : Activity() {
         else openHome(route(saved))
     }
 
+    private fun addSubscription() {
+        val input = EditText(this).apply {
+            hint = "boilernaya://connect?server=...&activation=..."
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine()
+            setTextColor(ink)
+            setHintTextColor(muted)
+        }
+        val saved = Server.origin(prefs.getString("origin", "").orEmpty()).orEmpty()
+        AlertDialog.Builder(this)
+            .setTitle("Добавить подписку")
+            .setMessage("Вставьте ссылку из QR-кода Connect. Её можно открыть камерой или скопировать из приложения, где показывается QR.")
+            .setView(input)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val link = runCatching { Uri.parse(input.text.toString().trim()) }.getOrNull()
+                val pending = link?.takeIf {
+                    it.scheme == "boilernaya" && it.host == "connect"
+                }?.let {
+                    Connect.create(it.getQueryParameter("server").orEmpty(), it.getQueryParameter("activation").orEmpty())
+                }
+                if (pending == null) {
+                    setup(saved, "Вставьте корректную ссылку boilernaya://connect из QR-кода Connect.")
+                } else {
+                    prefs.edit().putString(Connect.PENDING, pending).apply()
+                    setup(saved, "Ссылка подписки сохранена. Подключите домашний HA и войдите администратором.")
+                }
+            }
+            .show()
+    }
+
     private fun bindConnect(rawEntry: String?) {
         if(connectingHome)return
         val pending=Connect.read(prefs.getString(Connect.PENDING,null)) ?: return
@@ -424,6 +455,7 @@ class HomeActivity : Activity() {
                 "Бойлерная Connect · дом привязан, внешний адрес настроен"
             else -> "Бойлерная Connect · автоматическая настройка по QR"
         },15,muted,14,true)
+        button("Добавить подписку") { addSubscription() }
         val warning=label(error.orEmpty(),14,accent,10)
         warning.visibility=if(error==null) View.GONE else View.VISIBLE
         fun connect() {
@@ -547,13 +579,31 @@ class HomeActivity : Activity() {
         currentServer=server
         lastNetwork=connectivity.activeNetwork
         clearPage()
-        val loading=TextView(this).apply {
+        val loading=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            gravity=Gravity.CENTER
+            setPadding(dp(24),dp(24),dp(24),dp(24))
+            setBackgroundColor(bg)
+        }
+        loading.addView(TextView(this).apply {
             text="Мой дом\nПодключаемся…\n$server"
             textSize=20f
             gravity=Gravity.CENTER
             setTextColor(ink)
-            setBackgroundColor(bg)
+        },LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
+        fun loadingButton(text:String, action:()->Unit) = Button(this).apply {
+            this.text=text
+            isAllCaps=false
+            textSize=16f
+            setTextColor(ink)
+            background=rounded(panel,18)
+            setOnClickListener { action() }
+            loading.addView(this,LinearLayout.LayoutParams(MATCH_PARENT,dp(54)).apply { topMargin=dp(12) })
         }
+        loadingButton("Настройки подключения") {
+            setup(prefs.getString("origin",server).orEmpty(), "Проверьте домашний и внешний адрес HA.")
+        }
+        loadingButton("Добавить подписку") { addSubscription() }
         root.addView(loading,FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
         // Paint a native loading screen before cold WebView initialization.
         loading.postOnAnimation {
@@ -665,7 +715,7 @@ class HomeActivity : Activity() {
         web.loadUrl(start)
         loading.postDelayed({
             if(browser===web && loading.parent===root) rendererFailed(server)
-        },60000)
+        },12000)
     }
 
     private fun back() {
