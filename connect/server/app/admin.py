@@ -76,6 +76,10 @@ async def dashboard(request: Request, page_number: int = 1, q: str = ""):
     page_number = max(1, min(page_number, 10000))
     q = q.strip()[:80]
     async with request.app.state.pool.acquire() as connection:
+        nodes = await connection.fetch(
+            "SELECT node,finished_at,duration_ms,missing,pending, "
+            "finished_at < now()-interval '30 seconds' AS stale FROM reconcile_status ORDER BY node"
+        )
         stats = await connection.fetchrow(
             "SELECT "
             "count(*) FILTER (WHERE status='active' AND subscription_until>now()) AS active, "
@@ -102,6 +106,7 @@ async def dashboard(request: Request, page_number: int = 1, q: str = ""):
         "dashboard.html",
         admin,
         stats=stats,
+        nodes=nodes,
         homes=homes,
         total=total,
         page_number=page_number,

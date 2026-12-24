@@ -27,6 +27,7 @@ def settings(request: Request) -> Settings:
 
 class ActivationRequest(BaseModel):
     code: str = Field(min_length=40, max_length=128)
+    client_secret: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{43}$", repr=False)
     label: str | None = Field(default=None, max_length=80)
 
     @field_validator("label")
@@ -67,7 +68,9 @@ async def activation_landing(request: Request, code: str = ""):
 @router.post("/connect/api/v1/homes/activate", status_code=201)
 async def activate(payload: ActivationRequest, request: Request):
     try:
-        return await activate_home(request.app.state.pool, request.app.state.settings, payload.code, payload.label)
+        return await activate_home(
+            request.app.state.pool, request.app.state.settings, payload.code, payload.label, payload.client_secret
+        )
     except ActivationError as exc:
         status = 503 if str(exc) == "no_available_tunnel_ports" else 400
         raise HTTPException(status_code=status, detail=str(exc)) from exc
@@ -80,7 +83,7 @@ async def lease(request: Request, credentials: HTTPAuthorizationCredentials | No
     try:
         return await issue_lease(request.app.state.pool, request.app.state.settings, credentials.credentials)
     except LeaseError as exc:
-        status = 403 if str(exc) == "subscription_inactive" else 401
+        status = {"subscription_inactive": 403, "wrong_tunnel_node": 503}.get(str(exc), 401)
         raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
@@ -102,7 +105,8 @@ async def enter_home(home_id: str, request: Request):
         raise HTTPException(status_code=404) from exc
     async with request.app.state.pool.acquire() as connection:
         exists = await connection.fetchval(
-            "SELECT 1 FROM homes WHERE id=$1 AND status='active' AND subscription_until>now()", parsed_home_id
+            "SELECT 1 FROM homes WHERE id=$1 AND status='active' AND subscription_until>now() "
+            "AND tunnel_node=$2", parsed_home_id, request.app.state.settings.node
         )
     if not exists:
         raise HTTPException(status_code=404)

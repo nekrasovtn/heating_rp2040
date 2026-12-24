@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from .config import Settings
 from .db import create_pool
+from .security import digest
 
 LOG = logging.getLogger("boilernaya-reconcile")
 USERS_PATH = Path("/etc/boilernaya-connect/users.json")
@@ -31,14 +33,17 @@ def nginx_map(homes) -> str:
 def chisel_users(homes, current: dict, pending: dict[uuid.UUID, str]) -> tuple[dict, list[str]]:
     users: dict[str, list[str]] = {}
     missing: list[str] = []
+    indexed = {}
+    for key in current:
+        name, sep, value = key.partition(":")
+        if sep:
+            indexed[name] = value
     for home in homes:
         home_id = home["id"]
-        secret = pending.get(home_id)
-        if not secret:
-            prefix = f"{home_id}:"
-            auth = next((key for key in current if key.startswith(prefix)), None)
-            if auth:
-                secret = auth[len(prefix):]
+        secret = pending.get(home_id) or indexed.get(str(home_id))
+        if secret and home.get("secret_hash") is not None:
+            if not hmac.compare_digest(home["secret_hash"], digest(secret)):
+                secret = None
         if not secret:
             missing.append(str(home_id))
             continue
@@ -130,31 +135,42 @@ def previous_ports() -> dict[str, int]:
 
 
 async def reconcile_once(pool, settings: Settings, reload_nginx: bool = True) -> None:
+    started = time.monotonic()
     pending, pending_files = read_pending(settings.outbox)
     async with pool.acquire() as connection:
-        homes = await connection.fetch(
-            "SELECT id,reverse_port,config_version,tunnel_online FROM homes "
-            "WHERE tunnel_node=$1 AND status='active' AND subscription_until>now()",
-            settings.node,
-        )
-        # Keep credentials for paused/expired homes so resume works without
-        # exposing long-term tunnel secrets in PostgreSQL. Only active homes
-        # receive an Nginx route; revoked homes lose their ACL permanently.
+        # One snapshot. Subscription edits change config_version, not the
+        # identity of the queued Chisel credential.
         credential_homes = await connection.fetch(
-            "SELECT id,reverse_port,config_version FROM homes "
-            "WHERE tunnel_node=$1 AND status!='revoked'",
-            settings.node,
+            "SELECT id,reverse_port,secret_hash,"
+            "(status='active' AND subscription_until>now()) AS eligible FROM homes "
+            "WHERE tunnel_node=$1 AND status!='revoked'", settings.node,
         )
-        active_ids = {home["id"] for home in homes}
         valid_pending = {
             home["id"]: pending[home["id"]][0]
             for home in credential_homes
-            if home["id"] in pending and home["config_version"] == pending[home["id"]][1]
+            if home["id"] in pending
+            and hmac.compare_digest(home["secret_hash"], digest(pending[home["id"]][0]))
         }
+        revoked_pending = set()
+        unconfirmed = pending.keys() - valid_pending.keys()
+        if unconfirmed:
+            revoked_pending = {row["id"] for row in await connection.fetch(
+                "SELECT id FROM homes WHERE tunnel_node=$1 AND status='revoked' AND id=ANY($2::uuid[])",
+                settings.node, list(unconfirmed),
+            )}
         current = json.loads(USERS_PATH.read_text(encoding="utf-8")) if USERS_PATH.exists() else {}
+        if current and not credential_homes:
+            # Empty database during restore is not the same as a final revocation.
+            known = await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM homes WHERE tunnel_node=$1)", settings.node,
+            )
+            if not known:
+                raise RuntimeError("No database inventory for configured node. Check restore and node name")
         users, missing = chisel_users(credential_homes, current, valid_pending)
         if missing:
-            LOG.error("No tunnel secret available for %s active homes", len(missing))
+            LOG.error("No tunnel secret available for %s homes", len(missing))
+        missing_ids = set(missing)
+        homes = [h for h in credential_homes if h["eligible"] and str(h["id"]) not in missing_ids]
         users_changed = atomic_write(
             USERS_PATH,
             (json.dumps(users, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"),
@@ -185,27 +201,23 @@ async def reconcile_once(pool, settings: Settings, reload_nginx: bool = True) ->
         if users_changed:
             LOG.info("Updated Chisel ACL for %s homes", len(users))
         online = listening_ports()
-        for home in homes:
-            is_online = home["reverse_port"] in online
-            if is_online != home["tunnel_online"]:
-                await connection.execute(
-                    "UPDATE homes SET tunnel_online=$1,tunnel_changed_at=now() WHERE id=$2",
-                    is_online,
-                    home["id"],
-                )
+        online_ids = [home["id"] for home in homes if home["reverse_port"] in online]
         await connection.execute(
-            "UPDATE homes SET tunnel_online=false,tunnel_changed_at=now() "
-            "WHERE tunnel_node=$1 AND tunnel_online AND NOT (id=ANY($2::uuid[]))",
-            settings.node,
-            list(active_ids),
+            "WITH desired AS (SELECT id, (status='active' AND subscription_until>now() "
+            "AND id=ANY($2::uuid[])) AS connected FROM homes WHERE tunnel_node=$1) "
+            "UPDATE homes h SET tunnel_online=d.connected, tunnel_changed_at=now() "
+            "FROM desired d WHERE h.id=d.id AND h.tunnel_online IS DISTINCT FROM d.connected",
+            settings.node, online_ids,
         )
     for home_id, port in old_ports.items():
         if home_id not in new_ports:
             close_upstream(port)
+    # Never acknowledge an uncommitted activation. A file can appear before
+    # its database transaction commits. Retain unmatched entries for review.
     for path in pending_files:
         try:
             home_id = uuid.UUID(path.stem)
-            if home_id in active_ids or time.time() - path.stat().st_mtime > 300:
+            if home_id in valid_pending or home_id in revoked_pending:
                 path.unlink(missing_ok=True)
         except (OSError, ValueError):
             continue
@@ -217,19 +229,31 @@ async def reconcile_once(pool, settings: Settings, reload_nginx: bool = True) ->
         "root",
     )
 
+    remaining = sum(1 for _ in settings.outbox.glob("*.json"))
+    await pool.execute(
+        "INSERT INTO reconcile_status(node,finished_at,duration_ms,missing,pending) "
+        "VALUES ($1,now(),$2,$3,$4) ON CONFLICT(node) DO UPDATE SET "
+        "finished_at=excluded.finished_at,duration_ms=excluded.duration_ms,"
+        "missing=excluded.missing,pending=excluded.pending",
+        settings.node, int((time.monotonic() - started) * 1000), len(missing), remaining,
+    )
+    if missing:
+        raise RuntimeError(f"Missing Chisel configuration for {len(missing)} homes")
+
 
 async def run(once: bool, interval: float) -> None:
     settings = Settings.from_env()
     pool = await create_pool(settings.database_url)
     try:
+        if once:
+            await reconcile_once(pool, settings)
+            return
         while True:
             started = time.monotonic()
             try:
                 await reconcile_once(pool, settings)
             except Exception:
                 LOG.exception("Reconciliation failed")
-            if once:
-                return
             delay = max(1.0, interval - (time.monotonic() - started))
             await asyncio.sleep(delay)
     finally:

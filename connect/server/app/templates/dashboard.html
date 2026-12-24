@@ -5,9 +5,13 @@
   <div><p class="overline">Рабочий узел {{ node }}</p><h1>Дома</h1><p>{{ total }} в списке · состояние обновляется агентом узла</p></div>
   <a class="button-primary" href="/connect/admin/activation">Создать QR</a>
 </header>
+{% for agent in nodes %}
+<p role="status"><strong>{{ agent.node }}</strong> · {{ "Нет свежих данных" if agent.stale else "Последняя сверка" }}
+  {{ agent.finished_at|dt }} · {{ agent.duration_ms }} мс · В очереди {{ agent.pending }} · Без настроек {{ agent.missing }}</p>
+{% else %}<p role="status">Агент ещё не завершил первую сверку.</p>{% endfor %}
 <section class="stats" aria-label="Сводка">
   <div><strong>{{ stats.active }}</strong><span>Активных</span></div>
-  <div><strong>{{ stats.online }}</strong><span>На связи</span></div>
+  <div><strong>{{ stats.online }}</strong><span>Порт открыт</span></div>
   <div><strong>{{ stats.expired }}</strong><span>Истекло</span></div>
   <div><strong>{{ stats.suspended }}</strong><span>Приостановлено</span></div>
 </section>
@@ -25,7 +29,7 @@
   <tr>
     <td><strong>{{ home.label }}</strong><code title="{{ home.id }}">{{ home.id }}</code></td>
     <td><span class="status status-{{ home.status }}">{% if home.status == 'active' %}Активен{% elif home.status == 'suspended' %}Пауза{% else %}Отозван{% endif %}</span><small>{{ home.plan }}</small></td>
-    <td>{% if home.tunnel_online %}<span class="online-dot"></span>На связи{% else %}<span class="offline-dot"></span>Нет{% endif %}<small>Порт {{ home.reverse_port }}</small></td>
+    <td>{% if home.tunnel_online %}<span class="online-dot"></span>Порт открыт{% else %}<span class="offline-dot"></span>Нет{% endif %}<small>{{ home.tunnel_node }} · Порт {{ home.reverse_port }}</small></td>
     <td><time>{{ home.subscription_until|dt }}</time>{% if home.last_lease_at %}<small>Lease: {{ home.last_lease_at|dt }}</small>{% else %}<small>Lease ещё не запрашивался</small>{% endif %}</td>
     <td class="actions">
       {% if home.status == 'active' %}

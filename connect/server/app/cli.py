@@ -8,6 +8,7 @@ import pyotp
 from .config import Settings
 from .db import create_pool, migrate
 from .main import MIGRATIONS
+from .maintenance import reclaim, verify_restore
 from .security import hash_password, new_token, utcnow
 
 
@@ -62,9 +63,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Boilernaya Connect maintenance")
     subcommands = parser.add_subparsers(dest="command", required=True)
     subcommands.add_parser("migrate", help="Apply database migrations")
+    subcommands.add_parser("verify-inventory", help="Compare Chisel and port assignments with the database")
+    subcommands.add_parser("reclaim-ports", help="Release retired ports during offline maintenance")
     admin = subcommands.add_parser("create-admin", help="Create the administrator or reset credentials")
     admin.add_argument("--reset", action="store_true")
     args = parser.parse_args()
+    if args.command == "verify-inventory":
+        asyncio.run(verify_restore())
+    if args.command == "reclaim-ports":
+        asyncio.run(reclaim())
     if args.command == "migrate":
         asyncio.run(run_migrations())
     if args.command == "create-admin":

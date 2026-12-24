@@ -34,9 +34,6 @@ class LeaseError(ValueError):
 
 def tunnel_public(home_id: uuid.UUID, port: int, settings: Settings) -> dict:
     return {
-        # Chisel CLI accepts the HTTPS origin and converts it to WSS itself.
-        # Passing a wss:// URL makes Chisel prepend http:// and produce
-        # the invalid endpoint wss://wss:80//<domain>/_tunnel.
         "url": f"https://{settings.domain}/_tunnel",
         "fingerprint": settings.chisel_fingerprint,
         "remote": f"R:127.0.0.1:{port}:127.0.0.1:8123",
@@ -68,47 +65,61 @@ async def create_activation(
     return {"id": row["id"], "code": code, "plan": plan, "duration_days": duration_days, "expires_at": row["expires_at"]}
 
 
-async def activate_home(pool: asyncpg.Pool, settings: Settings, code: str, label: str | None) -> dict:
+async def activate_home(
+    pool: asyncpg.Pool, settings: Settings, code: str, label: str | None,
+    client_secret: str | None = None,
+) -> dict:
     now = utcnow()
     home_id = uuid.uuid4()
-    secret = new_token(32)
+    secret = client_secret or new_token(32)
     async with pool.acquire() as connection:
         async with connection.transaction():
             activation = await connection.fetchrow(
                 "SELECT * FROM activation_codes WHERE code_hash=$1 FOR UPDATE", digest(code)
             )
-            if not activation or activation["used_at"] or activation["expires_at"] <= now:
+            if not activation or activation["expires_at"] <= now:
                 raise ActivationError("invalid_or_expired_code")
-            port = await connection.fetchrow(
-                "SELECT port FROM tunnel_ports WHERE home_id IS NULL "
-                "ORDER BY port FOR UPDATE SKIP LOCKED LIMIT 1"
-            )
-            if not port:
-                raise ActivationError("no_available_tunnel_ports")
-            home_label = (label or f"Дом {home_id.hex[:8]}").strip()
-            await connection.execute(
-                "INSERT INTO homes(id, label, plan, secret_hash, reverse_port, tunnel_node, subscription_until) "
-                "VALUES($1,$2,$3,$4,$5,$6,$7)",
-                home_id,
-                home_label,
-                activation["plan"],
-                digest(secret),
-                port["port"],
-                settings.node,
-                now + timedelta(days=activation["duration_days"]),
-            )
-            await connection.execute("UPDATE tunnel_ports SET home_id=$1 WHERE port=$2", home_id, port["port"])
-            await connection.execute(
-                "UPDATE activation_codes SET used_at=now(), used_home=$1 WHERE id=$2", home_id, activation["id"]
-            )
-            await audit(
-                connection,
-                "home_activated",
-                home_id=home_id,
-                details=f'{{"plan":"{activation["plan"]}"}}',
-            )
-            queue_secret(Path(settings.outbox), home_id, secret, 1)
-            home = await connection.fetchrow("SELECT * FROM homes WHERE id=$1", home_id)
+            if activation["used_at"]:
+                # Retry after a lost response: require the original installation's
+                # independently generated secret. A QR alone remains single-use.
+                home = await connection.fetchrow(
+                    "SELECT * FROM homes WHERE id=$1 AND status='active' AND subscription_until>now() "
+                    "AND tunnel_node=$2 FOR UPDATE", activation["used_home"], settings.node,
+                )
+                if not client_secret or not home or not hmac.compare_digest(home["secret_hash"], digest(secret)):
+                    raise ActivationError("invalid_or_expired_code")
+                home_id = home["id"]
+            else:
+                port = await connection.fetchrow(
+                    "SELECT port FROM tunnel_ports WHERE home_id IS NULL "
+                    "ORDER BY port FOR UPDATE SKIP LOCKED LIMIT 1"
+                )
+                if not port:
+                    raise ActivationError("no_available_tunnel_ports")
+                home_label = (label or f"Дом {home_id.hex[:8]}").strip()
+                await connection.execute(
+                    "INSERT INTO homes(id, label, plan, secret_hash, reverse_port, tunnel_node, subscription_until) "
+                    "VALUES($1,$2,$3,$4,$5,$6,$7)",
+                    home_id,
+                    home_label,
+                    activation["plan"],
+                    digest(secret),
+                    port["port"],
+                    settings.node,
+                    now + timedelta(days=activation["duration_days"]),
+                )
+                await connection.execute("UPDATE tunnel_ports SET home_id=$1 WHERE port=$2", home_id, port["port"])
+                await connection.execute(
+                    "UPDATE activation_codes SET used_at=now(), used_home=$1 WHERE id=$2", home_id, activation["id"]
+                )
+                await audit(
+                    connection,
+                    "home_activated",
+                    home_id=home_id,
+                    details=f'{{"plan":"{activation["plan"]}"}}',
+                )
+                queue_secret(Path(settings.outbox), home_id, secret, 1)
+                home = await connection.fetchrow("SELECT * FROM homes WHERE id=$1", home_id)
     lease, _ = LeaseSigner(settings.lease_key).issue(
         home_id=home_id,
         plan=home["plan"],
@@ -120,7 +131,7 @@ async def activate_home(pool: asyncpg.Pool, settings: Settings, code: str, label
     return {
         "home_id": str(home_id),
         "access_token": f"{home_id}.{secret}",
-        "tunnel": tunnel_public(home_id, port["port"], settings) | {"auth": f"{home_id}:{secret}"},
+        "tunnel": tunnel_public(home_id, home["reverse_port"], settings) | {"auth": f"{home_id}:{secret}"},
         "external_url": f"{settings.public_url}/connect/home/{home_id}",
         "origin": settings.public_url,
         "lease": lease,
@@ -136,6 +147,8 @@ async def issue_lease(pool: asyncpg.Pool, settings: Settings, access_token: str)
         home = await connection.fetchrow("SELECT * FROM homes WHERE id=$1", home_id)
         if not home or not hmac.compare_digest(home["secret_hash"], digest(secret)):
             raise LeaseError("invalid_home_credentials")
+        if home["tunnel_node"] != settings.node:
+            raise LeaseError("wrong_tunnel_node")
         if home["status"] != "active" or home["subscription_until"] <= now:
             raise LeaseError("subscription_inactive")
         await connection.execute("UPDATE homes SET last_lease_at=$1 WHERE id=$2", now, home_id)
