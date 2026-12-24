@@ -34,7 +34,7 @@ class LeaseError(ValueError):
 
 def tunnel_public(home_id: uuid.UUID, port: int, settings: Settings) -> dict:
     return {
-        "url": f"https://{settings.domain}/_tunnel",
+        "url": f"wss://{settings.domain}/_tunnel",
         "fingerprint": settings.chisel_fingerprint,
         "remote": f"R:127.0.0.1:{port}:127.0.0.1:8123",
         "node": settings.node,
