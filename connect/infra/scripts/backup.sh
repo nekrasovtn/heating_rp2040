@@ -28,12 +28,14 @@ fi
 # the reconciler because its systemd unit requires the API.
 if [[ $RECONCILE_ACTIVE -eq 1 ]]; then
   systemctl stop boilernaya-connect-reconcile
-  (cd /opt/boilernaya-connect/server && /opt/boilernaya-connect/venv/bin/python -m app.reconcile --once)
 fi
 if [[ $API_ACTIVE -eq 1 ]]; then
   systemctl stop boilernaya-connect-api
 fi
 
+# No new activations can race the last reconciliation or the database dump.
+(cd /opt/boilernaya-connect/server && /opt/boilernaya-connect/venv/bin/python -m app.reconcile --once)
+/opt/boilernaya-connect/infra/scripts/admin.sh verify-inventory
 cp -a /etc/boilernaya-connect "$WORK/rootfs/etc/"
 cp -a /opt/boilernaya-connect/infra "$WORK/rootfs/opt/boilernaya-connect/"
 [[ ! -d /opt/boilernaya-connect/server ]] || cp -a /opt/boilernaya-connect/server "$WORK/rootfs/opt/boilernaya-connect/"
@@ -57,7 +59,7 @@ docker compose --env-file /etc/boilernaya-connect/connect.env -f "$COMPOSE_FILE"
 chmod 0600 "$WORK/postgres.dump"
 
 {
-  echo "format=2"
+  echo "format=3"
   echo "created_utc=$STAMP"
   . /etc/os-release
   echo "os=$PRETTY_NAME"

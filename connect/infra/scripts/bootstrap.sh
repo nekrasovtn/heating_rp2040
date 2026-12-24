@@ -103,8 +103,10 @@ install -D -m 0644 "$ROOT/systemd/chisel.service" /etc/systemd/system/boilernaya
 install -D -m 0644 "$ROOT/systemd/api.service" /etc/systemd/system/boilernaya-connect-api.service
 install -D -m 0644 "$ROOT/systemd/reconcile.service" /etc/systemd/system/boilernaya-connect-reconcile.service
 systemctl daemon-reload
-systemctl enable --now boilernaya-chisel
-systemctl restart boilernaya-chisel
+if [[ ${CONNECT_RESTORE_MODE:-0} != 1 ]]; then
+  systemctl enable --now boilernaya-chisel
+  systemctl restart boilernaya-chisel
+fi
 
 SERVER="$ROOT/../server"
 [[ -d "$SERVER/app" && -d "$SERVER/migrations" ]] || { echo "Connect server sources are missing" >&2; exit 1; }
@@ -136,9 +138,13 @@ CONNECT_NODE="$target_node"
 CONNECT_DATABASE_URL="postgresql://connect:$CONNECT_DB_PASSWORD@127.0.0.1:5432/connect"
 # Chisel uses its own PEM encoding; the canonical SHA-256 fingerprint is
 # emitted by the running server and is safe to read from its journal.
-fingerprint="$(journalctl -u boilernaya-chisel --no-pager -o cat \
+if [[ ${CONNECT_RESTORE_MODE:-0} == 1 ]]; then
+  fingerprint="${CONNECT_CHISEL_FINGERPRINT:?Missing archived Chisel fingerprint}"
+else
+  fingerprint="$(journalctl -u boilernaya-chisel --no-pager -o cat \
   | sed -n 's/.*server: Fingerprint \([A-Za-z0-9+\/=]\{44\}\)$/\1/p' \
   | tail -n 1)"
+fi
 [[ ${#fingerprint} -eq 44 ]] || { echo "Chisel fingerprint is missing or malformed" >&2; exit 1; }
 [[ "$(printf '%s' "$fingerprint" | base64 -d 2>/dev/null | wc -c)" -eq 32 ]] \
   || { echo "Chisel fingerprint is not a SHA-256 value" >&2; exit 1; }
@@ -159,6 +165,10 @@ chmod 0640 /etc/boilernaya-connect/connect.env
 
 export COMPOSE_FILE="$ROOT/docker-compose.yml"
 docker compose --env-file /etc/boilernaya-connect/connect.env -f "$COMPOSE_FILE" up -d --wait postgres
+# On restore the archived ACL must not be reconciled against an empty DB.
+if [[ ${CONNECT_RESTORE_MODE:-0} == 1 ]]; then
+  exit 0
+fi
 "$ROOT/scripts/admin.sh" migrate
 systemctl enable --now boilernaya-connect-api
 systemctl restart boilernaya-connect-api

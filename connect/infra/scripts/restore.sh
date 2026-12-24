@@ -5,16 +5,46 @@ set -euo pipefail
 ARCHIVE="$(realpath "$1")"
 [[ -s "$ARCHIVE" ]] || { echo "Archive not found" >&2; exit 1; }
 
+if [[ -f "$ARCHIVE.sha256" ]]; then
+  read -r expected _ < "$ARCHIVE.sha256"
+  printf '%s  %s\n' "$expected" "$ARCHIVE" | sha256sum --check -
+fi
 WORK="$(mktemp -d)"
 cleanup() {
-  systemctl start boilernaya-connect-api boilernaya-connect-reconcile 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 tar --zstd -xpf "$ARCHIVE" -C "$WORK"
 [[ -d "$WORK/rootfs/opt/boilernaya-connect/infra" ]] || { echo "Invalid Connect archive" >&2; exit 1; }
 
-systemctl stop boilernaya-connect-reconcile boilernaya-connect-api 2>/dev/null || true
+[[ -s "$WORK/postgres.dump" && -s "$WORK/rootfs/etc/boilernaya-connect/users.json" ]] || {
+  echo "Incomplete Connect archive" >&2
+  exit 1
+}
+bundle="$WORK/rootfs/opt/boilernaya-connect"
+if ! grep -q CONNECT_RESTORE_MODE "$bundle/infra/scripts/bootstrap.sh"; then
+  # Format 2 archives started the agent on the empty database. Use the
+  # updated restore tooling from this checkout, keeping archived node settings.
+  current="$(cd "$(dirname "$0")/../.." && pwd)"
+  [[ -f "$current/server/migrations/002_reconcile.sql" &&
+     -f "$bundle/infra/versions.env" ]] || {
+    echo "For a legacy archive run restore.sh from the complete updated connect/ tree" >&2
+    exit 1
+  }
+  cp -a "$bundle/infra/versions.env" "$WORK/versions.env"
+  cp -a "$current/infra/." "$bundle/infra/"
+  cp -a "$current/server/." "$bundle/server/"
+  cp -a "$WORK/versions.env" "$bundle/infra/versions.env"
+  echo "Using current installer and API for a legacy archive"
+fi
+if compgen -G '/var/lib/boilernaya-connect/outbox/*.json' >/dev/null; then
+  echo "Destination has pending activations. Resolve before restoring." >&2
+  exit 1
+fi
+
+for unit in boilernaya-connect-reconcile boilernaya-connect-api boilernaya-chisel; do
+  if systemctl is-active --quiet "$unit"; then systemctl stop "$unit"; fi
+done
 
 # Restore managed files before bootstrap so existing keys and certificates are reused.
 install -d -m 0755 /opt/boilernaya-connect
@@ -50,29 +80,24 @@ if [[ -d "$WORK/rootfs/etc/letsencrypt" ]]; then
   cp -a "$WORK/rootfs/etc/letsencrypt/." /etc/letsencrypt/
 fi
 
-/opt/boilernaya-connect/infra/scripts/bootstrap.sh
-
-if [[ -s "$WORK/postgres.dump" ]]; then
-  systemctl stop boilernaya-connect-reconcile boilernaya-connect-api
-  export COMPOSE_FILE=/opt/boilernaya-connect/infra/docker-compose.yml
-  docker compose --env-file /etc/boilernaya-connect/connect.env -f "$COMPOSE_FILE" \
-    cp "$WORK/postgres.dump" postgres:/tmp/boilernaya-restore.dump
-  docker compose --env-file /etc/boilernaya-connect/connect.env -f "$COMPOSE_FILE" \
-    exec -T postgres pg_restore -U connect -d connect --clean --if-exists --no-owner \
-    --no-privileges --exit-on-error /tmp/boilernaya-restore.dump
-  docker compose --env-file /etc/boilernaya-connect/connect.env -f "$COMPOSE_FILE" \
-    exec -T postgres rm -f /tmp/boilernaya-restore.dump
-  systemctl start boilernaya-connect-api
-  set -a
-  source /etc/boilernaya-connect/connect.env
-  set +a
-  for attempt in {1..30}; do
-    if curl -fsS -H "Host: $CONNECT_DOMAIN" http://127.0.0.1:8080/connect/api/v1/health >/dev/null; then
-      break
-    fi
-    [[ $attempt -lt 30 ]] || { echo "Connect API did not become healthy after restore" >&2; exit 1; }
-    sleep 1
-  done
-  systemctl start boilernaya-connect-reconcile
-  /opt/boilernaya-connect/infra/scripts/verify.sh
-fi
+CONNECT_RESTORE_MODE=1 /opt/boilernaya-connect/infra/scripts/bootstrap.sh
+set -a
+source /etc/boilernaya-connect/connect.env
+set +a
+docker compose --env-file /etc/boilernaya-connect/connect.env \
+  -f /opt/boilernaya-connect/infra/docker-compose.yml exec -T postgres \
+  pg_restore -U connect -d connect --clean --if-exists --no-owner --no-privileges \
+  --single-transaction --exit-on-error < "$WORK/postgres.dump"
+/opt/boilernaya-connect/infra/scripts/admin.sh migrate
+/opt/boilernaya-connect/infra/scripts/admin.sh verify-inventory
+(cd /opt/boilernaya-connect/server && /opt/boilernaya-connect/venv/bin/python -m app.reconcile --once)
+systemctl enable --now boilernaya-chisel boilernaya-connect-api
+for attempt in {1..30}; do
+  if curl -fsS -H "Host: $CONNECT_DOMAIN" http://127.0.0.1:8080/connect/api/v1/health >/dev/null; then
+    break
+  fi
+  [[ $attempt -lt 30 ]] || { echo "Connect API did not become healthy after restore" >&2; exit 1; }
+  sleep 1
+done
+systemctl enable --now boilernaya-connect-reconcile unattended-upgrades
+/opt/boilernaya-connect/infra/scripts/verify.sh
