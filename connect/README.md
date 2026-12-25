@@ -44,8 +44,8 @@ sudo apt-get update
 sudo apt-get install -y git
 git clone --branch developer https://github.com/nekrasovtn/heating_rp2040.git /tmp/heating_rp2040
 sudo install -d -m 0755 /opt/boilernaya-connect
-sudo cp -a /tmp/heating_rp2040/connect/infra /opt/boilernaya-connect/
-sudo cp -a /tmp/heating_rp2040/connect/server /opt/boilernaya-connect/
+sudo cp -R --no-preserve=ownership,mode /tmp/heating_rp2040/connect/infra /opt/boilernaya-connect/
+sudo cp -R --no-preserve=ownership,mode /tmp/heating_rp2040/connect/server /opt/boilernaya-connect/
 sudo chmod 0755 /opt/boilernaya-connect/infra/scripts/*.sh
 sudo /opt/boilernaya-connect/infra/scripts/bootstrap.sh
 rm -rf /tmp/heating_rp2040

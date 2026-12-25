@@ -262,3 +262,110 @@ def test_refuse_custom_or_duplicate_headers(bad):
     original = "Host $host;" if bad.startswith("Host") else "X-Forwarded-For $remote_addr;"
     with pytest.raises(RuntimeError, match="Conflicting upstream header|Duplicate HA header"):
         install.tls_config(before + anchor + ha.replace(original, bad, 1))
+
+
+@pytest.fixture
+def legacy_tree(monkeypatch, tmp_path):
+    """Emulate the cp -a deployment without granting the tests real root privileges."""
+    root = tmp_path / "opt"
+    monkeypatch.setattr(w, "ROOT", root)
+    monkeypatch.setattr(w, "STATE", tmp_path / "state")
+    w.STATE.mkdir()
+    paths = (
+        "infra/scripts/backup.sh",
+        "infra/scripts/admin.sh",
+        "infra/docker-compose.yml",
+        "server/requirements.lock",
+        "server/app/admin.py",
+        "infra/nginx/connect-homes.conf",
+    )
+    known = {}
+    for name in paths:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name)
+        path.chmod(0o755 if name.endswith(".sh") else 0o644)
+        known[name] = [w.digest(path.read_bytes())]
+    (root / "server").chmod(0o775)
+    template = root / paths[-1]
+    local = template.with_name("connect-tls.conf")
+    local.write_text("custom")
+    owners = {}
+    original_stat = Path.stat
+    original_fstat = os.fstat
+
+    def key(st):
+        return (st.st_dev, st.st_ino)
+
+    for path in (root / "infra").rglob("*"):
+        owners[key(path.stat())] = (1000, 1000)
+    owners[key((root / "infra").stat())] = (1000, 1000)
+    owners[key((root / "infra/scripts/backup.sh").stat())] = (0, 0)
+    owners[key((root / "server").stat())] = (0, 333)
+
+    def emulate(st):
+        values = list(st)
+        values[4:6] = owners.get(key(st), (0, 0))
+        return os.stat_result(values)
+
+    monkeypatch.setattr(Path, "stat", lambda p, *a, **kw: emulate(original_stat(p, *a, **kw)))
+    monkeypatch.setattr(os, "fstat", lambda fd: emulate(original_fstat(fd)))
+
+    def chown_fd(fd, uid, gid):
+        owners[key(original_fstat(fd))] = (uid, gid)
+
+    def chown(p, group):
+        owners[key(original_stat(p))] = (0, group)
+
+    monkeypatch.setattr(os, "fchown", chown_fd)
+    monkeypatch.setattr(shutil, "chown", chown)
+    return dict(known=known, extra={}), {"admin.py": "server/app/admin.py"}, {template: b"new"}, 1000
+
+
+def test_repair_legacy_owners_and_recheck(legacy_tree):
+    template = next(iter(legacy_tree[2]))
+    local = template.with_name("connect-tls.conf")
+    repairs = install.permission_plan(*legacy_tree)
+    assert template.stat().st_uid == 1000 and not list(w.STATE.iterdir())
+    assert template in repairs and w.ROOT / "infra/scripts/admin.sh" in repairs
+    assert (w.ROOT / "server").stat().st_mode & 0o777 == 0o775
+    with pytest.raises(RuntimeError, match="Unsafe ownership"):
+        w.snapshot([template])
+    install.secure_legacy_paths(repairs)
+    assert install.permission_plan(*legacy_tree) == {}
+    assert template.read_text() == "infra/nginx/connect-homes.conf"
+    assert template.stat().st_uid == 0
+    assert local.read_text() == "custom" and local.stat().st_uid == 1000
+    assert (w.ROOT / "server").stat().st_mode & 0o777 == 0o755
+    assert (w.ROOT / "server").stat().st_gid == 333
+    assert (w.ROOT / "infra/scripts/admin.sh").stat().st_mode & 0o777 == 0o755
+    w.snapshot([template])
+    assert len(list(w.STATE.glob("permissions-*.json"))) == 1
+
+
+@pytest.mark.parametrize("bad", ["changed", "other-user", "symlink", "hardlink", "world-write"])
+def test_legacy_repair_refuses_unknown_inputs(legacy_tree, bad):
+    path = w.ROOT / "infra/scripts/admin.sh"
+    if bad == "changed":
+        path.write_text("custom")
+    if bad == "other-user":
+        legacy_tree = (*legacy_tree[:3], 1111)
+    if bad == "world-write":
+        path.chmod(0o777)
+    if bad == "hardlink":
+        os.link(path, w.ROOT / "other")
+    if bad == "symlink":
+        path.rename(w.ROOT / "other")
+        path.symlink_to(w.ROOT / "other")
+    with pytest.raises(RuntimeError, match="admin.sh"):
+        install.permission_plan(*legacy_tree)
+    assert not list(w.STATE.iterdir())
+
+
+def test_legacy_repair_rechecks_bytes(legacy_tree):
+    repairs = install.permission_plan(*legacy_tree)
+    path = w.ROOT / "infra/scripts/admin.sh"
+    path.write_text("changed")
+    with pytest.raises(RuntimeError, match="File changed"):
+        install.secure_legacy_paths(repairs)
+    assert path.read_text() == "changed" and path.stat().st_uid == 1000

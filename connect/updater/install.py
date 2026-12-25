@@ -4,8 +4,10 @@ import argparse
 import fcntl
 import json
 import os
+import pwd
 import re
 import shutil
+import stat
 import sys
 import time
 import zipfile
@@ -102,6 +104,10 @@ def plan(bootstrap, files):
     conflicts = []
     for name, value in new.items():
         path = w.ROOT / name
+        w.require(
+            path.resolve() == path and (not path.exists() or path.is_file()),
+            "Unsafe release path: " + str(path),
+        )
         if path.exists():
             current = path.read_bytes()
             if current == value.encode():
@@ -128,6 +134,101 @@ def plan(bootstrap, files):
     return result
 
 
+# Earlier deployments used sudo cp -a, preserving the ubuntu account as owner.
+# Trust only a fixed set of release paths and bytes from verified baselines.
+def permission_plan(bootstrap, files, changes, legacy_uid):
+    expected = {name: set(hashes) for name, hashes in bootstrap["known"].items()}
+    for name, value in {**bootstrap["extra"], **{"server/app/" + k: v for k, v in files.items()}}.items():
+        expected.setdefault(name, set()).add(w.digest(value.encode()))
+    managed = {p.relative_to(w.ROOT).as_posix() for p in changes if p.is_relative_to(w.ROOT)}
+    managed.update(
+        (
+            "infra/scripts/admin.sh",
+            "infra/scripts/backup.sh",
+            "infra/docker-compose.yml",
+            "server/requirements.lock",
+        )
+    )
+    managed.update("server/app/" + name for name in files)
+    managed.update("server/migrations/" + p.name for p in (w.ROOT / "server/migrations").glob("*.sql"))
+    dirs = {w.ROOT}
+    for name in managed:
+        dirs.update(p for p in (w.ROOT / name).parents if p.is_relative_to(w.ROOT))
+    paths = sorted(dirs, key=lambda p: (len(p.parts), str(p))) + [w.ROOT / name for name in sorted(managed)]
+    repairs = {}
+    errors = []
+    for path in paths:
+        directory = path in dirs
+        if not directory and path in changes and not path.exists() and not path.is_symlink():
+            continue
+        if path.resolve() != path or not path.exists():
+            errors.append(f"Unexpected or missing path {path}")
+            continue
+        st = path.lstat()
+        mode = stat.S_IMODE(st.st_mode)
+        valid = stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+        if not valid or st.st_uid not in (0, legacy_uid) or mode & 0o7002:
+            errors.append(f"Unsafe owner or mode {path} (uid={st.st_uid}, mode={mode:o})")
+            continue
+        if st.st_uid == 0 and not mode & 0o022:
+            continue
+        checksum = None
+        if not directory:
+            checksum = w.digest(path.read_bytes())
+            if checksum not in expected.get(path.relative_to(w.ROOT).as_posix(), ()):
+                errors.append(f"Unknown contents, cannot repair ownership of {path}")
+                continue
+        # Preserve the connect group on server files. No new access bits.
+        gid = st.st_gid if st.st_uid == 0 else 0
+        repairs[path] = dict(
+            uid=st.st_uid,
+            gid=st.st_gid,
+            mode=mode,
+            dev=st.st_dev,
+            ino=st.st_ino,
+            group=gid,
+            secure_mode=mode & ~0o022,
+            checksum=checksum,
+        )
+    w.require(not errors, "Permission check failed:\n" + "\n".join(errors))
+    for path, entry in repairs.items():
+        print(f"Permission plan: {path} -> root:{entry['group']} {entry['secure_mode']:04o}", flush=True)
+    return repairs
+
+
+def secure_legacy_paths(repairs):
+    if not repairs:
+        return
+    # Keep original metadata for the operator. Do not re-grant write access on rollback.
+    log = w.STATE / ("permissions-" + str(time.time_ns()) + ".json")
+    w.write(log, w.encode({str(p): entry for p, entry in repairs.items()}))
+    for path, entry in repairs.items():
+        directory = entry["checksum"] is None
+        w.require(path.resolve() == path, "Path changed: " + str(path))
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_DIRECTORY if directory else 0))
+        try:
+            st = os.fstat(fd)
+            w.require(
+                (st.st_dev, st.st_ino, st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode))
+                == (entry["dev"], entry["ino"], entry["uid"], entry["gid"], entry["mode"]),
+                "Ownership changed during installation: " + str(path),
+            )
+            if directory:
+                os.fchown(fd, 0, entry["group"])
+                os.fchmod(fd, entry["secure_mode"])
+            else:
+                w.require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "Unsafe file: " + str(path))
+                with os.fdopen(fd, "rb", closefd=False) as src:
+                    data = src.read()
+                w.require(
+                    w.digest(data) == entry["checksum"], "File changed during installation: " + str(path)
+                )
+                # Atomic replacement also detaches previously opened writable file descriptors.
+                w.write(path, data, entry["secure_mode"], entry["group"])
+        finally:
+            os.close(fd)
+
+
 def install(z, apply):
     release = z.read("release.json")
     public = bytes.fromhex(z.read("release.pub").decode())
@@ -138,6 +239,10 @@ def install(z, apply):
     if apply is None:
         return
     w.require(os.geteuid() == 0, "Use sudo")
+    w.require(
+        w.ROOT.resolve() == w.ROOT and w.ROOT.stat().st_uid == 0 and not w.ROOT.stat().st_mode & 0o022,
+        "Unsafe installation root",
+    )
     w.require(w.ENV.is_file() and w.PYTHON.is_file() and w.ADMIN.is_file(), "Not a Connect VPS")
     w.run(
         "bash",
@@ -161,7 +266,12 @@ def install(z, apply):
         return
     w.preflight()
     changes = plan(boot, files)
-    w.snapshot(changes)
+    try:
+        legacy_uid = pwd.getpwnam("ubuntu").pw_uid
+    except KeyError:
+        legacy_uid = None
+    repairs = permission_plan(boot, files, changes, legacy_uid)
+    w.snapshot([p for p in changes if p not in repairs] + [w.MAP])
     server = w.ROOT / "server"
     schema = {
         p.name: w.digest(p.read_bytes())
@@ -174,7 +284,11 @@ def install(z, apply):
     w.require(os.access(w.ADMIN, os.X_OK), "admin.sh must be executable")
     for path in (w.HOME, w.STATE):
         w.require(
-            path.resolve() == path and (not path.exists() or path.stat().st_uid == 0),
+            path.resolve() == path
+            and (
+                not path.exists()
+                or (path.is_dir() and path.stat().st_uid == 0 and not path.stat().st_mode & 0o022)
+            ),
             "Unsafe updater directory",
         )
     print("Preflight OK. Files to update:", len(changes), flush=True)
@@ -184,6 +298,10 @@ def install(z, apply):
     w.STATE.mkdir(mode=0o700, exist_ok=True)
     shutil.chown(w.STATE, group="connect")
     w.STATE.chmod(0o750)
+    secure_legacy_paths(repairs)
+    w.require(not permission_plan(boot, files, changes, legacy_uid), "Permission repair incomplete")
+    w.require(plan(boot, files) == changes, "File changes during preflight")
+    w.snapshot([*changes, w.MAP])
     w.write(w.HOME / "worker.py", z.read("worker.py"))
     w.write(w.HOME / "release.pub", public)
     w.write(unit, z.read(UNIT), 0o644)

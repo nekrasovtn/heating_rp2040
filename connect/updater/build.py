@@ -49,7 +49,18 @@ def bootstrap(path, release):
     known = {}
     for ref in ("4554b8d82fee55009bc6d5e389984d80b8017e72", "a009ce9dab03a6012a6c235ef04aa31e12542299"):
         output = subprocess.check_output(
-            ["git", "ls-tree", "-r", ref, "server/app", "server/migrations", "infra/nginx", "infra/scripts"],
+            [
+                "git",
+                "ls-tree",
+                "-r",
+                ref,
+                "server/app",
+                "server/migrations",
+                "infra/nginx",
+                "infra/scripts",
+                "infra/docker-compose.yml",
+                "server/requirements.lock",
+            ],
             cwd=PROJECT,
         )
         for line in output.decode().splitlines():
