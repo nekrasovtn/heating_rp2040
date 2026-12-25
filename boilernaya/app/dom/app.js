@@ -852,7 +852,7 @@ class DomApplication extends HTMLElement {
   }
   settings(){
     return `<div class="settings">
-      ${nativeHome?`<button data-ui="connect-link">${icon("link")} Ссылка подписки Connect</button>
+      <button data-ui="connect-link">${icon("link")} Подписка Connect</button>
       <button data-ui="family">${icon("home")} Жильцы дома</button>
       <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
       <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
@@ -2058,7 +2058,7 @@ class DomApplication extends HTMLElement {
         const r=await fetch("api/connect",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status"})});
         const data=await r.json(); const link=data?.data?.external_url;
         if(!link)return this.note("Подписка Connect ещё не активирована в Бойлерной.");
-        this.showSheet("connect-link","Подписка Connect",`<p>Скопируйте ссылку и вставьте её в Android-приложение «Мой дом».</p><input readonly value="${esc(link)}" data-connect-link><button class="primary" data-ui="copy-connect-link">Скопировать ссылку</button>`);
+        this.showSheet("connect-link","Подписка Connect",`<p>Скопируйте ссылку и вставьте её в Android-приложение «Мой дом».</p><textarea readonly rows="3" data-connect-link>${esc(link)}</textarea><button class="primary" data-ui="copy-connect-link">Скопировать ссылку</button>`);
       }catch{this.note("Не удалось получить ссылку подписки.");}
       return;
     }
