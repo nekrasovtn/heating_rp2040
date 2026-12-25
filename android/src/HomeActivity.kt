@@ -64,7 +64,10 @@ class HomeActivity : Activity() {
                 ?.removeSurrounding("\"")?.takeUnless{it.isBlank() || it=="<unknown ssid>"}
         }catch(_:SecurityException){null}
     }
-'    private fun route(home:String):String{
+    private fun route(home:String):String{
+        val bound=prefs.getString("connectHome","").orEmpty()
+        val subscribed=Server.origin(prefs.getString("external","").orEmpty())
+        if (bound.isNotBlank() && subscribed != null) return subscribed
         val bound=prefs.getString("connectHome","").orEmpty()
         val subscribed=Server.origin(prefs.getString("external","").orEmpty())
         if (bound.isNotBlank() && subscribed != null) return subscribed'
