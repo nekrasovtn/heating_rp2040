@@ -245,7 +245,7 @@ class HomeActivity : Activity() {
         if (intent.action == Intent.ACTION_VIEW && link?.scheme == "boilernaya" && link.host == "connect") {
             receiveConnect(link)
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
-        else if (saved != null) openHome(route(saved)) else setup("")
+        else if (saved != null) openSavedHome(saved) else setup("")
         if(saved==null && !prefs.contains("residents"))chooseFamily(first=true)
     }
 
@@ -333,6 +333,26 @@ class HomeActivity : Activity() {
                     if(!isFinishing && !isDestroyed)Toast.makeText(this,
                         "Не удалось привязать дом. Проверьте сеть и подписку, затем повторите или создайте новый QR.",Toast.LENGTH_LONG).show()
                 }
+            }
+        }.start()
+    }
+
+    /** Restore the Connect routing cookie before opening a saved home. */
+    private fun openSavedHome(home: String) {
+        val server = Server.origin(prefs.getString("connectServer", prefs.getString("external", "")).orEmpty())
+        val homeId = prefs.getString("connectHome", "").orEmpty()
+        if (server == null || runCatching { java.util.UUID.fromString(homeId) }.isFailure) {
+            openHome(route(home))
+            return
+        }
+        Thread {
+            val cookie = runCatching { Connect.cookie("$server/connect/home/$homeId", homeId) }.getOrNull()
+            root.post {
+                if (isFinishing || isDestroyed) return@post
+                if (cookie != null) {
+                    CookieManager.getInstance().setCookie(server, cookie) { CookieManager.getInstance().flush() }
+                }
+                openHome(route(home))
             }
         }.start()
     }
@@ -554,7 +574,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.8",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.5.9",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -630,7 +650,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.5.8"
+            userAgentString += " BoilernayaAndroid/0.5.9"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
