@@ -24,9 +24,9 @@ if [[ -z "${DOM_KEYSTORE:-}" ]]; then
     exit
 fi
 : "${DOM_STORE_PASS:?Set DOM_STORE_PASS}"
-"$tools/apksigner" sign --ks "$DOM_KEYSTORE" --ks-pass env:DOM_STORE_PASS --v4-signing-enabled false \
+"$tools/apksigner.bat" sign --ks "$DOM_KEYSTORE" --ks-pass env:DOM_STORE_PASS --v4-signing-enabled false \
     --out build/moy-dom.apk "$work/unsigned.apk"
-"$tools/apksigner" verify --verbose --print-certs build/moy-dom.apk
+"$tools/apksigner.bat" verify --verbose --print-certs build/moy-dom.apk
 # Publish this descriptor and the signed APK together in the developer branch.
 python3 - <<'PY'
 import hashlib, json
