@@ -6,17 +6,17 @@ cd "$(dirname "$0")"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p build
-work=$(mktemp -d "$PWD/build/temp.XXXXXX")
+work=$(mktemp -d /tmp/boiler.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 export PYTHONDONTWRITEBYTECODE=1
-python3 prepare.py "$work/assets"
+node prepare.js "$(cygpath -w "$work/assets")"
 cp "$KOTLIN_HOME/license/"{LICENSE,NOTICE}.txt "$work/assets/"
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A "$work/assets" -o "$work/base.apk" "$work/res.zip"
 "$KOTLIN_HOME/bin/kotlinc" src/*.kt -jvm-target 1.8 -cp "$platform" -d "$work/app.jar"
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$platform" \
     --pg-conf rules.pro --output "$work" "$work/app.jar" "$KOTLIN_HOME/lib/kotlin-stdlib.jar"
-(cd "$work" && zip -q base.apk classes.dex)
+(cd "$work" && "${JAVA_HOME}/bin/jar" uf base.apk classes.dex)
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/unsigned.apk"
 if [[ -z "${DOM_KEYSTORE:-}" ]]; then
     cp "$work/unsigned.apk" build/unsigned.apk
