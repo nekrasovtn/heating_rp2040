@@ -857,12 +857,6 @@ class DomApplication extends HTMLElement {
       <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
       <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
         `<button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>`}
-    return `<div class="settings">
-      <button data-ui="connect-link">${icon("link")} Подписка Connect</button>
-      <button data-ui="family">${icon("home")} Жильцы дома</button>
-      <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
-      <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
-        `<button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>`}
       ${this.h.user?.is_admin?`<button data-ui="service">${icon("service")} Сервисные настройки</button>
       <button data-ui="updates">${icon("cycle")} Обновление компонентов</button>`:""}
       ${androidWebView || iosCompanion?`<button data-ui="install">${icon("rooms")} На экран Домой</button>`:
