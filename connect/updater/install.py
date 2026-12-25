@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -132,6 +133,30 @@ def plan(bootstrap, files):
     if tls != w.VHOST.read_bytes():
         result[w.VHOST] = tls
     return result
+
+
+def check_nginx_candidate(changes):
+    # Ubuntu loads conf.d/*.conf lexically, so homes (first map) precedes runtime.
+    # Test the proposed files without touching the live config or stopping the API.
+    with tempfile.TemporaryDirectory(prefix="connect-nginx-") as directory:
+        root = Path(directory)
+        conf = root / "conf.d"
+        conf.mkdir()
+        for source, target in (
+            (w.MAP, conf / "connect-homes.conf"),
+            (w.RUNTIME, conf / "connect-runtime.conf"),
+            (w.VHOST, root / "site.conf"),
+        ):
+            target.write_bytes(changes[source] if source in changes else source.read_bytes())
+        main = root / "nginx.conf"
+        main.write_text(
+            "pid test.pid; error_log stderr; events {}\n"
+            "http { access_log off; client_body_temp_path body; proxy_temp_path proxy; "
+            "fastcgi_temp_path fastcgi; uwsgi_temp_path uwsgi; scgi_temp_path scgi;\n"
+            "include conf.d/*.conf; include site.conf; }\n"
+        )
+        w.run("nginx", "-t", "-p", directory + "/", "-c", main)
+    print("Connect Nginx candidate OK", flush=True)
 
 
 # Earlier deployments used sudo cp -a, preserving the ubuntu account as owner.
@@ -291,6 +316,7 @@ def install(z, apply):
             ),
             "Unsafe updater directory",
         )
+    check_nginx_candidate(changes)
     print("Preflight OK. Files to update:", len(changes), flush=True)
     if not apply:
         return

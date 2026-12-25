@@ -369,3 +369,28 @@ def test_legacy_repair_rechecks_bytes(legacy_tree):
     with pytest.raises(RuntimeError, match="File changed"):
         install.secure_legacy_paths(repairs)
     assert path.read_text() == "changed" and path.stat().st_uid == 1000
+
+
+def test_runtime_does_not_set_late_global_hash_directives():
+    source = (Path(__file__).parent.parent / "infra/nginx/connect-runtime.conf").read_text()
+    assert not any(line.lstrip().startswith("map_hash_") for line in source.splitlines())
+
+
+def test_preflight_real_nginx_include_order(tmp_path, monkeypatch):
+    """The r4 runtime failed only when Nginx parsed the homes file first."""
+    import subprocess
+
+    if not shutil.which("nginx"):
+        pytest.skip("nginx not installed")
+    infra = Path(__file__).parent.parent / "infra/nginx"
+    for name in ("RUNTIME", "VHOST", "MAP"):
+        monkeypatch.setattr(w, name, tmp_path / name)
+    w.MAP.write_bytes((infra / "connect-homes.conf").read_bytes())
+    w.RUNTIME.write_bytes((infra / "connect-runtime.conf").read_bytes())
+    w.VHOST.write_text("server { listen 127.0.0.1:18080; return 200; }")
+    initial = {p: p.read_bytes() for p in (w.MAP, w.RUNTIME, w.VHOST)}
+    duplicate = b"map_hash_bucket_size 512;\nmap_hash_max_size 32768;\n" + w.RUNTIME.read_bytes()
+    with pytest.raises(subprocess.CalledProcessError):
+        install.check_nginx_candidate({w.RUNTIME: duplicate})
+    install.check_nginx_candidate({w.RUNTIME: w.RUNTIME.read_bytes()})
+    assert initial == {p: p.read_bytes() for p in initial}

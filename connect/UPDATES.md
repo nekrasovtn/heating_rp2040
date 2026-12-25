@@ -2,7 +2,7 @@
 
 ## Первое подключение существующего VPS
 
-Установщик 0.2.0-r4 предназначен для действующего сервера на `boilernaia.duckdns.org` с одним доменом, PostgreSQL, Chisel, Nginx и Python из `/opt/boilernaya-connect/venv`. Он включает переход с исходников до и после `a009ce9`. Предыдущий файл обновления и повторный запуск полного bootstrap не нужны. Сначала прочитайте шаги целиком. Выберите время, когда админка и API могут ненадолго отключиться. По возможности сделайте снимок VPS у хостера.
+Установщик 0.2.0-r5 предназначен для действующего сервера на `boilernaia.duckdns.org` с одним доменом, PostgreSQL, Chisel, Nginx и Python из `/opt/boilernaya-connect/venv`. Он включает переход с исходников до и после `a009ce9`. Предыдущий файл обновления и повторный запуск полного bootstrap не нужны. Сначала прочитайте шаги целиком. Выберите время, когда админка и API могут ненадолго отключиться. По возможности сделайте снимок VPS у хостера.
 
 1. В PowerShell из папки с вашим ключом подключитесь к VPS.
 
@@ -14,26 +14,29 @@ ssh -p 22 -i .\deploy_ed25519 -o IdentitiesOnly=yes ubuntu@94.159.23.25
 
 ```bash
 cd "$HOME" &&
-curl -fSs --proto '=https' --max-time 60 -o connect-setup-0.2.0-r4.pyz https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/developer/connect/releases/connect-setup-0.2.0-r4.pyz &&
-echo '243db351fb736711fef1e58a4176a59d51a8283a107708f25312b72ca3a91a0d  connect-setup-0.2.0-r4.pyz' | sha256sum -c - &&
-sudo /opt/boilernaya-connect/venv/bin/python -I connect-setup-0.2.0-r4.pyz --check
+curl -fSs --proto '=https' --max-time 60 -o connect-setup-0.2.0-r5.pyz https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/developer/connect/releases/connect-setup-0.2.0-r5.pyz &&
+echo '3a8258d19ddc5070c91471c78d59ee84d97290c4c3a028803de2b9812e2638ec  connect-setup-0.2.0-r5.pyz' | sha256sum -c - &&
+sudo /opt/boilernaya-connect/venv/bin/python -I connect-setup-0.2.0-r5.pyz --check
 ```
 
-Если предыдущая проверка остановилась на `Local modifications` для `infra/nginx/connect-tls.conf`, повторите шаг 2 с файлом r4. Сообщение `Keeping local Nginx template` означает, что установщик оставит изменённый шаблон в `/opt` на месте. Рабочие файлы в `/etc/nginx` проверяются отдельно. Сам подписанный выпуск Connect остаётся 0.2.0.
+Если предыдущая проверка остановилась на `Local modifications` для `infra/nginx/connect-tls.conf`, повторите шаг 2 с файлом r5. Сообщение `Keeping local Nginx template` означает, что установщик оставит изменённый шаблон в `/opt` на месте. Рабочие файлы в `/etc/nginx` проверяются отдельно. Сам подписанный выпуск Connect остаётся 0.2.0.
 
-Если сборка r2 сообщала `Unknown HA upstream host`, повторите шаг 2 с r4. В старом блоке HA встречаются `Host $host` и `X-Forwarded-For $remote_addr`. Сообщения `Migrating legacy HA header` при проверке показывают план. Только при установке после резервного копирования r4 задаст `Host 127.0.0.1` и уберёт передачу `X-Forwarded-For` для HA. Заголовки API и Chisel не изменяются. Неизвестные или повторяющиеся директивы требуют отдельной проверки.
+Если сборка r2 сообщала `Unknown HA upstream host`, повторите шаг 2 с r5. В старом блоке HA встречаются `Host $host` и `X-Forwarded-For $remote_addr`. Сообщения `Migrating legacy HA header` при проверке показывают план. Только при установке после резервного копирования r5 задаст `Host 127.0.0.1` и уберёт передачу `X-Forwarded-For` для HA. Заголовки API и Chisel не изменяются. Неизвестные или повторяющиеся директивы требуют отдельной проверки.
 
-Если предыдущая проверка сообщила `Unsafe ownership`, используйте r4. Старый способ копирования с `cp -a` мог сохранить владельца `ubuntu`. Строки `Permission plan` показывают, что изменит установка. В режиме `--check` права остаются прежними.
+Если предыдущая проверка сообщила `Unsafe ownership`, используйте r5. Старый способ копирования с `cp -a` мог сохранить владельца `ubuntu`. Строки `Permission plan` показывают, что изменит установка. В режиме `--check` права остаются прежними.
 
 При `--apply` до запуска резервного копирования установщик сохранит исходные права в `/var/lib/boilernaya-updater/permissions-*.json`. Он передаст root только проверенные файлы и рабочие каталоги из плана, снимет право записи группы и сохранит группу connect на каталоге server. Исправление ограничено списком путей в `/opt/boilernaya-connect`. Содержимое файлов, подлежащих исправлению, сверяется с известными выпусками. Незнакомые владельцы, ссылки, файлы с записью для всех или неизвестным содержимым остановят проверку. При откате кода ужесточённые права сохраняются. Рекурсивное изменение владельцев и прав вручную не требуется.
 
-Продолжайте только при `OK`, `signature OK` и `Preflight OK`. Если уже показано `Already installed`, проверьте админку. При ошибке о локальных правках сохраните их и сравните с исходниками. Не заменяйте файлы вручную до выяснения причин.
+Если установка r4 остановилась с ошибкой `"map_hash_bucket_size" directive is duplicate` и завершилась сообщением `Previous files restored`, старые файлы уже восстановлены. После проверки доступности API повторите шаг 2 с r5. Вручную менять Nginx и восстанавливать базу не требуется. В r5 установщик проверяет будущие файлы Connect в порядке загрузки Nginx до остановки служб. При установке он создаст новую резервную копию.
+
+Продолжайте только при `OK`, `signature OK`, `Connect Nginx candidate OK` и `Preflight OK`. Если уже показано `Already installed`, проверьте админку. При ошибке о локальных правках сохраните их и сравните с исходниками. Не заменяйте файлы вручную до выяснения причин.
 
 3. Запустите установку. Системная служба продолжит её, даже если SSH-соединение прервётся.
 
 ```bash
-sudo systemd-run --unit=connect-setup --wait --collect /opt/boilernaya-connect/venv/bin/python -I "$HOME/connect-setup-0.2.0-r4.pyz" --apply
-sudo journalctl -u connect-setup -n 40 --no-pager
+since=$(date '+%Y-%m-%d %H:%M:%S')
+sudo systemd-run --unit=connect-setup --wait --collect /opt/boilernaya-connect/venv/bin/python -I "$HOME/connect-setup-0.2.0-r5.pyz" --apply
+sudo journalctl -u connect-setup --since "$since" --no-pager
 ```
 
 Установщик проверяет резервную копию, добавляет миграцию 003, правит только параметры Connect в Nginx и обновляет файлы сервера. Он оставляет действующий домен, пользователей, параметры SSH, HA, FRP и Chisel. Если обнаружены неизвестные изменения, установка может остановиться. Не запускайте несколько программ обслуживания одновременно.
