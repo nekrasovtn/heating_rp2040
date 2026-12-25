@@ -17,44 +17,87 @@ UNIT = "boilernaya-connect-updater.service"
 DOMAIN = "boilernaia.duckdns.org"
 
 
+# These are bootstrap templates under /opt, never the active files in /etc/nginx.
+# A site-specific template can be kept without accepting modified scripts or code.
+TEMPLATES = frozenset(
+    {
+        "infra/nginx/connect-tls.conf",
+        "infra/nginx/connect-runtime.conf",
+        "infra/nginx/connect-homes.conf",
+        "infra/nginx/connect-wildcard.conf.example",
+    }
+)
+
+
 def tls_config(current):
-    # Add only the required proxy guards, preserving certificate paths and local TLS options.
-    anchor = "        proxy_pass http://$connect_upstream;"
-    host = "        proxy_set_header Host 127.0.0.1;"
-    name = "    server_name " + DOMAIN + ";"
-    guard = '    if ($host != "' + DOMAIN + '") { return 404; }'
-    w.require(current.count(anchor) == 1 and current.count(name) == 1, "Unknown TLS vhost")
-    top, tail = current.split(anchor)
-    w.require(tail.count(host) == 1 and "location " not in tail, "Unknown upstream")
-    if guard not in top:
-        top = top.replace(name, name + "\n" + guard)
-    for header in ["Forwarded", "X-Real-IP", "X-Forwarded-For"]:
-        pattern = r"(?im)^\s*proxy_set_header\s+" + header + r"\s+([^;]*);"
-        values = re.findall(pattern, tail)
-        w.require(not values or values == ['""'], "Conflicting upstream header " + header)
+    # Match complete, uncommented directives in the standard single-domain layout.
+    lines = current.splitlines(keepends=True)
+    contents = [line.partition("#")[0].strip() for line in lines]
+
+    def unique(pattern, message):
+        found = [i for i, line in enumerate(contents) if re.fullmatch(pattern, line)]
+        w.require(len(found) == 1, message)
+        return found[0]
+
+    name = unique(r"server_name\s+" + re.escape(DOMAIN) + r"\s*;", "Unknown TLS vhost")
+    upstream = unique(r"proxy_pass\s+http://\$connect_upstream\s*;", "Unknown Connect upstream")
+    locations = [i for i in range(name + 1, upstream) if re.match(r"location\s", contents[i])]
+    w.require(
+        locations and re.fullmatch(r"location\s+/\s*\{", contents[locations[-1]]), "Unknown HA location"
+    )
+    start = locations[-1]
+    end = next((i for i in range(upstream + 1, len(lines)) if contents[i] == "}"), None)
+    w.require(end is not None, "Missing end of HA location")
+    hosts = [i for i in range(start + 1, end) if re.match(r"(?i)proxy_set_header\s+Host\s", contents[i])]
+    w.require(
+        len(hosts) == 1
+        and re.fullmatch(r"(?i)proxy_set_header\s+Host\s+127\.0\.0\.1\s*;", contents[hosts[0]]),
+        "Unknown HA upstream host",
+    )
+
+    def append(index, directive):
+        indent = re.match(r"[ \t]*", lines[index]).group()
+        lines[index] += indent + directive + "\n"
+
+    guard = 'if ($host != "' + DOMAIN + '") { return 404; }'
+    if guard not in contents[name + 1 : start]:
+        append(name, guard)
+    for header in ["X-Forwarded-For", "X-Real-IP", "Forwarded"]:
+        pattern = re.compile(r"(?i)proxy_set_header\s+" + header + r"\s+(.+)")
+        values = [m.group(1) for line in contents[start + 1 : end] if (m := pattern.fullmatch(line))]
+        w.require(
+            not values or len(values) == 1 and re.fullmatch(r'""\s*;', values[0]),
+            "Conflicting upstream header " + header,
+        )
         if not values:
-            tail = tail.replace(host, host + "\n        proxy_set_header " + header + ' "";')
-    return top + anchor + tail
+            append(hosts[0], "proxy_set_header " + header + ' "";')
+    return "".join(lines)
 
 
 def plan(bootstrap, files):
     extra = bootstrap["extra"]
     new = {**extra, **{"server/app/" + k: v for k, v in files.items()}}
     result = {}
+    conflicts = []
     for name, value in new.items():
         path = w.ROOT / name
         if path.exists():
             current = path.read_bytes()
             if current == value.encode():
                 continue
-            w.require(
-                w.digest(current) in bootstrap["known"].get(name, ()), "Local modifications: " + str(path)
-            )
+            if w.digest(current) not in bootstrap["known"].get(name, ()):
+                if name in TEMPLATES:
+                    print("Keeping local Nginx template:", path, flush=True)
+                else:
+                    conflicts.append(str(path))
+                continue
         result[path] = value.encode()
+    w.require(not conflicts, "Local modifications: " + ", ".join(conflicts))
     runtime = extra["infra/nginx/connect-runtime.conf"].encode()
     if w.RUNTIME.read_bytes() != runtime:
         w.require(
-            w.digest(w.RUNTIME.read_bytes()) in bootstrap["known"]["infra/nginx/connect-runtime.conf"],
+            w.digest(w.RUNTIME.read_bytes())
+            in bootstrap["known"].get("infra/nginx/connect-runtime.conf", ()),
             "Custom Nginx runtime",
         )
         result[w.RUNTIME] = runtime

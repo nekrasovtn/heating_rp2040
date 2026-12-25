@@ -155,3 +155,60 @@ def test_published_package():
         .replace("@CONNECT_DOMAIN@", install.DOMAIN)
     )
     assert install.tls_config(tls) == tls
+
+
+def test_preserve_local_templates_only(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "opt"
+    monkeypatch.setattr(w, "ROOT", root)
+    monkeypatch.setattr(w, "VHOST", tmp_path / "live.conf")
+    monkeypatch.setattr(w, "RUNTIME", tmp_path / "runtime.conf")
+    infra = Path(__file__).parent.parent / "infra/nginx"
+    tls = (infra / "connect-tls.conf").read_text().replace("@CONNECT_DOMAIN@", install.DOMAIN)
+    w.VHOST.write_text(tls)
+    w.RUNTIME.write_bytes((infra / "connect-runtime.conf").read_bytes())
+    extra = {name: (infra / Path(name).name).read_text() for name in install.TEMPLATES}
+    boot = {"extra": extra, "known": {}}
+    (root / "infra/nginx").mkdir(parents=True)
+    for name in install.TEMPLATES:
+        (root / name).write_text("# local override\n" + extra[name])
+    assert install.plan(boot, {}) == {}
+    assert "Keeping local Nginx template:" in capsys.readouterr().out
+    for name in install.TEMPLATES:
+        assert (root / name).read_text().startswith("# local override")
+    w.RUNTIME.write_text("custom runtime")
+    with pytest.raises(RuntimeError, match="Custom Nginx runtime"):
+        install.plan(boot, {})
+    w.RUNTIME.write_bytes((infra / "connect-runtime.conf").read_bytes())
+    for name in ("infra/scripts/backup.sh", "server/app/admin.py", "server/migrations/003_subscriptions.sql"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("local")
+        extra[name] = "new"
+    with pytest.raises(RuntimeError, match=r"backup.sh.*admin.py.*003_subscriptions.sql"):
+        install.plan(boot, {})
+
+
+def test_live_tls_preserves_local_directives():
+    source = (
+        (Path(__file__).parent.parent / "infra/nginx/connect-tls.conf")
+        .read_text()
+        .replace("@CONNECT_DOMAIN@", install.DOMAIN)
+    )
+    custom = source.replace("        ", "\t").replace(
+        "    server_name " + install.DOMAIN + ";", "  server_name   " + install.DOMAIN + "; # custom"
+    )
+    custom = custom.replace("/etc/letsencrypt/live/", "/etc/local-pki/")
+    old = "".join(
+        line for line in custom.splitlines(keepends=True) if "if ($host !=" not in line and ' "";' not in line
+    )
+    changed = install.tls_config(old)
+    assert install.tls_config(changed) == changed
+    assert "/etc/local-pki/" in changed and "# custom" in changed
+    assert changed.count("proxy_set_header X-Forwarded-For $remote_addr;") == 2
+    assert changed.count('proxy_set_header X-Forwarded-For "";') == 1
+    assert changed.count("if ($host !=") == 1
+    with pytest.raises(RuntimeError, match="Conflicting upstream header"):
+        install.tls_config(changed.replace('X-Real-IP "";', "X-Real-IP $remote_addr;"))
+    with pytest.raises(RuntimeError, match="Unknown Connect upstream"):
+        install.tls_config(
+            changed.replace("proxy_pass http://$connect_upstream;", "# proxy_pass http://$connect_upstream;")
+        )

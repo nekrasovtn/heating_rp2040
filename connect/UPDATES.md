@@ -2,7 +2,7 @@
 
 ## Первое подключение существующего VPS
 
-Установщик 0.2.0 предназначен для действующего сервера на `boilernaia.duckdns.org` с одним доменом, PostgreSQL, Chisel, Nginx и Python из `/opt/boilernaya-connect/venv`. Он включает переход с исходников до и после `a009ce9`. Предыдущий файл обновления и повторный запуск полного bootstrap не нужны. Сначала прочитайте шаги целиком. Выберите время, когда админка и API могут ненадолго отключиться. По возможности сделайте снимок VPS у хостера.
+Установщик 0.2.0-r2 предназначен для действующего сервера на `boilernaia.duckdns.org` с одним доменом, PostgreSQL, Chisel, Nginx и Python из `/opt/boilernaya-connect/venv`. Он включает переход с исходников до и после `a009ce9`. Предыдущий файл обновления и повторный запуск полного bootstrap не нужны. Сначала прочитайте шаги целиком. Выберите время, когда админка и API могут ненадолго отключиться. По возможности сделайте снимок VPS у хостера.
 
 1. В PowerShell из папки с вашим ключом подключитесь к VPS.
 
@@ -14,17 +14,19 @@ ssh -p 22 -i .\deploy_ed25519 -o IdentitiesOnly=yes ubuntu@94.159.23.25
 
 ```bash
 cd "$HOME" &&
-curl -fSs --proto '=https' --max-time 60 -o connect-setup-0.2.0.pyz https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/developer/connect/releases/connect-setup-0.2.0.pyz &&
-echo '5991a044d4edabfea303e1e458cd88b92ec0ce1e7779f14f8046f7ef083e97b9  connect-setup-0.2.0.pyz' | sha256sum -c - &&
-sudo /opt/boilernaya-connect/venv/bin/python -I connect-setup-0.2.0.pyz --check
+curl -fSs --proto '=https' --max-time 60 -o connect-setup-0.2.0-r2.pyz https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/developer/connect/releases/connect-setup-0.2.0-r2.pyz &&
+echo '8ef796caffb5f4690535cbb47eed4fe074a8c9750c494ad33aecb0d118daf44c  connect-setup-0.2.0-r2.pyz' | sha256sum -c - &&
+sudo /opt/boilernaya-connect/venv/bin/python -I connect-setup-0.2.0-r2.pyz --check
 ```
+
+Если предыдущая проверка остановилась на `Local modifications` для `infra/nginx/connect-tls.conf`, повторите шаг 2 с файлом r2. Сообщение `Keeping local Nginx template` означает, что установщик оставит изменённый шаблон в `/opt` на месте. Рабочие файлы в `/etc/nginx` проверяются отдельно. Сам подписанный выпуск Connect остаётся 0.2.0.
 
 Продолжайте только при `OK`, `signature OK` и `Preflight OK`. Если уже показано `Already installed`, проверьте админку. При ошибке о локальных правках сохраните их и сравните с исходниками. Не заменяйте файлы вручную до выяснения причин.
 
 3. Запустите установку. Системная служба продолжит её, даже если SSH-соединение прервётся.
 
 ```bash
-sudo systemd-run --unit=connect-setup --wait --collect /opt/boilernaya-connect/venv/bin/python -I "$HOME/connect-setup-0.2.0.pyz" --apply
+sudo systemd-run --unit=connect-setup --wait --collect /opt/boilernaya-connect/venv/bin/python -I "$HOME/connect-setup-0.2.0-r2.pyz" --apply
 sudo journalctl -u connect-setup -n 40 --no-pager
 ```
 
