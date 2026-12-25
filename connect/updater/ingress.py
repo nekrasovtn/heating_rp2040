@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 import time
 
-SITE = Path("/etc/nginx/sites-available/boilernaya-connect.conf")
+BASE = Path("/etc/nginx")
+ENABLED = BASE / "sites-enabled/boilernaya-connect.conf"
 OLD = '    add_header X-Frame-Options "DENY" always;'
 NEW = '''    # HA embeds Supervisor add-ons on its own origin only.
     set $connect_frames DENY;
@@ -23,40 +24,58 @@ def migrate(site):
     return site.replace(OLD, NEW)
 
 
+def active_site(enabled=ENABLED, base=BASE):
+    path = enabled.resolve(strict=True)
+    if not path.is_relative_to(base) or not path.is_file():
+        raise RuntimeError("Unexpected Nginx site path")
+    return path
+
+
+def verify_loaded():
+    # Never print the configuration or any embedded secrets.
+    dump = subprocess.check_output(["nginx", "-T"]).decode(errors="replace")
+    site = dump.partition("# configuration file " + str(ENABLED) + ":")[2].split("# configuration file ", 1)[0]
+    if NEW not in site or OLD in site:
+        raise RuntimeError("Nginx did not load the updated Connect site")
+
+
 def main():
-    if os.geteuid() or SITE.resolve() != SITE or not SITE.is_file():
+    if os.geteuid():
         raise RuntimeError("Run as root on the Connect VPS")
-    info = SITE.stat()
+    site = active_site()
+    print("Active site:", site, flush=True)
+    info = site.stat()
     if info.st_uid or info.st_mode & 0o022:
         raise RuntimeError("Unsafe site owner or permissions")
     subprocess.run(["nginx", "-t"], check=True)
-    old = SITE.read_text()
+    old = site.read_text()
     new = migrate(old)
     if old == new:
+        verify_loaded()
         print("Ingress already configured")
         return
-    backup = SITE.with_name(SITE.name + time.strftime(".%Y%m%d-%H%M%S.bak"))
+    backup = Path("/var/backups") / time.strftime("connect-nginx-%Y%m%d-%H%M%S.bak")
     with backup.open("xb") as f:
         os.fchmod(f.fileno(), 0o600)
         f.write(old.encode())
     print("Backup:", backup, flush=True)
-    with tempfile.TemporaryDirectory(dir=SITE.parent) as tmp:
+    with tempfile.TemporaryDirectory(dir=BASE) as tmp:
         candidate = Path(tmp) / "site"
-        shutil.copy2(SITE, candidate)
+        shutil.copy2(site, candidate)
         candidate.write_text(new)
         os.chown(candidate, 0, info.st_gid)
         os.chmod(candidate, stat.S_IMODE(info.st_mode))
-        if SITE.read_text() != old:
+        if site.read_text() != old:
             raise RuntimeError("Configuration changed, run again")
-        candidate.replace(SITE)
+        candidate.replace(site)
         try:
-            subprocess.run(["nginx", "-t"], check=True)
+            verify_loaded()
             subprocess.run(["systemctl", "reload", "nginx"], check=True)
         except BaseException:
-            shutil.copy2(SITE, candidate)
+            shutil.copy2(site, candidate)
             candidate.write_text(old)
             os.chown(candidate, 0, info.st_gid)
-            candidate.replace(SITE)
+            candidate.replace(site)
             subprocess.run(["nginx", "-t"], check=True)
             subprocess.run(["systemctl", "reload", "nginx"], check=True)
             raise

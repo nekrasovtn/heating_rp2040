@@ -91,8 +91,8 @@ git add releases/developer.json
 ```bash
 cd "$HOME" &&
 curl -fsS --proto '=https' -o connect-ingress.py https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/developer/connect/updater/ingress.py &&
-echo 'e60871b23961887546287efc437eb4f13a110e4d89634f1e26d58bad4d08a9f6  connect-ingress.py' | sha256sum -c - &&
+echo '05cc16a2d3cf0f0ee5a39d06e2abe71a245db12d5f0406483c892aec43cabf66  connect-ingress.py' | sha256sum -c - &&
 sudo /usr/bin/python3 -I connect-ingress.py
 ```
 
-Скрипт сохраняет копию конфигурации рядом с исходным файлом, проверяет Nginx и перечитывает настройки. При ошибке проверки или перезагрузки восстанавливает файл. Только пути `/api/hassio_ingress/` получают `SAMEORIGIN`. Вход, админка Connect и остальные пути сохраняют `DENY`. Откройте HA заново.
+Скрипт сохраняет копию конфигурации в `/var/backups`, проверяет активный файл из `sites-enabled` через `nginx -T` и перечитывает настройки. При ошибке проверки или перезагрузки восстанавливает файл. Только пути `/api/hassio_ingress/` получают `SAMEORIGIN`. Вход, админка Connect и остальные пути сохраняют `DENY`. Откройте HA заново.

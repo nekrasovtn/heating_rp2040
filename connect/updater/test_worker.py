@@ -406,3 +406,24 @@ def test_ingress_migration_is_scoped_and_repeatable():
     assert '^/api/hassio_ingress/' in site and 'set $connect_frames DENY;' in site
     with pytest.raises(RuntimeError):
         ingress.migrate(old + ingress.OLD)
+
+
+def test_active_connect_site(tmp_path, monkeypatch):
+    import ingress
+
+    enabled = tmp_path / "sites-enabled"
+    enabled.mkdir()
+    link = enabled / "connect.conf"
+    original = tmp_path / "other.conf"
+    original.write_text("unchanged")
+    link.symlink_to(original)
+    assert ingress.active_site(link, tmp_path) == original
+    link.unlink()
+    link.write_text("separate site")
+    assert ingress.active_site(link, tmp_path) == link
+    prefix = f"# configuration file {ingress.ENABLED}:\n"
+    monkeypatch.setattr(ingress.subprocess, "check_output", lambda _: (prefix + ingress.OLD).encode())
+    with pytest.raises(RuntimeError):
+        ingress.verify_loaded()
+    monkeypatch.setattr(ingress.subprocess, "check_output", lambda _: (prefix + ingress.NEW).encode())
+    ingress.verify_loaded()

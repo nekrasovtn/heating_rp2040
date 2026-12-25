@@ -131,6 +131,8 @@ def plan(bootstrap, files):
             "Custom Nginx runtime",
         )
         result[w.RUNTIME] = runtime
+    if w.VHOST.parent == Path("/etc/nginx/sites-available"):
+        w.VHOST = ingress.active_site()
     tls = tls_config(w.VHOST.read_text()).encode()
     if tls != w.VHOST.read_bytes():
         result[w.VHOST] = tls
