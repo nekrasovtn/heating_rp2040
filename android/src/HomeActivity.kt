@@ -174,21 +174,14 @@ class HomeActivity : Activity() {
     private fun playWelcome() {
         if (prefs.getBoolean("onboardingDone", false)) return
         prefs.edit().putBoolean("welcomeShown", true).apply()
-        val layer = FrameLayout(this).apply { setBackgroundColor(bg) }
-        val home = TextView(this).apply { text = "⌂"; textSize = 112f; setTextColor(accent); gravity = Gravity.CENTER }
-        val person = TextView(this).apply { text = "🧍"; textSize = 54f; alpha = 0f }
-        layer.addView(home, FrameLayout.LayoutParams(MATCH_PARENT, dp(170), Gravity.CENTER))
-        layer.addView(person, FrameLayout.LayoutParams(dp(90), dp(90), Gravity.CENTER).apply { topMargin = dp(45) })
-        root.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        person.animate().alpha(1f).translationX(dp(85).toFloat()).setDuration(650).withEndAction {
-            person.animate().rotationBy(-22f).setDuration(180).withEndAction {
-                person.animate().rotationBy(44f).setDuration(260).withEndAction {
-                    person.animate().rotationBy(-22f).setDuration(180).withEndAction {
-                        layer.animate().alpha(0f).setDuration(420).withEndAction { root.removeView(layer) }.start()
-                    }.start()
-                }.start()
-            }.start()
-        }.start()
+        val splash = WebView(this).apply {
+            setBackgroundColor(bg)
+            settings.javaScriptEnabled = true
+            settings.allowFileAccess = true
+            loadUrl("file:///android_asset/splash.html")
+        }
+        root.addView(splash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.postDelayed({ if (splash.parent === root) { root.removeView(splash); splash.destroy() } }, 3200)
     }
 
     private fun chooseFamily(first:Boolean=false) {
@@ -881,11 +874,12 @@ class HomeActivity : Activity() {
         private val assetsByName=mapOf("index.html" to "text/html", "house.js" to "text/javascript",
             "haws.js" to "text/javascript", "connect.js" to "text/javascript", "mark.svg" to "image/svg+xml",
             "inter.woff2" to "font/woff2", "icon-192.png" to "image/png", "icon-512.png" to "image/png",
-            "manifest.webmanifest" to "application/manifest+json", "THIRD-PARTY.txt" to "text/plain",
+            "manifest.webmanifest" to "application/manifest+json", "splash.html" to "text/html", "THIRD-PARTY.txt" to "text/plain",
             "HAWS-LICENSE.md" to "text/plain", "INTER-LICENSE.txt" to "text/plain",
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 

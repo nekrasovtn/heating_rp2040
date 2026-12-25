@@ -345,6 +345,11 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
   </svg><div class="family-film" aria-hidden="true"><canvas width="1120" height="384"></canvas></div>`;
 }
 
+window.boilernayaSplash=()=>{
+  const month=new Date().getMonth(), winter=[11,0,1].includes(month);
+  return scene(false,winter?"snowy":"sunny",{night:false,x:390,y:65},{depth:winter?.92:0,pool:0,wind:.1,temp:winter?-4:22},0,270);
+};
+
 // Reusable miniature devices. Prefix paint servers per instance, including settings previews.
 function objectArt(type,status,a,id,pm) {
   const bulb=status==="on" && Array.isArray(a.rgb_color) && a.rgb_color.length===3?
@@ -448,4 +453,5 @@ function interior(name,index,lit) {
   ];
   return `<svg class="interior" viewBox="0 0 240 175" aria-hidden="true"><ellipse cx="122" cy="145" rx="112" ry="12" fill="#0001"/>${objects[n]}${plant}</svg>`;
 }
+
 
