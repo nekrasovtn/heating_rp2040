@@ -554,8 +554,6 @@ class HomeActivity : Activity() {
                     address.text.isNullOrBlank()) {
                     address.setText(server)
                     address.setSelection(server.length)
-                    scan.stop()
-                    discovery = null
                     connect()
                 }
             }
@@ -771,5 +769,6 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
