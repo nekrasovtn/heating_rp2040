@@ -378,6 +378,21 @@ class HomeActivity : Activity() {
         }.start()
     }
 
+    private fun openSubscription(home: String) {
+        val external = Server.origin(prefs.getString("external", "").orEmpty()) ?: return
+        val homeId = prefs.getString("connectHome", "").orEmpty()
+        if (runCatching { java.util.UUID.fromString(homeId) }.isFailure) return
+        Thread {
+            val cookie = runCatching { Connect.cookie("$external/connect/home/$homeId", homeId) }.getOrNull()
+            root.post {
+                if (cookie != null) {
+                    CookieManager.getInstance().setCookie(external, cookie) { CookieManager.getInstance().flush() }
+                    openHome(external)
+                }
+            }
+        }.start()
+    }
+
     private fun clearPage() {
         files?.onReceiveValue(null)
         files=null
@@ -759,7 +774,14 @@ class HomeActivity : Activity() {
                     200,"OK",mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),stream)
             }
             override fun onReceivedError(view: WebView, req: WebResourceRequest, failure: WebResourceError) {
-                if(req.isForMainFrame) view.post { if(browser===view) setup(prefs.getString("origin",server).orEmpty(),
+'                if(req.isForMainFrame) view.post {
+                    if(browser===view) {
+                        val home = prefs.getString("origin", "").orEmpty()
+                        val external = prefs.getString("external", "").orEmpty()
+                        if (currentServer == Server.origin(home) && Server.origin(external) != null && !prefs.getString("connectHome", "").isNullOrEmpty()) openSubscription(home)
+                        else setup(home, if(failure.errorCode==ERROR_FAILED_SSL_HANDSHAKE) "Не удалось проверить сертификат HTTPS." else "Нет подключения. Проверьте адрес сервера и сеть.")
+                    }
+                }'
                     if(failure.errorCode==ERROR_FAILED_SSL_HANDSHAKE) "Не удалось проверить сертификат HTTPS."
                     else "Нет подключения. Проверьте адрес сервера и сеть.") }
             }
