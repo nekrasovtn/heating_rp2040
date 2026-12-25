@@ -164,6 +164,11 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .fsteps li{display:flex;gap:10px;align-items:flex-start}.fsteps .n{width:24px;height:24px;border-radius:50%;background:var(--chip);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
 .fsteps li.done .n{background:var(--ok);color:#fff}.fsteps li.cur .n{background:var(--accent);color:#fff}
 a.btn{display:inline-block;text-decoration:none;border-radius:10px;padding:9px 16px;background:var(--accent);color:#fff;font-weight:600}
+.connect-pair{display:grid;grid-template-columns:minmax(180px,220px) 1fr;gap:18px;align-items:center;margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--chip)}
+.connect-qr{background:#fff;border-radius:10px;padding:10px;display:grid;place-items:center;min-height:180px}
+.connect-qr svg{display:block;width:100%;height:auto;max-width:200px;image-rendering:pixelated}
+.connect-url{display:block;margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font-size:13px;line-height:1.45;overflow-wrap:anywhere;user-select:all}
+@media (max-width:600px){.connect-pair{grid-template-columns:1fr}.connect-qr{justify-self:center;width:220px}}
 button:disabled{opacity:.6;cursor:default}
 .role{border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}.role.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 .role .rh{display:flex;gap:12px;align-items:center;cursor:pointer}.role .ri{font-size:24px}.role .rh b{font-size:15px}.role .rh small{display:block;color:var(--muted);font-size:12.5px}
@@ -3652,6 +3657,68 @@ function secTpp06Entities() {
     <section class="ccard"><h3>Погода</h3>${row("weather","Источник прогноза",["weather"])}</section></div>`;
 }
 
+function qrSvg(value) {
+  // Локальный QR для постоянного URL Connect. Одноразовый код сюда не попадает.
+  const bytes = [...new TextEncoder().encode(String(value))];
+  const size = 37, dataLength = 108, eccLength = 26;
+  if (bytes.length > 106) return "";
+  const exp = new Uint8Array(512), log = new Int16Array(256);
+  let x = 1;
+  for (let i = 0; i < 255; i++) { exp[i] = x; log[x] = i; x <<= 1; if (x & 256) x ^= 0x11d; }
+  for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
+  const mul = (a, b) => a && b ? exp[log[a] + log[b]] : 0;
+  let gen = [1];
+  for (let i = 0; i < eccLength; i++) {
+    const next = Array(gen.length + 1).fill(0);
+    for (let j = 0; j < gen.length; j++) { next[j] ^= gen[j]; next[j + 1] ^= mul(gen[j], exp[i]); }
+    gen = next;
+  }
+  const bits = [], addBits = (target, n, count) => { for (let i = count - 1; i >= 0; i--) target.push((n >>> i) & 1); };
+  addBits(bits, 4, 4); addBits(bits, bytes.length, 8); bytes.forEach(b => addBits(bits, b, 8));
+  addBits(bits, 0, Math.min(4, dataLength * 8 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+  for (let i = 0; data.length < dataLength; i++) data.push(i % 2 ? 0x11 : 0xec);
+  const rem = Array(eccLength).fill(0);
+  for (const b of data) {
+    const factor = b ^ rem[0];
+    rem.shift(); rem.push(0);
+    if (factor) for (let i = 0; i < eccLength; i++) rem[i] ^= mul(gen[i + 1], factor);
+  }
+  const codewords = data.concat(rem), stream = [];
+  codewords.forEach(b => addBits(stream, b, 8));
+  const m = Array.from({length:size}, () => Array(size).fill(null));
+  const set = (r, c, v) => { if (r >= 0 && r < size && c >= 0 && c < size) m[r][c] = !!v; };
+  const finder = (r0, c0) => {
+    for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
+      const on = r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+      set(r0 + r, c0 + c, on);
+    }
+  };
+  finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+  for (let i = 8; i < size - 8; i++) { if (m[6][i] === null) set(6, i, i % 2 === 0); if (m[i][6] === null) set(i, 6, i % 2 === 0); }
+  for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) set(30 + r, 30 + c, Math.max(Math.abs(r), Math.abs(c)) !== 1);
+  for (let i = 0; i < 15; i++) { set(i < 6 ? i : i < 8 ? i + 1 : size - 15 + i, 8, false); set(8, i < 8 ? size - i - 1 : i < 9 ? 15 - i : 14 - i, false); }
+  set(size - 8, 8, true);
+  let row = size - 1, step = -1, col = size - 1, pos = 0;
+  while (col > 0) {
+    if (col === 6) col--;
+    for (;;) {
+      for (let c = col; c > col - 2; c--) if (m[row][c] === null) { let bit = pos < stream.length ? stream[pos++] : 0; if ((row + c) % 2 === 0) bit ^= 1; m[row][c] = !!bit; }
+      row += step;
+      if (row < 0 || row >= size) { row -= step; step = -step; break; }
+    }
+    col -= 2;
+  }
+  const format = 0x77c4;
+  for (let i = 0; i < 15; i++) { const bit = (format >>> i) & 1; set(i < 6 ? i : i < 8 ? i + 1 : size - 15 + i, 8, bit); set(8, i < 8 ? size - i - 1 : i < 9 ? 15 - i : 14 - i, bit); }
+  set(size - 8, 8, true);
+  const q = 4, total = size + q * 2, path = [];
+  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (m[r][c]) path.push(`M${c + q} ${r + q}h1v1h-1z`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" role="img" aria-label="QR-код для приложения Android"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path.join("")}" fill="#000"/></svg>`;
+}
+
 function secConnect() {
   const c = S.connect || {enabled:false,server:"https://boilernaia.duckdns.org"};
   const date = value => {
@@ -3671,6 +3738,8 @@ function secConnect() {
     <h3>Как это работает</h3><p class="hint">Приложение сохранит только доверенный loopback-прокси в актуальных сетевых настройках HA и создаст один защищённый reverse-туннель на порт 443. VPN и открытый SOCKS-прокси не создаются. Подписка проверяется раз в сутки. Доступ можно полностью отключить здесь в любой момент.</p>`;
   const plan = {trial:"Пробный",standard:"Стандартный"}[c.plan] || c.plan || "—";
   const tunnel = c.tunnel_running ? ["ok","Туннель работает"] : ["warn","Туннель не подключён"];
+  const external = String(c.external_url || "").trim();
+  const pairing = external ? `<div class="connect-pair"><div class="connect-qr">${qrSvg(external)}</div><div><b>Подключение приложения Android</b><p class="hint">Отсканируйте этот QR-код в приложении «Бойлерная». Он содержит постоянный адрес удалённого доступа к HA.</p><code class="connect-url">${esc(external)}</code></div></div>` : `<div class="card banner bad"><div><b>Адрес удалённого доступа ещё не получен</b><div class="hint">Проверьте подписку и туннель, затем нажмите «Проверить сейчас».</div></div></div>`;
   return `<div class="secthead"><div class="ico">⌁</div><div><h2>Подписка Connect</h2><div class="hint">Дом ${esc(c.home_id || "")}</div></div></div>
     ${warning}${!c.subscription_active?'<div class="card banner bad"><div><b>Подписка не активна</b><div class="hint">Внешний доступ закрыт сервером. Для продления создайте новый срок в административной панели Connect.</div></div></div>':""}
     ${c.restart_required?'<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Сетевые настройки сохранены, а устаревший YAML-блок Connect удалён. Перезапустите HA для завершения.</div></div><button id="connect-restart">Перезапустить</button></div>':""}
@@ -3679,7 +3748,8 @@ function secConnect() {
     <div class="item-row"><div class="lbl">Последняя проверка подписки<small>Подпись Ed25519 проверяется локально</small></div><div class="ro">${esc(date(c.last_lease_at))}</div></div>
     <div class="item-row"><div class="lbl">Следующая проверка<small>Обычно раз в 24 часа со случайным сдвигом</small></div><div class="ro">${esc(date(c.next_lease_at))}</div></div>
     <div class="item-row"><div class="lbl">Сервер<small>Передаётся только технический идентификатор дома</small></div><div class="ro">${esc(c.server)}</div></div>
-    <div class="row" style="margin-top:16px"><button class="secondary" id="connect-refresh">Проверить сейчас</button>${c.external_url?`<a class="btn" href="${esc(c.external_url)}" target="_blank" rel="noopener noreferrer">Открыть дом</a>`:""}<button class="secondary" id="connect-disable">Отключить Connect</button></div>
+    ${pairing}
+    <div class="row" style="margin-top:16px"><button class="secondary" id="connect-refresh">Проверить сейчас</button>${external?`<a class="btn" href="${esc(external)}" target="_blank" rel="noopener noreferrer">Открыть дом</a>`:""}<button class="secondary" id="connect-disable">Отключить Connect</button></div>
     <p class="hint">При отключении туннель остановится, серверный доступ будет отозван, секреты и маркированные настройки Connect удалятся. Остальные настройки Home Assistant не изменятся.</p>`;
 }
 
