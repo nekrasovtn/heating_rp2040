@@ -68,9 +68,6 @@ class HomeActivity : Activity() {
         val bound=prefs.getString("connectHome","").orEmpty()
         val subscribed=Server.origin(prefs.getString("external","").orEmpty())
         if (bound.isNotBlank() && subscribed != null) return subscribed
-        val bound=prefs.getString("connectHome","").orEmpty()
-        val subscribed=Server.origin(prefs.getString("external","").orEmpty())
-        if (bound.isNotBlank() && subscribed != null) return subscribed'
         val ssid=prefs.getString("ssid","").orEmpty()
         val wifi=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
             ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true
