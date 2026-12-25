@@ -1,0 +1,28 @@
+[Unit]
+Description=Boilernaya Connect signed release agent
+After=network-online.target docker.service nginx.service boilernaya-chisel.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=simple
+ExecStart=/opt/boilernaya-connect/venv/bin/python -I /opt/boilernaya-connect/updater/worker.py
+User=root
+UMask=0077
+RuntimeDirectory=boilernaya-updater
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=10
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadOnlyPaths=/etc/ssh /etc/systemd /opt/boilernaya-connect/updater
+
+[Install]
+WantedBy=multi-user.target

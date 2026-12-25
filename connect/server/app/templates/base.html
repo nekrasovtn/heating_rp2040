@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>{% block title %}Бойлерная Connect{% endblock %}</title>
-  <link rel="stylesheet" href="/connect/static/admin.css?v=2">
-  <script src="/connect/static/admin.js?v=2" defer></script>
+  <link rel="stylesheet" href="/connect/static/admin.css?v=3">
+  <script src="/connect/static/admin.js?v=3" defer></script>
 </head>
 <body class="{% if not admin %}public-page{% endif %}">
 {% if admin %}
@@ -19,6 +19,8 @@
     <a href="/connect/admin"{% if request.url.path == '/connect/admin' %} aria-current="page"{% endif %}>Дома</a>
     <a href="/connect/admin/activation"{% if request.url.path == '/connect/admin/activation' %} aria-current="page"{% endif %}>Новый QR</a>
     <a href="/connect/admin/settings"{% if request.url.path == '/connect/admin/settings' %} aria-current="page"{% endif %}>Настройки</a>
+    {% set release = release_status() if release_status is defined else none %}
+    <a href="/connect/admin/updates"{% if request.url.path == '/connect/admin/updates' %} aria-current="page"{% endif %}>Обновления{% if release and release.candidate %} <span class="release-badge">{{ release.candidate.version }}</span>{% endif %}</a>
     <a href="/connect/admin/audit"{% if request.url.path == '/connect/admin/audit' %} aria-current="page"{% endif %}>Журнал</a>
   </nav>
   <div class="sidebar-foot">

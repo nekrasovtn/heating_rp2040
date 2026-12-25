@@ -42,3 +42,47 @@ for (const term of document.querySelectorAll("[data-term]")) {
   term.addEventListener("change", update);
   update();
 }
+
+const release = document.getElementById("release");
+if (release) {
+  const progress = document.getElementById("progress");
+  function busy(value) {
+    release.dataset.busy = value ? "yes" : "no";
+    for (const control of release.querySelectorAll("button,select")) control.disabled = value;
+  }
+  async function poll() {
+    try {
+      const response = await fetch("/connect/admin/updates/status", {cache: "no-store"});
+      if (response.status === 401) return location.reload();
+      if (!response.ok) throw new Error();
+      const state = await response.json();
+      if (!state.busy) return location.reload();
+      progress.textContent = state.message;
+    } catch {
+      progress.textContent = "Ждём ответа Connect после перезапуска…";
+    }
+    setTimeout(poll, 2500);
+  }
+  if (release.dataset.busy === "yes") {
+    busy(true);
+    setTimeout(poll, 1500);
+  }
+  for (const form of release.querySelectorAll("form")) {
+    form.addEventListener("submit", async event => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      const body = new FormData(form);
+      busy(true);
+      progress.textContent = "Передаём запрос службе обновлений…";
+      try {
+        const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
+        if ([401,403,409].includes(response.status)) return location.reload();
+        if (!response.ok) throw new Error();
+        setTimeout(poll, 1500);
+      } catch {
+        progress.textContent = "Ответ не получен. Проверяем состояние сервера…";
+        setTimeout(poll, 3000);
+      }
+    });
+  }
+}

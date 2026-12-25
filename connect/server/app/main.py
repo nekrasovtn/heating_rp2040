@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .admin import router as admin_router
+from .updates import router as updates_router
 from .api import router as api_router
 from .config import Settings
 from .db import create_pool, migrate
@@ -125,6 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(api_router)
     app.include_router(admin_router)
+    app.include_router(updates_router)
     app.mount("/connect/static", StaticFiles(directory=str(BASE_DIR / "static")), name="connect-static")
     return app
 
