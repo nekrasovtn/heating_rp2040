@@ -132,7 +132,7 @@ class HomeActivity : Activity() {
     private fun household() = "${prefs.getInt("residents",3)},${prefs.getInt("kids",1)}"
 
     private fun playWelcome() {
-        if (prefs.getBoolean("welcomeShown", false)) return
+        if (prefs.getBoolean("onboardingDone", false)) return
         prefs.edit().putBoolean("welcomeShown", true).apply()
         val layer = FrameLayout(this).apply { setBackgroundColor(bg) }
         val home = TextView(this).apply { text = "⌂"; textSize = 112f; setTextColor(accent); gravity = Gravity.CENTER }
@@ -266,8 +266,7 @@ class HomeActivity : Activity() {
             receiveConnect(link)
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
         else if (saved != null) openSavedHome(saved) else setup("")
-        if (saved == null && !prefs.getBoolean("welcomeShown", false)) playWelcome()
-        if (saved == null && !prefs.contains("residents")) root.postDelayed({ chooseFamily(first=true) }, 900)
+        if (saved == null && !prefs.getBoolean("onboardingDone", false)) playWelcome()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -331,6 +330,7 @@ class HomeActivity : Activity() {
         }
         val homeId=entry.substringAfterLast('/')
         connectingHome=true
+        Toast.makeText(this,"Подписка найдена. Настраиваем подключение…",Toast.LENGTH_LONG).show()
         Toast.makeText(this,"Привязываем дом к «Моему дому»…",Toast.LENGTH_SHORT).show()
         Thread {
             try {
@@ -542,6 +542,7 @@ class HomeActivity : Activity() {
                     .putBoolean("notifications",notices.isChecked && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))).apply()
                 NoticeJob.sync(this)
                 openHome(route(server))
+                if (firstRun) root.postDelayed({ chooseFamily(first=true) }, 1400)
             }
             if (server.startsWith("http://") && !firstRun) {
                 AlertDialog.Builder(this).setTitle("Подключение без шифрования")
@@ -799,6 +800,7 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 
