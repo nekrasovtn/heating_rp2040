@@ -390,7 +390,7 @@ class HomeActivity : Activity() {
     }
 
     private fun setup(previous: String, error: String? = null) {
-        val firstRun = !prefs.getBoolean("onboardingDone", false)
+        val firstRun = !prefs.getBoolean("onboardingDone", false) && error == null && previous.isBlank()
         clearPage()
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val column = LinearLayout(this).apply {
@@ -799,6 +799,7 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 
