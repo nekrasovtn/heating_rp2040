@@ -16,7 +16,10 @@ const parts=[Buffer.from('(() => {'),appearance,Buffer.from('const STYLE = '+JSO
 for(const n of ['art.js','family.js','equipment.js','vacuum-maps.js','vacuum.js','systems.js','app.js']) parts.push(fs.readFileSync(path.join(root,'dom',n)));
 parts.push(Buffer.from('})();'));
 fs.writeFileSync(path.join(out,'house.js'),Buffer.concat(parts.map(x=>Buffer.isBuffer(x)?x:Buffer.from(x))));
-let index=fs.readFileSync(path.join(out,'index.html'),'utf8').replace('?v=__VERSION__',''); fs.writeFileSync(path.join(out,'index.html'),index);
+const index=fs.readFileSync(path.join(out,'index.html'),'utf8').replace('?v=__VERSION__','');
 fs.copyFileSync(path.join(__dirname,'notices.js'),path.join(out,'notices.js'));
 
 
+fs.copyFileSync(path.join(root,'dom','art.js'), path.join(out,'welcome-art.js'));
+fs.copyFileSync(path.join(__dirname,'session.js'),path.join(out,'session.js'));
+fs.writeFileSync(path.join(out,'index.html'),index.replace('<head>','<head><script src="session.js"></script>'));

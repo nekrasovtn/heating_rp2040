@@ -16,3 +16,7 @@ for name in server.DOM_PUBLIC:
 index = out / "index.html"
 index.write_text(index.read_text().replace("?v=__VERSION__", ""))
 shutil.copyfile(Path(__file__).with_name("notices.js"), out / "notices.js")
+shutil.copyfile(Path(__file__).with_name("splash.html"), out / "splash.html")
+shutil.copyfile(app / "dom" / "art.js", out / "welcome-art.js")
+shutil.copyfile(Path(__file__).with_name("session.js"), out / "session.js")
+index.write_text(index.read_text().replace("<head>", '<head><script src="session.js"></script>'))

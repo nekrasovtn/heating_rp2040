@@ -15,6 +15,16 @@
   <div><strong>{{ stats.expired }}</strong><span>Истекло</span></div>
   <div><strong>{{ stats.suspended }}</strong><span>Приостановлено</span></div>
 </section>
+<section class="stats">
+  <div><strong>{{ stats.recent }}</strong><span>Новых за 30 дней</span></div>
+  <div><strong>{{ stats.expiring }}</strong><span>Истекают за 7 дней</span></div>
+  <div><strong>{{ stats.lifetime }}</strong><span>Бессрочных</span></div>
+  <div><strong>{{ stats.active - stats.online }}</strong><span>Активных без туннеля</span></div>
+</section>
+{% if pending %}<details class="panel"><summary>Неиспользованные приглашения · {{ stats.invitations }} (последние 100)</summary>
+{% for item in pending %}<form method="post" action="/connect/admin/invitations/{{ item.id }}/cancel" data-confirm="Отменить это приглашение?">
+<input type="hidden" name="csrf" value="{{ csrf }}">{{ item.label or item.id|string|truncate(12) }} · {{ "Бессрочно" if item.lifetime else item.duration_days ~ " дн." }} · до {{ item.expires_at|dt }}
+<button class="button-danger">Отменить</button></form>{% endfor %}</details>{% endif %}
 <form class="toolbar" method="get" action="/connect/admin">
   <label class="search-label">Поиск дома<input name="q" value="{{ q }}" type="search" maxlength="80" placeholder="Название или точный UUID"></label>
   <button class="button-secondary" type="submit">Найти</button>
@@ -27,17 +37,20 @@
   <tbody>
   {% for home in homes %}
   <tr>
-    <td><strong>{{ home.label }}</strong><code title="{{ home.id }}">{{ home.id }}</code></td>
-    <td><span class="status status-{{ home.status }}">{% if home.status == 'active' %}Активен{% elif home.status == 'suspended' %}Пауза{% else %}Отозван{% endif %}</span><small>{{ home.plan }}</small></td>
-    <td>{% if home.tunnel_online %}<span class="online-dot"></span>Порт открыт{% else %}<span class="offline-dot"></span>Нет{% endif %}<small>{{ home.tunnel_node }} · Порт {{ home.reverse_port }}</small></td>
-    <td><time>{{ home.subscription_until|dt }}</time>{% if home.last_lease_at %}<small>Lease: {{ home.last_lease_at|dt }}</small>{% else %}<small>Lease ещё не запрашивался</small>{% endif %}</td>
+    <td><strong>{{ home.label }}</strong><code title="{{ home.id }}">{{ home.id }}</code><small>Добавлен {{ home.created_at|dt }}</small>
+    <details><summary>Переименовать</summary><form method="post" action="/connect/admin/homes/{{ home.id }}/rename">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input name="label" aria-label="Название дома" maxlength="80" required value="{{ home.label }}"><button class="button-secondary">Сохранить</button></form></details></td>
+    <td><span class="status status-{{ home.status }}">{% if home.expired %}Истёк{% elif home.status == 'active' %}Активен{% elif home.status == 'suspended' %}Пауза{% else %}Отозван{% endif %}</span><small>{{ "Пробный" if home.plan=="trial" else "Стандартный" }}</small></td>
+    <td>{% if home.tunnel_online %}<span class="online-dot"></span>Порт открыт{% else %}<span class="offline-dot"></span>Нет{% endif %}<small>{{ home.tunnel_node }} · Порт {{ home.reverse_port }}</small><small>Изменение {{ home.tunnel_changed_at|dt }}</small></td>
+    <td><time>{{ "Бессрочно" if home.lifetime else home.subscription_until|dt }}</time>{% if home.last_lease_at %}<small>Проверка {{ home.last_lease_at|dt }}</small>{% else %}<small>Первая проверка впереди</small>{% endif %}</td>
     <td class="actions">
       {% if home.status == 'active' %}
       <form method="post" action="/connect/admin/homes/{{ home.id }}/suspend"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet" type="submit">Пауза</button></form>
       {% else %}
       <form method="post" action="/connect/admin/homes/{{ home.id }}/resume"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet" type="submit">Включить</button></form>
       {% endif %}
-      <form method="post" action="/connect/admin/homes/{{ home.id }}/extend" class="extend-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="days" type="number" value="30" min="1" max="3660" aria-label="Дней продления"><button class="button-secondary" type="submit">Продлить</button></form>
+      {% if not home.lifetime %}<form method="post" action="/connect/admin/homes/{{ home.id }}/lifetime" data-confirm="Сделать подписку бессрочной?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Бессрочно</button></form>
+      <form method="post" action="/connect/admin/homes/{{ home.id }}/extend" class="extend-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="days" type="number" value="30" min="1" max="3660" aria-label="Дней продления"><button class="button-secondary" type="submit">Продлить</button></form>{% endif %}
       <form method="post" action="/connect/admin/homes/{{ home.id }}/revoke" data-confirm="Отозвать доступ «{{ home.label }}»? Дом исчезнет из списка, а его секрет перестанет работать."><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-danger" type="submit">Отозвать</button></form>
     </td>
   </tr>

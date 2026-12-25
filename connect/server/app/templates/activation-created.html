@@ -5,8 +5,8 @@
 <section class="activation-result">
   <div class="qr-frame">{{ qr_svg|safe }}</div>
   <div class="activation-details">
-    <h2>{{ 'Пробный' if activation.plan == 'trial' else 'Стандартный' }} · {{ activation.duration_days }} дней</h2>
-    <p>Если камера недоступна, скопируйте ссылку и откройте её на телефоне.</p>
+    <h2>{{ 'Пробный' if activation.plan == 'trial' else 'Стандартный' }} · {{ "Бессрочно" if activation.lifetime else activation.duration_days ~ " дн." }}</h2>
+    <p>Передайте QR или ссылку лично получателю. После активации повторное использование невозможно. Невостребованное приглашение можно отменить в разделе «Дома».</p>
     <label>Одноразовая ссылка<div class="copy-row"><input id="activation-link" readonly value="{{ link }}"><button class="button-secondary" type="button" data-copy-target="activation-link">Копировать</button></div></label>
     <a class="button-primary" href="/connect/admin/activation">Готово</a>
   </div>

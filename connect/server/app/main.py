@@ -35,7 +35,7 @@ class SlidingWindowLimiter:
             return False
         entries.append(now)
         if len(self._requests) > 10000:
-            self._requests = {k: v for k, v in self._requests.items() if v and v[-1] > now - window}
+            self._requests = defaultdict(deque, {k: v for k, v in self._requests.items() if v and v[-1] > now - window})
         return True
 
 
@@ -119,7 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
-        if path.startswith("/connect/admin") or path == "/connect/activate":
+        if path.startswith("/connect/admin") or path.startswith("/connect/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 

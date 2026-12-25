@@ -17,6 +17,7 @@ class Settings:
     public_url: str = ""
     lease_seconds: int = 30 * 60 * 60
     session_seconds: int = 8 * 60 * 60
+    homes_domain: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -39,6 +40,7 @@ class Settings:
         return cls(
             database_url=database_url,
             domain=domain,
+            homes_domain=os.getenv("CONNECT_HOMES_DOMAIN", "").strip().lower(),
             public_url=f"https://{domain}",
             lease_key=key,
             chisel_fingerprint=fingerprint,

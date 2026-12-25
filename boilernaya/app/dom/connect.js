@@ -9,16 +9,20 @@
   const qrStorage="boilernaya.connect.pending";
   let qrConnect=null;
   if(androidClient)try{
-    const query=new URLSearchParams(location.search).get("connect");
+    const encoded=document.documentElement.dataset.invitation;
+    delete document.documentElement.dataset.invitation;
+    const native=document.documentElement.hasAttribute("data-vault");
+    if(native)sessionStorage.removeItem(qrStorage);
+    const query=native?(encoded?atob(encoded):""):new URLSearchParams(location.search).get("connect");
     const raw=query || sessionStorage.getItem(qrStorage);
     const data=JSON.parse(raw || "null");
     if(data && typeof data.server==="string" && /^https:\/\//.test(data.server) &&
       typeof data.activation==="string" && /^[A-Za-z0-9_-]{40,128}$/.test(data.activation)){
       qrConnect={server:data.server,activation:data.activation};
-      if(query)sessionStorage.setItem(qrStorage,raw);
+      if(query && !native)sessionStorage.setItem(qrStorage,raw);
     }
   }catch{/* Native code validates the QR again before binding. */}
-  let auth, connection;
+  let auth, connection, vault;
   if (!androidClient && "serviceWorker" in navigator && isSecureContext)
     navigator.serviceWorker.register("./worker.js").catch(()=>{});
   app.installed=androidClient || matchMedia("(display-mode: standalone)").matches || navigator.standalone===true;
@@ -79,7 +83,7 @@
   }
   const saveTokens = data => {
     const raw=data?JSON.stringify(data):"";
-    try{window.BoilernayaAuth?.save(raw);}catch{}
+    if(vault)return vault.save(raw);
     if(data)localStorage.setItem(key,raw); else localStorage.removeItem(key);
   };
   async function logout() {
@@ -143,9 +147,10 @@
     document.querySelector("#message").textContent="Подключаемся к дому…";
     const timeout=setTimeout(()=>promptUser("Дом долго не отвечает. Проверьте подключение к сети.",true),12000);
     try {
+      vault=await window.domSession;
       auth=await HAWS.getAuth({hassUrl:location.origin, redirectUrl:here, limitHassInstance:true,
         saveTokens, loadTokens:async()=>{
-          try{const raw=window.BoilernayaAuth?.load();if(raw)return JSON.parse(raw);}catch{}
+          if(vault)return JSON.parse(vault.read() || "null");
           return JSON.parse(localStorage.getItem(key));
         }});
       history.replaceState(null,"",here);
@@ -174,8 +179,16 @@
       connection.addEventListener("disconnected",()=>app.setOnline(false));
       connection.addEventListener("ready",()=>{app.setOnline(true);app.enrich();});
       connection.addEventListener("reconnect-error",()=>promptUser("Подключение прервано. Проверьте доступ к дому.",true));
-      HAWS.subscribeEntityStates(connection,states=>{snapshot.states=states;sync();});
-      if(qrConnect)activateConnect(callWS,user).catch(error=>app.note("Connect: "+(error.message || "не удалось активировать дом")));
+      if(!qrConnect)HAWS.subscribeEntityStates(connection,states=>{snapshot.states=states;sync();});
+      if(qrConnect){
+        clearTimeout(timeout);
+        try{await activateConnect(callWS,user);}
+        catch(error){
+          promptUser(error.message || "Не удалось активировать дом",true);
+          enter.textContent="Повторить активацию";
+        }
+        return;
+      }
       let refreshRegistry;
       const registryChanged=()=>{
         clearTimeout(refreshRegistry);

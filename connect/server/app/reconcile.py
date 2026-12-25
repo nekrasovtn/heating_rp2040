@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .config import Settings
 from .db import create_pool
+from .plans import home_domain
 from .security import digest
 
 LOG = logging.getLogger("boilernaya-reconcile")
@@ -22,11 +23,19 @@ MAP_PATH = Path("/etc/nginx/conf.d/connect-homes.conf")
 STATE_PATH = Path("/var/lib/boilernaya-connect/reconciler-state.json")
 
 
-def nginx_map(homes) -> str:
-    lines = ["# Managed by boilernaya-reconcile. Do not edit.", "map $cookie_connect_home $connect_upstream {", '    default "";']
-    for home in sorted(homes, key=lambda item: item["reverse_port"]):
-        lines.append(f'    {home["id"]} 127.0.0.1:{home["reverse_port"]};')
-    lines.append("}")
+def nginx_map(homes, domain="") -> str:
+    if domain:
+        domain = home_domain(domain)
+    lines = ["# Managed by boilernaya-reconcile. Do not edit."]
+    # Never accept a routing cookie on a dedicated hostname, or vice versa.
+    for variable, output, active in (("$cookie_connect_home", "$connect_upstream", not domain),
+                                     ("$host", "$connect_by_host", bool(domain))):
+        lines.extend([f"map {variable} {output} {{", '    default "";'])
+        if active:
+            for home in sorted(homes, key=lambda item: item["reverse_port"]):
+                name = str(home["id"]) + ("." + domain if domain else "")
+                lines.append(f'    {name} 127.0.0.1:{home["reverse_port"]};')
+        lines.append("}")
     return "\n".join(lines) + "\n"
 
 
@@ -123,7 +132,10 @@ def close_upstream(port: int) -> None:
         check=False,
     )
     if result.returncode:
-        LOG.warning("Could not close upstream connections for port %s", port)
+        raise RuntimeError(f"Unable to close upstream connections for port {port}")
+    if subprocess.check_output(["ss", "-tnH", "state", "established",
+                                f"dst 127.0.0.1 and dport = :{port}"], timeout=5).strip():
+        raise RuntimeError(f"Connections remain on port {port}")
 
 
 def previous_ports() -> dict[str, int]:
@@ -180,9 +192,18 @@ async def reconcile_once(pool, settings: Settings, reload_nginx: bool = True) ->
         )
         old_ports = previous_ports()
         new_ports = {str(home["id"]): home["reverse_port"] for home in homes}
+        domain = await connection.fetchval("SELECT value FROM server_settings WHERE key=$1",
+                                           "routing:" + settings.node) or ""
+        routing_error = domain and domain != settings.homes_domain
+        if routing_error:
+            # Never keep a stale map (including revoked homes), and never
+            # silently fall back to the shared origin on a configuration error.
+            homes = []
+            domain = ""
+            new_ports = {}
         previous_map = MAP_PATH.read_bytes() if MAP_PATH.exists() else None
         map_changed = atomic_write(
-            MAP_PATH, nginx_map(homes).encode("utf-8"), 0o644, "root", "root"
+            MAP_PATH, nginx_map(homes, domain).encode("utf-8"), 0o644, "root", "root"
         )
         if map_changed and reload_nginx:
             try:
@@ -211,7 +232,16 @@ async def reconcile_once(pool, settings: Settings, reload_nginx: bool = True) ->
         )
     for home_id, port in old_ports.items():
         if home_id not in new_ports:
-            close_upstream(port)
+            try:
+                close_upstream(port)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                LOG.exception("Will retry upstream shutdown for port %s", port)
+                new_ports[home_id] = port
+    if reload_nginx and not routing_error:
+        await pool.execute("INSERT INTO server_settings(key,value) VALUES($1,$2) ON CONFLICT(key) "
+                           "DO UPDATE SET value=excluded.value,updated_at=now() "
+                           "WHERE server_settings.value IS DISTINCT FROM excluded.value",
+                           "applied:" + settings.node, domain)
     # Never acknowledge an uncommitted activation. A file can appear before
     # its database transaction commits. Retain unmatched entries for review.
     for path in pending_files:
@@ -229,7 +259,9 @@ async def reconcile_once(pool, settings: Settings, reload_nginx: bool = True) ->
         "root",
     )
 
-    remaining = sum(1 for _ in settings.outbox.glob("*.json"))
+    if routing_error:
+        raise RuntimeError("Routing domain does not match provisioned wildcard")
+    remaining = sum(1 for _ in settings.outbox.glob("*.json")) + len(new_ports) - len(homes)
     await pool.execute(
         "INSERT INTO reconcile_status(node,finished_at,duration_ms,missing,pending) "
         "VALUES ($1,now(),$2,$3,$4) ON CONFLICT(node) DO UPDATE SET "

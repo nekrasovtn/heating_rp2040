@@ -50,17 +50,41 @@ object Connect {
         return origin to id
     }
 
+    fun invitation(raw: String): String? {
+        val uri = runCatching { android.net.Uri.parse(raw.trim()) }.getOrNull() ?: return null
+        if (!uri.isHierarchical || uri.fragment != null || raw.length > 4096) return null
+        return when {
+            uri.scheme == "boilernaya" && uri.encodedAuthority == "connect" ->
+                create(uri.getQueryParameter("server").orEmpty(), uri.getQueryParameter("activation").orEmpty())
+            uri.scheme == "https" && uri.encodedPath == "/connect/activate" ->
+                create("https://${uri.encodedAuthority}", uri.getQueryParameter("code").orEmpty())
+            else -> null
+        }
+    }
+
     /** Fetches only the routing cookie. Redirects are disabled, so no credentials leave HA. */
-    fun cookie(entry: String, homeId: String): String {
+    data class Destination(val origin: String, val cookie: String?)
+
+    fun resolve(entry: String, homeId: String): Destination {
+        val expected = existingHome(entry) ?: throw IOException("Некорректная ссылка дома")
+        require(expected.second == homeId)
         val connection = URL(entry).openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 15000
-            connection.readTimeout = 15000
+            connection.connectTimeout = 6000
+            connection.readTimeout = 8000
             connection.requestMethod = "GET"
             connection.setRequestProperty("Accept", "text/plain")
-            if (connection.responseCode != 302 || connection.getHeaderField("Location") != "/")
-                throw IOException("Сервер не подтвердил привязку дома. Проверьте подписку.")
+            if (connection.responseCode != 302)
+                throw IOException(if (connection.responseCode == 404) "Дом не найден или подписка неактивна."
+                    else "Сервер Connect временно недоступен.")
+            val location = connection.getHeaderField("Location")
+            if (location != "/") {
+                val host = location?.let { Server.origin(it) }
+                if (host == null || !host.startsWith("https://$homeId.") || location != "$host/")
+                    throw IOException("Сервер вернул неизвестный адрес дома.")
+                return Destination(host, null)
+            }
             val headers = connection.headerFields.orEmpty().entries
                 .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
                 .flatMap { it.value.orEmpty() }
@@ -69,7 +93,7 @@ object Connect {
             if (!Regex(";\\s*Secure(?:;|$)", RegexOption.IGNORE_CASE).containsMatchIn(cookie) ||
                 !Regex(";\\s*HttpOnly(?:;|$)", RegexOption.IGNORE_CASE).containsMatchIn(cookie))
                 throw IOException("Сервер вернул небезопасную привязку дома.")
-            return "connect_home=$homeId; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax"
+            return Destination(expected.first, "connect_home=$homeId; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax")
         } finally {
             connection.disconnect()
         }

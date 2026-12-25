@@ -30,3 +30,15 @@ for (const form of document.querySelectorAll("form[data-confirm]")) {
     if (!window.confirm(form.dataset.confirm)) event.preventDefault();
   });
 }
+
+for (const term of document.querySelectorAll("[data-term]")) {
+  const update = () => {
+    const days = term.form.querySelector("[data-days]");
+    days.style.display = term.value === "custom" ? "" : "none";
+    const plan = term.form.querySelector('select[name$="plan"]');
+    if (term.value === "lifetime") plan.value = "standard";
+    plan.disabled = term.value === "lifetime";
+  };
+  term.addEventListener("change", update);
+  update();
+}

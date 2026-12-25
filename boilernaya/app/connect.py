@@ -18,6 +18,7 @@ import os
 import platform
 import random
 import re
+import secrets
 import shutil
 import stat
 import tempfile
@@ -322,6 +323,7 @@ class ConnectManager:
         self.ha = ha
         self.secret_path = Path(secret_path)
         self.configuration_path = Path(configuration_path)
+        self._runtime_error = ""
         self._state = self._load()
         self._process: asyncio.subprocess.Process | None = None
         self._lease_task: asyncio.Task | None = None
@@ -330,22 +332,35 @@ class ConnectManager:
         self._http_confirmation_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._stopping = False
-        self._runtime_error = ""
+        self._revoke_task = None
 
     def _load(self) -> dict:
         try:
             data = json.loads(self.secret_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError
+            if data.get("enabled") is False:
+                data["origin"] = normalize_server(data["origin"])
+                return data
             home_id = str(uuid.UUID(data["home_id"]))
             token = data["access_token"]
             origin = normalize_server(data["origin"])
-            if data.get("enabled") is not True or not token.startswith(home_id + ".") or len(token.split(".", 1)[1]) < 40:
+            if data.get("enabled") is not True or not isinstance(token, str) or not token.startswith(home_id + ".") or len(token.split(".", 1)[1]) < 40:
                 raise ValueError
             data["home_id"], data["origin"] = home_id, origin
             data["tunnel"] = _validate_tunnel(data["tunnel"], home_id, token, origin)
+            try:
+                data["lease_payload"] = verify_lease(data["lease"], data["lease_public_key"], home_id,
+                                                     int(data.get("config_version", 1)))
+            except ConnectError:
+                # A stale lease must never start a tunnel, but its owner can renew.
+                data["lease_payload"] = {}
+                if not data.get("retry_count") and not data.get("access_blocked"):
+                    data["next_lease_at"] = iso(utcnow())
             return data
         except FileNotFoundError:
             return {"enabled": False, "origin": DEFAULT_SERVER}
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, ConnectError) as exc:
             LOG.error("Локальная конфигурация Connect повреждена; туннель не запущен: %s", type(exc).__name__)
             self._runtime_error = "Локальная конфигурация Connect повреждена. Отключите её и активируйте заново."
             return {"enabled": False, "origin": DEFAULT_SERVER, "cleanup_required": True}
@@ -444,10 +459,12 @@ class ConnectManager:
         until = parse_time(state.get("subscription_until"))
         return {
             "enabled": enabled,
+            "revocation_pending": bool(state.get("pending_revoke")),
+            "lifetime": bool(enabled and state.get("lifetime")),
             "home_id": state.get("home_id") if enabled else None,
             "plan": state.get("plan") if enabled else None,
             "subscription_until": state.get("subscription_until") if enabled else None,
-            "subscription_active": bool(until and until > utcnow()) if enabled else False,
+            "subscription_active": bool(until and until > utcnow() and not state.get("access_blocked")) if enabled else False,
             "server": state.get("origin", DEFAULT_SERVER),
             "external_url": state.get("external_url") if enabled else None,
             "tunnel_running": bool(enabled and self._process and self._process.returncode is None),
@@ -465,10 +482,60 @@ class ConnectManager:
         self._stopping = False
         if self._state.get("enabled"):
             self._start_runtime()
-            if not self._state.get("http_mode"):
-                self._migration_task = asyncio.create_task(self._migrate_ha(), name="boilernaya-connect-http-migration")
+            # Older versions set the global URL. Only undo our own write.
+            if "previous_external_url" in self._state:
+                self._migration_task = asyncio.create_task(self._restore_external())
             if self._state.get("http_confirmation_required") and self._state.get("http_desired"):
                 self._schedule_http_confirmation(self._state["http_desired"])
+
+        elif self._state.get("pending_revoke"):
+            self._schedule_revoke()
+
+    async def _restore_external(self):
+        async with self._lock:
+            if "previous_external_url" not in self._state:
+                return
+            try:
+                config = await self.ha.rest("GET", "/config") or {}
+                if "external_url" not in config:
+                    return
+                if config["external_url"] == self._state["origin"]:
+                    await self.ha.call({"type": "config/core/update",
+                                        "external_url": self._state["previous_external_url"]})
+                del self._state["previous_external_url"]
+                self._save()
+            except Exception:
+                LOG.warning("Не удалось восстановить прежний внешний адрес HA")
+
+    def _schedule_revoke(self):
+        if not self._revoke_task or self._revoke_task.done():
+            self._revoke_task = asyncio.create_task(self._retry_revoke())
+
+    async def _revoke(self):
+        state = self._state
+        try:
+            result = await self._request(state["origin"], "/connect/api/v1/homes/disconnect",
+                                         token=state["pending_revoke"], timeout=10)
+            if result.get("status") != "revoked":
+                raise ConnectError("Сервер не подтвердил отключение")
+        except ConnectError as exc:
+            self._runtime_error = ("Сервер не подтвердил отзыв. Проверьте дом в админке Connect."
+                                   if exc.status == 401 else
+                                   "Туннель остановлен. Повторим отзыв, когда сервер станет доступен.")
+            return False
+        self.secret_path.unlink(missing_ok=True)
+        self._state = {"enabled": False, "origin": state["origin"]}
+        self._runtime_error = ""
+        return True
+
+    async def _retry_revoke(self):
+        delay = 15
+        while not self._stopping:
+            async with self._lock:
+                if not self._state.get("pending_revoke") or await self._revoke():
+                    return
+            await asyncio.sleep(delay * random.uniform(.8, 1.2))
+            delay = min(delay * 2, 3600)
 
     def _start_runtime(self) -> None:
         if not self._lease_task or self._lease_task.done():
@@ -488,7 +555,7 @@ class ConnectManager:
 
     async def stop(self) -> None:
         self._stopping = True
-        tasks = [task for task in (self._migration_task, self._http_confirmation_task) if task]
+        tasks = [task for task in (self._migration_task, self._http_confirmation_task, self._revoke_task) if task]
         for task in tasks:
             task.cancel()
         if tasks:
@@ -515,10 +582,14 @@ class ConnectManager:
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         try:
             async with self.ha.session.post(origin + path, json=payload, headers=headers,
-                                            timeout=aiohttp.ClientTimeout(total=timeout)) as response:
-                content = await response.content.read(262145)
-                if len(content) > 262144:
-                    raise ConnectError("Слишком большой ответ сервера Connect", 502)
+                                            allow_redirects=False, timeout=aiohttp.ClientTimeout(total=timeout)) as response:
+                if 300 <= response.status < 400:
+                    raise ConnectError("Сервер Connect перенаправил запрос", 502)
+                content = bytearray()
+                async for part in response.content.iter_chunked(16384):
+                    if len(content) + len(part) > 262144:
+                        raise ConnectError("Слишком большой ответ сервера Connect", 502)
+                    content.extend(part)
                 try:
                     data = json.loads(content.decode("utf-8")) if content else {}
                 except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -591,48 +662,6 @@ class ConnectManager:
         if not isinstance(result, dict) or not isinstance(result.get("stable"), dict):
             raise ConnectError("Home Assistant вернул неверные сетевые настройки", 502)
         return result
-
-    def _store_http_preparation(self, preparation: dict) -> None:
-        changed = preparation["http_changed"]
-        self._state.update({
-            "http_mode": preparation["mode"],
-            "http_added_loopback": preparation["added_loopback"],
-            "http_enabled_forwarded": preparation["enabled_forwarded"],
-            "http_desired": preparation["http_desired"] if changed else None,
-            "http_confirmation_required": False,
-            "restart_required": preparation["yaml_changed"] and (preparation["mode"] == "yaml" or not changed),
-        })
-
-    async def _apply_ha(self, preparation: dict) -> None:
-        if preparation["mode"] != "websocket" or not preparation["http_changed"]:
-            return
-        desired = preparation["http_desired"]
-        await self.ha.call({"type": "http/config/configure", "config": desired}, timeout=30)
-        self._state["http_confirmation_required"] = True
-        self._save()
-        self._schedule_http_confirmation(desired)
-
-    async def _migrate_ha_locked(self) -> None:
-        if not self._state.get("enabled") or self._state.get("http_mode"):
-            return
-        preparation = await self._prepare_ha()
-        self._store_http_preparation(preparation)
-        self._save()
-        await self._apply_ha(preparation)
-
-    async def _migrate_ha(self) -> None:
-        async with self._lock:
-            try:
-                await self._migrate_ha_locked()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                LOG.warning("Миграция сетевых настроек Connect отложена: %s", exc)
-                self._state["last_error"] = str(exc) if isinstance(exc, ConnectError) else "Не удалось обновить сетевые настройки HA. Нажмите «Проверить сейчас»"
-                try:
-                    self._save()
-                except OSError:
-                    LOG.exception("Не удалось сохранить состояние миграции Connect")
 
     def _schedule_http_confirmation(self, desired: dict) -> None:
         if self._http_confirmation_task and not self._http_confirmation_task.done():
@@ -722,29 +751,24 @@ class ConnectManager:
         if original is not None:
             self._write_configuration(original)
 
-    async def _set_external_url(self, origin: str) -> str | None:
-        try:
-            config = await self.ha.rest("GET", "/config") or {}
-            previous = config.get("external_url")
-            if previous != origin:
-                await self.ha.call({"type": "config/core/update", "external_url": origin})
-            return previous
-        except Exception as exc:
-            raise ConnectError("Не удалось автоматически установить внешний адрес Home Assistant") from exc
-
     async def activate(self, activation: str, server: str = DEFAULT_SERVER) -> dict:
         async with self._lock:
             if self._state.get("enabled"):
                 raise ConnectError("Connect уже активирован. Сначала отключите текущий дом")
+            if self._state.get("pending_revoke"):
+                raise ConnectError("Дождитесь подтверждения отключения предыдущего дома")
             origin, code = parse_activation(activation, server)
-            preparation = await self._prepare_ha()
-            original = preparation["original"] if preparation["yaml_changed"] else None
-            previous_state = dict(self._state)
-            response = None
-            external_before = None
-            external_changed = False
+            # Persist an independent installation secret before sending anything.
+            # Only a digest of the invitation is retained for retries.
+            identity = hashlib.sha256((origin + "/" + code).encode()).hexdigest()
+            if self._state.get("invitation") != identity:
+                self._state = {"enabled": False, "origin": origin, "invitation": identity,
+                               "client_secret": secrets.token_urlsafe(32)}
+            self._save()
+            previous_state = self._state
             try:
-                response = await self._request(origin, "/connect/api/v1/homes/activate", {"code": code}, timeout=30)
+                response = await self._request(origin, "/connect/api/v1/homes/activate",
+                                               {"code": code, "client_secret": previous_state["client_secret"]}, timeout=30)
                 home_id = str(uuid.UUID(response["home_id"]))
                 token = str(response["access_token"])
                 if not token.startswith(home_id + ".") or len(token.split(".", 1)[1]) < 40:
@@ -758,8 +782,6 @@ class ConnectManager:
                 external_url = str(response.get("external_url", ""))
                 if external_url != f"{origin}/connect/home/{home_id}":
                     raise ConnectError("Сервер вернул неверный внешний адрес дома")
-                previous_external = await self._set_external_url(origin)
-                external_before, external_changed = previous_external, True
                 now = utcnow()
                 self._state = {
                     "enabled": True, "home_id": home_id, "access_token": token,
@@ -768,40 +790,24 @@ class ConnectManager:
                     "plan": payload["plan"], "subscription_until": parse_time(response.get("subscription_until")).isoformat() if parse_time(response.get("subscription_until")) else None,
                     "config_version": payload["config_version"], "last_lease_at": iso(now),
                     "next_lease_at": iso(now + timedelta(hours=24, seconds=random.randint(0, 1800))),
-                    "previous_external_url": previous_external,
+                    "http_mode": "independent", "lifetime": response.get("lifetime") is True,
                     "access_blocked": False, "last_error": "",
                 }
                 if not self._state["subscription_until"]:
                     raise ConnectError("Сервер не вернул срок подписки")
-                self._store_http_preparation(preparation)
                 self._save()
-                await self._apply_ha(preparation)
-                self._runtime_error = ""
-                self._start_runtime()
-                return self.status()
-            except Exception:
+            except BaseException:
                 self._state = previous_state
-                if response and response.get("access_token"):
-                    try:
-                        await self._request(origin, "/connect/api/v1/homes/disconnect", token=response["access_token"], timeout=8)
-                    except ConnectError:
-                        LOG.error("Не удалось отозвать дом после неудачной локальной активации")
-                await self._restore_original(original)
-                if external_changed:
-                    try:
-                        config = await self.ha.rest("GET", "/config") or {}
-                        if config.get("external_url") == origin:
-                            await self.ha.call({"type": "config/core/update", "external_url": external_before})
-                    except Exception:
-                        LOG.error("Не удалось восстановить внешний адрес HA после неудачной активации")
                 raise
+            self._runtime_error = ""
+            self._start_runtime()
+            return self.status()
 
     async def refresh(self) -> dict:
         async with self._lock:
             if not self._state.get("enabled"):
                 raise ConnectError("Connect ещё не активирован")
             state = self._state
-            await self._migrate_ha_locked()
             try:
                 response = await self._request(state["origin"], "/connect/api/v1/homes/lease", token=state["access_token"])
                 key = str(response["lease_public_key"])
@@ -821,6 +827,7 @@ class ConnectManager:
                 now = utcnow()
                 state.update({
                     "lease": str(response["lease"]), "lease_payload": payload, "tunnel": tunnel,
+                    "lifetime": response.get("lifetime") is True, "retry_count": 0,
                     "plan": payload["plan"], "subscription_until": iso(until), "config_version": payload["config_version"],
                     "last_lease_at": iso(now), "next_lease_at": iso(now + timedelta(hours=24, seconds=random.randint(0, 1800))),
                     "access_blocked": False, "last_error": "",
@@ -834,7 +841,7 @@ class ConnectManager:
                 state["last_error"] = str(exc)
                 if exc.status in (401, 403):
                     state["access_blocked"] = True
-                    state["next_lease_at"] = iso(utcnow() + timedelta(hours=24, seconds=random.randint(0, 1800)))
+                    state["next_lease_at"] = iso(utcnow() + timedelta(minutes=15 if exc.status == 403 else 360, seconds=random.randint(0, 90)))
                     await self._stop_process()
                 self._save()
                 raise
@@ -842,31 +849,31 @@ class ConnectManager:
     async def _lease_loop(self) -> None:
         while self._state.get("enabled") and not self._stopping:
             next_check = parse_time(self._state.get("next_lease_at")) or utcnow()
-            lease_expires = (self._state.get("lease_payload") or {}).get("expires_at", 0)
-            if lease_expires <= time.time() and not self._state.get("access_blocked"):
-                next_check = utcnow()
-            await asyncio.sleep(max(0, min(24 * 3600, (next_check - utcnow()).total_seconds())))
+            # A subscription can be extended during its last day. Recheck at
+            # expiry once, without overriding retries after a failed renewal.
+            if not self._state.get("retry_count") and not self._state.get("access_blocked"):
+                expiry = (self._state.get("lease_payload") or {}).get("expires_at", 0)
+                next_check = min(next_check, datetime.fromtimestamp(expiry, timezone.utc))
+            delay = (next_check - utcnow()).total_seconds()
+            if delay > 0:
+                await asyncio.sleep(min(300, delay))
+                continue
             if not self._state.get("enabled") or self._stopping:
                 break
             try:
                 await self.refresh()
-            except ConnectError as exc:
-                LOG.warning("Обновление подписки Connect не выполнено: %s", exc)
-                if exc.status not in (401, 403):
-                    self._state["next_lease_at"] = iso(utcnow() + timedelta(hours=1, seconds=random.randint(0, 600)))
-                    try:
-                        self._save()
-                    except OSError:
-                        LOG.exception("Не удалось сохранить время следующей проверки Connect")
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                LOG.exception("Неожиданная ошибка обновления Connect")
-                self._state["next_lease_at"] = iso(utcnow() + timedelta(hours=1, seconds=random.randint(0, 600)))
+            except Exception as exc:
+                if isinstance(exc, ConnectError) and exc.status in (401, 403):
+                    continue
+                count = min(self._state.get("retry_count", 0) + 1, 8)
+                wait = min(3600, 15 * 2 ** (count - 1)) * random.uniform(.8, 1.2)
+                self._state.update(retry_count=count, next_lease_at=iso(utcnow() + timedelta(seconds=wait)))
                 try:
                     self._save()
                 except OSError:
-                    LOG.exception("Не удалось отложить следующую проверку Connect")
+                    LOG.exception("Не удалось отложить проверку Connect")
 
     def _lease_valid_now(self) -> bool:
         expires = (self._state.get("lease_payload") or {}).get("expires_at", 0)
@@ -884,6 +891,8 @@ class ConnectManager:
             started = time.monotonic()
             try:
                 executable = await self._ensure_chisel()
+                if not self._lease_valid_now():
+                    continue
                 # Chisel 1.13.1 expects an HTTP(S) URL and converts it to WebSocket
                 # internally. The signed subscription keeps the canonical WSS URL.
                 chisel_url = tunnel["url"].replace("wss://", "https://", 1)
@@ -897,7 +906,16 @@ class ConnectManager:
                     stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
                 )
                 self._runtime_error = ""
-                code = await self._process.wait()
+                process = self._process
+                while process.returncode is None and self._lease_valid_now():
+                    remaining = self._state["lease_payload"]["expires_at"] - time.time()
+                    try:
+                        await asyncio.wait_for(process.wait(), max(.1, min(30, remaining)))
+                    except asyncio.TimeoutError:
+                        continue
+                if process.returncode is None:
+                    await self._stop_process()
+                code = await process.wait()
                 self._process = None
                 if not self._state.get("enabled") or self._stopping:
                     break
@@ -955,14 +973,24 @@ class ConnectManager:
     async def disable(self) -> dict:
         async with self._lock:
             state = dict(self._state)
-            self._state["enabled"] = False
+            token = state.get("access_token") or state.get("pending_revoke")
+            self._state = {"enabled": False, "origin": state.get("origin", DEFAULT_SERVER)}
+            if token:
+                self._state["pending_revoke"] = token
+            try:
+                self._save()
+            except OSError:
+                self._state = state
+                raise
             await self._stop_runtime()
             warnings = []
-            if state.get("access_token") and state.get("origin"):
-                try:
-                    await self._request(state["origin"], "/connect/api/v1/homes/disconnect", token=state["access_token"], timeout=10)
-                except ConnectError as exc:
-                    warnings.append("Серверный отзыв не подтверждён: " + str(exc))
+            if token:
+                if not await self._revoke():
+                    self._schedule_revoke()
+            else:
+                self.secret_path.unlink(missing_ok=True)
+            if state.get("http_mode") == "independent" or (not state.get("enabled") and not state.get("cleanup_required")):
+                return self.status()
             yaml_managed = False
             try:
                 original = self.configuration_path.read_text(encoding="utf-8") if self.configuration_path.exists() else ""
@@ -987,7 +1015,6 @@ class ConnectManager:
                     asyncio.create_task(self._restart_ha_later())
             except Exception as exc:
                 warnings.append("Настройки прокси Connect в HA не удалены автоматически: " + str(exc))
-            self._state = {"enabled": False, "origin": state.get("origin", DEFAULT_SERVER)}
-            self.secret_path.unlink(missing_ok=True)
-            self._runtime_error = "; ".join(warnings)
+            if warnings:
+                self._runtime_error = "; ".join(warnings)
             return self.status()

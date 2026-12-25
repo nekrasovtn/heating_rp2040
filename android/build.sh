@@ -9,14 +9,20 @@ mkdir -p build
 work=$(mktemp -d /tmp/boiler.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 export PYTHONDONTWRITEBYTECODE=1
-node prepare.js "$(cygpath -w "$work/assets")"
+assets="$work/assets"
+signer="$tools/apksigner"
+if command -v cygpath >/dev/null; then
+    assets=$(cygpath -w "$assets")
+    signer="$signer.bat"
+fi
+node prepare.js "$assets"
 cp "$KOTLIN_HOME/license/"{LICENSE,NOTICE}.txt "$work/assets/"
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A "$work/assets" -o "$work/base.apk" "$work/res.zip"
 "$KOTLIN_HOME/bin/kotlinc" src/*.kt -jvm-target 1.8 -cp "$platform" -d "$work/app.jar"
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$platform" \
     --pg-conf rules.pro --output "$work" "$work/app.jar" "$KOTLIN_HOME/lib/kotlin-stdlib.jar"
-(cd "$work" && "${JAVA_HOME}/bin/jar" uf base.apk classes.dex)
+(cd "$work" && python3 -c 'import zipfile; zipfile.ZipFile("base.apk","a").write("classes.dex")')
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/unsigned.apk"
 if [[ -z "${DOM_KEYSTORE:-}" ]]; then
     cp "$work/unsigned.apk" build/unsigned.apk
@@ -24,9 +30,9 @@ if [[ -z "${DOM_KEYSTORE:-}" ]]; then
     exit
 fi
 : "${DOM_STORE_PASS:?Set DOM_STORE_PASS}"
-"$tools/apksigner.bat" sign --ks "$DOM_KEYSTORE" --ks-pass env:DOM_STORE_PASS --v4-signing-enabled false \
+"$signer" sign --ks "$DOM_KEYSTORE" --ks-pass env:DOM_STORE_PASS --v4-signing-enabled false \
     --out build/moy-dom.apk "$work/unsigned.apk"
-"$tools/apksigner.bat" verify --verbose --print-certs build/moy-dom.apk
+"$signer" verify --verbose --print-certs build/moy-dom.apk
 # Publish this descriptor and the signed APK together in the developer branch.
 python3 - <<'PY'
 import hashlib, json

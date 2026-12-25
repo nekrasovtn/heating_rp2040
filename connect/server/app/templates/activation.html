@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Новый QR — Бойлерная Connect{% endblock %}
 {% block content %}
-<header class="page-header"><div><p class="overline">Одноразовая активация</p><h1>Новый дом</h1><p>Код действует 10 минут и исчезает после использования.</p></div></header>
+<header class="page-header"><div><p class="overline">Одноразовая активация</p><h1>Новый дом</h1><p>Одно приглашение для одного дома. Срок подписки начнётся при активации.</p></div></header>
 <form class="panel narrow" method="post" action="/connect/admin/activation">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Название дома<input name="label" maxlength="80" placeholder="Например, Дача"></label>
   <label>Тариф<select name="plan"><option value="trial"{% if values.default_plan == 'trial' %} selected{% endif %}>Пробный</option><option value="standard"{% if values.default_plan == 'standard' %} selected{% endif %}>Стандартный</option></select></label>
-  <label>Срок доступа, дней<input name="duration_days" type="number" min="1" max="3660" value="{{ values.default_duration_days }}" required></label>
+  <label>Приглашение действует<select name="minutes">{% for value,title in invitations.items() %}<option value="{{ value }}" {% if values.invitation_minutes|int == value %}selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+  <label>Срок подписки<select name="term" data-term>{% for value,title in terms.items() %}<option value="{{ value }}" {% if values.default_term == value %}selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+  <label data-days>Срок доступа, дней<input name="duration_days" type="number" min="1" max="3660" value="{{ values.default_duration_days }}" required></label>
   <div class="form-note"><strong>Без лишних данных</strong><p>QR содержит только одноразовый код. Пароль HA и секрет будущего туннеля в него не входят.</p></div>
   <button class="button-primary" type="submit">Сгенерировать QR</button>
 </form>

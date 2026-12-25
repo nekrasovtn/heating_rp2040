@@ -168,5 +168,78 @@ class LeaseTests(unittest.TestCase):
             connect.verify_lease(token + "x", public, home_id)
 
 
+
+
+class NetworkLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.file = Path(temp.name) / "connect.json"
+        self.ha = mock.AsyncMock()
+        self.manager = connect.ConnectManager(self.ha, str(self.file))
+
+    async def test_response_may_be_fragmented(self):
+        async def chunks(size):
+            yield b'{"ok":'
+            yield b'true}'
+        response = mock.MagicMock(status=200)
+        response.content.iter_chunked.return_value = chunks(1)
+        self.ha.session = mock.MagicMock()
+        self.ha.session.post.return_value.__aenter__.return_value = response
+        result = await self.manager._request(connect.DEFAULT_SERVER, "/test")
+        self.assertEqual(result, {"ok": True})
+
+    async def test_activation_retry_survives_restart_without_ha_mutation(self):
+        code = "x" * 43
+        secrets = []
+        for _ in range(2):
+            manager = connect.ConnectManager(self.ha, str(self.file))
+            manager._request = mock.AsyncMock(side_effect=connect.ConnectError("timeout", 503))
+            with self.assertRaises(connect.ConnectError):
+                await manager.activate(code)
+            secrets.append(manager._request.await_args.args[2]["client_secret"])
+            self.assertNotIn(code, self.file.read_text())
+        self.assertEqual(len(secrets[0]), 43)
+        self.assertEqual(*secrets)
+        self.ha.call.assert_not_called()
+        self.ha.rest.assert_not_called()
+
+    async def test_pending_revoke_survives_restart(self):
+        self.manager._state.update(enabled=True, access_token="test", http_mode="independent")
+        self.manager._request = mock.AsyncMock(side_effect=connect.ConnectError("timeout", 503))
+        with mock.patch.object(self.manager, "_schedule_revoke"):
+            await self.manager.disable()
+        restored = connect.ConnectManager(self.ha, str(self.file))
+        self.assertTrue(restored.status()["revocation_pending"])
+        self.assertFalse(restored.status()["enabled"])
+        restored._request = mock.AsyncMock(return_value={"status": "revoked"})
+        await restored.start()
+        await restored._revoke_task
+        self.assertFalse(restored.status()["revocation_pending"])
+        self.assertFalse(self.file.exists())
+        self.ha.call.assert_not_called()
+
+    async def test_expired_lease_backoff(self):
+        m = self.manager
+        m._state.update(enabled=True, lease_payload={"expires_at": 1})
+        m.refresh = mock.AsyncMock(side_effect=connect.ConnectError("timeout", 503))
+        pauses = []
+        async def sleep(seconds):
+            pauses.append(seconds)
+            m._stopping = True
+        with mock.patch.object(connect.asyncio, "sleep", sleep):
+            await m._lease_loop()
+        self.assertGreater(pauses[0], 5)
+        m.refresh.assert_awaited_once()
+
+    async def test_legacy_external_url_respects_manual_overrides(self):
+        for current, expected in [(connect.DEFAULT_SERVER, 1), ("https://other.example.net", 0)]:
+            self.ha.call.reset_mock()
+            self.ha.rest.return_value = {"external_url": current}
+            self.manager._state.update(previous_external_url="https://frp.example.net")
+            await self.manager._restore_external()
+            self.assertEqual(self.ha.call.await_count, expected)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@ from .config import Settings
 from .security import LeaseSigner
 from .services import ActivationError, LeaseError, activate_home, disconnect_home, issue_lease
 from .web import templates
+from .plans import home_domain
 
 router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
@@ -108,8 +109,14 @@ async def enter_home(home_id: str, request: Request):
             "SELECT 1 FROM homes WHERE id=$1 AND status='active' AND subscription_until>now() "
             "AND tunnel_node=$2", parsed_home_id, request.app.state.settings.node
         )
+        domain = await connection.fetchval("SELECT value FROM server_settings WHERE key=$1",
+                                           "applied:" + request.app.state.settings.node)
     if not exists:
         raise HTTPException(status_code=404)
+    if domain:
+        if domain != request.app.state.settings.homes_domain:
+            raise HTTPException(503)
+        return RedirectResponse(url=f"https://{parsed_home_id}.{home_domain(domain)}/", status_code=302)
     response = RedirectResponse(url="/", status_code=302)
     response.set_cookie(
         "connect_home",

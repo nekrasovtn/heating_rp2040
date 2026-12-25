@@ -107,6 +107,10 @@ const available = s => s && s.state !== "unavailable" &&
   (s.state !== "unknown" || ["button","input_button","scene","script"].includes(domainOf(s.entity_id||"")));
 const numeric = s => available(s) && s.state !== "" && Number.isFinite(Number(s.state));
 const symbols = {
+  network:"M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20h.1",
+  people:"M4 20v-1a6 6 0 0 1 12 0v1M6.5 7a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0M17 5a3 3 0 0 1 0 6m1 3q4 1 3 6",
+  info:"M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 11v5m0-9v.5",
+  download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
   service:"M14 4a5 5 0 0 0-5 7l-6 6a2.8 2.8 0 0 0 4 4l6-6a6 6 0 0 0 7-8l-4 4-3-1-1-3 3-3Z",
   bell:"M4 17q2-3 2-7a6 6 0 0 1 12 0q0 4 2 7ZM10 20q2 2 4 0",
   cycle:"M4 10a8 8 0 0 1 14-4l2 3M20 4v5h-5M20 14a8 8 0 0 1-14 4l-2-3M4 20v-5h5",
@@ -648,7 +652,7 @@ class DomApplication extends HTMLElement {
       ${edit?"":`<div class="row">
         ${btn("alerts","bell","Уведомления",unread?`data-unread="${unread}"`:"")}
         ${admin && (this.view==="home"||this.view==="rooms"&&filter)?btn("edit","edit",filter?"Настроить комнату":"Настроить обзор"):""}
-        ${this.view==="plant" && androidPlant?androidPlant.switcher(this):btn("menu","more","Меню обзора")}</div>`}</header>`;
+        ${nativeHome && this.view==="settings"?"":this.view==="plant" && androidPlant?androidPlant.switcher(this):btn("menu","more","Меню обзора")}</div>`}</header>`;
     let body;
     if(this.view==="rooms" && !filter)body=this.roomCards(rooms,widgets);
     else if(this.view==="plant")body=androidPlant && !this.plantHA?androidPlant.screen(this):plantPage(this);
@@ -851,11 +855,27 @@ class DomApplication extends HTMLElement {
     }
   }
   settings(){
+    if(nativeHome){
+      const user=this.h.user||{}, name=user.name||"Пользователь";
+      const item=(id,symbol,title,hint="")=>`<button data-ui="${id}"><i>${icon(symbol)}</i><span>${title}${hint?`<small>${hint}</small>`:""}</span><b aria-hidden="true">›</b></button>`;
+      const block=(title,rows)=>`<section><h3>${title}</h3><div>${rows}</div></section>`;
+      const connected=!!document.documentElement.dataset.connectHome;
+      return `<div class="more-page">
+        <div class="more-person"><i>${esc(name.trim().slice(0,1).toUpperCase())}</i>
+          <div><h2>${esc(name)}</h2><small>${this.offline?"Нет связи":connected?"Через Connect":"Подключено к HA"}</small></div>
+          <span class="more-state" aria-hidden="true">${icon(connected?"lock":"network")}</span>
+        </div>
+        ${block("Дом",item("family","people","Жильцы дома","Персонажи на главном экране")+
+            item("server","network","Подключение","Сеть, Connect и уведомления"))}
+        ${user.is_admin?block("Бойлерная",item("service","service","Сервисные настройки")+
+            item("updates","cycle","Обновление компонентов")):""}
+        ${block("Приложение",item("app-version","download","Обновление приложения")+
+            item("licenses","info","О приложении"))}
+        <button class="more-exit" data-ui="logout">${icon("back")} Выйти из аккаунта</button>
+      </div>`;
+    }
     return `<div class="settings">
-      ${nativeHome?`<button data-ui="family">${icon("home")} Жильцы дома</button>
-      <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
-      <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
-        `<button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>`}
+      <button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>
       ${this.h.user?.is_admin?`<button data-ui="service">${icon("service")} Сервисные настройки</button>
       <button data-ui="updates">${icon("cycle")} Обновление компонентов</button>`:""}
       ${androidWebView || iosCompanion?`<button data-ui="install">${icon("rooms")} На экран Домой</button>`:
@@ -2029,6 +2049,7 @@ class DomApplication extends HTMLElement {
     if(button.dataset.period){this.period=+button.dataset.period;this.inspect(this.inspectId,true);return this.loadHistory();}
     if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
+    if(ui==="app-version" && nativeHome)return location.assign("./updates");
     if(ui==="family" && nativeHome)return location.assign("./family");
     if(ui==="server" && nativeHome)return location.assign("./settings");
     if(ui==="licenses" && nativeHome){

@@ -1,0 +1,69 @@
+package ru.boilernaya.home
+
+import android.content.Context
+import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
+import android.webkit.WebView
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** One slot per origin and Connect home. A document can only update its own slot. */
+class SessionVault(context:Context, private val origin:String, homeId:String) {
+    private val prefs=context.getSharedPreferences("home",Context.MODE_PRIVATE)
+    private val slot="session:$origin:$homeId"
+    private var port: WebMessagePort?=null
+    private fun key():SecretKey {
+        val store=KeyStore.getInstance("AndroidKeyStore").apply {load(null)}
+        (store.getKey("dom_sessions",null) as? SecretKey)?.let{return it}
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder("dom_sessions",KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).build())
+        }.generateKey()
+    }
+    private fun read():String {
+        val packed=prefs.getString(slot,null)?:return ""
+        return runCatching {
+            val bytes=Base64.decode(packed,Base64.NO_WRAP)
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOfRange(0,12)))
+            cipher.updateAAD(slot.toByteArray())
+            String(cipher.doFinal(bytes,12,bytes.size-12),Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+    private fun save(value:String) {
+        if(value.isEmpty()){
+            prefs.edit().remove(slot).apply()
+            return
+        }
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key())
+        cipher.updateAAD(slot.toByteArray())
+        val data=cipher.iv+cipher.doFinal(value.toByteArray())
+        prefs.edit().putString(slot,Base64.encodeToString(data,Base64.NO_WRAP)).apply()
+    }
+    fun close(){port?.close();port=null}
+    fun attach(web:WebView,url:String){
+        if(url.substringBefore('?').substringBefore('#')!=origin+Server.START || url!=web.url)return
+        close()
+        val pair=web.createWebMessageChannel()
+        port=pair[0]
+        var current=prefs.getString(slot,null)
+        pair[0].setWebMessageCallback(object:WebMessagePort.WebMessageCallback(){
+            override fun onMessage(sender:WebMessagePort,msg:WebMessage){
+                if(port!==pair[0] || current!=prefs.getString(slot,null))return
+                val raw=msg.data?:return
+                if(raw.length>65536)return
+                if(runCatching{save(raw)}.isSuccess)current=prefs.getString(slot,null)
+            }
+        })
+        web.postWebMessage(WebMessage("dom-session:"+read(),arrayOf(pair[1])),Uri.parse(origin))
+    }
+}

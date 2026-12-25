@@ -10,16 +10,42 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.5.7",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.15",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
-      let logins=0, profile, account="tester",background=false;
+      let logins=0, profile, account="tester",background=false, invitation=false, activationCount=0;
+      const gateway="https://gateway.test", homeId="8f4f09da-7afe-42c1-a6d5-28f31960b548";
+      const code="q".repeat(43);
       const start=origin+"/boilernaya-android/index.html";
+      if(origin.startsWith("https:")){
+        // Model the Android message port across OAuth redirects and reloads.
+        await page.addInitScript(()=>{
+          window.addEventListener("load",()=>{
+            if(!document.documentElement.hasAttribute("data-vault"))return;
+            const channel=new MessageChannel();
+            channel.port1.onmessage=e=>sessionStorage.setItem("mock-vault",e.data);
+            window.postMessage("dom-session:"+(sessionStorage.getItem("mock-vault")||""),location.origin,[channel.port2]);
+          });
+        });
+      }
       await page.route("**/*",route=>{
         const url=new URL(route.request().url()), q=url.searchParams;
         assert.equal(url.origin,origin);
+        if(url.pathname==="/api/hassio_ingress/mock/api/connect"){
+          const body=route.request().postDataJSON();
+          if(body.action==="status")return route.fulfill({json:{ok:true,data:{enabled:false}}});
+          assert.deepEqual(body,{action:"activate",activation:code,server:gateway});
+          activationCount++;
+          return route.fulfill({json:{ok:true,data:{enabled:true,server:gateway,home_id:homeId,
+            external_url:gateway+"/connect/home/"+homeId}}});
+        }
+        if(url.pathname==="/boilernaya-android/bind"){
+          assert.equal(q.get("entry"),gateway+"/connect/home/"+homeId);
+          return route.fulfill({contentType:"text/html",body:"<p>Привязан</p>"});
+        }
         if(url.pathname==="/auth/authorize"){
+          assert.ok(!route.request().url().includes(code));
           logins++;
           const cb=new URL(q.get("redirect_uri"));
           assert.equal(cb.href,start+"?auth_callback=1");
@@ -33,7 +59,9 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         if(url.pathname.startsWith("/boilernaya-android/")){
           const name=url.pathname.split("/").pop();
           const bytes=get(name);
-          const body=name==="index.html"?bytes.toString().replace("<html ",'<html data-household="4,2" '):bytes;
+          const attrs=origin.startsWith("https:")?"data-vault":"";
+          const pending=invitation?Buffer.from(JSON.stringify({server:gateway,activation:code})).toString("base64"):"";
+          const body=name==="index.html"?bytes.toString().replace("<html ",`<html ${attrs} data-invitation="${pending}" data-household="4,2" `):bytes;
           return route.fulfill({body,contentType:types[name.split(".").pop()]||"text/plain"});
         }
         return route.abort();
@@ -48,7 +76,10 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
           }
           if(m.type==="call_service")commands.push(m);
           if(m.type==="frontend/set_user_data")profile=m.value;
-          const result=m.type==="get_states"?[{entity_id:"sensor.boilernaya_panel_notices",state:"1",attributes:{feed:"Промывка завершена"}}]:
+          const result=m.type==="supervisor/api"?{addons:[{slug:"local_boilernaya",state:"started"}]}:
+            m.type==="supervisor/ingress/info"?{slug:"local_boilernaya",ingress_url:"/api/hassio_ingress/mock/"}:
+            m.type==="supervisor/ingress/session"?{session:"testonly"}:
+            m.type==="get_states"?[{entity_id:"sensor.boilernaya_panel_notices",state:"1",attributes:{feed:"Промывка завершена"}}]:
             m.type==="auth/current_user"?{name:"Дом",id:account,is_admin:account==="tester"}:
             m.type==="frontend/get_user_data"?{value:account==="tester"?profile:null}:
             m.type==="frontend/get_system_data"?{value:{}}:m.type==="boilernaya/ui"?{ui:{theme:"graphite"}}:[];
@@ -69,6 +100,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       assert.deepEqual(await page.evaluate(()=>window.domTakeAlerts()),["Промывка · Готово"]);
       assert.deepEqual(await page.evaluate(()=>window.domTakeAlerts()),[]);
       if(origin.startsWith("https:")){
+        assert.equal(await page.evaluate(()=>localStorage.getItem("boilernaya.dom.session")),null);
         background=true;
         for(const expected of [["Промывка · Готово"],[]]){
           await page.evaluate(()=>delete window.noticeResult);
@@ -135,6 +167,11 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await page.locator('[data-page="settings"]').tap();
       await page.locator('[data-ui="server"]').waitFor();
       await page.locator('[data-ui="family"]').waitFor();
+      await page.locator('[data-ui="app-version"]').waitFor();
+      if(process.env.MORE_SCREEN){
+        await page.waitForTimeout(500);
+        await page.screenshot({path:process.env.MORE_SCREEN});
+      }
       assert.equal(await page.locator('[data-ui="install"]').count(),0);
       await page.locator('[data-ui="licenses"]').tap();
       await page.locator("dialog").waitFor();
@@ -143,6 +180,13 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await page.locator('[data-ui="logout"]').tap();
       await page.locator("#enter").waitFor();
       assert.equal(await page.evaluate(()=>localStorage.getItem("boilernaya.dom.session")),null);
+      if(origin.startsWith("https:")){
+        account="tester"; invitation=true;
+        await page.goto(start);
+        await page.locator("#enter").click();
+        await page.waitForURL("**/boilernaya-android/bind?*");
+        assert.equal(activationCount,1);
+      }
       assert.deepEqual(errors,[]);
       console.log(origin,"OAuth, WebSocket, controls, relaunch and logout passed");
       await page.close();

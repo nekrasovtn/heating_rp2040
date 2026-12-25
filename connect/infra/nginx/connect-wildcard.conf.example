@@ -1,0 +1,34 @@
+# Install only after provisioning wildcard DNS and TLS. No API or admin locations.
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name *.homes.example.net;
+    ssl_certificate /etc/letsencrypt/live/homes.example.net/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/homes.example.net/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    access_log off;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    location / {
+        if ($connect_by_host = "") {
+            return 404;
+        }
+        client_max_body_size 64m;
+        proxy_pass http://$connect_by_host;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        # HA's local HTTP listener rejects the public hostname. Match FRP's
+        # hostHeaderRewrite and present the internal service host.
+        proxy_set_header Host 127.0.0.1;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
+}

@@ -31,10 +31,13 @@ class NoticeJob : JobService() {
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(900000L).setPersisted(true).build())
         }
     }
+    private var vault:SessionVault?=null
     private var browser:WebView?=null
     private val handler=Handler(Looper.getMainLooper())
     private fun release(){
         handler.removeCallbacksAndMessages(null)
+        vault?.close()
+        vault=null
         browser?.destroy()
         browser=null
     }
@@ -58,15 +61,21 @@ class NoticeJob : JobService() {
             allowContentAccess=false
             userAgentString+=" BoilernayaAndroid/background"
         }
-        val html="""<meta charset="utf-8"><script src="haws.js"></script><script src="house.js"></script><script src="notices.js"></script>"""
+        val prefs=getSharedPreferences("home",MODE_PRIVATE)
+        val session=SessionVault(this,origin,prefs.getString("connectHome","").orEmpty())
+        vault=session
+        val html="""<html data-vault><meta charset="utf-8"><script src="session.js"></script><script src="haws.js"></script><script src="house.js"></script><script src="notices.js"></script>"""
         web.webViewClient=object:WebViewClient(){
+            override fun onPageFinished(view:WebView,url:String){
+                if(browser===view)session.attach(view,url)
+            }
             override fun shouldOverrideUrlLoading(view:WebView,req:WebResourceRequest)=true
             override fun shouldInterceptRequest(view:WebView,req:WebResourceRequest):WebResourceResponse?{
                 val url=req.url.toString()
                 val name=url.removePrefix(origin+Server.PATH)
                 return when{
                     url==origin+Server.START -> WebResourceResponse("text/html","UTF-8",ByteArrayInputStream(html.toByteArray()))
-                    name in listOf("haws.js","house.js","notices.js") -> WebResourceResponse("text/javascript","UTF-8",assets.open(name))
+                    name in listOf("session.js","haws.js","house.js","notices.js") -> WebResourceResponse("text/javascript","UTF-8",assets.open(name))
                     url==origin+"/auth/token" || url==origin+"/.well-known/oauth-authorization-server" -> null
                     else -> WebResourceResponse("text/plain","UTF-8",null)
                 }

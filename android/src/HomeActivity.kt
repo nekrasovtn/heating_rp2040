@@ -35,17 +35,16 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import java.security.SecureRandom
 
 class HomeActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
     private val updates by lazy { Updates(this) }
     private val root by lazy { FrameLayout(this) }
     private var browser: WebView? = null
+    private var vault:SessionVault?=null
     private var currentServer=""
     private var files: ValueCallback<Array<Uri>>?=null
     private var notificationOption:CheckBox?=null
-    private var connectingHome=false
     private var onWifiPermission: (() -> Unit)?=null
     private var foreground=false
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java)!! }
@@ -73,16 +72,20 @@ class HomeActivity : Activity() {
                 ?.removeSurrounding("\"")?.takeUnless{it.isBlank() || it=="<unknown ssid>"}
         }catch(_:SecurityException){null}
     }
+    @Volatile private var routingId = 0
+    private var checkingRoute = false
+    private var fallbackNetwork: Network? = null
+    private var manualServer: String? = null
+    private var retryLocalAt = 0L
     private fun route(home:String):String{
-        val bound=prefs.getString("connectHome","").orEmpty()
-        val subscribed=Server.origin(prefs.getString("external","").orEmpty())
-        if (bound.isNotBlank() && subscribed != null) return subscribed
         val ssid=prefs.getString("ssid","").orEmpty()
-        val wifi=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true
+        val net=connectivity.activeNetwork
+        val wifi=connectivity.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true
+        val fallback=net!=null && net==fallbackNetwork && android.os.SystemClock.elapsedRealtime()<retryLocalAt
         return Server.route(home, prefs.getString("external","").orEmpty(), ssid,
-            prefs.getBoolean("away",false),wifi,if(wifi && ssid.isNotBlank())wifiName() else null)
+            fallback || prefs.getBoolean("away",false),wifi,if(wifi && ssid.isNotBlank())wifiName() else null)
     }
+
     override fun onResume(){
         super.onResume()
         foreground=true
@@ -104,14 +107,17 @@ class HomeActivity : Activity() {
             if(!foreground)return
             root.postDelayed(this,4500)
             val web=browser?:return
+            if(manualServer==currentServer && lastNetwork==connectivity.activeNetwork)return
+            if(prefs.getString("inviteTarget",null)==currentServer && prefs.getLong("inviteUntil",0)>System.currentTimeMillis())return
             val home=prefs.getString("origin",null)?:return
             val network=connectivity.activeNetwork?:return
             val target=route(home)
             if(web.url?.substringBefore('?')?.substringBefore('#')!=currentServer+Server.START || files!=null)return
+            if(checkingRoute)return
             if(currentServer!=target){
                 web.evaluateJavascript("window.domCanSwitch?.()===true"){
                     if(it=="true" && foreground && browser===web && files==null &&
-                        network==connectivity.activeNetwork && route(home)==target)openHome(target)
+                        network==connectivity.activeNetwork && route(home)==target)openSavedHome(home)
                 }
                 return
             }
@@ -141,7 +147,7 @@ class HomeActivity : Activity() {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
-    private fun household() = "${prefs.getInt("residents",3)},${prefs.getInt("kids",1)}"
+    private fun household() = "${prefs.getInt("residents",0)},${prefs.getInt("kids",0)}"
     private fun authSecret(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val existing = store.getKey("boilernaya_auth", null) as? SecretKey
@@ -151,8 +157,12 @@ class HomeActivity : Activity() {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
         return generator.generateKey()
     }
-    private fun loadAuthTokens(): String {
-        val raw = prefs.getString("haAuthTokensEncrypted", "").orEmpty()
+    private fun readInvitation(): String {
+        if (prefs.getLong("inviteUntil",0) < System.currentTimeMillis()) {
+            if(prefs.contains("inviteEncrypted"))storeInvitation(null)
+            return ""
+        }
+        val raw = prefs.getString("inviteEncrypted", "").orEmpty()
         if (raw.isBlank()) return ""
         return runCatching {
             val bytes = Base64.decode(raw, Base64.NO_WRAP)
@@ -162,17 +172,16 @@ class HomeActivity : Activity() {
             String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
         }.getOrDefault("")
     }
-    private fun saveAuthTokens(value: String?) {
-        if (value.isNullOrBlank()) { prefs.edit().remove("haAuthTokensEncrypted").apply(); return }
-        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+    private fun storeInvitation(value: String?) {
+        if (value.isNullOrBlank()) { prefs.edit().remove("inviteEncrypted").remove("inviteTarget").remove("inviteUntil").apply(); return }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, authSecret(), GCMParameterSpec(128, iv))
-        val out = iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString("haAuthTokensEncrypted", Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+        cipher.init(Cipher.ENCRYPT_MODE, authSecret())
+        val out = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        prefs.edit().remove("inviteTarget").putLong("inviteUntil",System.currentTimeMillis()+7*86400000L).putString("inviteEncrypted", Base64.encodeToString(out, Base64.NO_WRAP)).apply()
     }
 
     private fun playWelcome() {
-        if (prefs.getBoolean("onboardingDone", false)) return
+        if (prefs.getBoolean("onboardingDone", false) || prefs.getBoolean("welcomeShown",false)) return
         prefs.edit().putBoolean("welcomeShown", true).apply()
         val splash = WebView(this).apply {
             setBackgroundColor(bg)
@@ -181,7 +190,14 @@ class HomeActivity : Activity() {
             loadUrl("file:///android_asset/splash.html")
         }
         root.addView(splash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.postDelayed({ if (splash.parent === root) { root.removeView(splash); splash.destroy() } }, 3200)
+        fun dismiss(){
+            if(splash.parent===root) splash.animate().alpha(0f).setDuration(320).withEndAction {
+                root.removeView(splash)
+                splash.destroy()
+            }.start()
+        }
+        splash.setOnClickListener { dismiss() }
+        root.postDelayed({dismiss()},3500)
     }
 
     private fun chooseFamily(first:Boolean=false) {
@@ -304,9 +320,12 @@ class HomeActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         }
+        prefs.edit().remove(Connect.PENDING).apply()
         val link = intent.data
         val saved = Server.origin(prefs.getString("origin", "") ?: "")
-        if (intent.action == Intent.ACTION_VIEW && link?.scheme == "boilernaya" && link.host == "connect") {
+        if(intent.action==Intent.ACTION_SEND && intent.type=="text/plain"){
+            acceptLink(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim())
+        } else if (intent.action == Intent.ACTION_VIEW && link?.scheme == "boilernaya" && link.host == "connect") {
             receiveConnect(link)
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
         else if (saved != null) openSavedHome(saved) else setup("")
@@ -317,155 +336,242 @@ class HomeActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val link=intent.data
-        if(intent.action==Intent.ACTION_VIEW && link?.scheme=="boilernaya" && link.host=="connect")receiveConnect(link)
+        if(intent.action==Intent.ACTION_SEND && intent.type=="text/plain")acceptLink(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim())
+        else if(intent.action==Intent.ACTION_VIEW && link?.scheme=="boilernaya" && link.host=="connect")receiveConnect(link)
     }
 
-    private fun receiveConnect(link: Uri) {
-        val saved=Server.origin(prefs.getString("origin","").orEmpty())
-        val pending=Connect.create(link.getQueryParameter("server").orEmpty(),link.getQueryParameter("activation").orEmpty())
-        if(pending==null) {
-            setup(saved.orEmpty(),"QR не содержит корректный одноразовый код Connect. Создайте новый код.")
+    private fun receiveConnect(link: Uri) = acceptLink(link.toString())
+
+    private fun acceptLink(raw: String) {
+        val saved=Server.origin(prefs.getString("origin","").orEmpty()).orEmpty()
+        val existing=Connect.existingHome(raw)
+        val invitation=Connect.invitation(raw)
+        val pending=Connect.read(invitation)
+        val server=existing?.first ?: pending?.server
+        if(server==null){
+            setup(saved,"Нужна полная ссылка из приглашения или из «Бойлерная → Подписка».")
             return
         }
-        // QR never selects an HA server: activation applies only to the home chosen by the user.
-        prefs.edit().putString(Connect.PENDING,pending).apply()
-        if(saved==null)setup("","QR сохранён. Один раз подключите домашний HA и войдите администратором — подписка и внешний адрес настроятся автоматически.")
-        else openHome(route(saved))
+        AlertDialog.Builder(this).setTitle(if(existing!=null)"Открыть дом?" else "Подключить Connect?")
+            .setMessage(if(existing!=null) "Сервер $server\nДом ${existing.second.take(8)}\nВойдите в Home Assistant этого дома."
+              else "Сервер $server будет передавать трафик вашего дома. Подтвердите, только если доверяете оператору. Для активации нужен вход администратора HA.")
+            .setNegativeButton("Отмена"){_,_->if(browser==null)setup(saved)}
+            .setOnCancelListener{if(browser==null)setup(saved)}
+            .setPositiveButton("Продолжить"){_,_->
+                if(existing!=null){
+                    resolveHome(server,existing.second,saved,true)
+                }else{
+                    if(runCatching { storeInvitation(invitation) }.isFailure){
+                        setup(saved,"Не удалось защитить приглашение в Android. Повторите после разблокировки.")
+                    }else setup(saved,"Приглашение принято. Выберите доступный адрес HA и войдите администратором.", "address")
+                }
+            }.show()
     }
 
     private fun addSubscription() {
         val input = EditText(this).apply {
-            hint = "https://server/connect/home/home-id"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            hint="https://…/connect/…"
             setSingleLine()
-            setTextColor(ink)
-            setHintTextColor(muted)
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         }
-        val saved = Server.origin(prefs.getString("origin", "").orEmpty()).orEmpty()
-        AlertDialog.Builder(this)
-            .setTitle("Добавить подписку")
-            .setMessage("Вставьте полную ссылку удалённого доступа из Бойлерной. Одноразовый код активации сюда не вводится.")
-            .setView(input)
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Сохранить") { _, _ ->
-                val link = runCatching { Uri.parse(input.text.toString().trim()) }.getOrNull()
-                val pending = link?.takeIf {
-                    it.scheme == "boilernaya" && it.host == "connect"
-                }?.let {
-                    Connect.create(it.getQueryParameter("server").orEmpty(), it.getQueryParameter("activation").orEmpty())
-                }
-                val existing = Connect.existingHome(input.text.toString().trim())
-                if (existing != null) {
-                    prefs.edit().putString("external", existing.first).putString("connectServer", existing.first)
-                        .putString("connectHome", existing.second).apply()
-                    Toast.makeText(this, "Ссылка подписки сохранена", Toast.LENGTH_LONG).show()
-                    if (saved.isNotEmpty()) openSavedHome(saved) else setup("")
-                } else if (pending == null) {
-                    setup(saved, "Вставьте полную ссылку удалённого доступа вида https://server/connect/home/home-id.")
-                } else {
-                    prefs.edit().putString(Connect.PENDING, pending).apply()
-                    setup(saved, "Ссылка подписки сохранена. Подключите домашний HA и войдите администратором.")
-                }
-            }
-            .show()
+        AlertDialog.Builder(this).setTitle("Ссылка Connect")
+            .setMessage("Вставьте приглашение или ссылку дома из «Бойлерная → Подписка». QR приглашения можно открыть камерой телефона.")
+            .setView(input).setNegativeButton("Отмена",null)
+            .setPositiveButton("Далее"){_,_->acceptLink(input.text.toString().trim())}.show()
     }
 
     private fun bindConnect(rawEntry: String?) {
-        if(connectingHome)return
-        val pending=Connect.read(prefs.getString(Connect.PENDING,null)) ?: return
-        val entry=Connect.entry(rawEntry,pending.server)
-        if(entry==null) {
-            Toast.makeText(this,"Бойлерная вернула неверный адрес дома",Toast.LENGTH_LONG).show()
-            return
-        }
-        val homeId=entry.substringAfterLast('/')
-        connectingHome=true
-        Toast.makeText(this,"Подписка найдена. Настраиваем подключение…",Toast.LENGTH_LONG).show()
-        Toast.makeText(this,"Привязываем дом к «Моему дому»…",Toast.LENGTH_SHORT).show()
+        val pending=Connect.read(readInvitation()) ?: return
+        val entry=Connect.entry(rawEntry,pending.server) ?: return
+        resolveHome(pending.server,entry.substringAfterLast('/'),prefs.getString("origin","").orEmpty(),true)
+    }
+
+    private fun resolveHome(server:String, id:String, saved:String, binding:Boolean) {
+        val ticket=++routingId
+        checkingRoute=true
+        val net=connectivity.activeNetwork
+        val first=!prefs.getBoolean("onboardingDone",false)
+        if(browser==null){
+            root.removeAllViews()
+            root.addView(LinearLayout(this).apply{
+                orientation=LinearLayout.VERTICAL
+                gravity=Gravity.CENTER
+                addView(ProgressBar(context),dp(38),dp(38))
+                addView(TextView(context).apply{
+                    text=if(binding)"Ждём подключения дома…" else "Подключаемся через Connect…"
+                    setTextColor(ink)
+                    textSize=17f
+                    setPadding(0,dp(22),0,dp(15))
+                })
+                addView(Button(context).apply{
+                    text="Настройки сети"
+                    isAllCaps=false
+                    setTextColor(accent)
+                    background=rounded(panel,18)
+                    setOnClickListener{setup(saved)}
+                })
+            })
+        }else if(binding)Toast.makeText(this,"Ожидаем подключения туннеля…",Toast.LENGTH_LONG).show()
         Thread {
-            try {
-                val cookie=Connect.cookie(entry,homeId)
-                root.post {
-                    if(isFinishing || isDestroyed)return@post
-                    CookieManager.getInstance().setCookie(pending.server,cookie) {
-                        CookieManager.getInstance().flush()
-                        prefs.edit().putString("external",pending.server).putString("connectHome",homeId)
-                            .putString("connectServer",pending.server).remove(Connect.PENDING).apply()
-                        NoticeJob.sync(this)
-                        connectingHome=false
-                        Toast.makeText(this,"Дом привязан. Вне дома подключение выполнится автоматически.",Toast.LENGTH_LONG).show()
-                        val home=prefs.getString("origin","").orEmpty()
-                        if(home.isNotEmpty()) {
-                            val target=route(home)
-                            openHome(target, if(target==pending.server) homeId else null)
-                        }
+            val result=runCatching {
+                val destination=Connect.resolve("$server/connect/home/$id",id)
+                if(binding){
+                    // An activated home may still be starting Chisel and waiting
+                    // for the first Nginx reconciliation. Never replay a command.
+                    val deadline=android.os.SystemClock.elapsedRealtime()+18000
+                    while(!localResponds(destination.origin,destination.cookie) &&
+                            android.os.SystemClock.elapsedRealtime()<deadline){
+                        if(routingId!=ticket)return@Thread
+                        Thread.sleep(1250)
                     }
                 }
-            } catch (_: Exception) {
-                root.post {
-                    connectingHome=false
-                    if(!isFinishing && !isDestroyed)Toast.makeText(this,
-                        "Не удалось привязать дом. Проверьте сеть и подписку, затем повторите или создайте новый QR.",Toast.LENGTH_LONG).show()
+                destination
+            }
+            root.post {
+                if(ticket!=routingId || isFinishing || isDestroyed)return@post
+                checkingRoute=false
+                if(net!=connectivity.activeNetwork){
+                    if(binding)setup(saved,"Сеть изменилась. Откройте ссылку повторно.")
+                    else openSavedHome(saved)
+                    return@post
+                }
+                val dest=result.getOrNull()
+                if(dest==null){
+                    val why=result.exceptionOrNull()
+                    setup(saved, if(why?.javaClass==java.io.IOException::class.java)why.message
+                        else "Нет связи с Connect. Проверьте сеть или откройте HA по своему адресу.")
+                    return@post
+                }
+                val previousId=prefs.getString("connectHome","")
+                val replace=previousId?.isNotEmpty()==true && previousId!=id
+                val oldRemote=prefs.getString("external","").orEmpty()
+                val plainLink=binding && previousId.isNullOrEmpty() && prefs.getString("inviteTarget",null)==null
+                val home=if(saved.isEmpty() || plainLink || replace || saved==oldRemote || saved==server)dest.origin else saved
+                fun finishBinding(){
+                    if(ticket!=routingId || isDestroyed || isFinishing)return
+                    val edit=prefs.edit().putString("external",dest.origin).putString("connectHome",id)
+                        .putString("connectServer",server).putString("origin",home).putBoolean("onboardingDone",true)
+                    if(binding && !plainLink && previousId.isNullOrEmpty() && oldRemote.isNotEmpty() && oldRemote!=dest.origin)
+                        edit.putString("alternate",oldRemote)
+                    if(replace || plainLink)edit.remove("ssid").remove("alternate").remove("away")
+                    edit.apply()
+                    if(binding)storeInvitation(null)
+                    NoticeJob.sync(this)
+                    openHome(if(binding && !replace)route(home) else dest.origin)
+                    if(first)root.postDelayed({if(!isDestroyed)chooseFamily(true)},850)
+                }
+                if(dest.cookie==null)finishBinding()
+                else CookieManager.getInstance().setCookie(server,dest.cookie){ok->
+                    if(ok){ CookieManager.getInstance().flush();finishBinding() }
+                    else if(ticket==routingId)setup(saved,"Android не сохранил привязку дома.")
                 }
             }
         }.start()
     }
 
-    /** Restore the Connect routing cookie before opening a saved home. */
+    // Probe without credentials. Never carry an HA token to a different origin.
+    private fun localResponds(home:String,cookie:String?=null):Boolean = runCatching {
+        val c=java.net.URL("$home/api/").openConnection() as java.net.HttpURLConnection
+        try {
+            c.instanceFollowRedirects=false
+            cookie?.let { c.setRequestProperty("Cookie",it.substringBefore(";")) }
+            c.connectTimeout=1600
+            c.readTimeout=1600
+            c.responseCode in listOf(401,200)
+        } finally { c.disconnect() }
+    }.getOrDefault(false)
+
     private fun openSavedHome(home: String) {
-        val server = Server.origin(prefs.getString("connectServer", prefs.getString("external", "")).orEmpty())
-        val homeId = prefs.getString("connectHome", "").orEmpty()
-        if (server == null || runCatching { java.util.UUID.fromString(homeId) }.isFailure) {
-            openHome(route(home))
-            return
+        val remote=Server.origin(prefs.getString("external","").orEmpty())
+        val target=route(home)
+        val server=Server.origin(prefs.getString("connectServer","").orEmpty())
+        val id=prefs.getString("connectHome","").orEmpty()
+        fun outside(){
+            if(server!=null && id.isNotBlank() && remote!=null) resolveHome(server,id,home,false)
+            else openHome(remote ?: home)
         }
+        if(remote==null || target==remote)return outside()
+        val net=connectivity.activeNetwork
+        val ticket=++routingId
+        checkingRoute=true
         Thread {
-            val cookie = runCatching { Connect.cookie("$server/connect/home/$homeId", homeId) }.getOrNull()
+            val available=localResponds(home)
             root.post {
-                if (isFinishing || isDestroyed) return@post
-                if (cookie == null) {
-                    Toast.makeText(this, "Подписка недоступна. Проверьте внешний адрес Connect.", Toast.LENGTH_LONG).show()
-                    setup(home, "Не удалось подтвердить подписку Connect.")
-                    return@post
-                }
-                CookieManager.getInstance().setCookie(server, cookie) {
-                    CookieManager.getInstance().flush()
-                    val target=route(home)
-                    openHome(target, if(target==server) homeId else null)
-                }
-            }
-        }.start()
-    }
-    private fun openSubscription(home: String) {
-        val external = Server.origin(prefs.getString("external", "").orEmpty()) ?: return
-        val homeId = prefs.getString("connectHome", "").orEmpty()
-        if (runCatching { java.util.UUID.fromString(homeId) }.isFailure) return
-        Thread {
-            val cookie = runCatching { Connect.cookie("$external/connect/home/$homeId", homeId) }.getOrNull()
-            root.post {
-                if (cookie != null) {
-                    CookieManager.getInstance().setCookie(external, cookie) {
-                        CookieManager.getInstance().flush()
-                        openHome(external,homeId)
-                    }
+                if(ticket!=routingId || isDestroyed || isFinishing)return@post
+                checkingRoute=false
+                if(net!=connectivity.activeNetwork)return@post openSavedHome(home)
+                if(available){
+                    fallbackNetwork=null
+                    if(currentServer!=home || browser==null)openHome(home)
+                }else{
+                    fallbackNetwork=net
+                    retryLocalAt=android.os.SystemClock.elapsedRealtime()+60000
+                    if(browser==null || currentServer!=remote)outside()
                 }
             }
         }.start()
     }
 
     private fun clearPage() {
+        routingId++
+        checkingRoute=false
         files?.onReceiveValue(null)
         files=null
         onWifiPermission=null
         discovery?.stop()
         discovery = null
         root.removeAllViews()
+        vault?.close()
+        vault=null
         browser?.destroy()
         browser = null
     }
 
-    private fun setup(previous: String, error: String? = null) {
-        val firstRun = !prefs.getBoolean("onboardingDone", false) && error == null && previous.isBlank()
+    private fun updateOptions(column:LinearLayout){
+        fun check(title:String,key:String)=CheckBox(this).apply{
+            text=title
+            setTextColor(ink)
+            isChecked=prefs.getBoolean(key,false)
+            column.addView(this)
+        }
+        val auto=check("Автозагрузка обновлений из GitHub","autoUpdate")
+        auto.isChecked=prefs.getBoolean("autoUpdate",true)
+        val install=check("Устанавливать автоматически при запуске","installOnStart")
+        install.isEnabled=auto.isChecked
+        auto.setOnCheckedChangeListener{_,yes->
+            prefs.edit().putBoolean("autoUpdate",yes).apply()
+            install.isEnabled=yes
+            if(!yes)install.isChecked=false
+        }
+        install.setOnCheckedChangeListener{_,yes->
+            prefs.edit().putBoolean("installOnStart",yes).apply()
+            if(yes && !packageManager.canRequestPackageInstalls()){
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName"))) }
+                    .onFailure{Toast.makeText(this,"Разрешите установку в настройках Android",Toast.LENGTH_LONG).show()}
+            }
+        }
+        column.addView(TextView(this).apply{
+            text="Для установки потребуется разрешение Android. Перед обновлением сохраните изменения."
+            setTextColor(muted)
+            setPadding(0,dp(12),0,dp(16))
+        })
+        column.addView(Button(this).apply{
+            text="Проверить обновления"
+            isAllCaps=false
+            background=rounded(panel,18)
+            setTextColor(ink)
+            setOnClickListener{updates.checkNow(true)}
+        })
+    }
+
+    private var setupStep=""
+    private fun setup(previous: String, error: String? = null, step:String="") {
+        val firstRun = !prefs.getBoolean("onboardingDone", false)
+        val mode = step.ifEmpty { if(firstRun)"welcome" else "network" }
+        manualServer=null
+        setupStep=mode
+        val invited=Connect.read(readInvitation())!=null
+        val remoteOnly=mode=="remote"
         clearPage()
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val column = LinearLayout(this).apply {
@@ -498,14 +604,61 @@ class HomeActivity : Activity() {
                 setOnClickListener { action() }
                 row(this,12,h=dp(54))
             }
+        scroll.alpha=0f
+        scroll.translationY=dp(16).toFloat()
+        scroll.animate().alpha(1f).translationY(0f).setDuration(320).start()
         val mark = ImageView(this).apply { setImageResource(applicationInfo.icon) }
         row(mark,0,dp(74),dp(74))
-        label("Мой дом",36,ink,8,true)
-        label("Подключите Home Assistant, чтобы видеть комнаты и управлять устройствами.",16,muted,6)
-        label("Домашний адрес HA",14,ink,20,true)
+        label(if(firstRun)"МОЙ ДОМ" else "МОЙ ДОМ   /   НАСТРОЙКИ",12,accent,20,true)
+        if(mode=="welcome"){
+            label("Подключим дом",32,ink,8,true)
+            label("Выберите, как вам удобнее войти. Адреса и сеть можно изменить позже.",16,muted,8)
+            if(!error.isNullOrBlank())label(error,15,accent,12)
+            fun option(title:String,detail:String,action:()->Unit){
+                val box=LinearLayout(this).apply{
+                    gravity=Gravity.CENTER_VERTICAL
+                    background=rounded(panel,21)
+                    setPadding(dp(18),dp(17),dp(18),dp(17))
+                    setOnClickListener{action()}
+                }
+                val titles=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+                fun line(name:String,size:Float,tone:Int)=TextView(this).apply{
+                    text=name;textSize=size;setTextColor(tone)
+                }
+                titles.addView(line(title,18f,ink))
+                titles.addView(line(detail,14f,muted).apply{setPadding(0,dp(5),0,0)})
+                box.addView(titles,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
+                box.addView(line("›",28f,accent))
+                row(box,14)
+            }
+            option("Я дома","Найти Home Assistant в сети Wi-Fi"){setup(previous,null,"address")}
+            option("У меня есть ссылка","Открыть дом или принять приглашение Connect"){addSubscription()}
+            option("Я не дома","Войти по внешнему адресу Home Assistant"){setup(previous,null,"remote")}
+            return
+        }
+        if(mode=="updates"){
+            label("Обновление приложения",28,ink,8,true)
+            label("Мой дом · 0.6.15 · developer",15,muted,8)
+            updateOptions(column)
+            button("Готово",true){openSavedHome(previous)}
+            return
+        }
+        label(when(mode){"remote"->"Вход из другой сети"; "address"->"Ваш Home Assistant"; else->"Подключение"},28,ink,8,true)
+        if(!error.isNullOrBlank())label(error,15,accent,10)
+        if(invited){
+            label("Приглашение Connect сохранено",15,accent,14,true)
+            button("Отменить приглашение"){storeInvitation(null);setup(previous)}
+        }
+        if(mode=="address")button("Я не дома · войти по HTTPS"){setup(previous,null,"remote")}
+        label(when(mode){
+            "remote"->"Подойдёт рабочий адрес HA, например через FRP. Если удалённого доступа ещё нет, попросите кого-нибудь дома активировать приглашение в «Бойлерной» и прислать ссылку дома."
+            "address"->"Выберите найденный дом или введите адрес вручную."
+            else->"На домашнем Wi-Fi сначала подключаемся напрямую. Вне дома используем защищённый адрес."
+        },15,muted,8)
+        label(if(remoteOnly)"Внешний адрес HA" else "Адрес Home Assistant",14,ink,20,true)
         val address = EditText(this).apply {
-            hint="http://homeassistant.local:8123"
-            setText(previous)
+            hint=if(remoteOnly)"https://home.example.org" else "http://homeassistant.local:8123"
+            setText(if(remoteOnly) prefs.getString("alternate", previous.takeIf{it.startsWith("https://")} ?: "") else previous)
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions=EditorInfo.IME_ACTION_GO
             setSingleLine()
@@ -531,6 +684,7 @@ class HomeActivity : Activity() {
                 row(this,8,h=dp(52))
             }
         }
+        val advancedStart=column.childCount
         val external=field("Внешний адрес HA · HTTPS","external","https://home.example.org")
         val network=field("Домашняя сеть Wi-Fi","ssid","Имя сети для автопереключения")
         fun fillNetwork(){
@@ -558,38 +712,31 @@ class HomeActivity : Activity() {
         if(Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))notices.isChecked=false
         val background=check("Проверять события в фоне","background")
         background.isEnabled=notices.isChecked
-        if (firstRun) {
-            external.visibility = View.GONE
-            network.visibility = View.GONE
-            away.visibility = View.GONE
-            notices.visibility = View.GONE
-            background.visibility = View.GONE
-        }
-        label("В фоне нужен вход по HTTPS. При наличии внешнего адреса используется он. Проверка примерно раз в 15 минут, возможны задержки Android.",13,muted,6)
+        label("Фоновая проверка по HTTPS выполняется примерно каждые 15 минут. Android может задержать доставку.",13,muted,6)
+        if(mode!="network")for(i in advancedStart until column.childCount)column.getChildAt(i).visibility=View.GONE
         notices.setOnCheckedChangeListener { _,yes->
             background.isEnabled=yes
             if(!yes)background.isChecked=false
             if(yes && Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))
                 requestPermissions(arrayOf(permission.POST_NOTIFICATIONS),32)
         }
-        label(when {
-            Connect.read(prefs.getString(Connect.PENDING,null))!=null ->
-                "Бойлерная Connect · активация начнётся после входа администратора"
-            !prefs.getString("connectHome","").isNullOrEmpty() ->
-                "Бойлерная Connect · дом привязан, внешний адрес настроен"
-            else -> "Бойлерная Connect · автоматическая настройка по QR"
-        },15,muted,14,true)
-        button("Добавить подписку") { addSubscription() }
-        val warning=label(error.orEmpty(),14,accent,10)
-        warning.visibility=if(error==null) View.GONE else View.VISIBLE
+        val warning=label("",14,accent,10)
+        warning.visibility=View.GONE
         fun connect() {
-            val server=Server.origin(address.text.toString())
+            val raw=address.text.toString().trim()
+            if(Connect.existingHome(raw)!=null || Connect.invitation(raw)!=null)return acceptLink(raw)
+            val server=Server.origin(raw)
+            if(remoteOnly && server?.startsWith("https://")!=true){
+                warning.text="Для входа из другой сети нужен адрес HTTPS."
+                warning.visibility=View.VISIBLE
+                return
+            }
             if (server==null) {
                 warning.text="Укажите адрес HA без пути и пароля. HTTP доступен только для локального адреса."
                 warning.visibility=View.VISIBLE
                 return
             }
-            val remote=external.text.toString().trim()
+            val remote=if(remoteOnly && firstRun)server else external.text.toString().trim()
             val outside=Server.origin(remote)
             val ssid=network.text.toString().trim().removeSurrounding("\"")
             if((remote.isNotEmpty() || ssid.isNotBlank() || away.isChecked) && outside?.startsWith("https://")!=true){
@@ -610,16 +757,25 @@ class HomeActivity : Activity() {
                     }
                     return
                 }
-                prefs.edit().putString("origin",server).putString("external",outside.orEmpty())
+                val edit=prefs.edit()
+                if(mode=="network" && remote!=prefs.getString("external","")){
+                    edit.remove("connectHome").remove("connectServer").remove("alternate")
+                }
+                if(invited)edit.putString("inviteTarget",server)
+                if(remoteOnly)edit.putString("alternate",server)
+                val primary=if(remoteOnly && previous.isNotBlank())previous else server
+                edit.putString("origin",primary).putString("external",outside.orEmpty())
                     .putString("ssid",ssid).putBoolean("away",away.isChecked)
                     .putBoolean("background",background.isChecked)
                     .putBoolean("onboardingDone",true)
                     .putBoolean("notifications",notices.isChecked && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))).apply()
                 NoticeJob.sync(this)
-                openHome(route(server))
+                fallbackNetwork=null
+                if(remoteOnly && !invited)manualServer=server
+                if(invited || remoteOnly)openHome(server) else openSavedHome(primary)
                 if (firstRun) root.postDelayed({ chooseFamily(first=true) }, 1400)
             }
-            if (server.startsWith("http://") && !firstRun) {
+            if (server.startsWith("http://") && (server!=previous || firstRun)) {
                 AlertDialog.Builder(this).setTitle("Подключение без шифрования")
                     .setMessage("$server\\n\\nПри входе данные могут быть перехвачены. Используйте HTTP только в доверенной домашней сети.")
                     .setNegativeButton("Отмена",null)
@@ -630,37 +786,35 @@ class HomeActivity : Activity() {
             if(action==EditorInfo.IME_ACTION_GO) { connect(); true } else false
         }
         button("Подключиться", true) { connect() }
-        label("Обновления · developer",16,ink,18,true)
-        val auto=check("Автозагрузка обновлений из GitHub","autoUpdate")
-        auto.isChecked=prefs.getBoolean("autoUpdate",true)
-        val install=check("Устанавливать автоматически при запуске","installOnStart")
-        install.isEnabled=auto.isChecked
-        auto.setOnCheckedChangeListener{_,yes->
-            prefs.edit().putBoolean("autoUpdate",yes).apply()
-            install.isEnabled=yes
-            if(!yes)install.isChecked=false
-        }
-        install.setOnCheckedChangeListener{_,yes->
-            prefs.edit().putBoolean("installOnStart",yes).apply()
-            if(yes && !packageManager.canRequestPackageInstalls()){
-                runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName"))) }
-                    .onFailure{Toast.makeText(this,"Разрешите установку в настройках Android",Toast.LENGTH_LONG).show()}
+        if(mode=="network"){
+            val bound=prefs.getString("connectHome","").orEmpty()
+            if(bound.isNotBlank())label("Connect подключён · дом ${bound.take(8)}",14,accent,15,true)
+            button(if(bound.isBlank())"Подключить Connect" else "Открыть другую ссылку"){addSubscription()}
+            val alternate=Server.origin(prefs.getString("alternate","").orEmpty())
+            if(alternate!=null && alternate!=previous)button("Открыть резервный адрес HA"){
+                manualServer=alternate
+                openHome(alternate)
+            }
+            if(error!=null){
+                button("Войти по другому адресу"){setup(previous,null,"remote")}
+                button("Обновление приложения"){setup(previous,null,"updates")}
             }
         }
-        label("Установка возможна после разрешения Android. При обновлении приложение закроется.",13,muted,6)
-        button("Проверить обновления"){ updates.checkNow(true) }
+        if(remoteOnly){
+            button("Вставить ссылку дома"){addSubscription()}
+            button("Назад"){setup(previous)}
+            return
+        }
+        if(mode=="address")button("Назад"){setup(previous)}
         val status=label("Ищем Home Assistant в локальной сети…",14,muted,22)
         val results=mutableSetOf<String>()
         val scan=Discovery(getSystemService(NsdManager::class.java)!!) { server ->
             if (results.add(server)) {
                 status.text="Найдено в локальной сети"
                 button(server) { address.setText(server); address.setSelection(server.length) }
-                if ((firstRun || prefs.getString(Connect.PENDING, null) != null) &&
-                    Server.origin(prefs.getString("origin", "").orEmpty()) == null &&
-                    address.text.isNullOrBlank()) {
+                if(address.text.isNullOrBlank() && results.size==1){
                     address.setText(server)
                     address.setSelection(server.length)
-                    connect()
                 }
             }
         }
@@ -687,7 +841,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.0",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.15",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -707,7 +861,7 @@ class HomeActivity : Activity() {
         files=null
     }
     private val webError="Не удалось открыть интерфейс. Обновите Android System WebView и повторите подключение."
-    private fun openHome(server: String, bootstrapId: String? = null) {
+    private fun openHome(server: String) {
         notificationOption=null
         currentServer=server
         lastNetwork=connectivity.activeNetwork
@@ -741,7 +895,7 @@ class HomeActivity : Activity() {
         // Paint a native loading screen before cold WebView initialization.
         loading.postOnAnimation {
             loading.post {
-                if(!isFinishing && !isDestroyed && loading.parent===root) startBrowser(server,loading,bootstrapId)
+                if(!isFinishing && !isDestroyed && loading.parent===root) startBrowser(server,loading)
             }
         }
     }
@@ -752,10 +906,13 @@ class HomeActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun startBrowser(server: String, loading: View, bootstrapId: String? = null) {
+    private fun startBrowser(server: String, loading: View) {
         val web=try { WebView(this) } catch (_: RuntimeException) { return rendererFailed(server) }
         browser=web
-        var bootstrapping=bootstrapId != null && server.startsWith("https://")
+        val routedId=if(server==prefs.getString("external","")) prefs.getString("connectHome","").orEmpty() else ""
+        val invite=if(prefs.getString("inviteTarget",null)==server)readInvitation() else ""
+        val session=SessionVault(this,server,routedId)
+        vault=session
         root.addView(web,0,FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
         web.setBackgroundColor(bg)
         web.settings.apply {
@@ -764,7 +921,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.0"
+            userAgentString += " BoilernayaAndroid/0.6.15"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
@@ -786,22 +943,14 @@ class HomeActivity : Activity() {
                 uri.isHierarchical && "${uri.scheme}://${uri.encodedAuthority}"==server
             private fun blocked()=WebResourceResponse("text/plain","utf-8",403,"Forbidden",
                 emptyMap(),ByteArrayInputStream(byteArrayOf()))
+            override fun onPageFinished(view:WebView,url:String){
+                if(browser===view)session.attach(view,url)
+            }
             override fun onPageCommitVisible(view: WebView, url: String) {
                 if(browser===view) {
                     root.removeView(loading)
                     prefs.edit().remove("rendererFailed").apply()
                 }
-            }
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                if (bootstrapping) {
-                    val uri=runCatching { Uri.parse(url) }.getOrNull()
-                    if (uri != null && same(uri) && uri.path == "/") {
-                        bootstrapping=false
-                        view.loadUrl(server+Server.START)
-                        return
-                    }
-                }
-                super.onPageStarted(view,url,favicon)
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 // A failed renderer cannot be reused. Tear down the old view before retrying.
@@ -814,6 +963,7 @@ class HomeActivity : Activity() {
                     return true
                 }
                 if(req.isForMainFrame && req.url.path==Server.PATH+"bind") {
+                    if(view.url?.substringBefore('?')!=server+Server.START || invite.isBlank())return true
                     view.post { if(browser===view)bindConnect(req.url.getQueryParameter("entry")) }
                     return true
                 }
@@ -821,6 +971,10 @@ class HomeActivity : Activity() {
                     view.post {
                         if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START)chooseFamily()
                     }
+                    return true
+                }
+                if(req.isForMainFrame && req.url.path==Server.PATH+"updates"){
+                    view.post { if(browser===view)setup(prefs.getString("origin",server).orEmpty(),null,"updates") }
                     return true
                 }
                 if(req.isForMainFrame && req.url.path==Server.PATH+"settings") {
@@ -839,7 +993,8 @@ class HomeActivity : Activity() {
                 val stream=try {
                     val asset=assets.open(name)
                     if(name=="index.html" && req.isForMainFrame)asset.bufferedReader().use {
-                        it.readText().replaceFirst("<html ","<html data-household=\"${household()}\" ").byteInputStream()
+                        val encoded=Base64.encodeToString(invite.toByteArray(),Base64.NO_WRAP)
+                        it.readText().replaceFirst("<html ","<html data-vault data-invitation='$encoded' data-connect-home='$routedId' data-household=\"${household()}\" ").byteInputStream()
                     } else asset
                 } catch (_: java.io.IOException) { return blocked() }
                 return WebResourceResponse(mime,if(mime.startsWith("text/")) "utf-8" else null,
@@ -851,7 +1006,7 @@ class HomeActivity : Activity() {
                         val home = prefs.getString("origin", "").orEmpty()
                         val external = prefs.getString("external", "").orEmpty()
                         if (currentServer == Server.origin(home) && Server.origin(external) != null && !prefs.getString("connectHome", "").isNullOrEmpty()) {
-                            openSubscription(home)
+                            openSavedHome(home)
                         } else {
                             setup(home, if(failure.errorCode==ERROR_FAILED_SSL_HANDSHAKE) "Не удалось проверить сертификат HTTPS." else "Нет подключения. Проверьте адрес сервера и сеть.")
                         }
@@ -863,20 +1018,19 @@ class HomeActivity : Activity() {
                     view.post { if(browser===view) setup(prefs.getString("origin",server).orEmpty(),"Сервер вернул ошибку ${res.statusCode}. Проверьте адрес HA.") }
             }
         }
-        val pending=Connect.read(prefs.getString(Connect.PENDING,null))
-        val start=when {
-            bootstrapping && bootstrapId != null -> "$server/connect/home/$bootstrapId"
-            pending == null -> server+Server.START
-            else -> server+Server.START+"?connect="+Uri.encode(prefs.getString(Connect.PENDING,""))
-        }
-        web.loadUrl(start)
+        web.loadUrl(server+Server.START)
         loading.postDelayed({
             if(browser===web && loading.parent===root) rendererFailed(server)
         },12000)
     }
 
     private fun back() {
-        val web=browser ?: return finish()
+        val web=browser ?: run {
+            val previous=prefs.getString("origin","").orEmpty()
+            if(setupStep=="address" || setupStep=="remote")return setup(previous)
+            if(previous.isNotEmpty() && setupStep in setOf("network","updates"))return openSavedHome(previous)
+            return finish()
+        }
         val server=prefs.getString("origin","").orEmpty()
         if(web.url?.startsWith(currentServer+Server.START)!=true) return setup(server)
         web.evaluateJavascript("window.domBack ? window.domBack() : 'server'") { result ->
@@ -892,7 +1046,7 @@ class HomeActivity : Activity() {
 
     companion object {
         private val assetsByName=mapOf("index.html" to "text/html", "house.js" to "text/javascript",
-            "haws.js" to "text/javascript", "connect.js" to "text/javascript", "mark.svg" to "image/svg+xml",
+            "session.js" to "text/javascript", "haws.js" to "text/javascript", "connect.js" to "text/javascript", "mark.svg" to "image/svg+xml",
             "inter.woff2" to "font/woff2", "icon-192.png" to "image/png", "icon-512.png" to "image/png",
             "manifest.webmanifest" to "application/manifest+json", "splash.html" to "text/html", "THIRD-PARTY.txt" to "text/plain",
             "HAWS-LICENSE.md" to "text/plain", "INTER-LICENSE.txt" to "text/plain",

@@ -65,6 +65,7 @@ for item in \
   /etc/fail2ban/jail.d/boilernaya-connect.local \
   /etc/nginx/sites-available/boilernaya-connect.conf \
   /etc/nginx/conf.d/connect-runtime.conf \
+  /etc/nginx/conf.d/connect-wildcard.conf \
   /etc/nginx/conf.d/connect-homes.conf \
   /etc/docker/daemon.json; do
   if [[ -e "$WORK/rootfs/$item" ]]; then

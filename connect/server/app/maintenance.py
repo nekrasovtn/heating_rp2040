@@ -57,7 +57,9 @@ async def verify_inventory(pool, settings: Settings, *, check_routes: bool) -> N
     if inconsistent:
         raise RuntimeError("Inconsistent tunnel port assignments")
     if check_routes:
-        routes = reconcile.nginx_map([home for home in homes if home["eligible"]])
+        domain = await pool.fetchval("SELECT value FROM server_settings WHERE key=$1",
+                                     "routing:" + settings.node)
+        routes = reconcile.nginx_map([home for home in homes if home["eligible"]], domain or "")
         if reconcile.MAP_PATH.read_text() != routes:
             raise RuntimeError("Refresh routes before offline maintenance")
 

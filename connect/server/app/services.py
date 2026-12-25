@@ -9,6 +9,7 @@ import asyncpg
 
 from .config import Settings
 from .db import audit
+from .plans import LIFETIME_END, entitlement
 from .outbox import queue_secret
 from .security import LeaseSigner, digest, new_token, utcnow
 
@@ -48,23 +49,23 @@ async def create_activation(
     admin_id: uuid.UUID,
     plan: str,
     duration_days: int,
+    term="custom", minutes=1440, label=None,
 ) -> dict:
-    if plan not in {"trial", "standard"} or not 1 <= duration_days <= 3660:
-        raise ValueError("Invalid activation parameters")
+    plan, duration_days, lifetime = entitlement(plan, term, duration_days, minutes)
     code = new_token(32)
     now = utcnow()
     async with pool.acquire() as connection:
         row = await connection.fetchrow(
-            "INSERT INTO activation_codes(code_hash, plan, duration_days, expires_at, created_by) "
-            "VALUES($1,$2,$3,$4,$5) RETURNING id, expires_at",
+            "INSERT INTO activation_codes(code_hash, plan, duration_days, expires_at, created_by, label, lifetime) "
+            "VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id, expires_at",
             digest(code),
             plan,
             duration_days,
-            now + timedelta(minutes=10),
-            admin_id,
+            now + timedelta(minutes=minutes),
+            admin_id, label, lifetime,
         )
         await audit(connection, "activation_created", admin_id=admin_id, details=f'{{"plan":"{plan}"}}')
-    return {"id": row["id"], "code": code, "plan": plan, "duration_days": duration_days, "expires_at": row["expires_at"]}
+    return {"id": row["id"], "code": code, "lifetime": lifetime, "plan": plan, "duration_days": duration_days, "expires_at": row["expires_at"]}
 
 
 async def activate_home(
@@ -98,17 +99,18 @@ async def activate_home(
                 )
                 if not port:
                     raise ActivationError("no_available_tunnel_ports")
-                home_label = (label or f"Дом {home_id.hex[:8]}").strip()
+                home_label = (activation["label"] or label or f"Дом {home_id.hex[:8]}").strip()
                 await connection.execute(
-                    "INSERT INTO homes(id, label, plan, secret_hash, reverse_port, tunnel_node, subscription_until) "
-                    "VALUES($1,$2,$3,$4,$5,$6,$7)",
+                    "INSERT INTO homes(id, label, plan, secret_hash, reverse_port, tunnel_node, subscription_until, lifetime) "
+                    "VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
                     home_id,
                     home_label,
                     activation["plan"],
                     digest(secret),
                     port["port"],
                     settings.node,
-                    now + timedelta(days=activation["duration_days"]),
+                    LIFETIME_END if activation["lifetime"] else now + timedelta(days=activation["duration_days"]),
+                    activation["lifetime"],
                 )
                 await connection.execute("UPDATE tunnel_ports SET home_id=$1 WHERE port=$2", home_id, port["port"])
                 await connection.execute(
@@ -139,6 +141,7 @@ async def activate_home(
         "lease": lease,
         "lease_public_key": LeaseSigner(settings.lease_key).public_key,
         "subscription_until": home["subscription_until"],
+        "lifetime": home["lifetime"],
     }
 
 
@@ -167,6 +170,7 @@ async def issue_lease(pool: asyncpg.Pool, settings: Settings, access_token: str)
         "payload": payload,
         "lease_public_key": LeaseSigner(settings.lease_key).public_key,
         "subscription_until": home["subscription_until"],
+        "lifetime": home["lifetime"],
         "tunnel": tunnel_public(home_id, home["reverse_port"], settings),
         "external_url": f"{settings.public_url}/connect/home/{home_id}",
         "origin": settings.public_url,
