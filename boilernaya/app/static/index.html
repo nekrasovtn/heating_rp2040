@@ -133,7 +133,7 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .upd-progress{display:block;width:100%;height:8px;accent-color:var(--accent)}
 .upd-progress[hidden]{display:none}
 .cl{margin-top:10px;background:var(--bg);border-radius:10px;padding:8px 12px;font-size:13px}.cl.new{background:color-mix(in srgb,var(--accent) 7%,var(--bg))}
-.cl summary{font-weight:600;color:var(--muted);margin:0}.clh{font-weight:700;margin-bottom:4px}
+.cl summary{font-weight:600;color:var(--muted);margin:0}.cl.new>summary{color:var(--ink)}.cl[open]>summary,.cl-previous[open]>summary{margin-bottom:6px}.cl-previous{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}.clv{line-height:1.45;overflow-wrap:anywhere}
 .clv ul{margin:4px 0 6px;padding-left:20px}.clv li{margin:2px 0}
 .cstyle{border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0;background:var(--card)}.cstyle.on{border-color:var(--accent)}
 .cprev{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:10px}
@@ -1664,28 +1664,54 @@ async function keyscanWizard(dev) {
   };
   prep();
 }
-let CL = null;
-async function loadChangelog() {
-  const channel = S?.app?.channel;
-  const data = await api("api/changelog").catch(() => ({}));
-  if (!switchingChannel && channel === S?.app?.channel) CL = data;
-  return data;
+let CL = null, notesRequest = null, notesKey = "";
+function releaseKey(){
+  const channel = S.app?.channel;
+  const versions = S.app?.channels?.[channel];
+  return JSON.stringify([channel, versions?.app, versions?.integration, versions?.fw]);
 }
-function vcmp(a, b) { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
-// что нового между установленной и последней версией
+function loadChangelog() {
+  const key = releaseKey();
+  if (notesRequest?.key === key) return;
+  const request = notesRequest = {key};
+  api("api/changelog").catch(() => ({})).then(data => {
+    if (notesRequest !== request) return;
+    notesRequest = null;
+    if (switchingChannel || key !== releaseKey()) return;
+    notesKey = key;
+    CL = data || {};
+    if (tab === "upd") render();
+  });
+}
+function versionLabel(current, target) {
+  const label = current ? `Версия ${esc(current)}` : "Установленная версия неизвестна";
+  if (!target || current && !vcmp(current,target)) return label;
+  return current ? `${esc(current)} → ${esc(target)}` : `${label} · В канале ${esc(target)}`;
+}
 function whatsNew(kind, installed, latest) {
   if (switchingChannel || channelLoadError) return "";
-  if (!CL) { loadChangelog().then(() => tab === "upd" && render()); return ""; }
-  const list = CL[kind] || []; if (!list.length) return "";
-  const cur = installed && /^\d/.test(installed) ? installed : null;
-  let fresh = list.filter(e => (!cur || vcmp(e.version, cur) > 0) && (!latest || vcmp(e.version, latest) <= 0));
-  if (!cur) fresh = fresh.slice(0, 1);
-  const block = (e, open) => `<div class="clv"><b>${esc(e.version)}</b> <span class="muted">${esc(e.date || "")}</span>${e.important ? ` <span class="badge">рекомендуется</span>` : ""}<ul>${e.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`;
-  if (fresh.length) return `<div class="cl new"><div class="clh">Что нового${cur ? "" : " в последней версии"}:</div>${fresh.slice(0, 4).map(e => block(e)).join("")}${fresh.length > 4 ? `<div class="muted">и ещё ${fresh.length - 4} верс.</div>` : ""}</div>`;
-  const last = list.find(e => !latest || vcmp(e.version, latest) <= 0);
-  if (!last) return "";
-  return `<details class="cl"><summary>Что было в версии ${esc(last.version)}</summary>${block(last)}</details>`;
+  const valid = value => /^\d+(?:\.\d+)*$/.test(value);
+  const current = valid(installed) ? installed : null;
+  const target = valid(latest) ? latest : current;
+  if (!target) return "";
+  if (!CL) { loadChangelog(); return ""; }
+  const list = (Array.isArray(CL[kind]) ? CL[kind] : []).filter(e =>
+    valid(e?.version) && Array.isArray(e.items) && e.items.length);
+  const direction = current ? vcmp(target,current) : null;
+  const entry = list.find(e => !vcmp(e.version,target));
+  const title = direction > 0 || direction === null ? "Что нового в версии" : direction < 0 ? "Версия для отката" : "Изменения в версии";
+  const block = e => {
+    const date = String(e.date || "").replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3.$2.$1");
+    return `<div class="clv">${date ? `<span class="muted">${esc(date)}</span>` : ""}${e.important ? ' <span class="badge">Важное обновление</span>' : ""}<ul>${e.items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>`;
+  };
+  // Only an exact match may describe the release selected for installation.
+  const intermediate = direction > 0 ? list.filter(e => vcmp(e.version,current)>0 && vcmp(e.version,target)<0)
+    .sort((a,b) => vcmp(b.version,a.version)) : [];
+  const key = esc([S.app?.channel,kind,current,target].join("/"));
+  const previous = intermediate.length ? `<details class="cl-previous" data-notes="${key}/previous"><summary>Промежуточные версии (${intermediate.length})</summary>${intermediate.map(e => `<b>Версия ${esc(e.version)}</b>${block(e)}`).join("")}</details>` : "";
+  if (!entry && (direction === 0 || !latest)) return "";
+  const notes = entry ? block(entry) : `<div class="muted">Описание версии ${esc(target)} пока недоступно.</div>`;
+  return `<details data-notes="${key}" class="cl${direction > 0 ? " new" : ""}"${direction > 0 ? " open" : ""}><summary>${title} ${esc(target)}</summary>${notes}${previous}</details>`;
 }
 const UPD_STATUS = new Map();
 let componentBatchActive = false;
@@ -1738,21 +1764,21 @@ function fwBackupBlock() {
   if(!FWB.loaded&&!FWB.loading)loadFwBackups();
   const selected=FWB.backups.find(b=>b.id===FWB.selected);
   const options=FWB.backups.map(b=>`<option value="${esc(b.id)}" ${b.id===FWB.selected?"selected":""}>${esc(b.app_version||b.id)} · ${esc(new Date(b.created||"").toLocaleString())}</option>`).join("");
-  return `<div class="ucard" style="margin-top:14px"><b>Архивы предыдущих версий приложения</b>
-    <div class="hint" style="margin:5px 0 10px">Архивы хранятся в GitHub Releases и привязаны к конкретной версии и commit. При публикации нового релиза GitHub автоматически прикладывает прошивки компонентов и исходники приложения предыдущей версии. Это архив опубликованного commit, а не снимок установленных плат. Откат приложения возвращает его исходники в отдельном слоте; системный образ и зависимости контейнера не откатываются.</div>
+  return `<div class="ucard" style="margin-top:14px"><b>Архивы приложения и прошивок</b>
+    <div class="hint" style="margin:5px 0 10px">Здесь доступны предыдущие выпуски из GitHub Releases. Архив содержит исходный код приложения и прошивки на дату выпуска. Локальные настройки плат в архив не входят. При восстановлении приложения системный образ и зависимости остаются прежними.</div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="secondary" id="fwbackup-reload" ${FWB.busy?"disabled":""}>Обновить список</button></div>
-    <div class="lbl2" style="margin-top:14px">Восстановить из версии</div>
+    <div class="lbl2" style="margin-top:14px">Выбор версии для восстановления</div>
     ${FWB.backups.length?`<label class="field"><span>Версия приложения и прошивок</span><select id="fwbackup-select">${options}</select></label>
-    ${selected?.source_ref?`<div class="hint">Источник: ${esc(selected.source_ref)} · commit ${esc((selected.source_commit||"").slice(0,12))}</div>`:""}
-    <div class="hint" style="margin:8px 0">Отметьте компоненты, которые нужно вернуть к выбранной версии:</div>
+    ${selected?.source_ref?`<div class="hint">Ветка ${esc(selected.source_ref)} · коммит ${esc((selected.source_commit||"").slice(0,12))}</div>`:""}
+    <div class="hint" style="margin:8px 0">Выберите компоненты для восстановления.</div>
     <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
-      <label class="radio ${selected?.application_available?"":"dis"}"><input type="checkbox" data-fwapp ${selected?.application_available?"":"disabled"}><span><b>Само приложение «Бойлерная»</b><small>${selected?.application_available?"исходники и интерфейс из выбранной версии":"нет исходников приложения"}</small></span></label>
+      <label class="radio ${selected?.application_available?"":"dis"}"><input type="checkbox" data-fwapp ${selected?.application_available?"":"disabled"}><span><b>Приложение «Бойлерная»</b><small>${selected?.application_available?"исходники и интерфейс из выбранной версии":"нет исходников приложения"}</small></span></label>
       ${FW_UI.map(([id,title])=>{const exists=!!selected?.components?.[id];return `<label class="radio ${exists?"":"dis"}"><input type="checkbox" data-fwcomponent="${id}" ${exists?"":"disabled"}><span><b>${title}</b><small>${exists?"есть в архиве":"нет в этой версии"}</small></span></label>`;}).join("")}
     </div>
     <div class="hint" style="margin-top:8px">Прошивка выполняется по USB. Для RP2040 потребуется режим BOOT, для ESP32-S3 — USB-порт. Перед записью каждого компонента приложение попросит подтверждение.</div>
-    <div class="row" style="margin-top:10px"><button type="button" id="fwbackup-restore" ${FWB.busy?"disabled":""}>Восстановить выбранные компоненты</button></div>`:`<div class="hint" style="margin-top:8px">${FWB.loading?"Загружаю список архивов…":"В опубликованных GitHub Releases пока нет архивов отката. Первый появится вместе с выпуском версии, для которой уже будет сохранена предыдущая версия."}</div>`}
+    <div class="row" style="margin-top:10px"><button type="button" id="fwbackup-restore" ${FWB.busy?"disabled":""}>Восстановить выбранные компоненты</button></div>`:`<div class="hint" style="margin-top:8px">${FWB.loading?"Загружаю список архивов…":"Архивы для восстановления пока недоступны."}</div>`}
     <div class="hint" id="fwbackup-status" style="margin-top:10px">${esc(FWB.status)}</div>
-    <div class="hint" style="margin-top:8px">Персональные сборки ESPHome для конкретных плат не включаются в общий архив: они могут содержать индивидуальные параметры устройств.</div></div>`;
+    <div class="hint" style="margin-top:8px">Сборки ESPHome с индивидуальными параметрами устройств в общий архив не входят.</div></div>`;
 }
 async function restoreFwBackup(){
   if (busy || FWB.busy) return;const sel=$("#fwbackup-select");if(sel)FWB.selected=sel.value;
@@ -1805,23 +1831,24 @@ function mobileUpdateHeader(ha,app,f){
     <div class="version-heading">Программное обеспечение</div>`;
 }
 function secUpdates() {
+  if (notesKey !== releaseKey()) CL = null;
   const ha = S.ha, app = S.app, f = S.files;
   const CLK = {"Модуль температур": "mod-temps", "Модуль OpenTherm": "mod-ot", "Экран схемы": "mod-screen", "Термостаты комнат": "mod-thermostat"};
   const ups = (ha.updates || []).map(e => { const st = ha.states[e] || {}, a = st.attr || {};
     const target = switchingChannel || channelLoadError ? null : a.latest_version;
     const clk = /RP2040/.test(a.title || "") ? (isModularHA() ? "rp2040-modular" : "rp2040") : CLK[a.title];
-    return updRow(esc(a.title || a.friendly_name || st.name || e), `${esc(a.installed_version || "—")}${target && target !== a.installed_version ? " → доступна " + esc(target) : ""}`,
-      a.in_progress ? `<button disabled>Устанавливается</button>`
-        : st.state === "unavailable" ? `<span class="badpill">нет на связи</span>`
+    return updRow(esc(a.title || a.friendly_name || st.name || e), versionLabel(a.installed_version, target),
+      a.in_progress ? `<button disabled>Установка…</button>`
+        : st.state === "unavailable" ? `<span class="badpill">Нет связи</span>`
         : componentButton("ha", a.installed_version, target, `data-entity="${esc(e)}"`),
-      (a.release_summary && target ? `<div class="hint" style="margin-top:6px">${esc(a.release_summary)}</div>` : "") + (clk ? whatsNew(clk, a.installed_version, target) : ""), e,
+      (a.release_summary ? `<div class="hint" style="margin-top:6px">${esc(a.release_summary)}</div>` : "") + (clk ? whatsNew(clk, a.installed_version, target) : ""), e,
       a.in_progress ? {text:"Устанавливаю прошивку", kind:"running", percent:a.update_percentage} : null); }).join("");
   const firmware=ups+espRows();
   const checkButton=`<div class="row" style="margin:8px 0 14px"><button id="chk" ${busy || FWB.busy ? "disabled" : ""}>Проверить обновления</button></div>`;
-  return `${updatesView?mobileUpdateHeader(ha,app,f):`<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>`}
+  return `${updatesView?mobileUpdateHeader(ha,app,f):`<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Обновление RP2040 по сети занимает около 12 минут, ESP — от 3 до 10 минут. Во время установки не отключайте питание.</div></div></div>`}
   ${updatesView?"":checkButton+firmware}
-  ${!ha.entry && !f.installed && S.settings?.home_only?"":updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}${channelTarget("integration") ? " → в канале " + esc(channelTarget("integration")) : ""}`, componentButton("integration", f.installed, channelTarget("integration")), whatsNew("integration", f.installed, channelTarget("integration")), "integration")}
-  ${app ? updRow("Приложение «Бойлерная»", `${esc(runningAppVersion(app))}${channelTarget("app") ? " → в канале " + esc(channelTarget("app")) : ""}`, componentButton("app", runningAppVersion(app), channelTarget("app")), whatsNew("app", runningAppVersion(app), channelTarget("app")), "app") : ""}
+  ${!ha.entry && !f.installed && S.settings?.home_only?"":updRow("Интеграция «Бойлерная»", versionLabel(f.installed, channelTarget("integration")), componentButton("integration", f.installed, channelTarget("integration")), whatsNew("integration", f.installed, channelTarget("integration")), "integration")}
+  ${app ? updRow("Приложение «Бойлерная»", versionLabel(runningAppVersion(app), channelTarget("app")), componentButton("app", runningAppVersion(app), channelTarget("app")), whatsNew("app", runningAppVersion(app), channelTarget("app")), "app") : ""}
   ${updatesView && firmware?`<div class="version-heading">Прошивки устройств</div>${firmware}`:""}
   ${updatesView?checkButton:""}
   ${app ? secChannel(app) : ""}
@@ -1851,7 +1878,9 @@ function versionAction(current, target) {
 function componentButton(kind, current, target, extra="") {
   if (switchingChannel || channelLoadError) return "";
   const action = versionAction(current, target);
-  return action ? `<button data-component="${kind}" data-direction="${action}" data-target="${esc(target)}" ${extra} ${busy || FWB.busy ? "disabled" : ""}>${action}</button>` : `<span class="okpill">${target ? "актуальна" : "нет версии в канале"}</span>`;
+  if (action) return `<button data-component="${kind}" data-direction="${action}" data-target="${esc(target)}" ${extra} ${busy || FWB.busy ? "disabled" : ""}>${action}</button>`;
+  if (!target) return `<span class="muted">Нет данных о версии</span>`;
+  return current ? `<span class="okpill">Актуально</span>` : "";
 }
 
 async function waitComponentJob(start, report, restarting = false) {
@@ -1904,7 +1933,7 @@ async function applyComponent(component, report) {
   if (kind === "integration") {
     const start = await api("api/integration/apply-channel", {background:true});
     const result = await waitComponentJob(start, report);
-    return `Компонент ${result?.version || target} установлен. Требуется перезапуск Home Assistant`;
+    return `Интеграция ${result?.version || target} установлена. Перезапустите Home Assistant.`;
   }
 
   const previousRun = S.app?.run_id;
@@ -1985,6 +2014,8 @@ async function selectUpdateChannel(target) {
       throw new Error("Не удалось получить версии. Нажмите «Проверить обновления».");
     }
     ESP = esp;
+    notesRequest = null;
+    notesKey = releaseKey();
     CL = changelog;
     channelLoadError = false;
     channelNotice = `Канал «${CHANNEL_NAMES[target]}» выбран. Список версий обновлён.`;
@@ -2004,26 +2035,30 @@ async function selectUpdateChannel(target) {
 
 function secChannel(app) {
   const ch = switchingChannel || app.channel || "stable", C = app.channels || {};
-  const st = C.stable || {}, bt = C.beta || {}, dev = C.developer || {}, s = S.settings || {};
+  const s = S.settings || {};
   const locked = busy || FWB.busy;
-  const fw = c => Object.entries(c.fw || {}).map(([r, v]) => `${esc(roleTitle(r))} ${esc(v)}`).join(", ");
-  const radio = (value, description) => `<div class="radio ${ch === value ? "on" : ""} ${locked ? "locked" : ""}" data-chan="${value}">
-    <input type="radio" name="update-channel" aria-label="${CHANNEL_NAMES[value]}" ${ch === value ? "checked" : ""} ${locked ? "disabled" : ""}>
-    <span><b>${CHANNEL_NAMES[value]}</b><small>${description}</small></span></div>`;
+  const radio = (value, description) => {
+    const c = C[value] || {};
+    const versions = [c.app && `Приложение ${esc(c.app)}`, c.integration && `Интеграция ${esc(c.integration)}`,
+      ...Object.entries(c.fw || {}).filter(([,v]) => v).map(([role, v]) => `${esc(roleTitle(role) || role)} ${esc(v)}`)].filter(Boolean);
+    return `<div class="radio ${ch === value ? "on" : ""} ${locked ? "locked" : ""}" data-chan="${value}">
+      <input type="radio" name="update-channel" aria-label="${CHANNEL_NAMES[value]}" ${ch === value ? "checked" : ""} ${locked ? "disabled" : ""}>
+      <span><b>${CHANNEL_NAMES[value]}</b><small>${description}</small><small>${versions.join(" · ") || "Список версий недоступен"}</small></span></div>`;
+  };
   return `<div class="ucard"><b>Канал обновлений</b>
-    <div class="muted" style="margin:4px 0 8px">${app.rollback ? `Сейчас работает установленная версия приложения ${esc(app.beta_version || "")}.` : app.running_beta ? `Сейчас работает скачанная версия приложения ${esc(app.beta_version || "")}.` : `Сейчас работает стабильная версия ${esc(app.version)}.`}${app.beta_failed ? " Бета-версия не запустилась — вернулись на стабильную." : ""}</div>
+    <div class="muted" style="margin:4px 0 8px">Установленная версия приложения — ${esc(runningAppVersion(app) || "—")}.${app.beta_failed ? " Не удалось запустить обновление. Восстановлена стабильная версия." : ""}</div>
     <div class="channel-options" role="radiogroup" aria-label="Канал обновлений">
-    ${radio("stable", `проверенные версии${st.app ? " · приложение " + esc(st.app) : ""}${fw(st) ? " · " + fw(st) : ""}`)}
-    ${radio("beta", `новое раньше всех, возможны ошибки${bt.app ? " · приложение " + esc(bt.app) : ""}${fw(bt) ? " · " + fw(bt) : ""}`)}
-    ${(ch === "developer" || localStorage.getItem("developerChannel") === "1") ? radio("developer", `экспериментальные изменения${dev.app ? " · приложение " + esc(dev.app) : ""}`) : ""}
+    ${radio("stable", "Проверенные выпуски для повседневного использования.")}
+    ${radio("beta", "Ранний доступ к новым функциям. Возможны ошибки.")}
+    ${(ch === "developer" || localStorage.getItem("developerChannel") === "1") ? radio("developer", "Экспериментальные версии для тестирования.") : ""}
     </div>
     <div class="channel-feedback${channelLoadError ? " bad" : ""}" role="status">${switchingChannel
       ? `<span>Переключаюсь на «${CHANNEL_NAMES[ch]}». Загружаю список версий…</span>${progressBar(null, "Загрузка списка версий")}`
       : esc(channelNotice)}</div>
     <div class="row" style="margin-top:8px"><button data-all-direction="Обновить">Обновить всё</button><button data-all-direction="Откатить">Откатить всё</button></div>
-    <div class="hint">Выбор канала меняет доступные версии. Для установки нажмите кнопку у компонента или примените все доступные обновления либо откаты.</div>
-    ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "приложение и прошивки, раз в 6 часов")}
-    ${toggleRaw("notifbeta", s.notify_beta ?? ch === "beta", "Сообщать и о бета-версиях", "даже если стоит стабильный канал")}</div>`;
+    <div class="hint">Смена канала только обновляет список версий. Для установки выберите отдельный компонент или нажмите «Обновить всё». Для возврата к предыдущим версиям выберите «Откатить всё».</div>
+    ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "Проверять обновления приложения и прошивок каждые 6 часов")}
+    ${toggleRaw("notifbeta", s.notify_beta ?? ch === "beta", "Уведомлять о бета-версиях", "В том числе при выборе стабильного канала")}</div>`;
 }
 function vcmp(a, b) {   // сравнение версий «1.6.10» > «1.6.9»
   const A = String(a || "").split(".").map(Number), B = String(b || "").split(".").map(Number);
@@ -2035,11 +2070,13 @@ function espRows() {
   const V = switchingChannel || channelLoadError ? {} : ESP?.versions || {}, E = S.ha.esp || {};
   return Object.entries(E).map(([k, d]) => { const role = ROLE_OF[k]; if (!role || role === "tpp06" && S.app?.channel !== "developer") return "";
     const m = String(d.sw || "").match(/^([0-9][0-9.]*) \(ESPHome/); const cur = m ? m[1] : null, latest = V[role]?.version;
-    const need = latest && (!cur || vcmp(latest, cur) > 0), newer = latest && cur && vcmp(cur, latest) > 0;
+    const title = roleTitle(role);
+    const name = (d.name || "").trim();
+    const duplicate = name === title || role === "tpp06" && /^TPP06[ -]Panel$/i.test(name);
     const attrs = `data-role="${role}" data-haname="${esc(d.orig || d.name || "")}" data-deviceid="${esc(d.device_id || "")}"`;
     const wiring = role === "tpp06" ? "" : `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>`;
-    return updRow(`${esc(roleTitle(role))}${d.name && d.name !== roleTitle(role) ? ": " + esc(d.name) : ""}`,
-      `${cur ? "версия " + esc(cur) : "прошивка установлена до приложения (версия неизвестна)"}${need ? " → доступна " + esc(latest) : newer ? ` (новее, чем ${esc(latest)} в этом канале)` : ""}`,
+    return updRow(esc(!name || duplicate ? title : `${title} · ${name}`),
+      versionLabel(cur, latest),
       wiring + (cur ? componentButton("esp", cur, latest, attrs) : latest ? `<button data-component="esp" data-direction="Обновить" ${attrs} data-target="${esc(latest)}" ${busy || FWB.busy ? "disabled" : ""}>Установить</button>` : ""),
       whatsNew(role, cur, latest), role); }).join("");
 }
@@ -3845,7 +3882,12 @@ function render() {
   }
   document.body.classList.toggle("updates-view",updatesView && tab==="upd" && !!ha?.entry && !rewiz);
   document.body.dataset.updating=String(componentBatchActive || FWB.busy || !!switchingChannel);
+  // The updates tab refreshes in the background. Keep the reader's place.
+  const expanded = new Map(Array.from(app.querySelectorAll("details[data-notes]"), el => [el.dataset.notes,el.open]));
   app.innerHTML = h;
+  if (expanded.size) app.querySelectorAll("details[data-notes]").forEach(el => {
+    if (expanded.has(el.dataset.notes)) el.open = expanded.get(el.dataset.notes);
+  });
   bindInputs(app);
   const panelAccess = app.querySelector("[data-tpp06-access]");
   if (panelAccess) {
@@ -4092,11 +4134,15 @@ function render() {
   on("fwbackup-reload", () => { FWB.loaded = false; loadFwBackups(true); });
   const fbs = $("#fwbackup-select"); if(fbs) fbs.onchange = () => { FWB.selected = fbs.value; render(); };
   on("chk", async () => {
-    busy = true; ESP = null; CL = null; render();
+    busy = true; render();
     try {
       await api("api/check_updates", {});
+      // Fetch both lists only after the server refreshes the selected channel.
+      notesRequest = null;
+      CL = null;
+      ESP = null;
       channelLoadError = false; channelNotice = "";
-      toast("Проверено");
+      toast("Проверка обновлений завершена");
     } catch (e) { toast(e.message, true); }
     finally { busy = false; await refresh(); }
   });
