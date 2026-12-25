@@ -141,7 +141,8 @@ class HomeActivity : Activity() {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
-    private fun household() = "${prefs.getInt("residents",3)},${prefs.getInt("kids",1)}"    private fun authSecret(): SecretKey {
+    private fun household() = "${prefs.getInt("residents",3)},${prefs.getInt("kids",1)}"
+    private fun authSecret(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val existing = store.getKey("boilernaya_auth", null) as? SecretKey
         if (existing != null) return existing
@@ -606,9 +607,7 @@ class HomeActivity : Activity() {
             }
             if (server.startsWith("http://") && !firstRun) {
                 AlertDialog.Builder(this).setTitle("Подключение без шифрования")
-                    .setMessage("$server
-
-При входе данные могут быть перехвачены. Используйте HTTP только в доверенной домашней сети.")
+                    .setMessage("$server\\n\\nПри входе данные могут быть перехвачены. Используйте HTTP только в доверенной домашней сети.")
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Подключиться") { _,_ -> saveAndOpen() }.show()
             } else saveAndOpen()
@@ -706,9 +705,7 @@ class HomeActivity : Activity() {
             setBackgroundColor(bg)
         }
         loading.addView(TextView(this).apply {
-            text="Мой дом
-Подключаемся…
-$server"
+            text="Мой дом\\nПодключаемся…\\n$server"
             textSize=20f
             gravity=Gravity.CENTER
             setTextColor(ink)
