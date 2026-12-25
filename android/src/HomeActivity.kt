@@ -266,7 +266,6 @@ class HomeActivity : Activity() {
             receiveConnect(link)
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
         else if (saved != null) openSavedHome(saved) else setup("")
-        if(saved==null && !prefs.contains("residents"))chooseFamily(first=true)
         if (saved == null && !prefs.getBoolean("welcomeShown", false)) playWelcome()
     }
 
@@ -390,6 +389,7 @@ class HomeActivity : Activity() {
     }
 
     private fun setup(previous: String, error: String? = null) {
+        val firstRun = !prefs.getBoolean("onboardingDone", false)
         clearPage()
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val column = LinearLayout(this).apply {
@@ -482,6 +482,13 @@ class HomeActivity : Activity() {
         if(Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))notices.isChecked=false
         val background=check("Проверять события в фоне","background")
         background.isEnabled=notices.isChecked
+        if (firstRun) {
+            external.visibility = View.GONE
+            network.visibility = View.GONE
+            away.visibility = View.GONE
+            notices.visibility = View.GONE
+            background.visibility = View.GONE
+        }
         label("В фоне нужен вход по HTTPS. При наличии внешнего адреса используется он. Проверка примерно раз в 15 минут, возможны задержки Android.",13,muted,6)
         notices.setOnCheckedChangeListener { _,yes->
             background.isEnabled=yes
@@ -530,11 +537,12 @@ class HomeActivity : Activity() {
                 prefs.edit().putString("origin",server).putString("external",outside.orEmpty())
                     .putString("ssid",ssid).putBoolean("away",away.isChecked)
                     .putBoolean("background",background.isChecked)
+                    .putBoolean("onboardingDone",true)
                     .putBoolean("notifications",notices.isChecked && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))).apply()
                 NoticeJob.sync(this)
                 openHome(route(server))
             }
-            if (server.startsWith("http://")) {
+            if (server.startsWith("http://") && !firstRun) {
                 AlertDialog.Builder(this).setTitle("Подключение без шифрования")
                     .setMessage("$server\n\nПри входе данные могут быть перехвачены. Используйте HTTP только в доверенной домашней сети.")
                     .setNegativeButton("Отмена",null)
@@ -570,7 +578,7 @@ class HomeActivity : Activity() {
             if (results.add(server)) {
                 status.text="Найдено в локальной сети"
                 button(server) { address.setText(server); address.setSelection(server.length) }
-                if (prefs.getString(Connect.PENDING, null) != null &&
+                if ((firstRun || prefs.getString(Connect.PENDING, null) != null) &&
                     Server.origin(prefs.getString("origin", "").orEmpty()) == null &&
                     address.text.isNullOrBlank()) {
                     address.setText(server)
@@ -790,6 +798,7 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 
