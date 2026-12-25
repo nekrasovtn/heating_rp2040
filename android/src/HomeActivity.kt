@@ -396,8 +396,10 @@ class HomeActivity : Activity() {
             val cookie = runCatching { Connect.cookie("$external/connect/home/$homeId", homeId) }.getOrNull()
             root.post {
                 if (cookie != null) {
-                    CookieManager.getInstance().setCookie(external, cookie) { CookieManager.getInstance().flush() }
-                    openHome(external)
+                    CookieManager.getInstance().setCookie(external, cookie) {
+                        CookieManager.getInstance().flush()
+                        openHome(external)
+                    }
                 }
             }
         }.start()
