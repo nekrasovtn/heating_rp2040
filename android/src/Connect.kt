@@ -42,6 +42,14 @@ object Connect {
         return "$origin/connect/home/$id"
     }
 
+    fun existingHome(raw: String): Pair<String, String>? {
+        val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return null
+        val origin = Server.origin("${uri.scheme}://${uri.rawAuthority}") ?: return null
+        val id = runCatching { UUID.fromString(uri.rawPath.removePrefix("/connect/home/")).toString() }.getOrNull() ?: return null
+        if (uri.scheme != "https" || uri.rawPath != "/connect/home/$id" || uri.rawQuery != null || uri.rawFragment != null) return null
+        return origin to id
+    }
+
     /** Fetches only the routing cookie. Redirects are disabled, so no credentials leave HA. */
     fun cookie(entry: String, homeId: String): String {
         val connection = URL(entry).openConnection() as HttpURLConnection
