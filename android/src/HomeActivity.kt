@@ -395,7 +395,10 @@ class HomeActivity : Activity() {
                         connectingHome=false
                         Toast.makeText(this,"Дом привязан. Вне дома подключение выполнится автоматически.",Toast.LENGTH_LONG).show()
                         val home=prefs.getString("origin","").orEmpty()
-                        if(home.isNotEmpty())openHome(route(home))
+                        if(home.isNotEmpty()) {
+                            val target=route(home)
+                            openHome(target, if(target==pending.server) homeId else null)
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -427,7 +430,8 @@ class HomeActivity : Activity() {
                 }
                 CookieManager.getInstance().setCookie(server, cookie) {
                     CookieManager.getInstance().flush()
-                    openHome(route(home))
+                    val target=route(home)
+                    openHome(target, if(target==server) homeId else null)
                 }
             }
         }.start()
@@ -442,7 +446,7 @@ class HomeActivity : Activity() {
                 if (cookie != null) {
                     CookieManager.getInstance().setCookie(external, cookie) {
                         CookieManager.getInstance().flush()
-                        openHome(external)
+                        openHome(external,homeId)
                     }
                 }
             }
@@ -703,7 +707,7 @@ class HomeActivity : Activity() {
         files=null
     }
     private val webError="Не удалось открыть интерфейс. Обновите Android System WebView и повторите подключение."
-    private fun openHome(server: String) {
+    private fun openHome(server: String, bootstrapId: String? = null) {
         notificationOption=null
         currentServer=server
         lastNetwork=connectivity.activeNetwork
@@ -737,7 +741,7 @@ class HomeActivity : Activity() {
         // Paint a native loading screen before cold WebView initialization.
         loading.postOnAnimation {
             loading.post {
-                if(!isFinishing && !isDestroyed && loading.parent===root) startBrowser(server,loading)
+                if(!isFinishing && !isDestroyed && loading.parent===root) startBrowser(server,loading,bootstrapId)
             }
         }
     }
@@ -748,9 +752,10 @@ class HomeActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun startBrowser(server: String, loading: View) {
+    private fun startBrowser(server: String, loading: View, bootstrapId: String? = null) {
         val web=try { WebView(this) } catch (_: RuntimeException) { return rendererFailed(server) }
         browser=web
+        var bootstrapping=bootstrapId != null && server.startsWith("https://")
         root.addView(web,0,FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
         web.setBackgroundColor(bg)
         web.settings.apply {
@@ -786,6 +791,17 @@ class HomeActivity : Activity() {
                     root.removeView(loading)
                     prefs.edit().remove("rendererFailed").apply()
                 }
+            }
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (bootstrapping) {
+                    val uri=runCatching { Uri.parse(url) }.getOrNull()
+                    if (uri != null && same(uri) && uri.path == "/") {
+                        bootstrapping=false
+                        view.loadUrl(server+Server.START)
+                        return
+                    }
+                }
+                super.onPageStarted(view,url,favicon)
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 // A failed renderer cannot be reused. Tear down the old view before retrying.
@@ -848,7 +864,11 @@ class HomeActivity : Activity() {
             }
         }
         val pending=Connect.read(prefs.getString(Connect.PENDING,null))
-        val start=if(pending==null)server+Server.START else server+Server.START+"?connect="+Uri.encode(prefs.getString(Connect.PENDING,""))
+        val start=when {
+            bootstrapping && bootstrapId != null -> "$server/connect/home/$bootstrapId"
+            pending == null -> server+Server.START
+            else -> server+Server.START+"?connect="+Uri.encode(prefs.getString(Connect.PENDING,""))
+        }
         web.loadUrl(start)
         loading.postDelayed({
             if(browser===web && loading.parent===root) rendererFailed(server)
