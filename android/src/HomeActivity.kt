@@ -774,16 +774,17 @@ class HomeActivity : Activity() {
                     200,"OK",mapOf("Cache-Control" to "no-store","X-Content-Type-Options" to "nosniff"),stream)
             }
             override fun onReceivedError(view: WebView, req: WebResourceRequest, failure: WebResourceError) {
-'                if(req.isForMainFrame) view.post {
+                if(req.isForMainFrame) view.post {
                     if(browser===view) {
                         val home = prefs.getString("origin", "").orEmpty()
                         val external = prefs.getString("external", "").orEmpty()
-                        if (currentServer == Server.origin(home) && Server.origin(external) != null && !prefs.getString("connectHome", "").isNullOrEmpty()) openSubscription(home)
-                        else setup(home, if(failure.errorCode==ERROR_FAILED_SSL_HANDSHAKE) "Не удалось проверить сертификат HTTPS." else "Нет подключения. Проверьте адрес сервера и сеть.")
+                        if (currentServer == Server.origin(home) && Server.origin(external) != null && !prefs.getString("connectHome", "").isNullOrEmpty()) {
+                            openSubscription(home)
+                        } else {
+                            setup(home, if(failure.errorCode==ERROR_FAILED_SSL_HANDSHAKE) "Не удалось проверить сертификат HTTPS." else "Нет подключения. Проверьте адрес сервера и сеть.")
+                        }
                     }
-                }'
-                    if(failure.errorCode==ERROR_FAILED_SSL_HANDSHAKE) "Не удалось проверить сертификат HTTPS."
-                    else "Нет подключения. Проверьте адрес сервера и сеть.") }
+                }
             }
             override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
                 if(req.isForMainFrame && res.statusCode>=400)
