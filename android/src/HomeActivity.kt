@@ -192,8 +192,8 @@ class HomeActivity : Activity() {
     }
 
     private fun chooseFamily(first:Boolean=false) {
-        var total=prefs.getInt("residents",3)
-        var kids=prefs.getInt("kids",1)
+        var total=prefs.getInt("residents",0)
+        var kids=prefs.getInt("kids",0)
         val dialog=android.app.Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val form=LinearLayout(this).apply {
@@ -223,7 +223,7 @@ class HomeActivity : Activity() {
                 else -> "Изменить выбор можно в «Ещё → Жильцы дома»."
             }
         }
-        fun counter(title:String,read:()->Int,limit:()->Int,change:(Int)->Unit) {
+        fun counter(title:String,read:()->Int,limit:()->Int,change:(Int)->Unit): LinearLayout {
             val strip=LinearLayout(this).apply {
                 gravity=Gravity.CENTER_VERTICAL
                 background=rounded(panel,18)
@@ -875,6 +875,7 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 
