@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.boilernaya.home.dev" android:versionCode="31" android:versionName="0.6.15">
+    package="ru.boilernaya.home.dev" android:versionCode="32" android:versionName="0.6.16">
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -12,6 +15,7 @@
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <application android:label="Мой дом" android:icon="@mipmap/home" android:theme="@style/HomeTheme"
         android:allowBackup="false" android:usesCleartextTraffic="true" android:supportsRtl="true">
+        <activity android:name="ru.boilernaya.home.QrActivity" android:exported="false"/>
         <receiver android:name="ru.boilernaya.home.InstallResult" android:exported="false"/>
         <service android:name="ru.boilernaya.home.NoticeJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <activity android:name="ru.boilernaya.home.HomeActivity" android:exported="true"

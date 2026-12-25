@@ -175,6 +175,13 @@
         if(queued.length){for(const args of queued.splice(0))app.persistentBatch(...args);app.refresh();}
       };
       scheme.addEventListener("change",sync);
+      if(document.documentElement.hasAttribute("data-vault")){
+        window.domDisplay=(mode,dark)=>{
+          if(!["light","dark","auto"].includes(mode))return;
+          Object.assign(document.documentElement.dataset,{display:mode,dark:String(dark)});
+          if(app.h?.states){app.appearance(app.draft||app.getLayout());app.render();}
+        };
+      }
       app.configure({dashboard:"boilernaya-home",standalone:true});
       connection.addEventListener("disconnected",()=>app.setOnline(false));
       connection.addEventListener("ready",()=>{app.setOnline(true);app.enrich();});

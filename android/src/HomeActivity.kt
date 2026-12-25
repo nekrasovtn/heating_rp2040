@@ -44,7 +44,7 @@ class HomeActivity : Activity() {
     private var vault:SessionVault?=null
     private var currentServer=""
     private var files: ValueCallback<Array<Uri>>?=null
-    private var notificationOption:CheckBox?=null
+    private var notificationOption:CompoundButton?=null
     private var onWifiPermission: (() -> Unit)?=null
     private var foreground=false
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java)!! }
@@ -137,11 +137,55 @@ class HomeActivity : Activity() {
         }
     }
     private var discovery: Discovery? = null
-    private val bg = Color.rgb(23,30,38)
-    private val accent = Color.rgb(255,162,117)
-    private val ink = Color.rgb(243,245,248)
-    private val muted = Color.rgb(167,181,194)
-    private val panel = Color.rgb(37,47,58)
+    private val modeName get() = prefs.getString("displayMode","auto").orEmpty()
+    private val dark get() = when(modeName) {
+        "dark" -> true
+        "light" -> false
+        else -> resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+    private val bg get() = if(dark) Color.rgb(19,26,34) else Color.rgb(245,245,242)
+    private val accent get() = if(dark) Color.rgb(255,169,121) else Color.rgb(170,64,28)
+    private val ink get() = if(dark) Color.rgb(243,245,248) else Color.rgb(32,43,52)
+    private val muted get() = if(dark) Color.rgb(172,187,200) else Color.rgb(89,101,110)
+    private val panel get() = if(dark) Color.rgb(34,44,55) else Color.WHITE
+
+    @Suppress("DEPRECATION")
+    private fun syncDisplay() {
+        setTheme(if(dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
+        root.tag=dark
+        root.setBackgroundColor(bg)
+        window.statusBarColor=bg
+        window.navigationBarColor=bg
+        window.decorView.systemUiVisibility=if(dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        browser?.let { web ->
+            web.setBackgroundColor(bg)
+            if(web.url?.substringBefore('?')?.substringBefore('#')==currentServer+Server.START)
+                web.evaluateJavascript("window.domDisplay?.('$modeName',$dark)",null)
+        }
+    }
+
+    override fun onConfigurationChanged(config: android.content.res.Configuration) {
+        super.onConfigurationChanged(config)
+        if(modeName=="auto" && root.tag!=dark) {
+            syncDisplay()
+            refreshSettings?.invoke()
+        }
+    }
+
+    private fun switchRow(title:String, key:String) = Switch(this).apply {
+        text=title
+        textSize=16f
+        setTextColor(ink)
+        switchPadding=dp(14)
+        background=rounded(panel,18)
+        minHeight=dp(60)
+        setPadding(dp(16),dp(12),dp(16),dp(12))
+        isChecked=prefs.getBoolean(key,false)
+        trackTintList=android.content.res.ColorStateList.valueOf((muted and 0xffffff) or 0x55000000)
+        thumbTintList=android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()), intArrayOf(accent,muted))
+    }
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
         setColor(color)
@@ -219,9 +263,9 @@ class HomeActivity : Activity() {
             setTextColor(color)
             setLineSpacing(dp(2).toFloat(),1f)
         }
-        add(caption("МОЙ ДОМ   /   ПЕРСОНАЖИ",12,accent),0)
-        add(caption("Сколько человек живёт в доме?",25,ink),12)
-        add(caption("Так мы подберём персонажей для карточки дома. Выбор хранится только на этом телефоне.",15,muted),8)
+        add(caption("МОЙ ДОМ   ·   СЕМЬЯ",12,accent),0)
+        add(caption("Жильцы дома",25,ink),12)
+        add(caption("Укажите состав семьи для анимации на главном экране. Эти данные остаются на телефоне.",15,muted),8)
         val note=caption("",14,muted)
         val updates=mutableListOf<()->Unit>()
         fun redraw(){
@@ -307,7 +351,7 @@ class HomeActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        root.setBackgroundColor(bg)
+        syncDisplay()
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             root.setOnApplyWindowInsetsListener { v, insets ->
@@ -369,15 +413,56 @@ class HomeActivity : Activity() {
     }
 
     private fun addSubscription() {
-        val input = EditText(this).apply {
-            hint="https://…/connect/…"
+        val dialog=android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val box=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(22),dp(22),dp(22),dp(22))
+        }
+        fun line(text:String,size:Float,color:Int) {
+            box.addView(TextView(this).apply {
+                this.text=text; textSize=size; setTextColor(color)
+                setPadding(0,0,0,dp(9))
+            })
+        }
+        line("БОЙЛЕРНАЯ  ·  CONNECT",12f,accent)
+        line("Добавить подписку",24f,ink)
+        line("Подойдёт приглашение или ссылка дома из «Бойлерной».",15f,muted)
+        val input=EditText(this).apply {
+            hint="Вставить ссылку"
             setSingleLine()
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setTextColor(ink); setHintTextColor(muted)
+            setPadding(dp(14),0,dp(14),0); background=rounded(panel,15)
+            importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        AlertDialog.Builder(this).setTitle("Ссылка Connect")
-            .setMessage("Вставьте приглашение или ссылку дома из «Бойлерная → Подписка». QR приглашения можно открыть камерой телефона.")
-            .setView(input).setNegativeButton("Отмена",null)
-            .setPositiveButton("Далее"){_,_->acceptLink(input.text.toString().trim())}.show()
+        fun action(title:String,primary:Boolean,click:()->Unit){
+            box.addView(Button(this).apply {
+                text=title; isAllCaps=false; textSize=16f
+                setTextColor(if(primary)bg else accent)
+                background=rounded(if(primary)accent else bg,16)
+                setOnClickListener{click()}
+            },LinearLayout.LayoutParams(MATCH_PARENT,dp(54)).apply { topMargin=dp(7) })
+        }
+        action("Сканировать QR-код",true) {
+            dialog.dismiss()
+            if(granted(permission.CAMERA))launchScanner()
+            else requestPermissions(arrayOf(permission.CAMERA),34)
+        }
+        box.addView(input,LinearLayout.LayoutParams(MATCH_PARENT,dp(54)).apply{topMargin=dp(18)})
+        action("Продолжить по ссылке",false) {
+            val value=input.text.toString().trim()
+            if(Connect.existingHome(value)==null && Connect.invitation(value)==null)input.error="Проверьте ссылку Connect"
+            else {dialog.dismiss();acceptLink(value)}
+        }
+        dialog.setContentView(ScrollView(this).apply{addView(box)})
+        dialog.window?.setBackgroundDrawable(rounded(bg,26))
+        dialog.show()
+        dialog.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(24),dp(416)),WRAP_CONTENT)
+    }
+
+    private fun launchScanner() {
+        startActivityForResult(Intent(this,QrActivity::class.java),35)
     }
 
     private fun bindConnect(rawEntry: String?) {
@@ -513,6 +598,7 @@ class HomeActivity : Activity() {
     }
 
     private fun clearPage() {
+        refreshSettings=null
         routingId++
         checkingRoute=false
         files?.onReceiveValue(null)
@@ -528,15 +614,12 @@ class HomeActivity : Activity() {
     }
 
     private fun updateOptions(column:LinearLayout){
-        fun check(title:String,key:String)=CheckBox(this).apply{
-            text=title
-            setTextColor(ink)
-            isChecked=prefs.getBoolean(key,false)
-            column.addView(this)
+        fun check(title:String,key:String)=switchRow(title,key).also{
+            column.addView(it,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply{topMargin=dp(10)})
         }
-        val auto=check("Автозагрузка обновлений из GitHub","autoUpdate")
+        val auto=check("Скачивать обновления","autoUpdate")
         auto.isChecked=prefs.getBoolean("autoUpdate",true)
-        val install=check("Устанавливать автоматически при запуске","installOnStart")
+        val install=check("Устанавливать при запуске","installOnStart")
         install.isEnabled=auto.isChecked
         auto.setOnCheckedChangeListener{_,yes->
             prefs.edit().putBoolean("autoUpdate",yes).apply()
@@ -565,6 +648,7 @@ class HomeActivity : Activity() {
     }
 
     private var setupStep=""
+    private var refreshSettings:(()->Unit)?=null
     private fun setup(previous: String, error: String? = null, step:String="") {
         val firstRun = !prefs.getBoolean("onboardingDone", false)
         val mode = step.ifEmpty { if(firstRun)"welcome" else "network" }
@@ -576,8 +660,8 @@ class HomeActivity : Activity() {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24),dp(26),dp(24),dp(24))
+            gravity = if(firstRun) Gravity.CENTER_VERTICAL else Gravity.TOP
+            setPadding(dp(20),dp(12),dp(20),dp(26))
         }
         root.addView(scroll, FrameLayout.LayoutParams(
             minOf(resources.displayMetrics.widthPixels,dp(520)), MATCH_PARENT, Gravity.CENTER))
@@ -604,12 +688,36 @@ class HomeActivity : Activity() {
                 setOnClickListener { action() }
                 row(this,12,h=dp(54))
             }
+        refreshSettings={
+            val values=(0 until column.childCount).map { column.getChildAt(it) }.map {
+                when(it){is EditText->it.text.toString();is CompoundButton->it.isChecked;else->null}
+            }
+            setup(previous,error,mode)
+            val next=(root.getChildAt(0) as? ScrollView)
+            val fields=next?.getChildAt(0) as? LinearLayout
+            if(fields!=null){
+                values.forEachIndexed{i,v->
+                    val field=fields.getChildAt(i)
+                    if(field is EditText && v is String)field.setText(v)
+                    if(field is CompoundButton && v is Boolean)field.isChecked=v
+                }
+                next.post{next.scrollTo(0,scroll.scrollY)}
+            }
+        }
         scroll.alpha=0f
         scroll.translationY=dp(16).toFloat()
         scroll.animate().alpha(1f).translationY(0f).setDuration(320).start()
-        val mark = ImageView(this).apply { setImageResource(applicationInfo.icon) }
-        row(mark,0,dp(74),dp(74))
-        label(if(firstRun)"МОЙ ДОМ" else "МОЙ ДОМ   /   НАСТРОЙКИ",12,accent,20,true)
+        if(mode=="welcome"){
+            row(ImageView(this).apply { setImageResource(applicationInfo.icon) },8,dp(64),dp(64))
+            label("МОЙ ДОМ",12,accent,16,true)
+        } else {
+            label("‹   Назад",17,accent,0,true).apply {
+                gravity=Gravity.CENTER_VERTICAL; minHeight=dp(48); setOnClickListener{back()}
+            }
+        }
+        fun section(name:String){
+            label(name,12,accent,22,true).letterSpacing=.10f
+        }
         if(mode=="welcome"){
             label("Подключим дом",32,ink,8,true)
             label("Выберите, как вам удобнее войти. Адреса и сеть можно изменить позже.",16,muted,8)
@@ -632,13 +740,14 @@ class HomeActivity : Activity() {
                 row(box,14)
             }
             option("Я дома","Найти Home Assistant в сети Wi-Fi"){setup(previous,null,"address")}
-            option("У меня есть ссылка","Открыть дом или принять приглашение Connect"){addSubscription()}
+            option("Бойлерная Connect","Сканировать QR-код или вставить ссылку"){addSubscription()}
             option("Я не дома","Войти по внешнему адресу Home Assistant"){setup(previous,null,"remote")}
             return
         }
         if(mode=="updates"){
             label("Обновление приложения",28,ink,8,true)
-            label("Мой дом · 0.6.15 · developer",15,muted,8)
+            label("Мой дом · 0.6.16 · developer",15,muted,8)
+            section("УСТАНОВКА")
             updateOptions(column)
             button("Готово",true){openSavedHome(previous)}
             return
@@ -655,6 +764,13 @@ class HomeActivity : Activity() {
             "address"->"Выберите найденный дом или введите адрес вручную."
             else->"На домашнем Wi-Fi сначала подключаемся напрямую. Вне дома используем защищённый адрес."
         },15,muted,8)
+        if(mode=="network"){
+            val bound=prefs.getString("connectHome","").orEmpty()
+            section("БОЙЛЕРНАЯ CONNECT")
+            if(bound.isNotBlank())label("Подключён дом · ${bound.take(8)}",15,ink,8,true)
+            button(if(bound.isBlank())"Подключить по QR или ссылке" else "Добавить другую подписку"){addSubscription()}
+            section("АДРЕСА ДОМА")
+        }
         label(if(remoteOnly)"Внешний адрес HA" else "Адрес Home Assistant",14,ink,20,true)
         val address = EditText(this).apply {
             hint=if(remoteOnly)"https://home.example.org" else "http://homeassistant.local:8123"
@@ -686,6 +802,7 @@ class HomeActivity : Activity() {
         }
         val advancedStart=column.childCount
         val external=field("Внешний адрес HA · HTTPS","external","https://home.example.org")
+        section("ПЕРЕКЛЮЧЕНИЕ СЕТИ")
         val network=field("Домашняя сеть Wi-Fi","ssid","Имя сети для автопереключения")
         fun fillNetwork(){
             val name=wifiName()
@@ -700,14 +817,10 @@ class HomeActivity : Activity() {
             if(granted(permission.ACCESS_FINE_LOCATION))fillNetwork() else askWifi{fillNetwork()}
         }
         label("На мобильном интернете используем внешний адрес. Без имени сети на любом Wi-Fi выбираем домашний адрес. Укажите домашнюю сеть, чтобы на чужом Wi-Fi использовать HTTPS. Android требует точную геолокацию для чтения имени сети.",13,muted,9)
-        fun check(text:String,key:String)=CheckBox(this).apply{
-            this.text=text
-            setTextColor(ink)
-            isChecked=prefs.getBoolean(key,false)
-            row(this,8)
-        }
-        val away=check("Всегда использовать внешний адрес","away")
-        val notices=check("Уведомления при работе приложения","notifications")
+        fun check(text:String,key:String)=switchRow(text,key).also {row(it,8)}
+        val away=check("Всегда через внешний адрес","away")
+        section("УВЕДОМЛЕНИЯ")
+        val notices=check("Когда приложение открыто","notifications")
         notificationOption=notices
         if(Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))notices.isChecked=false
         val background=check("Проверять события в фоне","background")
@@ -785,11 +898,8 @@ class HomeActivity : Activity() {
         address.setOnEditorActionListener { _,action,_ ->
             if(action==EditorInfo.IME_ACTION_GO) { connect(); true } else false
         }
-        button("Подключиться", true) { connect() }
+        button(if(mode=="network")"Сохранить и подключиться" else "Подключиться", true) { connect() }
         if(mode=="network"){
-            val bound=prefs.getString("connectHome","").orEmpty()
-            if(bound.isNotBlank())label("Connect подключён · дом ${bound.take(8)}",14,accent,15,true)
-            button(if(bound.isBlank())"Подключить Connect" else "Открыть другую ссылку"){addSubscription()}
             val alternate=Server.origin(prefs.getString("alternate","").orEmpty())
             if(alternate!=null && alternate!=previous)button("Открыть резервный адрес HA"){
                 manualServer=alternate
@@ -801,11 +911,12 @@ class HomeActivity : Activity() {
             }
         }
         if(remoteOnly){
-            button("Вставить ссылку дома"){addSubscription()}
+            button("QR-код или ссылка Connect"){addSubscription()}
             button("Назад"){setup(previous)}
             return
         }
         if(mode=="address")button("Назад"){setup(previous)}
+        if(mode=="network")section("ПОИСК В СЕТИ")
         val status=label("Ищем Home Assistant в локальной сети…",14,muted,22)
         val results=mutableSetOf<String>()
         val scan=Discovery(getSystemService(NsdManager::class.java)!!) { server ->
@@ -841,11 +952,18 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.15",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.16",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
         super.onRequestPermissionsResult(code,permissions,results)
+        if(code==34) {
+            if(granted(permission.CAMERA)) launchScanner()
+            else {
+                Toast.makeText(this,"Нет доступа к камере. Вставьте ссылку или разрешите камеру в настройках Android.",Toast.LENGTH_LONG).show()
+                addSubscription()
+            }
+        }
         if(code==31){ val done=onWifiPermission;onWifiPermission=null;done?.invoke() }
         if(code==32 && !granted(permission.POST_NOTIFICATIONS)){
             notificationOption?.isChecked=false
@@ -855,6 +973,11 @@ class HomeActivity : Activity() {
     @Deprecated("Activity file picker")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==35){
+            val link=data?.getStringExtra("link")
+            if(resultCode==RESULT_OK && link!=null) acceptLink(link) else addSubscription()
+            return
+        }
         if(requestCode!=33)return
         val uri=data?.data?.takeIf{resultCode==RESULT_OK && it.scheme=="content" && runCatching{contentResolver.getType(it)?.startsWith("image/")==true}.getOrDefault(false)}
         files?.onReceiveValue(uri?.let{arrayOf(it)})
@@ -921,7 +1044,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.15"
+            userAgentString += " BoilernayaAndroid/0.6.16"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
@@ -967,6 +1090,18 @@ class HomeActivity : Activity() {
                     view.post { if(browser===view)bindConnect(req.url.getQueryParameter("entry")) }
                     return true
                 }
+                if(req.isForMainFrame && req.url.path in listOf(Server.PATH+"display",Server.PATH+"subscribe")){
+                    view.post {
+                        if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START){
+                            if(req.url.path==Server.PATH+"subscribe") addSubscription()
+                            else req.url.getQueryParameter("mode")?.takeIf{it in listOf("light","dark","auto")}?.let {
+                                prefs.edit().putString("displayMode",it).apply()
+                                syncDisplay()
+                            }
+                        }
+                    }
+                    return true
+                }
                 if(req.isForMainFrame && req.url.path==Server.PATH+"family"){
                     view.post {
                         if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START)chooseFamily()
@@ -994,7 +1129,7 @@ class HomeActivity : Activity() {
                     val asset=assets.open(name)
                     if(name=="index.html" && req.isForMainFrame)asset.bufferedReader().use {
                         val encoded=Base64.encodeToString(invite.toByteArray(),Base64.NO_WRAP)
-                        it.readText().replaceFirst("<html ","<html data-vault data-invitation='$encoded' data-connect-home='$routedId' data-household=\"${household()}\" ").byteInputStream()
+                        it.readText().replaceFirst("<html ","<html data-vault data-display='$modeName' data-dark='$dark' data-invitation='$encoded' data-connect-home='$routedId' data-household=\"${household()}\" ").byteInputStream()
                     } else asset
                 } catch (_: java.io.IOException) { return blocked() }
                 return WebResourceResponse(mime,if(mime.startsWith("text/")) "utf-8" else null,
@@ -1050,7 +1185,7 @@ class HomeActivity : Activity() {
             "inter.woff2" to "font/woff2", "icon-192.png" to "image/png", "icon-512.png" to "image/png",
             "manifest.webmanifest" to "application/manifest+json", "splash.html" to "text/html", "THIRD-PARTY.txt" to "text/plain",
             "HAWS-LICENSE.md" to "text/plain", "INTER-LICENSE.txt" to "text/plain",
-            "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
+            "ZXING-LICENSE.txt" to "text/plain", "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
 

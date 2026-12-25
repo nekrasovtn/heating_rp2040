@@ -10,7 +10,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.15",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.16",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -165,6 +165,13 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await page.waitForTimeout(100);
       assert.equal(commands.at(-1)?.domain,"light");
       await page.locator('[data-page="settings"]').tap();
+      if(origin.startsWith("https:")){
+        await page.evaluate(()=>window.domDisplay("light",false));
+        await page.locator('.page[data-base="warm"] [data-mode="light"][aria-pressed=true]').waitFor();
+        await page.evaluate(()=>window.domDisplay("auto",true));
+        await page.locator('.page[data-base="graphite"] [data-mode="auto"][aria-pressed=true]').waitFor();
+      }
+      await page.locator('[data-ui="subscribe"]').waitFor();
       await page.locator('[data-ui="server"]').waitFor();
       await page.locator('[data-ui="family"]').waitFor();
       await page.locator('[data-ui="app-version"]').waitFor();

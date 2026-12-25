@@ -79,42 +79,116 @@ function plantPage(app){
   return nav+`<div class="system-page">${html||'<div class="blank">Нет данных. Проверьте подключение этого оборудования в «Бойлерной».</div>'}</div>`;
 }
 
+const sceneIdeas=[
+  ["Доброе утро","sun","Открыть шторы и включить свет",[["cover","open_cover"],["light","turn_on"]]],
+  ["Спокойной ночи","moon","Оставить свет ещё на минуту",[["wait","",60],["light","turn_off"]]],
+  ["Кино","play","Задёрнуть шторы и приглушить свет",[["cover","close_cover"],["light","brightness",20]]],
+  ["Уборка","vacuum","Дать время выйти и начать уборку",[["wait","",120],["vacuum","start"]]],
+  ["Ухожу","home","Выключить свет и снизить температуру",[["light","turn_off"],["climate","set_temperature",18]]]
+];
 function scenarioSteps(app,id){
   const domain=domainOf(id),a=app.h.states[id]?.attributes||{};
   if(["scene","script"].includes(domain))return [["turn_on","Запустить"]];
-  if(domain==="vacuum")return [["start","Уборка",8192],["pause","Пауза",4],["return_to_base","На базу",16]].filter(v=>a.supported_features&v[2]);
+  if(domain==="vacuum")return [["start","Начать уборку",8192],["pause","Пауза",4],["return_to_base","На базу",16]].filter(v=>a.supported_features&v[2]);
   if(domain==="climate")return [...((a.supported_features&1)?[["set_temperature","Задать температуру"]]:[]),
     ...(a.hvac_modes||[]).map(mode=>["mode:"+mode,STATE[mode]||mode])];
-  if(domain==="cover")return [["open_cover","Открыть"],["close_cover","Закрыть"]];
-  if(TOGGLE.has(domain))return [["turn_on","Включить"],["turn_off","Выключить"],["toggle","Переключить"]];
+  if(domain==="cover")return [["open_cover","Открыть",1],["close_cover","Закрыть",2],["position","Положение",4]].filter(v=>a.supported_features==null || a.supported_features&v[2]);
+  if(TOGGLE.has(domain)){
+    const list=[["turn_on","Включить"],["turn_off","Выключить"],["toggle","Переключить"]];
+    if(domain==="light" && (a.supported_color_modes?.some(m=>!["unknown","onoff"].includes(m))||a.brightness!=null))list.push(["brightness","Яркость"]);
+    if(domain==="fan" && a.supported_features&1)list.push(["speed","Скорость"]);
+    return list;
+  }
   return [];
 }
-function compose(app){
+function sceneLibrary(app,ids){
+  const admin=app.h.user?.is_admin, states=app.h.states;
+  const key="dom.scenes."+JSON.stringify([app.h.user?.id,document.documentElement.dataset.connectHome]);
+  if(app.pinKey!==key){
+    app.pinKey=key;app.sceneFilter="all";app.sceneQuery="";
+    try{app.pins=new Set(JSON.parse(localStorage.getItem(key)||"[]"));}catch{app.pins=new Set();}
+  }
+  const sorted=ids.sort((a,b)=>Number(app.pins.has(b))-Number(app.pins.has(a))||app.nameOf(a).localeCompare(app.nameOf(b),"ru"));
+  const filter=app.sceneFilter,query=app.sceneQuery.toLowerCase().trim();
+  const matches=sorted.filter(id=>(filter==="all"||filter===domainOf(id)||filter==="pins"&&app.pins.has(id)) &&
+    (app.nameOf(id)+" "+id).toLowerCase().includes(query));
+  const ideas=sceneIdeas.map(([title,symbol,hint,steps],i)=>({title,symbol,hint,i,steps})).filter(idea=>
+    idea.steps.every(([group,action])=>group==="wait"||Object.keys(states).some(id=>domainOf(id)===group && scenarioSteps(app,id).some(([a])=>a===action))));
+  const header=admin?`<button class="scene-create" data-ui="new-script">${icon("add")}<span><strong>Создать сценарий</strong><small>Выберите устройства и порядок действий</small></span>${icon("right")}</button>
+    ${ideas.length?`<div class="ideas-head"><h3>Идеи для дома</h3>${ideas.length>2?`<button data-ui="ideas" aria-expanded="${!!app.allIdeas}">${app.allIdeas?"Свернуть":"Все · "+ideas.length} ${icon(app.allIdeas?"up":"down")}</button>`:""}</div><div class="scene-ideas${app.allIdeas?" expanded":""}">${ideas.map(({title,symbol,hint,i})=>`<button data-ui="idea" data-idea="${i}">${icon(symbol)}<strong>${title}</strong><small>${hint}</small></button>`).join("")}</div>`:""}`:"";
+  return `<div class="library">${header}${ids.length?`<h3>Мои сценарии · ${ids.length}</h3>
+    ${ids.length>5?`<input data-scene-search type="search" aria-label="Поиск сценариев" placeholder="Поиск по названию" value="${esc(app.sceneQuery)}">`:""}
+    <div class="scene-filters">${[["all","Все"],["pins","Избранное"],["scene","Сцены"],["script","Команды"]].map(([key,title])=>`<button data-ui="scene-filter" data-filter="${key}" aria-pressed="${filter===key}">${title}</button>`).join("")}</div>
+    <div class="routine-list">${matches.map(id=>{
+      const a=states[id].attributes||{},script=domainOf(id)==="script",running=script && states[id].state==="on",disabled=!available(states[id])||app.offline;
+      const last=new Date(script?a.last_triggered||"":states[id].state);
+      const info=disabled?"Недоступно":running?"Выполняется":Number.isFinite(+last)?"Запуск · "+last.toLocaleString("ru",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):script?"Цепочка действий":"Сцена";
+      return `<div class="routine"><button data-ui="confirm" data-entity="${esc(id)}" ${disabled||running||app.pending.has(id)?"disabled":""}>${icon(running?"cycle":script?"play":"scene")}<span><strong>${esc(app.nameOf(id))}</strong><small>${info}</small></span></button>
+        ${btn("scene-pin","heart",app.pins.has(id)?"Убрать из избранного":"В избранное",`data-entity="${esc(id)}" aria-pressed="${app.pins.has(id)}"`)}</div>`;
+    }).join("")||`<p>${filter==="pins"?"Нажмите сердечко рядом со сценарием, чтобы он появился здесь.":"Нет совпадений"}</p>`}</div>`:
+    `<div class="scene-help">${icon("scene")}<p>${admin?"Создайте первый сценарий. Он сохранится в Home Assistant и будет доступен с других устройств.":"Здесь появятся сцены и команды вашего дома. Создавать их может администратор."}</p></div>`}</div>`;
+}
+function startScenario(app,idea){
+  const steps=idea?idea[3].map(([group,action,value])=>group==="wait"?{id:"wait",value}:{id:"",group,action,value}):[{id:""}];
+  app.composer={title:idea?.[0]||"",key:"moy_dom_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,8),steps};
+  compose(app);
+}
+function stepChoices(app,step,query=""){
+  const words=query.toLowerCase().trim().split(/\s+/);
+  const hits=app.composer.choices.filter(([id,label])=>(!step.group||domainOf(id)===step.group) &&
+    (!step.group||scenarioSteps(app,id).some(([a])=>a===step.action)) &&
+    words.every(w=>(label+" "+id).toLowerCase().includes(w)));
+  return options([["",hits.length?"Выберите устройство":"Нет совпадений"],...hits,...(step.group?[]:[["wait","Пауза между действиями"]])],step.id);
+}
+function stepParam(app,{id,action}){
+  const a=app.h.states[id]?.attributes||{};
+  if(id==="wait")return ["Пауза","сек",1,3600,1,60];
+  if(action==="set_temperature")return ["Температура",a.temperature_unit||"°C",Number(a.min_temp??5),Number(a.max_temp??35),Number(a.target_temp_step||.5),a.temperature??21];
+  if(["brightness","position","speed"].includes(action))return [{brightness:"Яркость",position:"Положение",speed:"Скорость"}[action],"%",action==="position"?0:1,100,1,50];
+}
+function stepText(app,step){
+  const param=stepParam(app,step);
+  const action=scenarioSteps(app,step.id).find(([key])=>key===step.action)?.[1];
+  return step.id==="wait"?"Подождать "+step.value+" сек":!step.id?"Выберите устройство":app.nameOf(step.id)+" · "+(param?param[0]+" "+step.value+" "+param[1]:action||"Проверьте действие");
+}
+function compose(app,index){
   const model=app.composer;
-  const ids=Object.keys(app.h.states).filter(k=>!isLauncher(k) && scenarioSteps(app,k).length).sort((a,b)=>app.nameOf(a).localeCompare(app.nameOf(b),"ru"));
-  const devices=[["","Выберите устройство"],...ids.map(id=>[id,app.nameOf(id)+(app.roomOf(id)?" · "+app.roomName(app.roomOf(id)):"")]),["wait","Пауза между действиями"]];
-  app.showSheet("compose","Новый сценарий",`<label>Название<input data-script-title maxlength="60" placeholder="Например, Доброе утро" value="${esc(model.title)}"></label>
-    ${model.steps.map(({id,action,value},i)=>{
-      const a=app.h.states[id]?.attributes||{};
-      return `<div data-step="${i}" class="step"><div class="row spread"><strong>Шаг ${i+1}</strong><div class="row">
-      ${i?btn("earlier","up","Переместить выше"):""}${model.steps.length>1?btn("drop-step","close","Удалить шаг"):""}</div></div>
-      <select aria-label="Устройство" data-part="id">${options(devices,id)}</select>
+  model.choices??=Object.keys(app.h.states).filter(k=>!isLauncher(k) && scenarioSteps(app,k).length)
+    .map(id=>[id,app.nameOf(id)+(app.roomOf(id)?" · "+app.roomName(app.roomOf(id)):"")])
+    .sort((a,b)=>a[1].localeCompare(b[1],"ru"));
+  const stepCard=(step,i)=>{
+    const {id,action,value,group}=step,param=stepParam(app,step);
+    const kind=group||domainOf(id);
+    return `<div data-step="${i}" class="step"><div class="row spread"><strong><i>${i+1}</i>${id==="wait"?"Пауза":({cover:"Шторы",light:"Освещение",vacuum:"Пылесос",climate:"Климат",fan:"Вентилятор"})[kind]||"Действие"}</strong><div class="row">
+      ${i?btn("earlier","up","Переместить выше"):""}${i<model.steps.length-1?btn("later","down","Переместить ниже"):""}${model.steps.length>1?btn("drop-step","close","Удалить шаг"):""}</div></div>
+      ${model.choices.length>7&&!id&&!group?'<input type="search" data-device-query placeholder="Поиск по комнате или устройству" aria-label="Поиск устройства">':""}
+      <select aria-label="Устройство" data-part="id">${stepChoices(app,step)}</select>
       ${id && id!=="wait"?`<select aria-label="Действие" data-part="action">${options(scenarioSteps(app,id),action)}</select>`:""}
-      ${action==="set_temperature"||id==="wait"?`<label>${id==="wait"?"Пауза, секунд":"Температура, °"}<input data-part="value" type="number" required min="${id==="wait"?1:Number(a.min_temp??5)}" max="${id==="wait"?3600:Number(a.max_temp??35)}" step="${id==="wait"?1:Number(a.target_temp_step||.5)}" value="${esc(value)}"></label>`:""}</div>`;
-    }).join("")}
-    <button data-ui="add-step" ${model.steps.length>=20?"disabled":""}>${icon("add")} Добавить шаг</button>
-    <small>Сохранится в Home Assistant. Действия выполняются по порядку при запуске сценария.</small>
-    <div role="status"></div><button class="primary" data-ui="save-script">Создать</button>`);
+      ${param?`<label>${param[0]}, ${esc(param[1])}<input data-part="value" type="number" required min="${param[2]}" max="${param[3]}" step="${param[4]}" value="${esc(value)}"></label>`:""}
+      ${group?'<button data-ui="free-step">Выбрать другой тип устройства</button>':""}</div>`;
+  };
+  app.showSheet("compose","Новый сценарий",`<label>Название<input data-script-title maxlength="60" placeholder="Например, Доброе утро" value="${esc(model.title)}"></label>
+    <div class="steps">${model.steps.map(stepCard).join("")}</div>
+    <div class="step-add">${[["add-step","add","Действие"],["add-delay","clock","Пауза"]].map(([ui,symbol,title])=>`<button data-ui="${ui}" ${model.steps.length>=20?"disabled":""}>${icon(symbol)} ${title}</button>`).join("")}</div>
+    <div class="step-summary"><strong>При запуске</strong><ol>${model.steps.map(step=>`<li>${esc(stepText(app,step))}</li>`).join("")}</ol>
+    <small>Сохранение в Home Assistant не запустит сценарий.</small></div>
+    <div role="status"></div><button class="primary" data-ui="save-script">Сохранить сценарий</button>`);
+  if(index!=null)app.sheet.querySelector(`[data-step="${index}"]`)?.scrollIntoView({block:"nearest"});
 }
 function changeStep(app,el){
   if(el.hasAttribute("data-script-title")){app.composer.title=el.value;return;}
-  const step=app.composer.steps[+el.closest("[data-step]").dataset.step];
-  const k=el.dataset.part;
+  const index=+el.closest("[data-step]").dataset.step,step=app.composer.steps[index],k=el.dataset.part;
+  const preset=step.group;
   step[k]=el.value;
-  if(k==="value")return;
-  if(k==="id")step.action=scenarioSteps(app,step.id)[0]?.[0]||"";
-  step.value=step.id==="wait"?60:app.h.states[step.id]?.attributes?.temperature??21;
-  compose(app);
+  if(k==="value"){
+    app.sheet.querySelectorAll(".step-summary li")[index].textContent=stepText(app,step);
+    return;
+  }
+  if(k==="id" && !preset)step.action=scenarioSteps(app,step.id)[0]?.[0]||"";
+  if(step.id)delete step.group;
+  const param=stepParam(app,step);
+  step.value=param?(preset&&step.value!=null?step.value:param[5]):undefined;
+  compose(app,index);
 }
 async function saveScript(app,button){
   const h=app.h,model=app.composer,alias=model.title.trim(),notice=app.sheet.querySelector("[role=status]");
@@ -129,19 +203,28 @@ async function saveScript(app,button){
     const cmd={action:domainOf(id)+"."+(mode?"set_hvac_mode":action),target:{entity_id:id}};
     if(mode)cmd.data={hvac_mode:action.slice(5)};
     if(action==="set_temperature")cmd.data={temperature:+value};
+    if(action==="brightness"){cmd.action="light.turn_on";cmd.data={brightness_pct:+value};}
+    if(action==="position"){cmd.action="cover.set_cover_position";cmd.data={position:+value};}
+    if(action==="speed"){cmd.action="fan.set_percentage";cmd.data={percentage:+value};}
     sequence.push(cmd);
   }
-  button.disabled=true;
+  if(!sequence.some(cmd=>cmd.action)){notice.textContent="Добавьте хотя бы одно действие";return;}
+  if(model.busy)return;
+  model.busy=true;
+  const fields=[...app.sheet.querySelectorAll("button:not(:disabled),input,select")];
+  fields.forEach(el=>el.disabled=true);
+  notice.textContent="Сохраняем в Home Assistant…";
   const path="/api/config/script/config/"+model.key;
   try{
     const existing=await h.fetchWithAuth(path,{cache:"no-store"});
     if(existing.status!==404 || h.states["script."+model.key])throw Error("Не удалось проверить свободное имя в HA. Обновите список.");
-    if(app.h.user.id!==h.user.id||app.modal!=="compose"||model!==app.composer)return;
+    if(app.h.user.id!==h.user.id||!app.h.user.is_admin||app.modal!=="compose"||model!==app.composer)return;
     const r=await h.fetchWithAuth(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({alias,sequence,mode:"single",icon:"mdi:play-circle"})});
     if(!r.ok || (await r.json()).result!=="ok")throw Error("HA не сохранил сценарий. Проверьте права и подключение scripts.yaml.");
     if(app.composer===model && app.modal==="compose")app.sheet.close();
     app.note("Сценарий сохранён в HA");app.refresh();
-  }catch(e){button.disabled=false;notice.textContent=e.message;}
+  }catch(e){notice.textContent=e.message;}
+  finally{model.busy=false;fields.forEach(el=>el.disabled=false);}
 }
 function factResults(app,query){
   const words=query.toLowerCase().trim().split(/\s+/);

@@ -107,6 +107,11 @@ const available = s => s && s.state !== "unavailable" &&
   (s.state !== "unknown" || ["button","input_button","scene","script"].includes(domainOf(s.entity_id||"")));
 const numeric = s => available(s) && s.state !== "" && Number.isFinite(Number(s.state));
 const symbols = {
+  moon:"M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z",
+  screen:"M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2zM11 18h2",
+  qr:"M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h2v2h-2zM21 15v3m-6 3h6",
+  clock:"M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l3 2",
+  check:"M4 13l5 5L20 6",
   network:"M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20h.1",
   people:"M4 20v-1a6 6 0 0 1 12 0v1M6.5 7a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0M17 5a3 3 0 0 1 0 6m1 3q4 1 3 6",
   info:"M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 11v5m0-9v.5",
@@ -517,6 +522,12 @@ class DomApplication extends HTMLElement {
     const ui={theme:"auto",bg:"aurora",accent:"theme",palette:"theme",glass:26,blur:14,...this.shared};
     const skins={sand:{theme:"warm",bg:"hills",accent:"terracotta",blur:0},night:{theme:"graphite",bg:"aurora",accent:"ocean",glass:14},folio:{theme:"warm",bg:"grain",accent:"terracotta"},wave:{theme:"nord",bg:"ribbons",accent:"ocean"},console:{theme:"graphite",bg:"contour",accent:"ocean"}};
     Object.assign(ui,skins[skin]||{},layout.look);
+    // Display mode is a phone preference. It takes precedence over HA and skin defaults.
+    if(nativeHome){
+      const phone=document.documentElement.dataset;
+      const dark=phone.dark==null?this.h.themes?.darkMode:phone.dark==="true";
+      ui.theme=dark?"graphite":skin==="wave"?"nord":"warm";
+    }
     ui.bg_image=layout.look?.bg_image;
     ui.fit=ui.fit||"contain";
     if(ui.bg==="image" && !ui.bg_image)ui.bg="aurora";
@@ -536,6 +547,11 @@ class DomApplication extends HTMLElement {
     this.page.dataset.motion=ui.anim||"full";
     if(this.css!==css){this.page.parentElement.style.cssText=css;this.css=css;}
     this.page.style.colorScheme=theme.dark?"dark":"light";
+    const frame=this.sheet.querySelector("iframe[data-updates]");
+    if(frame && frame.style.colorScheme!==this.page.style.colorScheme){
+      frame.style.colorScheme=this.page.style.colorScheme;
+      frame.contentWindow?.postMessage({type:"dom-display",dark:theme.dark},location.origin);
+    }
     this.page.style.removeProperty("--alpha");
     if(ui.glass!=null)this.page.style.setProperty("--alpha",(100-clamp(ui.glass,0,90))+"%");
     this.ui=ui;
@@ -726,9 +742,7 @@ class DomApplication extends HTMLElement {
   scenes(){
     const ids=Object.keys(this.h.states).filter(k=>!isLauncher(k) && ["scene","script"].includes(domainOf(k)));
     this.watched.push(...ids);
-    const create=this.h.user?.is_admin?`<button class="create-scene" data-ui="new-script">${icon("add")} Создать сценарий</button>`:"";
-    if(!ids.length)return create+'<div class="blank"><h2>Нет сценариев</h2><p>Здесь появятся ваши сцены и скрипты Home Assistant.</p></div>';
-    return create+`<div class="scenes">${ids.map((k,i)=>`<button data-ui="confirm" data-entity="${esc(k)}" style="--n:${i}" ${!available(this.h.states[k])||this.offline?"disabled":""}>${icon("scene")}<strong>${esc(this.nameOf(k))}</strong><small>${domainOf(k)==="scene"?"Сцена":"Скрипт"}</small></button>`).join("")}</div>`;
+    return sceneLibrary(this,ids);
   }
   loadInbox(user){
     this.alertKey="boilernaya.alerts."+(user||"local");
@@ -860,17 +874,24 @@ class DomApplication extends HTMLElement {
       const item=(id,symbol,title,hint="")=>`<button data-ui="${id}"><i>${icon(symbol)}</i><span>${title}${hint?`<small>${hint}</small>`:""}</span><b aria-hidden="true">›</b></button>`;
       const block=(title,rows)=>`<section><h3>${title}</h3><div>${rows}</div></section>`;
       const connected=!!document.documentElement.dataset.connectHome;
+      const mode=document.documentElement.dataset.display||"auto";
+      const modes=[["light","sun","Светлая"],["dark","moon","Тёмная"],["auto","screen","Как в системе"]];
       return `<div class="more-page">
         <div class="more-person"><i>${esc(name.trim().slice(0,1).toUpperCase())}</i>
           <div><h2>${esc(name)}</h2><small>${this.offline?"Нет связи":connected?"Через Connect":"Подключено к HA"}</small></div>
           <span class="more-state" aria-hidden="true">${icon(connected?"lock":"network")}</span>
         </div>
-        ${block("Дом",item("family","people","Жильцы дома","Персонажи на главном экране")+
-            item("server","network","Подключение","Сеть, Connect и уведомления"))}
-        ${user.is_admin?block("Бойлерная",item("service","service","Сервисные настройки")+
-            item("updates","cycle","Обновление компонентов")):""}
-        ${block("Приложение",item("app-version","download","Обновление приложения")+
-            item("licenses","info","О приложении"))}
+        <section><h3>Оформление</h3><div class="display-options" role="group" aria-label="Цветовая тема">
+          ${modes.map(([key,symbol,title])=>`<button data-ui="display" data-mode="${key}" aria-pressed="${mode===key}">${icon(symbol)}${title}</button>`).join("")}</div>
+          ${this.canEdit?`<div class="look-entry">${item("appearance","tune","Стиль, фон и карточки","Настроить внешний вид дома")}</div>`:""}
+        </section>
+        ${block("Мой дом",item("family","people","Жильцы дома","Персонажи главного экрана")+
+            item("server","network","Подключение и оповещения","Адреса дома, Wi-Fi и уведомления")+
+            item("subscribe","qr","Бойлерная Connect","Сканировать QR или ввести ссылку"))}
+        ${user.is_admin?block("Оборудование",item("service","service","Сервисные настройки","Параметры систем дома")+
+            item("updates","cycle","Обновление компонентов","Версии и установка прошивок")):""}
+        ${block("Приложение",item("app-version","download","Обновление приложения","Проверка и автоустановка")+
+            item("licenses","info","О приложении","Версия и лицензии"))}
         <button class="more-exit" data-ui="logout">${icon("back")} Выйти из аккаунта</button>
       </div>`;
     }
@@ -1385,6 +1406,7 @@ class DomApplication extends HTMLElement {
     return this.ui.anim!=="off" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
   dismiss(){
+    if(this.modal==="compose" && this.composer?.busy)return;
     if(this.modal==="map-setup")return this.inspect(this.inspectId);
     if(this.modal==="choose-fact")return metricSettings(this);
     if(this.modal==="device" && this.parentDevice){
@@ -1463,7 +1485,7 @@ class DomApplication extends HTMLElement {
       ${range("dim","Затемнение фото, %",90,u.dim??18)}
       ${range("glass","Прозрачность карточек, %",90,u.glass)}
       ${range("blur","Размытие, пикс.",36,u.blur)}
-      <h3>Детали</h3><div class="form">${pick("theme","Палитра",AP.THEME_LIST)}
+      <h3>Детали</h3><div class="form">${nativeHome?"":pick("theme","Палитра",AP.THEME_LIST)}
       ${pick("accent","Акцент",AP.ACCENTS)}
       ${pick("palette","Графики",AP.PALETTES)}${pick("anim","Анимации",AP.ANIMS)}</div>
       <label><span><input type="checkbox" data-home="hero" ${l.hero!==false?"checked":""}> Сводка вверху</span></label>
@@ -1628,6 +1650,22 @@ class DomApplication extends HTMLElement {
     const el=event.target;
     const {service,entity,field,home,look,prop}=el.dataset;
     const val=el.type==="checkbox"?el.checked:el.value;
+    if(el.hasAttribute("data-scene-search")){
+      this.sceneQuery=val;
+      return this.render();
+    }
+    if(this.modal==="compose" && el.hasAttribute("data-device-query")){
+      const box=el.closest("[data-step]"),step=this.composer.steps[+box.dataset.step];
+      const select=box.querySelector("[data-part=id]");
+      select.innerHTML=stepChoices(this,step,val);
+      if(select.value!==step.id){
+        step.id="";
+        box.querySelector("[data-part=action]")?.remove();
+        box.querySelector("label")?.remove();
+        this.sheet.querySelectorAll(".step-summary li")[+box.dataset.step].textContent="Выберите устройство";
+      }
+      return;
+    }
     if(this.modal==="compose" && (el.hasAttribute("data-script-title") || el.dataset.part)){
       if(el.tagName!=="SELECT"||event.type==="change")changeStep(this,el);
       return;
@@ -1756,7 +1794,7 @@ class DomApplication extends HTMLElement {
       frame.addEventListener("load",()=>{
         if(!active())return;
         const doc=frame.contentDocument;
-        if(!doc?.querySelector("#app"))return failed();
+        if(!doc?.querySelector("#app"))return failed(true);
         if(view==="service" && !doc.body.hasAttribute("data-service-view")){
           slot.textContent="Для сервисных настроек обновите «Бойлерную» до версии 0.29.51 или новее.";
           return;
@@ -1767,8 +1805,9 @@ class DomApplication extends HTMLElement {
       });
       slot.replaceChildren(frame);
     }catch{failed();}
-    function failed(){
-      if(active())slot.innerHTML=`<p>Проверьте запуск Бойлерной и доступ к Supervisor.</p><button data-ui="${view}">Повторить</button>`;
+    function failed(frameBlocked=false){
+      const cause=frameBlocked?"HA выдал сеанс, но окно «Бойлерной» не открылось. Проверьте разрешение на встраивание Ingress на внешнем сервере.":"Проверьте запуск Бойлерной и доступ к Supervisor.";
+      if(active())slot.innerHTML=`<p>${cause}</p><button data-ui="${view}">Повторить</button>`;
     }
   }
   iosHome(){
@@ -1959,19 +1998,32 @@ class DomApplication extends HTMLElement {
       this.main.scrollIntoView({block:"start"});
       return this.render();
     }
-    if(ui==="new-script" && this.h.user?.is_admin){
-      this.composer={title:"",key:"moy_dom_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,8),steps:[{id:""}]};
-      return compose(this);
+    if(ui==="ideas"){this.allIdeas=!this.allIdeas;return this.render();}
+    if(ui==="scene-filter"){this.sceneFilter=button.dataset.filter;return this.render();}
+    if(ui==="scene-pin"){
+      if(this.pins.has(entity))this.pins.delete(entity);else this.pins.add(entity);
+      try{localStorage.setItem(this.pinKey,JSON.stringify([...this.pins]));}catch{this.note("Избранное доступно до перезапуска");}
+      return this.render();
     }
-    if(this.modal==="compose" && ["save-script","add-step","drop-step","earlier"].includes(ui)){
+    if(["new-script","idea"].includes(ui) && this.h.user?.is_admin)
+      return startScenario(this,sceneIdeas[button.dataset.idea]);
+    if(this.modal==="compose" && ["save-script","add-step","add-delay","drop-step","earlier","later","free-step"].includes(ui)){
+      if(this.composer.busy)return;
       if(ui==="save-script")return saveScript(this,button);
-      const steps=this.composer.steps,i=+button.closest("[data-step]")?.dataset.step;
-      if(ui==="add-step")steps.push({id:""});
+      const steps=this.composer.steps;
+      let i=+button.closest("[data-step]")?.dataset.step;
+      if(ui==="add-step" || ui==="add-delay"){
+        if(steps.length>=20)return;
+        i=steps.push(ui==="add-step"?{id:""}:{id:"wait",value:60})-1;
+      }
+      if(ui==="free-step")steps[i]={id:""};
       if(ui==="drop-step")steps.splice(i,1);
-      if(ui==="earlier")steps.splice(i-1,0,steps.splice(i,1)[0]);
-      compose(this);
-      if(ui==="add-step")this.sheet.scrollTop=this.sheet.scrollHeight;
-      return;
+      if(ui==="earlier"||ui==="later"){
+        const [step]=steps.splice(i,1);
+        i+=ui==="earlier"?-1:1;
+        steps.splice(i,0,step);
+      }
+      return compose(this,Math.min(i,steps.length-1));
     }
     if(ui==="metrics" && this.draft){this.remember();return metricSettings(this);}
     if(this.modal==="facts" && button.dataset.slot!=null){
@@ -2049,16 +2101,19 @@ class DomApplication extends HTMLElement {
     if(button.dataset.period){this.period=+button.dataset.period;this.inspect(this.inspectId,true);return this.loadHistory();}
     if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
+    if(ui==="display" && nativeHome && ["dark","light","auto"].includes(button.dataset.mode))
+      return location.assign("./display?mode="+button.dataset.mode);
+    if(ui==="subscribe" && nativeHome)return location.assign("./subscribe");
     if(ui==="app-version" && nativeHome)return location.assign("./updates");
     if(ui==="family" && nativeHome)return location.assign("./family");
     if(ui==="server" && nativeHome)return location.assign("./settings");
     if(ui==="licenses" && nativeHome){
-      const files=["THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt"];
+      const files=["THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt","ZXING-LICENSE.txt"];
       this.showSheet("about","Мой дом",`<p>Бойлерная · Android ${esc(navigator.userAgent.split("BoilernayaAndroid/").pop())}</p>
         <small>Независимый клиент для Home Assistant. Интерфейс работает в Android System WebView.</small>
         <p>Подключение · ${esc(location.origin)}</p>
         <h3>Сторонние компоненты</h3>
-        ${["Список библиотек","Home Assistant WebSocket","Шрифт Inter","Kotlin · Apache 2.0","Kotlin · авторы"].map((n,i)=>
+        ${["Список библиотек","Home Assistant WebSocket","Шрифт Inter","Kotlin · Apache 2.0","Kotlin · авторы","ZXing Core 3.5.3 · Apache 2.0"].map((n,i)=>
           `<details><summary>${n}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" data-license="${i}"></pre></details>`).join("")}`);
       for(const field of this.sheet.querySelectorAll("[data-license]")){
         fetch(files[field.dataset.license]).then(r=>r.text()).then(t=>field.textContent=t)
@@ -2090,7 +2145,7 @@ class DomApplication extends HTMLElement {
       return;
     }
     if(ui==="confirm" || (service==="turn_on" && ["scene","script"].includes(domainOf(entity)) && this.modal!=="confirm"))
-      return this.showSheet("confirm",this.nameOf(entity),`<p>Запустить сценарий?</p><button class="primary" data-service="turn_on" data-entity="${esc(entity)}">Запустить</button>`);
+      return this.showSheet("confirm",this.nameOf(entity),`<p>${domainOf(entity)==="script"?"Выполнить действия сценария сейчас?":"Применить сохранённые состояния устройств?"}</p><button class="primary" data-service="turn_on" data-entity="${esc(entity)}">Запустить</button>`);
     if(ui==="map-check" && this.modal==="device" && !this.offline && !this.mapFrame?.busy){
       this.mapFrame=null;
       this.refresh();
