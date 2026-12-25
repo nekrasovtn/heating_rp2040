@@ -87,25 +87,34 @@ const path = require("node:path");
     await page.evaluate(()=>dom.family.draw(25));
     assert.ok(await page.evaluate(()=>JSON.parse(localStorage.getItem(dom.garden.key)).snowman>.9));
     await shoot("snowman");
+    assert.equal(await page.evaluate(()=>{dom.family.draw(34);return dom.family.next;}),70);
     await scene("evening","clear-night",-6,.9,11,23);
     assert.deepEqual(await page.evaluate(()=>{
       const f=dom.family;
       const pair=f.plan.cast;
       if(pair.some(a=>a.kid))throw Error("Child out at night");
       const story=f.plan.story;
-      f.draw(22);
+      for(const [t,act] of [[14,"toast"],[19,"sip"],[58,"talk"],[95.8,"toast"]]){
+        f.draw(t);
+        if(f.next || f.moves.get(0)?.act!==act)throw Error("Dinner cue "+t);
+      }
+      f.draw(120);
+      if(f.next!==22)throw Error("Window overlaps dinner");
+      f.draw(721+22);
+      if(f.plan.story!=="scope")throw Error("Missing stargazing");
       if(f.moves.get(1).act!=="focus")throw Error("Second observer did not take over");
       f.draw(302+18);
       const next=f.plan.story;
       document.documentElement.dataset.household="2,1";
       dom.render();
       f.draw(10);
+      if(f.plan.story==="dinner")throw Error("Dinner needs two adults");
       const count=f.plan.group;
       document.documentElement.dataset.household="3,1";
       dom.render();
       f.draw(10);
       return [story,pair.length,next,count];
-    }),["scope",2,"lantern",1]);
+    }),["dinner",2,"lantern",1]);
     await shoot("evening");
     await page.evaluate(()=>{dom.h.states["light.lamp"].state="off";});
     await scene("rest","clear-night",-6,.9,11,23);
@@ -129,7 +138,22 @@ const path = require("node:path");
     await scene("inside","sunny",24,0,6,14,12,16);
     await scene("mow","sunny",21,0,6);
     await shoot("lawn");
-    assert.equal(await page.evaluate(()=>{dom.family.draw(721+12);return dom.family.plan.story;}),"grill");
+    await page.evaluate(()=>{
+      const f=dom.family;
+      f.draw(0);
+      // The solid pier at the right edge of the glazing obscures this pass.
+      if(f.c.getImageData((650-160)*2,(182-146)*2,12,136).data.some(v=>v))
+        throw Error("Resident visible through the column");
+    });
+    await page.evaluate(()=>{
+      const f=dom.family;
+      for(const t of [12,52,84]){
+        f.draw(721+t);
+        if(f.plan.story!=="grill" || f.next || f.moves.get(0).t!==t)throw Error("Grill stopped early");
+      }
+      f.draw(721+105);
+      if(f.next!==22)throw Error("Grill did not end");
+    });
     await scene("splash","rainy",17,0,5);
     await shoot("puddles");
     await scene("leaves","partlycloudy",10,0,9);

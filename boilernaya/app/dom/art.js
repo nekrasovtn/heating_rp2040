@@ -249,6 +249,9 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <linearGradient id="plaster" x2=".95" y2=".2"><stop stop-color="${night?"#a5aac3":"#fff7e6"}"/><stop offset="1" stop-color="${night?"#707996":"#e6d7c6"}"/></linearGradient>
       <linearGradient id="concrete" x2=".1" y2="1"><stop stop-color="${night?"#252b46":"#625e5e"}"/><stop offset="1" stop-color="${night?"#515872":"#bbb0a1"}"/></linearGradient>
       <linearGradient id="beam" x2="0" y2="1"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffd59a" stop-opacity="0"/></linearGradient>
+      <linearGradient id="terrace" x2="0" y2="1"><stop stop-color="${night?"#171b33":"#433e40"}"/><stop offset="1" stop-color="${night?"#404562":"#89807b"}"/></linearGradient>
+      <linearGradient id="soffit" x2=".22" y2="1"><stop stop-color="${night?"#484862":"#91887f"}"/><stop offset="1" stop-color="${night?"#202239":"#50494a"}"/></linearGradient>
+      <linearGradient id="portico" x2="0" y2="1"><stop stop-color="#181422" stop-opacity=".68"/><stop offset=".42" stop-color="#201e2b" stop-opacity=".17"/><stop offset="1" stop-color="#201e2b" stop-opacity="0"/></linearGradient>
       <pattern id="wood" width="7" height="8" patternUnits="userSpaceOnUse"><rect width="7" height="8" fill="${night?"#80503d":"#bf8354"}"/><path d="M1 0V8" stroke="#674638" stroke-width="2"/><path d="M3 0V8" stroke="#ffca87" opacity=".6"/></pattern>
     </defs>
     <rect y="-48" width="720" height="49" fill="${sky[0]}"/>
@@ -282,14 +285,21 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <path d="M268 165 398 127V277L268 248Z" fill="url(#concrete)"/>
       <path d="M268 166 398 128V277L268 248Z" fill="#223144" opacity=".26"/>
       <path d="M283 177 303 173V222L283 220ZM316 171 335 166V225L316 223Z" fill="url(#glass)" stroke="#19282d" stroke-width="4"/>
-      <path d="M342 145 417 125V277L342 265Z" fill="url(#wood)"/>
-      <path d="M342 145 417 125V277L342 265Z" fill="#493037" opacity=".22"/>
-      <path d="M402 123 674 151V256L402 277Z" fill="url(#concrete)"/>
-      <path d="M414 145 455 154V270L414 275ZM482 158 517 158V267L482 270Z" fill="url(#wood)"/>
+      <path d="M342 145 369 138V270L342 265Z" fill="url(#wood)"/>
+      <path d="M342 145 369 138V270L342 265Z" fill="#493037" opacity=".29"/>
+      <path d="M369 157 382 159V271L369 270Z" fill="url(#terrace)"/>
+      <path d="M369 157 382 159V271L369 270Z" fill="#171c26" opacity=".39"/>
+      <path d="M379 131 674 151V256L379 272Z" fill="url(#concrete)"/>
+      <!-- Back wall of the porch sits behind the post, window and door on one plane. -->
+      <path d="M379 150 548 160V263L379 272Z" fill="url(#terrace)"/>
+      <path d="M379 150 429 155V268L379 272Z" fill="#18202c" opacity=".31"/>
+      <path d="M482 155 516 157V264L482 266Z" fill="url(#wood)"/>
       <path d="M457 177 479 178V229H457Z" fill="url(#glass)" stroke="#1b292d" stroke-width="5"/>
-      <path d="M517 189H542V264L517 266Z" fill="#182632"/><path d="M521 193V263L532 262V193Z" fill="#35414b"/>
-      <path d="M526 222V240" stroke="#f6dbac" stroke-width="2.5"/>
-      <path d="M417 147 565 159 547 218 436 178Z" fill="#201e2b" opacity=".21"/>
+      <path d="M516 187 543 188V264L516 265Z" fill="#101b24"/>
+      <path d="M519 190 541 191V263L519 264Z" fill="#1e2732"/>
+      <path d="M528 197H533V251H528Z" fill="${lit?"#dcb687":"#68717a"}"/>
+      <path d="M521 221V237" stroke="#f6dbac" stroke-width="2"/>
+      <path d="M379 150 548 160V263L379 272Z" fill="url(#portico)"/>
       <path d="M546 159 586 164V265L546 268Z" fill="url(#plaster)"/>
       <path d="M546 158 586 159V180L546 203Z" fill="#554f55" opacity=".32"/>
       <path d="M585 163 676 168V256L585 262Z" fill="url(#glass)"/>
@@ -305,16 +315,24 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <path d="M658 139 678 141V260L658 262Z" fill="url(#plaster)"/>
       <path d="M650 145 658 139V262L650 257Z" fill="${night?"#4e5471":"#a69b90"}"/>
       <path d="M330 117 417 94V135L330 155Z" fill="${night?"#565f7a":"#d2c8bc"}"/>
-      <path d="M330 155 417 135 567 151 545 174 438 166Z" fill="#383339"/>
+      <path d="M330 155 417 135 565 151 546 171 378 160Z" fill="url(#soffit)"/>
       <path d="M417 94 565 114V151L417 135Z" fill="url(#plaster)"/>
       <path d="M332 154V264L342 266V156Z" fill="url(#plaster)"/>
-      <path d="M415 135 437 164V269L415 277Z" fill="url(#wood)"/>
-      <path d="M415 135 437 164V269L415 277Z" fill="#30202a" opacity=".42"/>
+      <path d="M417 135 565 151 562 154 415 138 334 156 330 155Z" fill="#413c42" opacity=".5"/>
       <path d="M260 145 330 128M330 117 417 94 565 114M565 134 697 148" stroke="${roof?"#f6fcff":"#ffe6c0"}" stroke-width="${2+roof*17}" stroke-linejoin="round" fill="none"/>
-      <path d="M413 269 545 261 554 268 405 280Z" fill="#d2c7ba"/>
-      <path d="M405 280 554 268V277L405 290Z" fill="#716b68"/>
-      <path d="M441 287 532 279 436 338H256Z" fill="${night?"#76707c":"#d4c6b7"}"/>
-      <path d="M417 294 518 286M366 307 489 299M310 323 461 317M488 284 349 337" stroke="#615657" opacity=".44" stroke-width="2"/>
+      <!-- The slab projects beyond both walls. The timber pier is set in
+           from the edge of the canopy, leaving the full roof corner visible. -->
+      <path d="M371 271 546 262 562 270 404 282Z" fill="${night?"#817776":"#c5b7a7"}"/>
+      <path d="M371 271 443 268 416 281 404 282Z" fill="#3c363d" opacity=".39"/>
+      <path d="M371 271 404 282V292L371 281Z" fill="${night?"#323246":"#625c59"}"/>
+      <path d="M404 282 562 270V280L404 292Z" fill="${night?"#56536a":"#887e74"}"/>
+      <path d="M404 282 562 270" stroke="${night?"#978983":"#ece1cf"}" stroke-width="1.8"/>
+      <path d="M382 156 402 146 425 148V276L402 278 382 272Z" fill="url(#wood)"/>
+      <path d="M382 156 402 146V278L382 272Z" fill="#32252a" opacity=".38"/>
+      <path d="M382 156 402 146 425 148V276L402 278 382 272Z" fill="url(#portico)"/>
+      <path d="M382 269 402 275 425 273V277L402 279 382 273Z" fill="#524b49"/>
+      <path d="M441 289 532 282 436 338H256Z" fill="${night?"#76707c":"#d4c6b7"}"/>
+      <path d="M417 295 520 289M366 309 497 302M310 324 465 321M488 286 349 337" stroke="#615657" opacity=".44" stroke-width="2"/>
       <g class="windows" opacity="${lit?1:0}">
         <path d="M563 207 545 265H585Z" fill="url(#beam)"/><path d="M563 201 548 171H581Z" fill="url(#beam)"/>
         <ellipse cx="474" cy="152" rx="6" ry="2" fill="#ffe5ab"/>

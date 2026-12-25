@@ -1,5 +1,16 @@
 // The canvas covers only the lower front of the villa, in the same 720 × 338
 // coordinates as the SVG. Figures are decorative, independent of HA presence.
+// Durations include the walk out and back. Keep the longest outing well
+// inside the shortest gap (302 s) so the next start never moves.
+const outingSeconds={
+  clear:34,photo:36,birds:40,rain:42,tea:45,snowballs:46,ball:48,
+  water:50,rake:51,sculpt:54,lantern:55,lawn:58,scope:46,grill:105,dinner:120
+};
+// Smooth approach, optional pause, smooth release.
+function gestureAt(t,a,b,r=1){
+  const smooth=u=>{u=clamp(u,0,1);return u*u*(3-2*u);};
+  return smooth((t-a)/r)*smooth((b-t)/r);
+}
 class GardenFamily {
   constructor(canvas,run){
     this.run=run;
@@ -100,7 +111,7 @@ class GardenFamily {
     clearTimeout(this.sleep);
     this.sleep=this.frame=this.last=0;
     if(!this.visible || document.hidden || !this.canvas.isConnected || !this.activity)return;
-    if(this.still || this.motion.matches || !this.count || this.activity==="rest")this.draw(84);
+    if(this.still || this.motion.matches || !this.count || this.activity==="rest")this.draw(0,0,true);
     else{
       if(this.run.start==null)this.begin();
       this.frame=requestAnimationFrame(this.tick);
@@ -169,13 +180,17 @@ class GardenFamily {
       const f=(phase+(side===1?.5:0))%1,u=(f-.5)*2;
       const swing=f>.5?Math.sin(u*Math.PI):0;
       const offset=f<=.5?.25-f:-.25+.5*u-Math.sin(u*2*Math.PI)*.145;
-      const foot=mix(side*4,face*offset*stride+side*2*(1-Math.abs(face)),walk)+(side<0?kick*14*face:0);
+      let foot=mix(side*4,face*offset*stride+side*2*(1-Math.abs(face)),walk)+(side<0?kick*14*face:0);
+      const sit=pose.seat||0;
+      foot=mix(foot,face*(12+side*2),sit);
       const lift=walk*swing*swing*7+Math.min(1,jump/15)*(side>0?4:8)+(side<0?kick*6:0);
       const hx=side*3,hy=-hips,fy=-3-lift;
       const bend=Math.sqrt(Math.max(0,10.2**2-((foot-hx)**2+(fy-hy)**2)/4));
       const length=Math.hypot(foot-hx,fy-hy)||1;
       const knee=face*bend*.87/length;
-      this.stroke(side===1?"#253047":"#374860",6.5,hx,hy,(hx+foot)/2+(fy-hy)*knee,(hy+fy)/2-(foot-hx)*knee,foot,fy);
+      const kx=mix((hx+foot)/2+(fy-hy)*knee,face*12+side*2,sit);
+      const ky=mix((hy+fy)/2-(foot-hx)*knee,hy+1,sit);
+      this.stroke(side===1?"#253047":"#374860",6.5,hx,hy,kx,ky,foot,fy);
       this.stroke(boot,5.5,foot-face,fy,foot+face*4,fy+walk*swing);
     }
     const sx=face*(lean*21+cross*3),sy=-hips-18+lean*5;
@@ -323,7 +338,7 @@ class GardenFamily {
     c.save();c.beginPath();
     if(pane===0)c.rect(459.5,181,17,45.5);
     else if(pane===1){
-      c.rect(588,180,21,76);c.rect(615,181,28,72);c.rect(649,182,7,70);
+      c.rect(588,180,21,76);c.rect(615,181,28,72);
     }else{
       c.rect(285,179,16,39);c.rect(318,173,15,48);
     }
@@ -441,7 +456,8 @@ class GardenFamily {
     if(this.activity==="evening"){
       const n=this.count-this.children;
       const pair=Array.from({length:Math.min(2,n)},(_,i)=>({id:(visit+i)%n,kid:false}));
-      const story=this.clear && visit%2===0?"scope":this.grill && visit%4===3?"grill":"lantern";
+      const story=pair.length===2 && visit%4===0?"dinner":
+        this.clear && visit%2===0?"scope":this.grill && visit%4===3?"grill":"lantern";
       return this.plan={key,cast:pair,story,group:pair.length};
     }
     const mode=[0,1,2,1,2,0,2,0,1][visit%9];
@@ -522,7 +538,98 @@ class GardenFamily {
     this.stroke("#fff7be",6,x,y+15,x,y+20);
     for(const dy of [9,26])this.stroke("#473546",4,x-8,y+dy,x+8,y+dy);
   }
-  barbecue(t,flip,serve){
+  // Evening furniture is drawn behind the couple. Glasses are drawn after
+  // their hands, sharing the same stem coordinates as the arm targets.
+  supperTable(t){
+    const c=this.c;
+    c.save();c.translate(406,287);
+    this.oval(0,30,65,7,"#131a295e");
+    for(const d of [-1,1]){
+      const x=d*39;
+      for(const k of [-8,8])this.stroke("#2a2736",3,x+k,15,x+k*1.3,30);
+      this.stroke("#754734",5,x+10*d,13,x+14*d,-13);
+      this.stroke("#c07c50",2,x+10*d,13,x+14*d,-13);
+      this.stroke("#724332",6,x-10,15,x+10,15);
+      this.stroke("#e39b69",2,x-10,13,x+10,13);
+    }
+    this.stroke("#332637",7,0,9,0,29);
+    this.stroke("#744839",4,-16,30,16,30);
+    c.fillStyle="#982e4b";c.beginPath();c.moveTo(-29,0);c.lineTo(29,0);
+    c.lineTo(31,13);c.quadraticCurveTo(23,18,16,12);
+    c.quadraticCurveTo(0,23,-16,12);c.quadraticCurveTo(-23,18,-31,13);c.fill();
+    this.oval(0,0,30,6,"#ecad91");
+    this.oval(0,-1,29,5,"#ffd7af");
+    // Green champagne bottle with gold foil and a cream label.
+    this.stroke("#193d36",7,12,-16,12,-5);
+    this.stroke("#173831",3.8,12,-23,12,-15);
+    this.stroke("#ffd477",4,12,-24,12,-21);
+    this.stroke("#fff0b0",6,12,-10,12,-8);
+    this.oval(12,-10,1.6,1.7,"#bc5a41");
+    for(const [x,h] of [[-7,14],[1,19]]){
+      const a=t*7+x;
+      const flame=h+6+.6*Math.sin(a)+.33*Math.sin(a*2.35);
+      this.glow(x,-flame,32,.56+.07*Math.sin(a));
+      this.stroke("#a96232",5,x-2,-3,x+2,-3);
+      this.stroke("#fff1cc",3.8,x,-5,x,-h);
+      this.stroke("#ff9d39",3,x,-h-3,x+.8*Math.sin(a),-flame-1);
+      this.oval(x,-h-4,1.4,2.2,"#fffde2");
+    }
+    c.restore();
+  }
+  flute(t,x,y,tilt){
+    const c=this.c;
+    c.save();c.translate(x,y);c.rotate(tilt);
+    this.stroke("#e7f8ff",1.3,0,4,0,-4);
+    this.stroke("#e7f8ff",1.5,-3,4,3,4);
+    c.beginPath();c.moveTo(-3.7,-13);c.lineTo(-2.8,-6);
+    c.quadraticCurveTo(0,0,2.8,-6);c.lineTo(3.7,-13);c.closePath();
+    c.fillStyle="#ffe9ad77";c.fill();
+    c.strokeStyle="#fff6ec";c.lineWidth=1.2;c.stroke();
+    this.oval(0,-8,2.4,3.8,"#f8ba41");
+    for(let i=0;i<3;i++)this.oval(i-1,-5-(t*4+i*2)%6,.58,.72,"#fff9ce");
+    c.restore();
+  }
+  dinner(t,crew,equipment){
+    const hold=(a,b,r)=>gestureAt(t,a,b,r);
+    const toast=hold(11,17,1.65)+hold(93,99,1.65);
+    const reach=hold(12.4,15.2,1.12)+hold(94.4,97.2,1.12);
+    const together=hold(54,63,2);
+    equipment(()=>this.supperTable(t));
+    const glasses=[];
+    for(const [i,p] of crew.entries()){
+      const d=i?-1:1;
+      const sit=hold(7.5+i*.82,105-i*.87,1.35);
+      const sip=hold(16+i*.7,21+i*.7,1.6)+hold(i?37:41,i?42:46,1.6)+
+        hold(i?78:73,i?83:78,1.6)+hold(98+i*.6,103+i*.6,1.6);
+      const lift=Math.max(toast,sip);
+      const speaking=hold(i?22:30,i?30:37)+hold(i?46:63,i?53:72)+hold(i?83:88,i?88:93);
+      const nod=hold(i?33:26,i?36:29)+hold(i?68:50,i?71:53)+hold(i?89:85,i?92:87);
+      const gesture=speaking*(.48+.36*Math.sin(2.6*t)+.13*Math.sin(4.3*t));
+      const lean=.4*reach+.28*together+.08*speaking;
+      const x=406-d*(40-3*reach-5*together);
+      const hx=406-d*(21-13.8*reach-5*sip);
+      const hy=281-12*lift-5*reach+(2.6+1.4*i)*sip;
+      const grip=hold(9.8,22.7,1)+hold(i?35.8:39.8,i?43:47,1)+hold(i?76.8:71.8,i?84:79,1)+hold(91.8,104,1);
+      const talkX=x+d*(14+5*gesture),talkY=293-21*gesture;
+      p.x=x;p.y=317;p.face=d;p.gesture=sip?"sip":reach?"toast":"talk";
+      p.pose={seat:sit,crouch:5*sit,bend:lean,
+        pitch:-.24*sip-.32*reach+.17*nod*Math.sin(t*5)+.1*gesture-.11*together,
+        hand:[talkX+(hx-talkX)*grip+(406-talkX)*together,
+          talkY+(hy-talkY)*grip+(289-talkY)*together,sit],
+        farHand:[x+d*15,285-7*gesture,sit]};
+      const glass=[hx,hy,d*(.25*reach-.81*sip)];
+      if(grip)glasses.push(glass);
+      else equipment(()=>this.flute(t,...glass));
+    }
+    return ()=>equipment(()=>{
+      for(const glass of glasses)this.flute(t,...glass);
+      this.heart(406,243,(t-55)/6);
+      this.heart(406,244,(t-95)/4);
+    });
+  }
+  barbecue(t,flip,serve,done){
+    const cooked=clamp((t-11)/61,0,1);
+    const heatLevel=1-.7*done;
     const c=this.c;
     c.save();c.translate(388,313);
     this.oval(0,0,45,6,"#18263166");
@@ -532,15 +639,15 @@ class GardenFamily {
       this.oval(i*24,-2,4,3,"#172a38");
     }
     this.stroke("#354957",4,-22,-9,22,-9);
-    this.glow(0,-37,43,.38+.1*Math.sin(7*t));
+    this.glow(0,-37,43,heatLevel*(.38+.1*Math.sin(7*t)));
     c.fillStyle="#2a3545";c.fillRect(-32,-37,64,17);
     this.stroke("#101f32",5,-33,-37,33,-37);
     for(let i=0;i<7;i++){
       const x=-25+8*i;
       this.oval(x,-25,2,2,i%2?"#ff8b38":"#ea5531");
       const heat=(t*1.35+i*.47)%1;
-      this.oval(x,-35-4*heat,4,4+heat*3,"#ff7629");
-      this.oval(x,-37,2,2+heat*4,"#ffd252");
+      this.oval(x,-35-4*heat,4,heatLevel*(4+heat*3),"#ff7629");
+      this.oval(x,-37,2,heatLevel*(2+heat*4),"#ffd252");
     }
     // The nearest skewer rolls and rises with the cook's hand.
     for(let i=0;i<3;i++){
@@ -549,13 +656,15 @@ class GardenFamily {
       this.stroke("#c9d2d7",2.4,-35,y,36,y);
       this.stroke("#914f2f",4,-42,y,-30,y);
       for(let j=0;j<5;j++){
-        this.oval(-20+j*10,y,5,4,j%2?"#f19845":"#b94b2c");
+        this.oval(-20+j*10,y,5,4,j%2?"#f19845":"#e87462");
+        c.save();c.globalAlpha*=cooked;
+        this.oval(-20+j*10,y,5,4,j%2?"#cb6231":"#873623");c.restore();
         this.oval(-21+j*10,y-2+4*turn,3,1.5,j%2?"#f7d064":"#723c29");
       }
     }
     for(let j=0;j<4;j++){
       const life=(t*.42+j*.25)%1,dx=Math.sin(t+j)*8+life*(7+this.wind);
-      c.save();c.globalAlpha*=.38*Math.sin(life*Math.PI);
+      c.save();c.globalAlpha*=.38*heatLevel*Math.sin(life*Math.PI);
       this.oval(dx-12+j*6,-52-56*life,4+life*9,6+life*8,"#fdf6e3");c.restore();
     }
     if(serve>0){
@@ -563,17 +672,32 @@ class GardenFamily {
       for(const side of [-1,1])this.stroke("#473546",3,x+side*9,y+3,x+side*12,-1);
       this.stroke("#98633d",5,x-17,y+4,x+17,y+4);
       this.oval(x,y,16,5,"#eef1e6");
-      for(let i=0;i<3;i++)this.oval(x-8+i*8,y-4,5,3,i===1?"#87b64a":"#be5838");
+      this.oval(x-6,y-3,6,2.7,"#87b64a");
+      this.oval(x+4,y-3,5,2,"#f39351");
+      for(let i=0;i<3;i++){
+        const u=clamp(done*3-i,0,1);
+        if(u>0)this.oval(x-8+i*8,y-4-u*3,5*u,3*u,"#943d28");
+      }
     }
     c.restore();
   }
-  yard(t,visit){
-    const {cast,story,group,build}=this.outing(visit);
+  duration(plan){
+    // Leave the last resident a few seconds to do something before returning.
+    return Math.max(outingSeconds[plan.story],plan.group>3?41:0);
+  }
+  yard(elapsed,visit,plan){
+    const {cast,story,group,build}=plan;
+    const seconds=this.duration(plan);
+    this.time=elapsed;
+    // Map only the central span onto the shared blocking. Walks, hand
+    // movements, cooking and conversation use their own real-time cues.
+    const t=elapsed<8?elapsed:elapsed>=seconds-14?46+elapsed-seconds:
+      8+(elapsed-8)*24/(seconds-22);
     this.cast=cast;
     const arrive=(a,b)=>clamp((t-a)/(b-a),0,1);
     const ease=(a,b)=>{const u=arrive(a,b);return u*u*(3-2*u);};
     const pulse=(a,b)=>ease(a,a+.6)-ease(b-.6,b);
-    const beat=(1-Math.cos(t*2.15))*.5;
+    const beat=(1-Math.cos(elapsed*2.15))*.5;
     const busy=t>=9 && t<32;
     const partner=cast[2]?2:cast[1]?1:0;
     const playful=cast[2]?.kid;
@@ -589,7 +713,7 @@ class GardenFamily {
       const cycle=(t+i*2.7)%7;
       const skipping=actor.kid && t>8+i && t<26;
       const gesture=skipping?"skip":(i+visit)%2?"photo":"tea";
-      const jump=skipping?Math.max(0,Math.sin((t-i)*4))*13:0;
+      const jump=skipping?Math.max(0,Math.sin((elapsed-i)*4))*13:0;
       crew[i]={x,y:[300,298,321,323,314,295][i],face,gesture,jump,beat:pulse(t-cycle+1,t-cycle+4)};
     }
     const first=crew[0],second=crew[1],third=crew[2],mate=crew[partner];
@@ -598,7 +722,10 @@ class GardenFamily {
     const equipment=draw=>{
       c.save();c.globalAlpha=ease(0,.8)-ease(40,44);draw();c.restore();
     };
-    if(story==="scope"){
+    let foreground;
+    if(story==="dinner"){
+      foreground=this.dinner(elapsed,crew,equipment);
+    }else if(story==="scope"){
       // Take turns at the eyepiece. The first observer steps behind the
       // second on the way round, then they meet on the path back.
       const tilt=ease(8.7,10.6)-ease(13,14.4)+.48*(ease(21,22.3)-ease(24,25.4));
@@ -649,25 +776,39 @@ class GardenFamily {
         this.oval(fx,fy,2*light,2*light,"#fff9a6");
       }
     }else if(story==="grill"){
-      const flip=pulse(10,12.7)+pulse(16.8,18.6)+pulse(22.5,25);
-      const turn=ease(8,9.3)-ease(13.1,14.3)+ease(15.1,16.4)-ease(19,20.2)+ease(21,22.2)-ease(25.3,26.4);
+      const u=elapsed;
+      const hold=(a,b,r)=>gestureAt(u,a,b,r);
+      // Turn the skewers in uneven batches, step back from the heat, then
+      // serve. Smoke, charcoal and the colour of the food use elapsed time.
+      let turn=0,flip=0;
+      for(const at of [10,17,28,36,49,61,68,78,84]){
+        turn+=hold(at-2,at+3.8,1.3);
+        flip+=hold(at,at+2.2,.9);
+      }
       const serve=second && !cast[1].kid;
-      equipment(()=>this.barbecue(t,flip,serve));
-      work(first,315+10*turn,1,"grill");
+      const ready=clamp((u-78)/9,0,1);
+      const rest=hold(21,25)+hold(40,46)+hold(53,58)+hold(72,76);
+      equipment(()=>this.barbecue(u,flip,serve,ready));
+      work(first,315+10*turn-16*rest,1,"grill");
       first.y=313;
-      first.pose={pitch:.22*turn,bend:.2*turn,crouch:2*turn,
+      first.pose={pitch:.22*turn-.1*rest,bend:.2*turn,crouch:2*turn,
         hand:[346,275-flip*10,turn],farHand:[342,269,.6*turn]};
+      if(rest)first.pose.hand=[first.x+14,254,rest];
       if(serve){
-        const offer=ease(11,13)-ease(15.5,17)+ease(23,25)-ease(27.5,29);
+        const offer=hold(11,17,2)+hold(31,37,2)+hold(57,63,2)+hold(76,90,2);
+        const wave=hold(9,11,.6)+hold(20,23)+hold(42,45)+hold(70,73);
         work(second,504-32*offer,-1,"serve");
         second.y=315;
-        second.pose={bend:.27*offer,pitch:.3*offer,hand:[453,273,offer],
-          farHand:[480,250,pulse(9,11)+pulse(18,21)]};
+        second.pose={bend:.27*offer,pitch:.3*offer,hand:[453,273-8*ready,offer],
+          farHand:[480,250,wave]};
       }
       if(third){
-        const skip=ease(11,15)-ease(21,25);
-        work(third,553+53*skip,t>=11 && t<18?1:-1,playful?"skip":"photo",pulse(16,20));
-        if(playful)third.jump=14*Math.max(0,Math.sin((t-2)*4))*pulse(9,27);
+        const skip=hold(11,26,5)+hold(43,60,6)+hold(68,79,5);
+        const play=hold(12,23)+hold(44,57)+hold(69,78);
+        const wave=hold(29,34)+hold(60,64)+hold(82,88);
+        const right=u>11 && u<18 || u>43 && u<51 || u>68 && u<73;
+        work(third,553+53*skip,right?1:-1,playful?(play?"skip":wave?"wave":"watch"):"photo",wave);
+        if(playful)third.jump=14*Math.max(0,Math.sin((u-2)*4))*play;
       }
       if(crew[5])work(crew[5],186,1,"tea",pulse(16,20));
     }else if(story==="clear"){
@@ -675,7 +816,7 @@ class GardenFamily {
       work(first,x,-1,"dig");
       if(t>9)this.stroke("#c3ac96",9,x-26,301,442,298);
       if(busy && (packed || !third || t<25 || t>27))for(let j=0;j<10;j++){
-        const f=(t*2.15/(2*Math.PI)+.02-j*.011)%1;
+        const f=(elapsed*2.15/(2*Math.PI)+.02-j*.011)%1;
         if(f>.53)continue;
         const u=f/.53;
         this.oval(x-39-u*(49+2*j),268-140*u*(1-u)+30*u+j%3*3,2+j%3,2,"#fff");
@@ -849,26 +990,29 @@ class GardenFamily {
       if(!actor)continue;
       let {x:goal,y,gesture,face,jump,beat:rhythm,pose}=crew[i];
       const start=[1,3.2,5.2,7.3,9.3,11.3][i];
-      const end=group===1?33:[34,36.3,32,30,28,26][i];
       const duration=clamp(Math.abs(goal-529)/46+1.3,2.1,5.2);
+      const leave=story==="dinner"?(i?33:36):group===1?33:[34,36.3,32,30,28,26][i];
+      const end=Math.max(start+duration+1,seconds-46+leave);
+      const travelTime=at=>clamp((elapsed-at)/duration,0,1);
       // Step off the porch before turning along the path. Accelerate
       // over the first stride and slow down again over the last one.
       const travel=u=>u<.2?u*u/.32:u>.8?1-(1-u)**2/.32:(u-.1)/.8;
-      const out=travel(arrive(start,start+duration)),back=travel(arrive(end,end+duration));
+      const out=travel(travelTime(start)),back=travel(travelTime(end));
       const fraction=out-back;
       const strolling=out<1 || back>0;
       const path=clamp((fraction-.1)/.9,0,1);
       const step=clamp(fraction/.22,0,1);
       const px=529+(goal-529)*path;
-      const py=265+16*step*step*(3-2*step)+(y-281)*path+Math.sin(path*Math.PI)*6;
+      const around=(story==="dinner" || story==="grill") && !i;
+      const py=265+16*step*step*(3-2*step)+(y-281)*path+Math.sin(path*Math.PI)*(around?22:6);
       if(strolling){
         face=(goal<529?-1:1)*(back>0?-1:1);
         gesture="";
         pose={pitch:.22*(1-step)};
-      }else if(t<7.5 || t>end-.5)gesture=actor.kid?"wave":"";
+      }else if(elapsed<7.5 || elapsed>end-.5)gesture=actor.kid?"wave":"";
       if(strolling || t<8)jump=0;
-      const door=ease(start-.65,start+.16)-ease(end+duration-.35,end+duration+.42);
-      if(t<start && i<3)this.room(i,t-start+[.91,2,2.6][i],visit,true);
+      const door=gestureAt(elapsed,start-.65,end+duration+.42,.8);
+      if(elapsed<start && i<3)this.room(i,elapsed-start+[.91,2,2.6][i],visit,true);
       poses.push({i,px,py,face,gesture,fraction,door,actor,jump,rhythm,pose});
     }
     const aperture=Math.max(...poses.map(p=>Math.max(0,p.door-Math.min(1,p.fraction*3))));
@@ -896,6 +1040,7 @@ class GardenFamily {
       }
       this.c.restore();
     }
+    foreground?.();
   }
   residents(visit){
     // Up to six figures fit the mobile scene. Alternate larger households.
@@ -911,7 +1056,7 @@ class GardenFamily {
     if(firstKid>0 && firstKid!==2)[group[2],group[firstKid]]=[group[firstKid],group[2]];
     return group;
   }
-  draw(t,offset=0){
+  draw(t,offset=0,still=false){
     const c=this.c;
     c.setTransform(2,0,0,2,-320,-292);
     c.clearRect(160,146,560,192);
@@ -922,7 +1067,7 @@ class GardenFamily {
       const size=Math.sqrt(Math.min(1,this.depth/this.garden.snowman));
       this.snowman(580,310,1,size);
     }
-    if(!this.count || this.activity==="rest")return;
+    if(still || !this.count || this.activity==="rest")return;
     // Three outings per 18 minutes with different breaks. During the gaps,
     // a single silhouette sometimes crosses a window. No idle animation loop.
     const cycle=t%1080;
@@ -930,12 +1075,14 @@ class GardenFamily {
     const visit=Math.floor(t/1080)*3+index+offset;
     const local=cycle-[0,302,721][index];
     const end=[302,419,359][index];
-    const windows=[0,104+visit%31,221+visit%41];
     const outside=this.activity!=="inside";
-    if(outside && local<46){
-      this.yard(local,visit);
+    const plan=outside?this.outing(visit):null;
+    const duration=plan?this.duration(plan):0;
+    if(local<duration){
+      this.yard(local,visit,plan);
       return;
     }
+    const windows=[0,Math.max(duration+22,104+visit%31),221+visit%41];
     for(const [j,start] of windows.entries()){
       if(outside && !j)continue;
       if(local<start){this.next=start-local;return;}
