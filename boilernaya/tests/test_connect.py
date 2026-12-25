@@ -234,6 +234,22 @@ class NetworkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(sent[0]["author_key"], sent[1]["author_key"])
         self.assertNotIn("first-person",str(sent))
 
+    async def test_phone_key_does_not_expose_home_or_user(self):
+        manager = self.manager
+        manager._state.update(enabled=True, access_token="technical")
+        manager._request = mock.AsyncMock(return_value={"token":"phone", "until":100})
+        with self.assertRaises(connect.ConnectError):
+            await manager.register_phone("", "1"*32)
+        with self.assertRaises(connect.ConnectError):
+            await manager.register_phone("alice", "bad")
+        result = await manager.register_phone("alice", "1"*32)
+        await manager.support("alice")
+        phone, support = manager._request.await_args_list
+        self.assertEqual(phone.args[2]["author_key"], support.args[2]["author_key"])
+        self.assertNotIn("alice", str(phone.args[2]))
+        self.assertNotIn("technical", str(result))
+        self.assertEqual(result["token"], "phone")
+
     async def test_response_may_be_fragmented(self):
         async def chunks(size):
             yield b'{"ok":'

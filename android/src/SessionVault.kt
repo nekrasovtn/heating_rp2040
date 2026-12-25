@@ -15,7 +15,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** One slot per origin and Connect home. A document can only update its own slot. */
-class SessionVault(context:Context, private val origin:String, homeId:String) {
+class SessionVault(private val context:Context, private val origin:String, homeId:String) {
     private val prefs=context.getSharedPreferences("home",Context.MODE_PRIVATE)
     private val slot="session:$origin:$homeId"
     private var port: WebMessagePort?=null
@@ -28,7 +28,7 @@ class SessionVault(context:Context, private val origin:String, homeId:String) {
                 .setKeySize(256).build())
         }.generateKey()
     }
-    private fun read():String {
+    internal fun read(slot:String=this.slot):String {
         val packed=prefs.getString(slot,null)?:return ""
         return runCatching {
             val bytes=Base64.decode(packed,Base64.NO_WRAP)
@@ -38,7 +38,7 @@ class SessionVault(context:Context, private val origin:String, homeId:String) {
             String(cipher.doFinal(bytes,12,bytes.size-12),Charsets.UTF_8)
         }.getOrDefault("")
     }
-    private fun save(value:String) {
+    internal fun save(value:String,slot:String=this.slot) {
         if(value.isEmpty()){
             prefs.edit().remove(slot).apply()
             return
@@ -61,9 +61,36 @@ class SessionVault(context:Context, private val origin:String, homeId:String) {
                 if(port!==pair[0] || current!=prefs.getString(slot,null))return
                 val raw=msg.data?:return
                 if(raw.length>65536)return
+                if(raw.startsWith("dom-mail:")){
+                    val host=context as? HomeActivity?:return
+                    val req=runCatching { org.json.JSONObject(raw.substring(9)) }.getOrNull()?:return
+                    fun respond(ok:Boolean){
+                        if(port===pair[0])sender.postMessage(WebMessage(ConnectJob.status(host)
+                            .put("ok",ok).put("id",req.optInt("id")).toString()))
+                    }
+                    if(req.optString("action")=="permission"){
+                        host.mailPermission { respond(it) }
+                        return
+                    }
+                    respond(runCatching {
+                        when(req.getString("action")){
+                            "enable" -> ConnectJob.bind(host,req.getJSONObject("data"))
+                            "disable" -> ConnectJob.clear(host)
+                            "status" -> Unit
+                            else -> error("action")
+                        }
+                    }.isSuccess)
+                    return
+                }
+                if(raw.isEmpty())ConnectJob.clear(context)
                 if(runCatching{save(raw)}.isSuccess)current=prefs.getString(slot,null)
             }
         })
+        if(ConnectJob.enabled(context))web.evaluateJavascript("window.domDirectMail=true",null)
+        if(context is HomeActivity && context.intent?.action==ConnectJob.OPEN){
+            web.evaluateJavascript("window.domOpenSupport=true",null)
+            context.intent.action=null
+        }
         web.postWebMessage(WebMessage("dom-session:"+read(),arrayOf(pair[1])),Uri.parse(origin))
     }
 }

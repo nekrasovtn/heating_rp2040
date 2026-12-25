@@ -318,3 +318,39 @@ async def test_reduced_limit_and_renewed_year(messaging):
     assert len((await api(1)).json()["messages"]) == 1
     assert (await post("notices/settings", sender="Тест", promo_limit=0)).status_code == 303
     assert not (await api(1)).json()["messages"]
+
+
+async def test_mobile_delivery_is_private_and_service_only(messaging):
+    client, post, pool, homes, api, draft = messaging
+
+    async def enroll(i, key):
+        return (await api(i, "mobile", author_key=key * 64, installation=key * 32)).json()["token"]
+
+    async def read(token, action="inbox"):
+        return await client.post(
+            "https://localhost/connect/api/v1/mobile/" + action, headers={"Authorization": "Bearer " + token}
+        )
+
+    one, two, other = await enroll(0, "1"), await enroll(0, "2"), await enroll(1, "1")
+    assert (await read(homes[0]["access_token"])).status_code == 401
+    await api(0, consent=True, sender="Тест")
+    for pending in [await draft(), await draft("important", "year", "Сервис")]:
+        assert (await post(pending + "/send", confirmed="on")).status_code == 303
+    ids = [m["id"] for m in (await api(0)).json()["messages"]]
+    assert len(ids) == 2
+    await api(0, ack=ids)
+    number = (await api(0, "support", author_key="1" * 64, kind="question", text="Личный вопрос")).json()[
+        "requests"
+    ][0]["id"]
+    await post(f"support/{number}", action="answered", state="open", answer="Ответ")
+    result = (await read(one)).json()
+    assert [m["title"] for m in result["messages"]] == ["Сервис"]
+    assert result["answers"] == [number] and "Ответ" not in str(result)
+    assert (await read(two)).json()["answers"] == []
+    assert (await read(other)).json() == {"messages": [], "answers": []}
+    rotated = await enroll(0, "1")
+    assert (await read(one)).status_code == 401
+    assert (await read(rotated, "disconnect")).status_code == 200
+    assert (await read(rotated)).status_code == 401
+    await pool.execute("UPDATE notice_phones SET expires_at=now()")
+    assert (await read(two)).status_code == 401

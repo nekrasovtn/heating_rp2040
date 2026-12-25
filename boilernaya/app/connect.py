@@ -564,12 +564,26 @@ class ConnectManager:
                 raise ConnectError("Настройку акций меняет владелец Home Assistant.", 403)
         return user_id
 
-    async def support(self, user_id: str, kind=None, text="") -> dict:
+    async def _mail_account(self, user_id: str):
         user_id = await self._check_author(user_id)
         state = self._state
         if not state.get("enabled"):
             raise ConnectError("Сначала подключите Connect.")
         key = hmac.new(state["access_token"].encode(), ("support:" + user_id).encode(), hashlib.sha256).hexdigest()
+        return state, key
+
+    async def register_phone(self, user_id: str, installation: str) -> dict:
+        state, key = await self._mail_account(user_id)
+        if not isinstance(installation, str) or not re.fullmatch("[0-9a-f]{32}", installation):
+            raise ConnectError("Неверный идентификатор приложения.")
+        result = await self._request(state["origin"], "/connect/api/v1/homes/mobile",
+                                     {"author_key": key, "installation": installation}, state["access_token"])
+        if self._state is not state or not state.get("enabled") or not result.get("token"):
+            raise ConnectError("Обновите Connect и повторите подключение.")
+        return {"server": state["origin"], "token": result["token"], "until": result["until"]}
+
+    async def support(self, user_id: str, kind=None, text="") -> dict:
+        state, key = await self._mail_account(user_id)
         body = {"author_key": key}
         if kind is not None:
             if kind not in ("question", "idea") or not isinstance(text, str) or not 1 <= len(text.strip()) <= 1200:

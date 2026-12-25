@@ -7,7 +7,19 @@ if(document.documentElement.hasAttribute("data-vault")){
       let value=event.data.slice(12);
       const port=event.ports[0];
       localStorage.removeItem("boilernaya.dom.session");
-      resolve({read:()=>value,save:raw=>{value=raw;port.postMessage(raw);}});
+      const pending=new Map();
+      let id=0;
+      port.onmessage=e=>{
+        const reply=JSON.parse(e.data);
+        pending.get(reply.id)?.(reply);
+      };
+      const mail=(action,data)=>new Promise((done,fail)=>{
+        const number=++id;
+        const timer=setTimeout(()=>{pending.delete(number);fail(new Error("Телефон не ответил. Повторите попытку."));},action==="permission"?90000:6000);
+        pending.set(number,reply=>{clearTimeout(timer);pending.delete(number);done(reply);});
+        port.postMessage("dom-mail:"+JSON.stringify({id:number,action,data}));
+      });
+      resolve({mail,read:()=>value,save:raw=>{value=raw;port.postMessage(raw);}});
     }
     window.addEventListener("message",receive);
   });

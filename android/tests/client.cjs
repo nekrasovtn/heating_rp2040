@@ -10,7 +10,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.20",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.21",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -24,7 +24,14 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
           window.addEventListener("load",()=>{
             if(!document.documentElement.hasAttribute("data-vault"))return;
             const channel=new MessageChannel();
-            channel.port1.onmessage=e=>sessionStorage.setItem("mock-vault",e.data);
+            let enabled=false;
+            channel.port1.onmessage=e=>{
+              if(!e.data.startsWith("dom-mail:"))return sessionStorage.setItem("mock-vault",e.data);
+              const {action,id,data}=JSON.parse(e.data.slice(9));
+              if(action==="enable" && data.token==="read-only")enabled=true;
+              if(action==="disable")enabled=false;
+              channel.port1.postMessage(JSON.stringify({ok:true,id,enabled,permission:true,installation:"1".repeat(32),until:enabled?1800000000:0}));
+            };
             window.postMessage("dom-session:"+(sessionStorage.getItem("mock-vault")||""),location.origin,[channel.port2]);
           });
         });
@@ -34,6 +41,19 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         assert.equal(url.origin,origin);
         if(url.pathname==="/api/hassio_ingress/mock/api/connect"){
           const body=route.request().postDataJSON();
+          if(body.action==="support"){
+            assert.equal(body.author_key,undefined);
+            if(body.text)assert.equal(body.kind,"idea");
+            return route.fulfill({json:{ok:true,data:{requests:body.text?[{id:7,kind:"idea",created_at:"2026-12-25",text_body:body.text,answer:"Спасибо за идею!"}]:[]}}});
+          }
+          if(body.action==="messages" || body.action==="consent"){
+            if(body.action==="consent")assert.equal(body.sender,"Тест");
+            return route.fulfill({json:{ok:true,data:{notices:{enabled:true,version:1,limit:2,sender:"Тест",wording:"Согласен",allowed:!!body.consent}}}});
+          }
+          if(body.action==="mobile"){
+            assert.equal(body.installation,"1".repeat(32));
+            return route.fulfill({json:{ok:true,data:{token:"read-only",server:gateway,until:1800000000}}});
+          }
           if(body.action==="status")return route.fulfill({json:{ok:true,data:{enabled:false}}});
           assert.deepEqual(body,{action:"activate",activation:code,server:gateway});
           activationCount++;
@@ -157,6 +177,29 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         await page.locator("dialog").waitFor({state:"hidden"});
         assert.deepEqual(await page.evaluate(()=>{const app=document.querySelector("dom-application");return [app.view,!!app.draft]}),["settings",false]);
       };
+      await tap("[data-ui=support]");
+      await tap('[data-kind=idea]');
+      await page.locator(".mail-box textarea").fill("Добавьте недельную сводку по отоплению");
+      await tap("[data-ui=ask]");
+      await page.getByText("Спасибо за идею!").waitFor();
+      if(process.env.OUTPUT)await page.screenshot({path:process.env.OUTPUT+"/support.png"});
+      await back();await checkMore();
+      if(origin.startsWith("https:")){
+        await tap("[data-ui=mail]");
+        await tap("[data-ui=direct]");
+        await page.locator('[data-next=disable]').waitFor();
+        await tap("[data-ui=direct]");
+        await page.locator('[data-next=enable]').waitFor();
+        await tap('[data-ui=discounts]');
+        assert.equal(await page.locator(".discounts input").isChecked(),false);
+        await tap('[data-consent=yes]');
+        await page.getByText("Подтвердите согласие",{exact:false}).waitFor();
+        await page.locator(".discounts input").check();
+        await tap('[data-consent=yes]');
+        await tap('[data-consent=no]');
+        await page.locator('[data-consent=yes]').waitFor();
+        await back();await checkMore();
+      }
       await tap(".more-page [data-ui=appearance]");
       await tap("[data-skin=folio]");
       await back();await checkMore();
@@ -169,7 +212,11 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await tap("[data-ui=save-look]");
       await checkMore();
       assert.equal(profile.layout.look.glass,74);
-      await tap(".more-page [data-ui=service]");
+      assert.equal(await page.locator(".more-page [data-ui=family]").count(),0);
+      await tap(".more-page [data-ui=advanced]");
+      await page.locator(".more-extra [data-ui=family]").waitFor();
+      await tap(".more-page [data-ui=advanced]");
+      await tap(".more-tiles [data-ui=service]");
       await tap(".desk-grid button");
       await page.locator(".service-desk input").fill("мощность");
       await tap(".desk-list button");
@@ -204,6 +251,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         await page.evaluate(()=>window.domDisplay("auto",true));
         await page.locator('.page[data-base="graphite"] [data-mode="auto"][aria-pressed=true]').waitFor();
       }
+      await tap(".more-page [data-ui=advanced]");
       assert.equal(await page.locator(".more-page [data-ui=service]").count(),0);
       await page.locator('[data-ui="subscribe"]').waitFor();
       await page.locator('[data-ui="server"]').waitFor();

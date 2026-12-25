@@ -18,13 +18,14 @@
 <form method="post" action="/connect/admin/notices/preview">{{ token() }}
 <div class="message-types">
 <label><input required name="kind" type="radio" value="important"> Важное<small>Только о работе сервиса</small></label>
-<label><input required name="kind" type="radio" value="promo"> Промоакция<small>Только по согласию</small></label></div>
+<label><input required name="kind" type="radio" value="promo"> Промоакция<small>Скидки · по согласию</small></label></div>
 <label>Кому<select name="audience" required><option value="">Выберите аудиторию</option>{% for k,v in audiences.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
 <small>Все дома включают истёкшие подписки. Дома на паузе и с отозванным доступом исключены всегда.</small>
 <label>Заголовок<input name="title" placeholder="Например, Плановые работы" required maxlength="80"></label>
 <label>Текст<textarea name="body" placeholder="Что изменится и когда? Без личных данных и ссылок." required maxlength="800" rows="5"></textarea></label>
 <button class="button-primary">Проверить аудиторию {{ icon('right') }}</button></form></section>
-<div class="stack"><section class="panel"><div class="line"><h2>Частота акций</h2><i class="tile t2">{{ icon('gift') }}</i></div>
+<div class="stack"><section class="panel"><div class="line"><h2>Настройка акций</h2><i class="tile t2">{{ icon('gift') }}</i></div>
+<p>Скидки на свои товары включайте только как промоакцию. Заполните данные рекламодателя и задайте лимит. Владелец дома сам выбирает «Бойлерная → Подписка → Сообщения Connect → Включить акции».</p>
 <dl><div><dt>Согласились сейчас</dt><dd>{{ consent }}</dd></div><div><dt>Акции за месяц</dt><dd>{{ stats.promo }}</dd></div><div><dt>Важные за месяц</dt><dd>{{ stats.sent-stats.promo }}</dd></div></dl>
 <form method="post" action="/connect/admin/notices/settings" data-confirm="Сохранить параметры? Изменение отправителя потребует нового согласия.">{{ token() }}
 <label>Отправитель акций<input maxlength="100" name="sender" value="{{ config.sender }}" placeholder="Название организации"></label>
@@ -32,7 +33,7 @@
 <p>0 останавливает акции. Смена отправителя сбросит согласия. Важные сообщения учитываются отдельно.</p><button>Сохранить</button></form></section>
 <a href="/connect/admin/support" class="panel linkbox"><div class="line"><h2>Входящие</h2>{{ icon('support') }}</div><p>Новые обращения · {{ questions }}</p></a></div></div>
 <div class="overview-grid">
-<section class="panel"><h2>История отправок</h2><p>Доставка подтверждается после создания уведомления в HA. Отправки учитываются сразу, даже пока дом не на связи.</p>
+<section class="panel"><h2>История отправок</h2><p>Доставка подтверждается после создания уведомления в HA. Проверки с телефонов отдельно не считаются. Отправки учитываются сразу, даже пока дом не на связи.</p>
 <div class="notice-scroll" tabindex="0" aria-label="Отправки">{% for n in history %}<article class="note"><div class="line"><span class="pill {{ 'warm' if n.kind=='promo' else 'good' }}">{{ 'Акция' if n.kind=='promo' else 'Важное' }}</span><small>{{ n.sent_at|dt }}</small></div>
 <h3>{{ n.title }}</h3><div class="copytext">{{ n.body }}</div>
 <p>{{ audiences[n.audience] }} · Доставлено {{ n.delivered }} из {{ n.sent }}</p>

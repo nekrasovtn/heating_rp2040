@@ -970,3 +970,37 @@ dialog:has(.print-watch){width:min(980px,100vw)}
  .page:not([data-motion=off]) .print-model.live .print-head{animation:printer-pass 6.2s ease-in-out infinite}
  @keyframes printer-pass{0%,100%{transform:translateX(-13px)}14%,37%,71%{transform:translateX(12px)}27%,63%,89%{transform:translateX(-9px)}48%{transform:translateX(2px)}}
 }
+
+/* Android · More. Use the same glass as dashboard cards, including custom wallpapers. */
+.home-client .mobile-more{gap:14px;padding-bottom:12px;--surface:var(--paper)}
+.home-client .mobile-more .more-person{padding:14px 17px;border-radius:var(--radius)}
+.mobile-more .more-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.mobile-more .more-tiles button{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:0;min-width:0;padding:12px 12px 13px 15px;border-radius:min(23px,var(--radius));border:1px solid var(--line);box-shadow:var(--shade);overflow:hidden;text-align:left;background:radial-gradient(ellipse at 0% 5%,color-mix(in srgb,var(--tile) 13%,transparent),transparent 82%),var(--paper);backdrop-filter:blur(var(--surface-blur));transition:transform .18s ease}
+.mobile-more .more-tiles button:active{transform:scale(.97)}
+.mobile-more .more-tiles button::after{content:"";position:absolute;right:17px;top:24px;width:7px;height:7px;border:solid var(--muted);border-width:1.6px 1.6px 0 0;transform:rotate(45deg);opacity:.68}
+.mobile-more .more-tiles i{background:color-mix(in srgb,var(--tile) 15%,transparent);color:color-mix(in srgb,var(--tile) 78%,var(--ink));display:grid;place-items:center;width:37px;height:37px;border-radius:14px;margin-bottom:9px}
+.mobile-more .more-tiles strong{font-size:clamp(13px,3.8vw,16px);letter-spacing:-.02em;font-weight:650;line-height:1.25}
+.mobile-more .more-tiles small{font-size:12px;line-height:1.32}
+.mobile-more .more-extra [aria-expanded=true] b{transform:rotate(90deg)}
+.home-client .mobile-more .display-options button{min-height:60px}
+.mail-box,.threads{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
+.mail-box h3,.mail-box p{margin:0}
+.mail-box small,.mail-box [role=status]{font-size:13px;line-height:1.48;color:var(--muted)}
+.mail-box [role=status]:empty{display:none}
+.mail-box textarea{box-sizing:border-box;resize:vertical;width:100%;padding:14px;border:1px solid var(--line);background:var(--paper);border-radius:16px;color:inherit;font:inherit;line-height:1.45}
+.mail-box button{min-height:46px}
+.mail-choices{display:grid;grid-template-columns:1fr 1.4fr;gap:4px;padding:4px;background:var(--chip);border-radius:19px}
+.mail-choices button{background:transparent;font-size:14px;border-radius:15px}
+.mail-choices button[aria-pressed=true]{background:var(--solid);box-shadow:var(--shade)}
+.mail-box .mail-inbox{display:flex;justify-content:flex-start;padding:15px;gap:13px;background:var(--paper);border:1px solid var(--line)}
+.mail-box .mail-inbox b{margin-left:auto}
+.threads article{padding:15px;background:var(--paper);border-radius:19px;border:1px solid var(--line)}
+.threads p{white-space:pre-wrap;line-height:1.45;margin:6px 0 10px}
+.threads article div{border-left:3px solid var(--pop);padding-left:12px;margin:12px 0 0}
+.threads article strong{font-size:13px;color:var(--pop)}
+@media(min-width:595px){.mobile-more .more-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.discounts{display:grid;gap:10px}
+.discounts label{display:flex;align-items:flex-start;gap:12px;font-size:14px;line-height:1.4;padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--paper)}
+.discounts input[type=checkbox]{flex:none;width:21px;height:21px;accent-color:var(--pop)}
+.mobile-more .more-tiles [data-ui=service] strong{max-width:9em}
+.mobile-more .more-tiles small:empty{display:none}

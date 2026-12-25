@@ -4,4 +4,5 @@
 -dontwarn java.lang.ClassValue
 -keep class ru.boilernaya.home.InstallResult extends android.content.BroadcastReceiver { public <init>(); }
 -keep class ru.boilernaya.home.NoticeJob extends android.app.job.JobService { public <init>(); }
+-keep class ru.boilernaya.home.ConnectJob extends android.app.job.JobService { public <init>(); }
 -keep class ru.boilernaya.home.QrActivity extends android.app.Activity { public <init>(); }

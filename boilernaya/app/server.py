@@ -1754,10 +1754,14 @@ async def api_connect(req):
         action = body.get("action")
         if action == "activate":
             result = await connect_manager.activate(str(body.get("activation", "")), str(body.get("server", "") or connect_client.DEFAULT_SERVER))
-        elif action in ("messages", "consent", "support"):
+        elif action in ("messages", "consent", "support", "mobile"):
             if req.content_type != "application/json":
                 return fail("Ожидается JSON", 400)
             uid = req.headers.get("X-Remote-User-Id", "") if req.remote == "172.30.32.2" else ""
+            if action == "mobile":
+                response = ok(await connect_manager.register_phone(uid, body.get("installation")))
+                response.headers["Cache-Control"] = "no-store"
+                return response
             if action == "support":
                 result = await connect_manager.support(uid, body.get("kind"), body.get("text", ""))
             elif action == "consent":
@@ -3616,8 +3620,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.6.20"
-ANDROID_SHA256 = "17728e5307ca0f60834a601fbcd3b13c8810753d0ead343ed0f06889a6dd3975"
+ANDROID_VERSION = "0.6.21"
+ANDROID_SHA256 = "65929fff007beb978c2b09d9e37ae32161ab1197dc5057983fad516e9fa07955"
 
 
 @routes.get("/api/android/apk")

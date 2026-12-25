@@ -3782,14 +3782,14 @@ function qrSvg(value) {
 function connectMessages(c) {
   const m=c.notices||{}, active=m.allowed&&!c.withdraw_ads;
   return `<section class="card ct-mail"><div class="secthead"><div class="ico">✉</div><div><h2>Сообщения Connect</h2>
-    <div class="hint">Важные сообщения приходят в общую ленту HA и «Моего дома».</div></div></div>
-    ${m.enabled?`<div class="item-row"><div class="lbl">Акции и предложения<small>${m.sender?esc(m.sender)+" · до "+esc(m.limit)+" в месяц":"Отправитель ещё не настроен"}</small></div>
+    <div class="hint">Важные сообщения приходят в ленту дома. Для телефона откройте «Мой дом → Ещё → Уведомления».</div></div></div>
+    ${m.enabled?`<div class="item-row"><div class="lbl">Скидки на товары отправителя<small>${m.sender?esc(m.sender)+" · до "+esc(m.limit)+" в месяц":"Отправитель ещё не настроен"}</small></div>
       <span class="chip">${active?"Включены":"Выключены"}</span></div>
       ${c.withdraw_ads?'<p class="hint">Акции отключены на этом устройстве. После восстановления связи передадим отказ серверу.</p>':
       active?'<button id="ct-off" class="secondary">Отписаться от акций</button>':
       m.sender&&m.limit&&m.version===1?`<form id="ct-opt"><label class="ct-check"><input type="checkbox" required><span>${esc(m.wording)}</span></label>
-      <button>Подписаться на акции</button></form>`:""}`:'<p class="hint">Нажмите «Проверить сообщения». Для получения рассылок и обращений администратор должен подключить их в Connect.</p>'}
-      <p class="hint">Согласие на акции меняет владелец Home Assistant. Отказ не влияет на доступ и сервисные сообщения.</p>
+      <button>Включить акции</button></form>`:'<p class="hint">Подписка на скидки пока недоступна. Администратору Connect нужно указать отправителя и ненулевой лимит в разделе «Уведомления».</p>'}`:'<p class="hint">Акции выключены по умолчанию. Нажмите «Проверить сообщения». Для получения рассылок и обращений администратор должен подключить их в Connect.</p>'}
+      <p class="hint">По умолчанию скидки выключены. Подписку на общую ленту меняет владелец Home Assistant. Персональных рекламных уведомлений на телефон нет. Отказ не влияет на доступ и сервисные сообщения.</p>
       <button id="ct-sync" class="secondary">Проверить сообщения</button></section>
     <section class="card ct-mail"><div class="secthead"><div class="ico">?</div><div><h2>Задать вопрос</h2><div class="hint">Обращение получит администратор Connect. Ответ появится в «Моих обращениях».</div></div></div>
     <form id="ct-ask">
@@ -3867,6 +3867,7 @@ function secConnect() {
   const external = String(c.external_url || "").trim();
   const pairing = external ? `<div class="connect-pair"><div class="connect-qr">${qrSvg(external)}</div><div><b>Подключение приложения Android</b><p class="hint">Скопируйте ссылку в «Мой дом» или считайте QR камерой телефона. Для доступа потребуется вход в HA.</p><code class="connect-url">${esc(external)}</code></div></div>` : `<div class="card banner bad"><div><b>Адрес удалённого доступа ещё не получен</b><div class="hint">Проверьте подписку и туннель, затем нажмите «Проверить сейчас».</div></div></div>`;
   return `<div class="secthead"><div class="ico">⌁</div><div><h2>Подписка Connect</h2><div class="hint">Дом ${esc(c.home_id || "")}</div></div></div>
+    ${pairing}
     ${warning}${!c.subscription_active?'<div class="card banner bad"><div><b>Подписка не активна</b><div class="hint">Внешний доступ закрыт сервером. Для продления создайте новый срок в административной панели Connect.</div></div></div>':""}
     ${c.restart_required?'<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Сетевые настройки сохранены, а устаревший YAML-блок Connect удалён. Перезапустите HA для завершения.</div></div><button id="connect-restart">Перезапустить</button></div>':""}
     <div class="chips"><span class="chip"><span class="dot ${c.subscription_active?"ok":"bad"}"></span>${c.subscription_active?"Подписка активна":"Подписка не активна"}</span><span class="chip"><span class="dot ${tunnel[0]}"></span>${tunnel[1]}</span>${c.chisel_available?"":'<span class="chip"><span class="dot bad"></span>Chisel не найден</span>'}</div>
@@ -3874,10 +3875,9 @@ function secConnect() {
     <div class="item-row"><div class="lbl">Последняя проверка подписки<small>Подпись Ed25519 проверяется локально</small></div><div class="ro">${esc(date(c.last_lease_at))}</div></div>
     <div class="item-row"><div class="lbl">Следующая проверка<small>Обычно раз в 24 часа со случайным сдвигом</small></div><div class="ro">${esc(date(c.next_lease_at))}</div></div>
     <div class="item-row"><div class="lbl">Сервер<small>Сообщения и обращения привязаны к ID дома</small></div><div class="ro">${esc(c.server)}</div></div>
-    ${connectMessages(c)}
-    ${pairing}
     <div class="row" style="margin-top:16px"><button class="secondary" id="connect-refresh">Проверить сейчас</button>${external?`<a class="btn" href="${esc(external)}" target="_blank" rel="noopener noreferrer">Открыть дом</a>`:""}<button class="secondary" id="connect-disable">Отключить Connect</button></div>
-    <p class="hint">При отключении туннель остановится, серверный доступ будет отозван, секреты и маркированные настройки Connect удалятся. Остальные настройки Home Assistant не изменятся.</p>`;
+    <p class="hint">При отключении туннель остановится, серверный доступ будет отозван, секреты и маркированные настройки Connect удалятся. Остальные настройки Home Assistant не изменятся.</p>
+    ${connectMessages(c)}`;
 }
 
 // Service tiles share the add-on pages and their validation, save and live-control handlers.

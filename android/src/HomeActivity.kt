@@ -387,6 +387,11 @@ class HomeActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if(intent.action==ConnectJob.OPEN){
+            browser?.evaluateJavascript("window.domShowSupport?.() || (window.domOpenSupport=true)",null)
+            if(browser!=null)intent.action=null
+            return
+        }
         val link=intent.data
         if(intent.action==Intent.ACTION_SEND && intent.type=="text/plain")acceptLink(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim())
         else if(intent.action==Intent.ACTION_VIEW && link?.scheme=="boilernaya" && link.host=="connect")receiveConnect(link)
@@ -542,6 +547,7 @@ class HomeActivity : Activity() {
                 val home=if(saved.isEmpty() || plainLink || replace || saved==oldRemote || saved==server)dest.origin else saved
                 fun finishBinding(){
                     if(ticket!=routingId || isDestroyed || isFinishing)return
+                    if(previousId!=id)ConnectJob.clear(this)
                     val edit=prefs.edit().putString("external",dest.origin).putString("connectHome",id)
                         .putString("connectServer",server).putString("origin",home).putBoolean("onboardingDone",true)
                     if(binding && !plainLink && previousId.isNullOrEmpty() && oldRemote.isNotEmpty() && oldRemote!=dest.origin)
@@ -782,7 +788,7 @@ class HomeActivity : Activity() {
         }
         if(mode=="updates"){
             label("Обновление приложения",28,ink,8,true)
-            label("Мой дом · 0.6.20 · developer",15,muted,8)
+            label("Мой дом · 0.6.21 · developer",15,muted,8)
             section("УСТАНОВКА")
             updateOptions(column)
             button("Готово",true){back()}
@@ -913,6 +919,7 @@ class HomeActivity : Activity() {
                 if(invited)edit.putString("inviteTarget",server)
                 if(remoteOnly)edit.putString("alternate",server)
                 val primary=if(remoteOnly && previous.isNotBlank())previous else server
+                if(primary!=prefs.getString("origin","") || outside.orEmpty()!=prefs.getString("external",""))ConnectJob.clear(this)
                 edit.putString("origin",primary).putString("external",outside.orEmpty())
                     .putString("ssid",ssid).putBoolean("away",away.isChecked)
                     .putBoolean("background",background.isChecked)
@@ -981,6 +988,7 @@ class HomeActivity : Activity() {
                 AlertDialog.Builder(this@HomeActivity).setTitle("Удалить данные входа?")
                     .setMessage("Сеансы на этом телефоне будут удалены. Для отзыва токена на сервере сначала выйдите из профиля в «Ещё».")
                     .setNegativeButton("Отмена",null).setPositiveButton("Удалить") { _,_ ->
+                        ConnectJob.clear(this@HomeActivity)
                         prefs.edit().clear().apply()
                         NoticeJob.sync(this@HomeActivity)
                         WebStorage.getInstance().deleteAllData()
@@ -989,11 +997,24 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.20",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.21",11,muted,26,true).letterSpacing=.10f
+    }
+
+    private var onMailPermission:((Boolean)->Unit)?=null
+    fun mailPermission(callback:(Boolean)->Unit){
+        if(Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS)){
+            onMailPermission=callback
+            requestPermissions(arrayOf(permission.POST_NOTIFICATIONS),35)
+        } else callback(getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
         super.onRequestPermissionsResult(code,permissions,results)
+        if(code==35){
+            val done=onMailPermission
+            onMailPermission=null
+            done?.invoke(granted(permission.POST_NOTIFICATIONS))
+        }
         if(code==34) {
             if(granted(permission.CAMERA)) launchScanner()
             else {
@@ -1081,7 +1102,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.20"
+            userAgentString += " BoilernayaAndroid/0.6.21"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){

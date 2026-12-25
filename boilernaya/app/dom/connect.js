@@ -172,10 +172,18 @@
         app.hidden=false;
         if(snapshot.themes?.darkMode!==scheme.matches)snapshot.themes={darkMode:scheme.matches};
         app.model={...snapshot};
+        if(androidClient && window.domOpenSupport)window.domShowSupport?.();
         if(queued.length){for(const args of queued.splice(0))app.persistentBatch(...args);app.refresh();}
       };
       scheme.addEventListener("change",sync);
       if(document.documentElement.hasAttribute("data-vault")){
+        window.domShowSupport=()=>{
+          if(!app.h?.states || app.hidden || app.draft)return false;
+          window.domOpenSupport=false;
+          app.navigate("settings");
+          app.supportSheet();
+          return true;
+        };
         window.domDisplay=(mode,dark)=>{
           if(!["light","dark","auto"].includes(mode))return;
           Object.assign(document.documentElement.dataset,{display:mode,dark:String(dark)});

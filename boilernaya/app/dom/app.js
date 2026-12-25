@@ -108,6 +108,7 @@ const available = s => s && s.state !== "unavailable" &&
   (s.state !== "unknown" || ["button","input_button","scene","script"].includes(domainOf(s.entity_id||"")));
 const numeric = s => available(s) && s.state !== "" && Number.isFinite(Number(s.state));
 const symbols = {
+  message:"M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-6 3v-3a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Z M7 9h10M7 13h6",
   printer:"M4 3h16v18H4zM5 8h14M9 8v4h6V8M8 17h8",
   ac:"M2 5h20v9H2zM5 11h14M8 17l-2 3m6-3v4m4-4 2 3",
   door:"M4 21h16M6 21V3h12v18M14 13h1",
@@ -825,6 +826,10 @@ class DomApplication extends HTMLElement {
     for(const n of notices.slice(-40))this.persistent(n,fresh);
   }
   persistent(n,live){
+    // Keep the shared HA feed readable. Direct alerts and discounts must not
+    // be mirrored into a second Android system notification.
+    if(nativeHome && String(n.notification_id).startsWith("boilernaya_connect_") &&
+      (window.domDirectMail || n.title?.startsWith("Реклама")))live=false;
     const id="ha-"+n.notification_id+"-"+n.created_at;
     this.alert(id,n.title||"Home Assistant",String(n.message||"").slice(0,1600),live);
   }
@@ -924,24 +929,43 @@ class DomApplication extends HTMLElement {
     const connected=!!document.documentElement.dataset.connectHome;
     const mode=document.documentElement.dataset.display||"auto";
     const modes=[["light","sun","Светлая"],["dark","moon","Тёмная"],["auto","screen","Как в системе"]];
+    if(nativeHome){
+      const tile=(id,symbol,title,hint,tint)=>`<button data-ui="${id}" style="--tile:${tint}"><i>${icon(symbol)}</i>
+        <strong>${title}</strong><small>${hint}</small></button>`;
+      return `<div class="more-page mobile-more">
+        <div class="more-person"><i>${esc(name.trim().slice(0,1).toUpperCase())}</i>
+          <div><h2>${esc(name)}</h2><small>${this.offline?"Нет связи":connected?"Через Connect":"Дом на связи"}</small></div>
+          <span class="more-state">${icon(connected?"lock":"network")}</span></div>
+        <div class="more-tiles">
+          ${tile("mail","bell","Уведомления","События и ответы","#ed8851")}
+          ${tile("support","message","Задать вопрос","Мои обращения","#7184ed")}
+          ${this.canEdit?tile("appearance","tune","Оформление","Фон и карточки","#af72dc"):""}
+          ${user.is_admin?tile("service","service","Сервисные настройки","","#d46a8c"):tile("app-version","download","Обновления","Версия приложения","#d46a8c")}
+          ${tile("subscribe","qr","Подписка","Бойлерная Connect","#338cbb")}
+          ${tile("server","network","Сеть","Адреса дома и Wi-Fi","#439f99")}
+        </div>
+        <section><h3>Тема приложения</h3><div class="display-options" role="group" aria-label="Цветовая тема">
+          ${modes.map(([key,symbol,title])=>`<button data-ui="display" data-mode="${key}" aria-pressed="${mode===key}">${icon(symbol)}${title}</button>`).join("")}</div></section>
+        <section class="more-extra"><div>
+          <button data-ui="advanced" aria-expanded="${!!this.moreAdvanced}"><i>${icon("service")}</i><span>Дополнительно<small>Жильцы, приложение и выход</small></span><b>›</b></button>
+          ${this.moreAdvanced?item("family","people","Жильцы дома","Персонажи главного экрана")+
+          (user.is_admin?item("updates","cycle","Обновление компонентов")+item("app-version","download","Обновление приложения"):"")+
+          item("licenses","info","О приложении")+item("logout","back","Выйти из аккаунта"):""}
+        </div></section>
+      </div>`;
+    }
     return `<div class="more-page">
       <div class="more-person"><i>${esc(name.trim().slice(0,1).toUpperCase())}</i>
         <div><h2>${esc(name)}</h2><small>${this.offline?"Нет связи":connected?"Через Connect":"Подключено к HA"}</small></div>
         <span class="more-state" aria-hidden="true">${icon(connected?"lock":"network")}</span>
       </div>
-      <section><h3>Оформление</h3>${nativeHome?`<div class="display-options" role="group" aria-label="Цветовая тема">
-        ${modes.map(([key,symbol,title])=>`<button data-ui="display" data-mode="${key}" aria-pressed="${mode===key}">${icon(symbol)}${title}</button>`).join("")}</div>`:""}
+      <section><h3>Оформление</h3>
         ${this.canEdit?`<div class="look-entry">${item("appearance","tune","Стиль, фон и карточки","Настроить внешний вид дома")}</div>`:""}
       </section>
-      ${nativeHome?block("Мой дом",item("family","people","Жильцы дома","Персонажи главного экрана")+
-          item("server","network","Подключение и оповещения","Адреса дома, Wi-Fi и уведомления")+
-          item("subscribe","qr","Бойлерная Connect","Сканировать QR или ввести ссылку")):
-        block("Home Assistant",item("default","home","Сделать главной")+
+      ${block("Home Assistant",item("default","home","Сделать главной")+
           (androidWebView||iosCompanion||(!this.installed && this.cfg.standalone)?item("install","add","На экран Домой"):""))}
       ${user.is_admin?block("Оборудование",item("service","service","Сервисные настройки","Параметры систем дома")+
           item("updates","cycle","Обновление компонентов","Версии и установка прошивок")):""}
-      ${nativeHome?block("Приложение",item("app-version","download","Обновление приложения","Проверка и автоустановка")+
-          item("licenses","info","О приложении","Версия и лицензии")):""}
       ${this.cfg.linked && !androidWebView && !iosCompanion?`<a class="link" href="${homePath}" target="_blank" rel="noopener">Открыть отдельное приложение ↗</a>`:""}
       ${this.cfg.standalone?`<button class="more-exit" data-ui="logout">${icon("back")} Выйти из аккаунта</button>`:""}
     </div>`;
@@ -1867,6 +1891,130 @@ class DomApplication extends HTMLElement {
     catch(err){if(requested)this.desiredSpeed.delete(id);if(this.sheet.open)this.sheet.close();this.note(err.message||"Не удалось выполнить команду");}
     finally{this.pending.delete(id);this.render();}
   }
+  async addonIngress(active){
+    const h=this.h;
+    const read=msg=>Promise.race([h.callWS(msg),new Promise((_,reject)=>setTimeout(reject,9000))]);
+    const {addons}=await read({type:"supervisor/api",method:"GET",endpoint:"/addons"});
+    const matches=addons.filter(a=>/^(?:[a-z0-9_]+_)?boilernaya$/.test(a.slug) && a.state==="started");
+    if(matches.length!==1)throw new Error();
+    const slug=matches[0].slug;
+    const info=await read({type:"supervisor/ingress/info",slug});
+    if(!active() || info.slug!==slug || !/^\/api\/hassio_ingress\/[a-zA-Z0-9_-]+=*\/?$/.test(info.ingress_url))throw new Error();
+    const {session}=await read({type:"supervisor/ingress/session",slug});
+    if(!active() || !session || /[;\s]/.test(session))throw new Error();
+    // Same cookie scope and scheme as HA's own ingress panel. No bearer tokens in URLs.
+    document.cookie=`ingress_session=${session};path=/api/hassio_ingress/;SameSite=Strict${location.protocol==="https:"?";Secure":""}`;
+    return info.ingress_url.replace(/\/?$/,"/");
+  }
+  async contact(body,slot){
+    const user=this.h.user.id;
+    const active=()=>this.sheet.open && slot.isConnected && this.h.user.id===user;
+    let base;
+    try{base=await this.addonIngress(active);}
+    catch{throw new Error("Проверьте, что «Бойлерная» запущена и вашему профилю HA разрешён доступ к дополнению.");}
+    const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),25000);
+    try{
+      const response=await fetch(base+"api/connect",{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",
+        signal:abort.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      const payload=await response.json().catch(()=>null);
+      if(!active())throw new Error("Окно закрыто");
+      if(!response.ok || !payload?.ok)throw new Error(payload?.error || "Обновите «Бойлерную» и Connect и повторите.");
+      return payload.data;
+    }finally{clearTimeout(timer);}
+  }
+  supportSheet(){
+    this.showSheet("support","Задать вопрос",`<div class="mail-box">
+      <div class="mail-choices">${[["question","Вопрос"],["idea","Предложить идею"]].map(([key,title])=>
+        `<button data-ui="kind" data-kind="${key}" aria-pressed="${key==="question"}">${title}</button>`).join("")}</div>
+      <textarea maxlength="1200" aria-label="Обращение" placeholder="Что вы хотите уточнить?" rows="4"></textarea>
+      <small>Администратор Connect увидит текст и дом. Не указывайте пароли, адрес, телефоны или ссылки.</small>
+      <button class="primary" data-ui="ask">Отправить</button>
+      <div role="status"></div>
+      <div class="row spread"><h3>Мои обращения</h3>${btn("refresh-requests","cycle","Обновить")}</div>
+      <div class="threads"></div></div>`);
+    this.getRequests(false);
+  }
+  async getRequests(send){
+    const slot=this.sheet.querySelector(".mail-box"), input=slot?.querySelector("textarea");
+    if(!input || slot.dataset.busy)return;
+    const status=slot.querySelector("[role=status]"), text=input.value.trim();
+    if(send && !text){status.textContent="Напишите вопрос или предложение.";input.focus();return;}
+    const kind=slot.querySelector('[data-kind][aria-pressed=true]').dataset.kind;
+    slot.dataset.busy="1";
+    status.textContent=send?"Отправляем…":"Загружаем обращения…";
+    slot.querySelector("[data-ui=ask]").disabled=true;
+    try{
+      const data=await this.contact({action:"support",...send?{kind,text}:{}},slot);
+      const state={open:"Отправлено",review:"В работе",answered:"Есть ответ",closed:"Закрыто"};
+      if(send && input.value.trim()===text)input.value="";
+      status.textContent=send?"Отправлено. Ответ появится здесь.":"";
+      slot.querySelector(".threads").innerHTML=data.requests.map(n=>`<article>
+        <small>№${esc(n.id)} · ${n.kind==="idea"?"Идея":"Вопрос"} · ${new Date(n.created_at).toLocaleDateString("ru-RU")}</small>
+        <p>${esc(n.text_body)}</p>${n.answer?`<div><strong>Ответ Connect</strong><p>${esc(n.answer)}</p></div>`:`<small>${esc(state[n.state]||"Отправлено")}</small>`}</article>`).join("")||
+        "<small>Здесь появятся ваши вопросы, предложения и ответы.</small>";
+    }catch(error){status.textContent=error.message||"Нет связи с Connect";}
+    finally{delete slot.dataset.busy;slot.querySelector("[data-ui=ask]").disabled=false;}
+  }
+  async discountStatus(button){
+    const block=button.closest(".discounts"), status=block.querySelector("[role=status]");
+    const consent=button.dataset.consent;
+    if(consent==="yes" && !block.querySelector("input")?.checked){
+      status.textContent="Подтвердите согласие, чтобы включить скидки.";return;
+    }
+    button.disabled=true;
+    status.textContent="Проверяем…";
+    try{
+      const data=await this.contact(consent?{action:"consent",consent:consent==="yes",sender:block.dataset.sender}:{action:"messages"},block);
+      const m=data.notices||{};
+      block.dataset.sender=m.sender||"";
+      const active=m.allowed && !data.withdraw_ads;
+      const available=m.enabled && m.limit>0 && m.sender && m.version===1 && !data.withdraw_ads;
+      block.innerHTML=`<strong>${active?"Включены для дома":"Выключены"}</strong>
+        <small>${m.sender?esc(m.sender)+" · до "+esc(m.limit)+" в месяц":"Отправитель ещё не настроен"}</small>
+        ${active?`<button data-ui="discounts" data-consent="no">Отключить акции</button>`:
+        available?`<label><input type="checkbox"><span>${esc(m.wording)}</span></label>
+        <button data-ui="discounts" data-consent="yes">Включить акции</button>`:
+        '<small>Администратору Connect нужно подключить уведомления, указать отправителя и задать лимит больше нуля.</small>'}
+        <small role="status"></small>`;
+    }catch(error){status.textContent=error.message||"Нет связи с Connect";button.disabled=false;}
+  }
+  async mailSheet(action="status"){
+    if(action==="status")this.showSheet("mail","Уведомления",`<div class="mail-box">
+      <button class="mail-inbox" data-ui="alerts">${icon("bell")} События дома <b>›</b></button>
+      <h3>Connect на телефоне</h3>
+      <small>Важные сообщения и уведомления об ответах, даже когда «Мой дом» закрыт. Проверка примерно раз в 15 минут. Android может её отложить.</small>
+      <div role="status">Проверяем настройки…</div>
+      <button data-ui="direct" class="primary" disabled>Включить</button>
+      <button data-ui="server">Уведомления Home Assistant</button>
+      <h3>Скидки и акции</h3><small>По умолчанию выключены. Владелец может подписать общую ленту в «Бойлерная → Подписка → Сообщения Connect». Рекламных уведомлений Android нет.</small>
+      <div class="discounts"><button data-ui="discounts">Настроить акции для дома</button><small role="status"></small></div></div>`);
+    const slot=this.sheet.querySelector(".mail-box"),toggle=slot.querySelector("[data-ui=direct]"),status=slot.querySelector("[role=status]");
+    toggle.disabled=true;
+    const live=()=>slot.isConnected && this.sheet.open;
+    try{
+      const bridge=await window.domSession;
+      if(!bridge?.mail)throw new Error("Обновите «Мой дом» для Android.");
+      let info=await bridge.mail("status");
+      if(action==="enable"){
+        if(!info.permission)info=await bridge.mail("permission");
+        if(!info.permission)throw new Error("Разрешите уведомления «Моего дома» в настройках Android.");
+        if(!live())return;
+        if(!info.enabled){
+          status.textContent="Подключаем телефон…";
+          const binding=await this.contact({action:"mobile",installation:info.installation},slot);
+          info=await bridge.mail("enable",binding);
+        }
+      }else if(action==="disable")info=await bridge.mail("disable");
+      if(!info.ok)throw new Error("Не удалось сохранить настройки телефона.");
+      window.domDirectMail=info.enabled;
+      toggle.dataset.next=info.enabled?"disable":"enable";
+      toggle.textContent=info.enabled?"Отключить на телефоне":"Включить на телефоне";
+      status.textContent=info.enabled?(info.permission?"Включено до "+new Date(info.until*1000).toLocaleDateString("ru-RU")+
+        (info.checked?" · Проверено "+new Date(info.checked).toLocaleString("ru-RU"):" · Ожидаем первую проверку"):"Разрешите уведомления в настройках Android."):
+        info.until?"Срок подключения истёк. Подключите телефон заново.":"Выключено · подключение на 90 дней";
+    }catch(e){status.textContent=e.message||"Не удалось связаться с Connect.";}
+    finally{toggle.disabled=false;}
+  }
   async componentPage(view){
     if(!this.h.user?.is_admin)return;
     const title=view==="service"?"Сервисные настройки":"Обновление компонентов";
@@ -1874,23 +2022,13 @@ class DomApplication extends HTMLElement {
     this.sheet.querySelector(".spread").innerHTML=btn("close","back","Назад")+`<h2>${title}</h2>`;
     const slot=this.sheet.querySelector(".update-slot"),h=this.h;
     const active=()=>slot.isConnected && this.sheet.open && this.h.user?.is_admin && this.h.user.id===h.user.id;
-    const read=msg=>Promise.race([h.callWS(msg),new Promise((_,reject)=>setTimeout(reject,9000))]);
     try{
-      const {addons}=await read({type:"supervisor/api",method:"GET",endpoint:"/addons"});
-      const matches=addons.filter(a=>/^(?:[a-z0-9_]+_)?boilernaya$/.test(a.slug) && a.state==="started");
-      if(matches.length!==1)throw new Error();
-      const slug=matches[0].slug;
-      const info=await read({type:"supervisor/ingress/info",slug});
-      if(!active() || info.slug!==slug || !/^\/api\/hassio_ingress\/[a-zA-Z0-9_-]+=*\/?$/.test(info.ingress_url))throw new Error();
-      const {session}=await read({type:"supervisor/ingress/session",slug});
-      if(!active() || !session || /[;\s]/.test(session))throw new Error();
-      // Same cookie scope and scheme as HA's own ingress panel. No bearer tokens in URLs.
-      document.cookie=`ingress_session=${session};path=/api/hassio_ingress/;SameSite=Strict${location.protocol==="https:"?";Secure":""}`;
+      const base=await this.addonIngress(active);
       const frame=document.createElement("iframe");
       frame.dataset.updates="";
       frame.style.colorScheme=this.page.style.colorScheme;
       frame.title=title;
-      frame.src=info.ingress_url.replace(/\/?$/,"/")+"?view="+view+"&scheme="+frame.style.colorScheme;
+      frame.src=base+"?view="+view+"&scheme="+frame.style.colorScheme;
       frame.addEventListener("load",()=>{
         if(!active())return;
         const doc=frame.contentDocument;
@@ -2232,6 +2370,19 @@ class DomApplication extends HTMLElement {
     if(button.dataset.period){this.period=+button.dataset.period;this.inspect(this.inspectId,true);return this.loadHistory();}
     if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
+    if(nativeHome){
+      if(ui==="advanced"){this.moreAdvanced=!this.moreAdvanced;return this.render();}
+      if(ui==="support")return this.supportSheet();
+      if(ui==="kind"){
+        for(const el of this.sheet.querySelectorAll("[data-kind]"))el.setAttribute("aria-pressed",String(el===button));
+        this.sheet.querySelector("textarea").placeholder=button.dataset.kind==="idea"?"Чего не хватает в вашем доме?":"Что вы хотите уточнить?";
+        return;
+      }
+      if(ui==="ask" || ui==="refresh-requests")return this.getRequests(ui==="ask");
+      if(ui==="discounts")return this.discountStatus(button);
+      if(ui==="mail")return this.mailSheet();
+      if(ui==="direct")return this.mailSheet(button.dataset.next||"enable");
+    }
     if(ui==="display" && nativeHome && ["dark","light","auto"].includes(button.dataset.mode))
       return location.assign("./display?mode="+button.dataset.mode);
     if(ui==="subscribe" && nativeHome)return location.assign("./subscribe?glass="+Math.round(clamp(this.ui.glass,0,90)));

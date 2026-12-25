@@ -21,6 +21,7 @@ from .config import Settings
 from .console import router as console_router
 from .db import create_pool, migrate
 from .messages import router as messages_router
+from .mobile import router as mobile_router
 from .updates import router as updates_router
 from .web import BASE_DIR, templates
 
@@ -165,6 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(messages_router)
+    app.include_router(mobile_router)
     app.include_router(console_router)
     app.include_router(api_router)
     app.include_router(admin_router)

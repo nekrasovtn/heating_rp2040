@@ -113,7 +113,7 @@ BASE = f"""
  )
 """
 STATES = {"open": "Новые", "review": "В работе", "answered": "С ответом", "closed": "Закрыты"}
-CONSENT = "Согласен получать рекламу и акции в общей ленте этого дома. Сообщения видны пользователям HA и «Моего дома». Согласие можно отозвать здесь в любой момент."
+CONSENT = "Согласен получать рекламу скидок на собственные товары указанного отправителя в общей ленте этого дома. Сообщения видны пользователям HA и «Моего дома». Согласие можно отозвать здесь в любой момент."
 
 
 async def ready(db):
@@ -469,7 +469,7 @@ async def sync(
                 data.ack,
             )
         if data.consent is not None and data.consent != allowed:
-            if data.consent and (not cfg["sender"] or data.sender != cfg["sender"] or data.version != 1):
+            if data.consent and (not cfg["promo_limit"] or not cfg["sender"] or data.sender != cfg["sender"] or data.version != 1):
                 raise HTTPException(409, "sender_changed")
             allowed = data.consent
             await db.execute("UPDATE notice_clients SET allowed=$2 WHERE home_id=$1", uid, allowed)
