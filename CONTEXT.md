@@ -14,7 +14,7 @@
 ## Subscription link semantics
 - The one-time activation link contains an activation code, for example `boilernaya://connect?server=...&activation=...`. It is only for first activation and must never be shown as the normal Android remote-access link.
 - The persistent remote-access link is `external_url`, in the form `https://<connect-server>/connect/home/<home_id>`.
-- Android manual pairing and the Android QR code must use only this persistent `external_url`.
+- Subscription activation is completed on the HA server using the one-time activation code. Android must never receive, store, or activate that one-time code.\n- After HA activation, Android pairing uses only the persistent `external_url` and its `home_id`.\n- Android manual pairing and the Android QR code must use only this persistent `external_url`.
 - The HA UI must show the complete remote-access URL without truncation. Do not add a copy button or invent another link unless the user requests it.
 - If a requested flow is ambiguous, ask the user before implementing it.
 
@@ -33,3 +33,4 @@
 - Run JavaScript syntax checks and the Android build before publishing.
 - Publish the signed APK and matching `update.json`.
 - Bump the add-on version only when server/add-on files changed.
+
