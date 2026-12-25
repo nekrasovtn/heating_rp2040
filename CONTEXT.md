@@ -39,7 +39,8 @@
 - Connect subscription activation may start from the HA Boilernaya subscription screen or from Android.
 - When started from Android, Android is only a relay. It sends the one-time activation code to the HA Boilernaya service. HA performs activation and returns the persistent remote-access URL. Android then stores only the returned remote-access data.
 - The QR shown by Boilernaya is an Android pairing QR for the persistent remote-access URL. It is not the one-time subscription activation QR.
-- Subscription management belongs in the Boilernaya HA app under `Подписка`.
+- Subscription management belongs in the Boilernaya HA add-on app, opened from the HA sidebar, under its `Подписка` tab. It must not be added to the Android `Ещё` menu or the separate dashboard app.
+- That tab shows the complete persistent `external_url` and a locally generated Android pairing QR. The QR never contains the one-time activation code.
 - Android `Настройки сети` and `Обновление приложения` are separate menu items.
 - First-launch scene must visually match the house card with house, trees, path, and seasonal ground. Winter uses snow, summer uses grass, based on the season and without requiring HA weather data.
 - Household setup starts with people count `0`. A separate `Есть дети` checkbox reveals the children count field.
