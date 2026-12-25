@@ -36,6 +36,7 @@ DEFAULT_SERVER = "https://boilernaia.duckdns.org"
 CHISEL_VERSION = "1.13.1"
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{40,128}$")
 REMOTE_RE = re.compile(r"^R:127\.0\.0\.1:(\d+):127\.0\.0\.1:8123$")
+HA_TARGET = os.environ.get("BOILERNAYA_HA_TARGET", "homeassistant")
 
 
 class ConnectError(ValueError):
@@ -885,9 +886,13 @@ class ConnectManager:
                 # Chisel 1.13.1 expects an HTTP(S) URL and converts it to WebSocket
                 # internally. The signed subscription keeps the canonical WSS URL.
                 chisel_url = tunnel["url"].replace("wss://", "https://", 1)
+                remote = tunnel["remote"]
+                remote_match = REMOTE_RE.fullmatch(remote)
+                if remote_match:
+                    remote = f"R:127.0.0.1:{remote_match.group(1)}:{HA_TARGET}:8123"
                 self._process = await asyncio.create_subprocess_exec(
                     executable, "client", "--auth", tunnel["auth"], "--fingerprint", tunnel["fingerprint"],
-                    "--keepalive", "25s", chisel_url, tunnel["remote"],
+                    "--keepalive", "25s", chisel_url, remote,
                     stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
                 )
                 self._runtime_error = ""
