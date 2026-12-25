@@ -335,7 +335,7 @@ class HomeActivity : Activity() {
 
     private fun addSubscription() {
         val input = EditText(this).apply {
-            hint = "boilernaya://connect?server=...&activation=..."
+            hint = "https://server/connect/home/home-id"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine()
             setTextColor(ink)
@@ -344,7 +344,7 @@ class HomeActivity : Activity() {
         val saved = Server.origin(prefs.getString("origin", "").orEmpty()).orEmpty()
         AlertDialog.Builder(this)
             .setTitle("Добавить подписку")
-            .setMessage("Вставьте ссылку из QR-кода Connect. Её можно открыть камерой или скопировать из приложения, где показывается QR.")
+            .setMessage("Вставьте полную ссылку удалённого доступа из Бойлерной. Одноразовый код активации сюда не вводится.")
             .setView(input)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -361,7 +361,7 @@ class HomeActivity : Activity() {
                     Toast.makeText(this, "Ссылка подписки сохранена", Toast.LENGTH_LONG).show()
                     if (saved.isNotEmpty()) openSavedHome(saved) else setup("")
                 } else if (pending == null) {
-                    setup(saved, "Вставьте ссылку Connect из Бойлерной или ссылку boilernaya://connect из QR-кода.")
+                    setup(saved, "Вставьте полную ссылку удалённого доступа вида https://server/connect/home/home-id.")
                 } else {
                     prefs.edit().putString(Connect.PENDING, pending).apply()
                     setup(saved, "Ссылка подписки сохранена. Подключите домашний HA и войдите администратором.")
@@ -879,6 +879,7 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 
