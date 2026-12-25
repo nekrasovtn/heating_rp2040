@@ -212,3 +212,53 @@ def test_live_tls_preserves_local_directives():
         install.tls_config(
             changed.replace("proxy_pass http://$connect_upstream;", "# proxy_pass http://$connect_upstream;")
         )
+
+
+def legacy_tls():
+    current = (
+        (Path(__file__).parent.parent / "infra/nginx/connect-tls.conf")
+        .read_text()
+        .replace("@CONNECT_DOMAIN@", install.DOMAIN)
+    )
+    return "".join(
+        line
+        for line in current.splitlines(keepends=True)
+        if "if ($host !=" not in line and ' "";' not in line
+    ).replace(
+        "proxy_set_header Host 127.0.0.1;",
+        "proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-For $remote_addr;",
+    )
+
+
+@pytest.mark.parametrize("old_host", ["$host", "127.0.0.1"])
+def test_migrate_legacy_ha_only(old_host):
+    anchor = "proxy_pass http://$connect_upstream;"
+    before, ha = legacy_tls().split(anchor)
+    ha = ha.replace(
+        "proxy_set_header Host $host;", "proxy_set_header Host " + old_host + "; # original"
+    ).replace("X-Forwarded-For $remote_addr;", "X-Forwarded-For $remote_addr ; # HA")
+    changed = install.tls_config(before + anchor + ha)
+    new_before, new_ha = changed.split(anchor)
+    assert new_before.replace('    if ($host != "' + install.DOMAIN + '") { return 404; }\n', "") == before
+    assert "proxy_set_header Host 127.0.0.1; # original" in new_ha
+    assert 'proxy_set_header X-Forwarded-For "" ; # HA' in new_ha
+    assert new_ha.count("proxy_set_header X-Forwarded-For") == 1
+    assert "proxy_set_header X-Forwarded-Host $host;" in new_ha
+    assert install.tls_config(changed) == changed
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "Host other.local;",
+        "Host $host;\n        proxy_set_header Host 127.0.0.1;",
+        "X-Forwarded-For $proxy_add_x_forwarded_for;",
+        "X-Forwarded-For $remote_addr;\n        proxy_set_header X-Forwarded-For $remote_addr;",
+    ],
+)
+def test_refuse_custom_or_duplicate_headers(bad):
+    anchor = "proxy_pass http://$connect_upstream;"
+    before, ha = legacy_tls().split(anchor)
+    original = "Host $host;" if bad.startswith("Host") else "X-Forwarded-For $remote_addr;"
+    with pytest.raises(RuntimeError, match="Conflicting upstream header|Duplicate HA header"):
+        install.tls_config(before + anchor + ha.replace(original, bad, 1))

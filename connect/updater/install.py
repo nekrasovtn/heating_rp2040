@@ -48,12 +48,31 @@ def tls_config(current):
     start = locations[-1]
     end = next((i for i in range(upstream + 1, len(lines)) if contents[i] == "}"), None)
     w.require(end is not None, "Missing end of HA location")
-    hosts = [i for i in range(start + 1, end) if re.match(r"(?i)proxy_set_header\s+Host\s", contents[i])]
-    w.require(
-        len(hosts) == 1
-        and re.fullmatch(r"(?i)proxy_set_header\s+Host\s+127\.0\.0\.1\s*;", contents[hosts[0]]),
-        "Unknown HA upstream host",
-    )
+
+    # Migrate only the two exact legacy values in the HA location. API and
+    # Chisel use the same directives intentionally and must retain them.
+    def header_index(header):
+        pattern = re.compile(r"(?i)proxy_set_header\s+" + re.escape(header) + r"(?:\s|$)")
+        indexes = [i for i in range(start + 1, end) if pattern.match(contents[i])]
+        w.require(len(indexes) <= 1, "Duplicate HA header " + header)
+        return indexes[0] if indexes else None
+
+    def migrate(index, header, legacy, expected):
+        match = re.fullmatch(
+            r"(?i)(proxy_set_header\s+" + re.escape(header) + r"\s+)([^;\s]+)\s*;", contents[index]
+        )
+        w.require(match and match[2] in (legacy, expected), "Conflicting upstream header " + header)
+        if match[2] == legacy:
+            # Keep original indentation, trailing comment and whitespace.
+            offset = len(lines[index]) - len(lines[index].lstrip())
+            lines[index] = (
+                lines[index][: offset + match.start(2)] + expected + lines[index][offset + match.end(2) :]
+            )
+            print("Migrating legacy HA header:", header, flush=True)
+
+    host = header_index("Host")
+    w.require(host is not None, "Missing HA upstream Host")
+    migrate(host, "Host", "$host", "127.0.0.1")
 
     def append(index, directive):
         indent = re.match(r"[ \t]*", lines[index]).group()
@@ -63,14 +82,16 @@ def tls_config(current):
     if guard not in contents[name + 1 : start]:
         append(name, guard)
     for header in ["X-Forwarded-For", "X-Real-IP", "Forwarded"]:
-        pattern = re.compile(r"(?i)proxy_set_header\s+" + header + r"\s+(.+)")
-        values = [m.group(1) for line in contents[start + 1 : end] if (m := pattern.fullmatch(line))]
-        w.require(
-            not values or len(values) == 1 and re.fullmatch(r'""\s*;', values[0]),
-            "Conflicting upstream header " + header,
-        )
-        if not values:
-            append(hosts[0], "proxy_set_header " + header + ' "";')
+        index = header_index(header)
+        if index is None:
+            append(host, "proxy_set_header " + header + ' "";')
+        elif header == "X-Forwarded-For":
+            migrate(index, header, "$remote_addr", '""')
+        else:
+            w.require(
+                re.fullmatch(r"(?i)proxy_set_header\s+" + header + r'\s+""\s*;', contents[index]),
+                "Conflicting upstream header " + header,
+            )
     return "".join(lines)
 
 
