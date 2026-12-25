@@ -36,7 +36,9 @@ def tunnel_public(home_id: uuid.UUID, port: int, settings: Settings) -> dict:
     return {
         "url": f"wss://{settings.domain}/_tunnel",
         "fingerprint": settings.chisel_fingerprint,
-        "remote": f"R:127.0.0.1:{port}:127.0.0.1:8123",
+        # HA OS exposes the local web endpoint to add-ons as the stable
+        # supervisor DNS service. The add-on itself stays on bridge networking.
+        "remote": f"R:127.0.0.1:{port}:homeassistant:80",
         "node": settings.node,
     }
 

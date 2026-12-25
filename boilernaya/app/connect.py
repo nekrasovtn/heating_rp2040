@@ -35,8 +35,9 @@ END = "# END BOILERNAYA CONNECT"
 DEFAULT_SERVER = "https://boilernaia.duckdns.org"
 CHISEL_VERSION = "1.13.1"
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{40,128}$")
-REMOTE_RE = re.compile(r"^R:127\.0\.0\.1:(\d+):127\.0\.0\.1:8123$")
+REMOTE_RE = re.compile(r"^R:127\.0\.0\.1:(\d+):homeassistant:80$")
 HA_TARGET = os.environ.get("BOILERNAYA_HA_TARGET", "homeassistant")
+HA_PORT = os.environ.get("BOILERNAYA_HA_PORT", "80")
 
 
 class ConnectError(ValueError):
@@ -889,7 +890,7 @@ class ConnectManager:
                 remote = tunnel["remote"]
                 remote_match = REMOTE_RE.fullmatch(remote)
                 if remote_match:
-                    remote = f"R:127.0.0.1:{remote_match.group(1)}:{HA_TARGET}:8123"
+                    remote = f"R:127.0.0.1:{remote_match.group(1)}:{HA_TARGET}:{HA_PORT}"
                 self._process = await asyncio.create_subprocess_exec(
                     executable, "client", "--auth", tunnel["auth"], "--fingerprint", tunnel["fingerprint"],
                     "--keepalive", "25s", chisel_url, remote,
