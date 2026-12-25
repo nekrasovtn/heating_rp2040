@@ -64,7 +64,10 @@ class HomeActivity : Activity() {
                 ?.removeSurrounding("\"")?.takeUnless{it.isBlank() || it=="<unknown ssid>"}
         }catch(_:SecurityException){null}
     }
-    private fun route(home:String):String{
+'    private fun route(home:String):String{
+        val bound=prefs.getString("connectHome","").orEmpty()
+        val subscribed=Server.origin(prefs.getString("external","").orEmpty())
+        if (bound.isNotBlank() && subscribed != null) return subscribed'
         val ssid=prefs.getString("ssid","").orEmpty()
         val wifi=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
             ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true
@@ -370,14 +373,18 @@ class HomeActivity : Activity() {
             val cookie = runCatching { Connect.cookie("$server/connect/home/$homeId", homeId) }.getOrNull()
             root.post {
                 if (isFinishing || isDestroyed) return@post
-                if (cookie != null) {
-                    CookieManager.getInstance().setCookie(server, cookie) { CookieManager.getInstance().flush() }
+                if (cookie == null) {
+                    Toast.makeText(this, "Подписка недоступна. Проверьте внешний адрес Connect.", Toast.LENGTH_LONG).show()
+                    setup(home, "Не удалось подтвердить подписку Connect.")
+                    return@post
                 }
-                openHome(route(home))
+                CookieManager.getInstance().setCookie(server, cookie) {
+                    CookieManager.getInstance().flush()
+                    openHome(route(home))
+                }
             }
         }.start()
     }
-
     private fun openSubscription(home: String) {
         val external = Server.origin(prefs.getString("external", "").orEmpty()) ?: return
         val homeId = prefs.getString("connectHome", "").orEmpty()
@@ -823,6 +830,7 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 
