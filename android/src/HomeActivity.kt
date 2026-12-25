@@ -548,7 +548,16 @@ class HomeActivity : Activity() {
         val scan=Discovery(getSystemService(NsdManager::class.java)!!) { server ->
             if (results.add(server)) {
                 status.text="Найдено в локальной сети"
-                button(server) { address.setText(server); address.setSelection(server.length) }'`r`n                if (prefs.getString(Connect.PENDING, null) != null &&`r`n                    Server.origin(prefs.getString("origin", "").orEmpty()) == null &&`r`n                    address.text.isNullOrBlank()) {`r`n                    address.setText(server)`r`n                    address.setSelection(server.length)`r`n                    scan.stop()`r`n                    discovery = null`r`n                    connect()`r`n                }'
+                button(server) { address.setText(server); address.setSelection(server.length) }
+                if (prefs.getString(Connect.PENDING, null) != null &&
+                    Server.origin(prefs.getString("origin", "").orEmpty()) == null &&
+                    address.text.isNullOrBlank()) {
+                    address.setText(server)
+                    address.setSelection(server.length)
+                    scan.stop()
+                    discovery = null
+                    connect()
+                }
             }
         }
         discovery=scan
@@ -762,4 +771,5 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
