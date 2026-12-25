@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "ui.html" import pages %}
+{% block content %}
+{% if not config %}
+<header class="hero"><div><div class="eyebrow">Связь с домами</div><h1>Уведомления</h1><p>Новости сервиса, акции и обращения</p></div></header>
+<section class="panel narrow"><h2>Подключение</h2>
+<p>Для приёма сообщений нужна «Бойлерная» от 0.29.93. Важные сообщения приходят в общую ленту дома, акции требуют отдельного согласия владельца. Вопросы и предложения обрабатываются отдельно.</p>
+<p>Перед подключением проверьте резервную копию. В базе появятся таблицы согласий, рассылок и обращений.</p>
+<form action="/connect/admin/notices/enable" method="post" data-confirm="Подключить уведомления и обращения?">{{ token() }}<button class="button-primary">Подключить уведомления</button></form></section>
+{% else %}
+<header class="page-header"><div><p class="overline">Общая лента дома</p><h1>Уведомления</h1><p>Один получатель — один дом. Месяц по Москве.</p></div>
+<form class="toolbar notice-month"><input aria-label="Отчётный месяц" type="month" name="month" required value="{{ month }}"><button>Показать</button></form></header>
+<div class="kpis">{% for k,v,g in [('Рассылки',stats.campaigns,'notices'),('Отправлено',stats.sent,'right'),('Доставлено',stats.delivered,'check'),('Охват домов',stats.homes,'homes')] %}
+<div class="kpi t{{ loop.index0 }}"><i class="tile">{{ icon(g) }}</i><span>{{ k }}</span><strong>{{ v }}</strong></div>{% endfor %}</div>
+<div class="overview-grid">
+<section class="panel">
+<div class="line"><h2>Новое сообщение</h2><i class="tile t0">{{ icon('notices') }}</i></div>
+<form method="post" action="/connect/admin/notices/preview">{{ token() }}
+<div class="message-types">
+<label><input required name="kind" type="radio" value="important"> Важное<small>Только о работе сервиса</small></label>
+<label><input required name="kind" type="radio" value="promo"> Промоакция<small>Только по согласию</small></label></div>
+<label>Кому<select name="audience" required><option value="">Выберите аудиторию</option>{% for k,v in audiences.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+<small>Все дома включают истёкшие подписки. Дома на паузе и с отозванным доступом исключены всегда.</small>
+<label>Заголовок<input name="title" placeholder="Например, Плановые работы" required maxlength="80"></label>
+<label>Текст<textarea name="body" placeholder="Что изменится и когда? Без личных данных и ссылок." required maxlength="800" rows="5"></textarea></label>
+<button class="button-primary">Проверить аудиторию {{ icon('right') }}</button></form></section>
+<div class="stack"><section class="panel"><div class="line"><h2>Частота акций</h2><i class="tile t2">{{ icon('gift') }}</i></div>
+<dl><div><dt>Согласились сейчас</dt><dd>{{ consent }}</dd></div><div><dt>Акции за месяц</dt><dd>{{ stats.promo }}</dd></div><div><dt>Важные за месяц</dt><dd>{{ stats.sent-stats.promo }}</dd></div></dl>
+<form method="post" action="/connect/admin/notices/settings" data-confirm="Сохранить параметры? Изменение отправителя потребует нового согласия.">{{ token() }}
+<label>Отправитель акций<input maxlength="100" name="sender" value="{{ config.sender }}" placeholder="Название организации"></label>
+<label>Лимит на дом в месяц<input type="number" min="0" max="10" name="promo_limit" value="{{ config.promo_limit }}" required></label>
+<p>0 останавливает акции. Смена отправителя сбросит согласия. Важные сообщения учитываются отдельно.</p><button>Сохранить</button></form></section>
+<a href="/connect/admin/support" class="panel linkbox"><div class="line"><h2>Входящие</h2>{{ icon('support') }}</div><p>Новые обращения · {{ questions }}</p></a></div></div>
+<div class="overview-grid">
+<section class="panel"><h2>История отправок</h2><p>Доставка подтверждается после создания уведомления в HA. Отправки учитываются сразу, даже пока дом не на связи.</p>
+<div class="notice-scroll" tabindex="0" aria-label="Отправки">{% for n in history %}<article class="note"><div class="line"><span class="pill {{ 'warm' if n.kind=='promo' else 'good' }}">{{ 'Акция' if n.kind=='promo' else 'Важное' }}</span><small>{{ n.sent_at|dt }}</small></div>
+<h3>{{ n.title }}</h3><div class="copytext">{{ n.body }}</div>
+<p>{{ audiences[n.audience] }} · Доставлено {{ n.delivered }} из {{ n.sent }}</p>
+{% if n.stopped_at %}<small>Остановлено {{ n.stopped_at|dt }}</small>{% elif n.pending %}
+<form method="post" action="/connect/admin/notices/{{ n.id }}/stop" data-confirm="Остановить выдачу? Уже полученные сообщения останутся у адресатов.">{{ token() }}<button class="button-danger">Остановить доставку</button></form>{% elif n.delivered<n.sent %}<small>Завершено без подтверждения от части домов</small>{% endif %}</article>{% else %}<p>Нет отправок на этой странице.</p>{% endfor %}</div></section>
+<section class="panel"><h2>Частота по домам</h2><p>Сначала дома с наибольшим числом отправок за месяц.</p>
+<div class="notice-scroll" tabindex="0" aria-label="Отправки по домам">{% for h in homes %}<a class="line note" href="/connect/admin/homes/{{ h.id }}"><span>{{ h.label }}<small>Акции {{ h.promo }} · Важные {{ h.sent-h.promo }}<br>Доставлено {{ h.delivered }}</small></span><i class="tile">{{ h.sent }}</i></a>{% else %}<p>Нет данных на этой странице.</p>{% endfor %}</div></section>
+</div>{{ pages(pager) }}
+{% endif %}
+{% endblock %}

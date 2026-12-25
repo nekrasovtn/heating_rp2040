@@ -37,7 +37,7 @@
 <div class="overview-grid">
 <section class="panel"><div class="line"><h2>Последние дома</h2><a href="/connect/admin/homes">Все дома →</a></div>
 {% if recent %}{{ table(recent) }}{% else %}<p>После первой активации здесь появится дом.</p>{% endif %}</section>
-<div class="stack"><a class="panel linkbox" href="/connect/admin/server"><div class="line"><h2>Сервер</h2>{{ icon('right') }}</div><p>{{ node }}</p>
+<div class="stack">{% if questions %}<a class="panel linkbox" href="/connect/admin/support"><div class="line"><h2>Новые обращения</h2><i class="tile t0">{{ questions }}</i></div><p>Открыть входящие →</p></a>{% endif %}<a class="panel linkbox" href="/connect/admin/server"><div class="line"><h2>Сервер</h2>{{ icon('right') }}</div><p>{{ node }}</p>
 {% for a in agents if a.node==node %}<span class="pill {{ 'warm' if a.stale or a.missing or a.pending else 'good' }}">{{ 'Проверьте узел' if a.stale or a.missing or a.pending else 'Сверка в норме' }}</span>{% else %}Нет данных сверки{% endfor %}</a>
 <a class="panel linkbox" href="/connect/admin/equipment"><div class="line"><h2>Оборудование</h2>{{ icon('right') }}</div><p>{% if inventory %}На складе <b>{{ inventory.available }}</b> · Продано <b>{{ inventory.sold }}</b></p><p>Ожидают активации <b>{{ inventory.issued }}</b><br>Получили бонус <b>{{ inventory.redeemed }}</b>{% else %}Подключить склад{% endif %}</p></a></div>
 </div>

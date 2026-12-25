@@ -293,6 +293,10 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 .dom-phone a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 16px;text-decoration:none}
 .dom-phone .apk{color:var(--accent-ink);background:var(--accent)}
 .dom-phone code{overflow-wrap:anywhere;user-select:all}
+.ct-mail{margin-top:16px}.ct-mail article{border-top:1px solid var(--line);margin-top:16px;padding:14px 0}
+.ct-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin-top:8px}.ct-reply{background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:14px;margin-top:12px;padding:14px}
+.ct-check{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.5;margin:12px 0}.ct-check input{flex-shrink:0;width:18px;height:18px;accent-color:var(--accent)}
+.ct-mail .item-row{grid-template-columns:minmax(0,1fr) auto;overflow-wrap:anywhere}.ct-mail .row{flex-wrap:wrap;gap:10px}.ct-mail textarea{font-size:16px}
 </style>
 <script src="static/appearance.js"></script>
 </head>
@@ -3775,6 +3779,71 @@ function qrSvg(value) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" role="img" aria-label="QR-код для приложения Android"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path.join("")}" fill="#000"/></svg>`;
 }
 
+function connectMessages(c) {
+  const m=c.notices||{}, active=m.allowed&&!c.withdraw_ads;
+  return `<section class="card ct-mail"><div class="secthead"><div class="ico">✉</div><div><h2>Сообщения Connect</h2>
+    <div class="hint">Важные сообщения приходят в общую ленту HA и «Моего дома».</div></div></div>
+    ${m.enabled?`<div class="item-row"><div class="lbl">Акции и предложения<small>${m.sender?esc(m.sender)+" · до "+esc(m.limit)+" в месяц":"Отправитель ещё не настроен"}</small></div>
+      <span class="chip">${active?"Включены":"Выключены"}</span></div>
+      ${c.withdraw_ads?'<p class="hint">Акции отключены на этом устройстве. После восстановления связи передадим отказ серверу.</p>':
+      active?'<button id="ct-off" class="secondary">Отписаться от акций</button>':
+      m.sender&&m.limit&&m.version===1?`<form id="ct-opt"><label class="ct-check"><input type="checkbox" required><span>${esc(m.wording)}</span></label>
+      <button>Подписаться на акции</button></form>`:""}`:'<p class="hint">Нажмите «Проверить сообщения». Для получения рассылок и обращений администратор должен подключить их в Connect.</p>'}
+      <p class="hint">Согласие на акции меняет владелец Home Assistant. Отказ не влияет на доступ и сервисные сообщения.</p>
+      <button id="ct-sync" class="secondary">Проверить сообщения</button></section>
+    <section class="card ct-mail"><div class="secthead"><div class="ico">?</div><div><h2>Задать вопрос</h2><div class="hint">Обращение получит администратор Connect. Ответ появится в «Моих обращениях».</div></div></div>
+    <form id="ct-ask">
+    <label class="field"><span>Тема</span><select name="kind"><option value="question">Задать вопрос</option><option value="idea">Предложить функцию</option></select></label>
+    <label class="field"><span>Текст обращения</span><textarea name="text" rows="4" maxlength="1200" placeholder="Напишите, с чем помочь или что улучшить" required></textarea></label>
+    <p class="hint">Текст будет передан вместе с ID дома и техническим кодом автора. Не указывайте личные данные, контакты, пароли и ссылки.</p>
+    <div class="row"><button>Отправить</button><button type="button" class="secondary" id="ct-history">Мои обращения</button></div></form>
+    <div id="ct-list" aria-live="polite"></div></section>`;
+}
+function bindConnectMessages() {
+  const form=$("#ct-ask");
+  if(!form)return;
+  const sync=async (button,consent)=>{
+    button.disabled=true;
+    try {
+      const current=await api("api/connect",consent===undefined?{action:"messages"}:{action:"consent",consent,sender:S.connect.notices?.sender});
+      S.connect=current;
+      if(form.isConnected){
+        const text=form.elements.text.value,kind=form.elements.kind.value;
+        render();
+        const next=$("#ct-ask");
+        if(next){next.elements.text.value=text;next.elements.kind.value=kind;}
+      }
+      toast(consent===undefined?"Сообщения проверены":consent?"Акции включены":"Акции отключены");
+    }catch(e){button.disabled=false;toast(e.message,true);}
+  };
+  $("#ct-sync").onclick=e=>sync(e.currentTarget);
+  if($("#ct-opt"))$("#ct-opt").onsubmit=e=>{e.preventDefault();sync(e.currentTarget.querySelector("button"),true);};
+  if($("#ct-off"))$("#ct-off").onclick=e=>sync(e.currentTarget,false);
+  const list=$("#ct-list");
+  const history=async send=>{
+    const button=form.querySelector("button"), refresh=$("#ct-history");
+    if(button.disabled)return;
+    const body={action:"support"};
+    if(send){body.kind=form.elements.kind.value;body.text=form.elements.text.value.trim();if(!body.text)return;}
+    if(send)button.disabled=true;
+    refresh.disabled=true;
+    const revision=++history.seq;
+    try{
+      const data=await api("api/connect",body);
+      if(!form.isConnected||revision!==history.seq)return;
+      if(send){if(form.elements.text.value.trim()===body.text)form.elements.text.value="";toast("Обращение отправлено");}
+      const states={open:"Отправлено",review:"В работе",answered:"Есть ответ",closed:"Закрыто"};
+      list.innerHTML=data.requests.map(r=>`<article><div class="hint">№ ${esc(r.id)} · ${r.kind==="idea"?"Предложение":"Вопрос"} · ${esc(new Date(r.created_at).toLocaleDateString("ru-RU"))} · ${esc(states[r.state])}</div>
+        <div class="ct-body">${esc(r.text_body)}</div>${r.answer?`<div class="ct-reply"><b>Ответ Connect</b><div class="ct-body">${esc(r.answer)}</div></div>`:""}</article>`).join("")||'<p class="hint">Обращений пока нет.</p>';
+    }catch(e){if(send)toast(e.message,true);else list.textContent=e.message;}
+    finally{if(revision===history.seq){button.disabled=false;refresh.disabled=false;}}
+  };
+  history.seq=0;
+  form.onsubmit=e=>{e.preventDefault();history(true);};
+  $("#ct-history").onclick=()=>history(false);
+  if(S.connect.notices?.enabled)history(false);
+}
+
 function secConnect() {
   const c = S.connect || {enabled:false,server:"https://boilernaia.duckdns.org"};
   const date = value => {
@@ -3804,7 +3873,8 @@ function secConnect() {
     <div class="grid2"><div class="stat"><span>Тариф</span><b>${esc(plan)}</b></div><div class="stat"><span>Подписка до</span><b>${c.lifetime?"Бессрочно":esc(date(c.subscription_until))}</b></div></div>
     <div class="item-row"><div class="lbl">Последняя проверка подписки<small>Подпись Ed25519 проверяется локально</small></div><div class="ro">${esc(date(c.last_lease_at))}</div></div>
     <div class="item-row"><div class="lbl">Следующая проверка<small>Обычно раз в 24 часа со случайным сдвигом</small></div><div class="ro">${esc(date(c.next_lease_at))}</div></div>
-    <div class="item-row"><div class="lbl">Сервер<small>Передаётся только технический идентификатор дома</small></div><div class="ro">${esc(c.server)}</div></div>
+    <div class="item-row"><div class="lbl">Сервер<small>Сообщения и обращения привязаны к ID дома</small></div><div class="ro">${esc(c.server)}</div></div>
+    ${connectMessages(c)}
     ${pairing}
     <div class="row" style="margin-top:16px"><button class="secondary" id="connect-refresh">Проверить сейчас</button>${external?`<a class="btn" href="${esc(external)}" target="_blank" rel="noopener noreferrer">Открыть дом</a>`:""}<button class="secondary" id="connect-disable">Отключить Connect</button></div>
     <p class="hint">При отключении туннель остановится, серверный доступ будет отозван, секреты и маркированные настройки Connect удалятся. Остальные настройки Home Assistant не изменятся.</p>`;
@@ -4072,6 +4142,7 @@ function render() {
   on("install", async () => { busy = true; render(); try { await api("api/install", {}); toast("Компонент установлен"); } catch (e) { toast(e.message, true); } busy = false; refresh(); });
   on("restart", async () => { busy = true; render(); try { await api("api/reboot_ha", {}); toast("Home Assistant перезапускается — около минуты"); } catch (e) { toast(e.message, true); busy = false; return refresh(); }
     const t0 = Date.now(); const poll = async () => { try { const s = await api("api/state"); if (s.ha && s.ha.entry !== undefined && !s.error) { busy = false; S = s; draft = null; initDraft(); return render(); } } catch (e) {} if (Date.now() - t0 < 300000) setTimeout(poll, 5000); }; setTimeout(poll, 20000); });
+  bindConnectMessages();
   const connectForm = $("#connect-form");
   if (connectForm) connectForm.onsubmit = async ev => {
     ev.preventDefault();

@@ -326,6 +326,8 @@ class ConnectManager:
         self._runtime_error = ""
         self._state = self._load()
         self._process: asyncio.subprocess.Process | None = None
+        self._notice_lock = asyncio.Lock()
+        self._notice_task: asyncio.Task | None = None
         self._lease_task: asyncio.Task | None = None
         self._tunnel_task: asyncio.Task | None = None
         self._migration_task: asyncio.Task | None = None
@@ -459,6 +461,8 @@ class ConnectManager:
         until = parse_time(state.get("subscription_until"))
         return {
             "enabled": enabled,
+            "notices": state.get("notices", {}) if enabled else {},
+            "withdraw_ads": bool(state.get("withdraw_ads")),
             "revocation_pending": bool(state.get("pending_revoke")),
             "lifetime": bool(enabled and state.get("lifetime")),
             "home_id": state.get("home_id") if enabled else None,
@@ -537,7 +541,121 @@ class ConnectManager:
             await asyncio.sleep(delay * random.uniform(.8, 1.2))
             delay = min(delay * 2, 3600)
 
+    async def _notices_loop(self) -> None:
+        await asyncio.sleep(random.randint(4, 15))
+        while self._state.get("enabled") and not self._stopping:
+            try:
+                await self.sync_notices()
+            except Exception as exc:
+                # A failed notification must not interrupt tunnel or lease renewal.
+                LOG.debug("Проверка уведомлений Connect: %s", type(exc).__name__)
+            await asyncio.sleep(random.randint(240, 300))
+
+    async def _check_author(self, user_id: str, owner: bool = False) -> str:
+        # Only the Supervisor's Ingress user header is trusted. Never accept an ID in form data.
+        if not user_id:
+            raise ConnectError("Откройте «Бойлерную» из бокового меню Home Assistant.", 403)
+        if owner:
+            try:
+                users = await self.ha.call({"type": "config/auth/list"}, timeout=10)
+            except Exception as exc:
+                raise ConnectError("Не удалось проверить владельца Home Assistant.", 503) from exc
+            if not any(u.get("id") == user_id and u.get("is_owner") and u.get("is_active") for u in users):
+                raise ConnectError("Настройку акций меняет владелец Home Assistant.", 403)
+        return user_id
+
+    async def support(self, user_id: str, kind=None, text="") -> dict:
+        user_id = await self._check_author(user_id)
+        state = self._state
+        if not state.get("enabled"):
+            raise ConnectError("Сначала подключите Connect.")
+        key = hmac.new(state["access_token"].encode(), ("support:" + user_id).encode(), hashlib.sha256).hexdigest()
+        body = {"author_key": key}
+        if kind is not None:
+            if kind not in ("question", "idea") or not isinstance(text, str) or not 1 <= len(text.strip()) <= 1200:
+                raise ConnectError("Введите от 1 до 1200 символов.")
+            body.update(kind=kind, text=text.strip())
+        return await self._request(state["origin"], "/connect/api/v1/homes/support", body, state["access_token"])
+
+    async def sync_notices(self, consent=None, user_id="", sender="") -> dict:
+        if consent is not None:
+            if type(consent) is not bool:
+                raise ConnectError("Проверьте выбор уведомлений.")
+            await self._check_author(user_id, owner=True)
+        async with self._notice_lock:
+            state = self._state
+            if not state.get("enabled"):
+                raise ConnectError("Сначала подключите Connect.")
+            if consent is False:
+                # Block ads locally even before the server acknowledges the withdrawal.
+                state["withdraw_ads"] = True
+                self._save()
+            previous = state.get("notices", {})
+            if consent is True and (state.get("withdraw_ads") or not sender or sender != previous.get("sender")
+                                    or previous.get("version") != 1):
+                raise ConnectError("Обновите условия подписки на акции.")
+            ack = state.get("notice_ack", [])
+            payload = {"ack": ack}
+            if state.get("withdraw_ads"):
+                payload["consent"] = False
+            elif consent is True:
+                payload.update(consent=True, sender=sender, version=1)
+            path = "/connect/api/v1/homes/notices"
+            data = await self._request(state["origin"], path, payload, state["access_token"], timeout=12)
+            if state is not self._state:
+                raise ConnectError("Подключение Connect изменилось.")
+            if not data.get("enabled"):
+                if previous:
+                    state.pop("notices", None)
+                    self._save()
+                if consent is not None:
+                    raise ConnectError("Сервер пока не подключил уведомления.", 409)
+                return self.status()
+            prefs = {k: data.get(k) for k in ("enabled", "allowed", "sender", "limit", "wording", "version")}
+            dirty = previous != prefs or bool(ack) or bool(state.get("withdraw_ads"))
+            state["notices"] = prefs
+            if not prefs["allowed"]:
+                state.pop("withdraw_ads", None)
+            state["notice_ack"] = []
+            if dirty:
+                self._save()
+            for item in data.get("messages", [])[:10]:
+                if self._state is not state:
+                    break
+                promo = item.get("kind") == "promo"
+                if promo and (not prefs["allowed"] or state.get("withdraw_ads") or item.get("sender") != prefs["sender"]):
+                    continue
+                if item.get("kind") not in ("important", "promo"):
+                    continue
+                message_id = str(uuid.UUID(item["id"]))
+                # HA renders Markdown. Disallow embedded markup, remote images and templates.
+                def plain(value):
+                    return re.sub(r"[<>\[\]{}`\\]", "", str(value)).strip()
+                title = ("Реклама" if promo else "Connect") + " · " + plain(item["title"])[:80]
+                text = plain(item["body"])[:800]
+                if promo:
+                    text += "\n\nРекламодатель — " + plain(item["sender"])[:100]
+                    text += "\nОтписаться можно в «Бойлерная → Подписка»."
+                try:
+                    await self.ha.call({"type": "call_service", "domain": "persistent_notification",
+                        "service": "create", "service_data": {"notification_id": "boilernaya_connect_" + message_id,
+                        "title": title, "message": text}}, timeout=10)
+                except Exception:
+                    continue
+                if self._state is state:
+                    state["notice_ack"].append(message_id)
+                    self._save()
+            # A lost response leaves the IDs on disk. Send them again before asking for new messages.
+            if state["notice_ack"] and self._state is state:
+                await self._request(state["origin"], path, {"ack": state["notice_ack"]}, state["access_token"], timeout=10)
+                if self._state is state:
+                    state["notice_ack"] = []
+                    self._save()
+            return self.status()
+
     def _start_runtime(self) -> None:
+        if not self._notice_task or self._notice_task.done():
+            self._notice_task = asyncio.create_task(self._notices_loop(), name="boilernaya-connect-notices")
         if not self._lease_task or self._lease_task.done():
             self._lease_task = asyncio.create_task(self._lease_loop(), name="boilernaya-connect-lease")
         if not self._tunnel_task or self._tunnel_task.done():
@@ -545,12 +663,12 @@ class ConnectManager:
 
     async def _stop_runtime(self) -> None:
         current = asyncio.current_task()
-        tasks = [task for task in (self._lease_task, self._tunnel_task) if task and task is not current]
+        tasks = [task for task in (self._lease_task, self._tunnel_task, self._notice_task) if task and task is not current]
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        self._lease_task = self._tunnel_task = None
+        self._lease_task = self._tunnel_task = self._notice_task = None
         await self._stop_process()
 
     async def stop(self) -> None:
@@ -597,6 +715,10 @@ class ConnectManager:
                 if response.status >= 400:
                     detail = data.get("detail", "server_error") if isinstance(data, dict) else "server_error"
                     messages = {
+                        "support_disabled": "Сервер ещё не подключил обращения",
+                        "private_data": "Уберите контакты, ссылки, длинные номера и ключи",
+                        "support_limit": "От дома принято 10 обращений за сутки. Попробуйте позже",
+                        "sender_changed": "Отправитель изменился. Обновите условия подписки",
                         "invalid_or_expired_code": "Код недействителен, уже использован или истёк. Создайте новый QR",
                         "no_available_tunnel_ports": "На сервере нет свободных портов для дома",
                         "rate_limited": "Слишком много попыток. Повторите через минуту",

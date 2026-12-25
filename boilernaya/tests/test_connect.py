@@ -178,6 +178,62 @@ class NetworkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.ha = mock.AsyncMock()
         self.manager = connect.ConnectManager(self.ha, str(self.file))
 
+    async def test_notices_ha_ack_and_withdrawal(self):
+        manager = self.manager
+        mid = str(uuid.uuid4())
+        manager._state.update(enabled=True, access_token="technical", notices={"sender":"Test","version":1})
+        info = dict(enabled=True, sender="Test", version=1, allowed=True, limit=2,
+                    messages=[dict(id=mid, kind="promo", sender="Test", title="News", body="Update")])
+        manager._request = mock.AsyncMock(return_value=info)
+        self.ha.call.return_value = [{"id":"owner","is_active":True,"is_owner":True}]
+        with self.assertRaises(connect.ConnectError):
+            await manager.sync_notices(True, "other", "Test")
+        manager._request.assert_not_called()
+        await manager.sync_notices(True, "owner", "Test")
+        self.assertEqual(manager._request.await_args_list[0].args[2]["consent"], True)
+        self.assertEqual(manager._request.await_args_list[1].args[2]["ack"], [mid])
+        payload = self.ha.call.await_args.args[0]["service_data"]
+        self.assertEqual(payload["notification_id"], "boilernaya_connect_" + mid)
+        self.assertIn("Реклама", payload["title"])
+        manager._request.side_effect = connect.ConnectError("offline")
+        with self.assertRaises(connect.ConnectError):
+            await manager.sync_notices(False, "owner")
+        self.assertTrue(json.loads(self.file.read_text())["withdraw_ads"])
+        self.ha.call.reset_mock()
+        manager._request.side_effect = None
+        await manager.sync_notices()
+        self.assertIs(manager._request.await_args.args[2]["consent"],False)
+        self.ha.call.assert_not_called()
+
+    async def test_failed_ha_does_not_confirm_delivery(self):
+        manager = self.manager
+        manager._state.update(enabled=True, access_token="technical")
+        info = dict(enabled=True, allowed=False, messages=[
+            dict(id=str(uuid.uuid4()), kind="important", title="News", body="Update")])
+        manager._request = mock.AsyncMock(return_value=info)
+        self.ha.call.side_effect = RuntimeError("HA unavailable")
+        await manager.sync_notices()
+        self.assertEqual(manager._request.await_count,1)
+        self.assertEqual(manager._state["notice_ack"],[])
+        self.ha.call.side_effect = None
+        manager._request.side_effect = [info,connect.ConnectError("no response")]
+        with self.assertRaises(connect.ConnectError):
+            await manager.sync_notices()
+        self.assertEqual(json.loads(self.file.read_text())["notice_ack"],[info["messages"][0]["id"]])
+
+    async def test_support_uses_per_account_key(self):
+        self.manager._state.update(enabled=True, access_token="technical")
+        self.manager._request = mock.AsyncMock(return_value={"requests":[]})
+        with self.assertRaises(connect.ConnectError):
+            await self.manager.support("")
+        await self.manager.support("first-person","idea","Test")
+        await self.manager.support("second-person")
+        await self.manager.support("first-person")
+        sent=[call.args[2] for call in self.manager._request.await_args_list]
+        self.assertEqual(sent[0]["author_key"], sent[2]["author_key"])
+        self.assertNotEqual(sent[0]["author_key"], sent[1]["author_key"])
+        self.assertNotIn("first-person",str(sent))
+
     async def test_response_may_be_fragmented(self):
         async def chunks(size):
             yield b'{"ok":'

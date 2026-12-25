@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% from "ui.html" import pages %}
+{% block content %}
+<header class="page-header"><div><p class="overline">Обратная связь</p><h1>Обращения</h1><p>Ответ виден автору в «Бойлерной».</p></div>
+<form class="toolbar"><input type="hidden" name="state" value="{{ state }}"><select aria-label="Категория" name="kind">{% for k,v in [('','Все обращения'),('question','Вопросы'),('idea','Предложения')] %}<option value="{{ k }}" {{ 'selected' if k==kind }}>{{ v }}</option>{% endfor %}</select><button>Показать</button></form></header>
+<nav class="tabs">{% for k,v in states.items() %}<a class="{{ 'selected' if k==state }}" href="?kind={{ kind }}&state={{ k }}">{{ v }} · {{ counts.get(k,0) }}</a>{% endfor %}</nav>
+{% for r in rows %}<article class="panel narrow">
+<div class="line"><span class="pill {{ 'warm' if r.kind=='idea' else 'good' }}">№ {{ r.id }} · {{ 'Предложение' if r.kind=='idea' else 'Вопрос' }}</span><small>{{ r.created_at|dt }}</small></div>
+<h3><a href="/connect/admin/homes/{{ r.home_id }}">{{ r.label }}</a></h3><div class="copytext">{{ r.text_body }}</div>
+{% if r.answer %}<div class="form-note copytext">{{ r.answer }}</div>{% endif %}
+{% if state in ['open','review'] %}<form method="post" action="/connect/admin/support/{{ r.id }}" data-confirm="Отправить личный ответ автору?">{{ token() }}<input type="hidden" name="state" value="{{ state }}"><input type="hidden" name="action" value="answered">
+<label>Ответ<textarea required name="answer" rows="3" maxlength="1500" placeholder="Ответить в «Бойлерную»"></textarea></label><button class="button-primary">Ответить</button></form>
+<div class="toolbar">{% for action,label in [('review','Взять в работу'),('closed','Закрыть без ответа')] if action!=state %}
+<form method="post" action="/connect/admin/support/{{ r.id }}" {% if action=='closed' %}data-confirm="Закрыть обращение без ответа?"{% endif %}>{{ token() }}<input type="hidden" name="state" value="{{ state }}"><button name="action" value="{{ action }}">{{ label }}</button></form>{% endfor %}</div>{% endif %}</article>
+{% else %}<section class="panel"><h2>Здесь пока нет обращений</h2><p>Пользователи могут задать вопрос или предложить функцию в разделе подписки Connect.</p></section>{% endfor %}{{ pages(pager) }}
+{% endblock %}

@@ -51,6 +51,13 @@ EVENTS = dict(
     invitation_cancelled="Приглашение отменено",
     settings_updated="Настройки сохранены",
     update_requested="Запрос обновления",
+    notices_enabled="Уведомления подключены",
+    notice_sent="Рассылка запущена",
+    notice_stopped="Рассылка остановлена",
+    notice_settings="Параметры акций изменены",
+    support_review="Запрос в работе",
+    support_answered="Ответ отправлен",
+    support_closed="Обращение закрыто",
     warehouse_enabled="Склад подключён",
     model_saved="Модель сохранена",
     batch_created="Партия создана",
@@ -116,6 +123,13 @@ async def overview(request: Request, period: int = 30, metric: str = "homes", q:
             count(*) FILTER(WHERE status='suspended') AS paused,
             count(*) FILTER(WHERE lifetime) AS lifetime
             FROM homes WHERE status!='revoked'""")
+        from . import messages
+
+        questions = (
+            await db.fetchval("SELECT count(*) FROM support_requests WHERE state='open'")
+            if await messages.ready(db)
+            else 0
+        )
         warehouse = await stock.enabled(db)
         inventory = (
             await db.fetchrow("""SELECT count(*) FILTER(WHERE state='stock') AS available,
@@ -164,6 +178,7 @@ async def overview(request: Request, period: int = 30, metric: str = "homes", q:
         admin,
         stats=stats,
         inventory=inventory,
+        questions=questions,
         agents=agents,
         recent=recent,
         metric=metric,
@@ -236,7 +251,14 @@ async def home(request: Request, home_id: uuid.UUID):
             if await stock.enabled(db)
             else []
         )
-    return page(request, "home.html", admin, home=h, rows=rows, units=units)
+        from . import messages
+
+        notices = (
+            await db.fetchrow(messages.BASE + " SELECT * FROM people WHERE id=$1", home_id)
+            if await messages.ready(db)
+            else None
+        )
+    return page(request, "home.html", admin, home=h, rows=rows, units=units, notices=notices)
 
 
 @router.get("/invitations")

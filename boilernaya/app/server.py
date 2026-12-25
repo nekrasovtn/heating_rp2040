@@ -1754,6 +1754,16 @@ async def api_connect(req):
         action = body.get("action")
         if action == "activate":
             result = await connect_manager.activate(str(body.get("activation", "")), str(body.get("server", "") or connect_client.DEFAULT_SERVER))
+        elif action in ("messages", "consent", "support"):
+            if req.content_type != "application/json":
+                return fail("Ожидается JSON", 400)
+            uid = req.headers.get("X-Remote-User-Id", "") if req.remote == "172.30.32.2" else ""
+            if action == "support":
+                result = await connect_manager.support(uid, body.get("kind"), body.get("text", ""))
+            elif action == "consent":
+                result = await connect_manager.sync_notices(body["consent"], uid, body.get("sender", ""))
+            else:
+                result = await connect_manager.sync_notices()
         elif action == "refresh":
             result = await connect_manager.refresh()
         elif action == "status":
