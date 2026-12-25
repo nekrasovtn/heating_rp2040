@@ -108,3 +108,16 @@ header .row .plant-style{padding:0 12px;border-radius:22px;font-size:13px;font-w
 .pl-read strong{font-size:clamp(29px,26cqi,50px)}
 .pl-read strong small{letter-spacing:-.03em}
 @container(max-width:145px){.pl-read strong{font-size:30px}}
+.pl-heading{display:flex;align-items:center;gap:7px;letter-spacing:-.02em;color:var(--ink);font-weight:620;font-size:15px}
+.pl-heading .icon{color:var(--pl);width:20px;height:20px}
+.pl-lead{gap:12px}
+.pl-routes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.pl-route{position:relative;min-width:0;background:linear-gradient(125deg,color-mix(in srgb,var(--pl) 8%,transparent),transparent),var(--paper);border:1px solid var(--line);border-radius:calc(var(--radius)*.76);padding:13px 10px;text-align:left;justify-content:start;letter-spacing:-.025em;font-size:14px;min-height:60px;font-weight:580;overflow-wrap:anywhere;backdrop-filter:blur(var(--surface-blur))}
+.pl-route>.icon:first-child{color:var(--pl);flex:none;width:21px;height:21px}
+.pl-route>.icon:last-child{width:14px;height:14px;margin-left:auto;flex:none;color:var(--muted)}
+.pl-route:only-child,.pl-stack .pl-route:last-child:nth-child(odd){grid-column:1/-1}
+.pl-lead .pl-routes:has(>:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}
+.pl-lead .pl-route:not(:only-child){flex-direction:column;justify-content:center;text-align:center;padding:11px 3px;gap:7px;font-size:clamp(11px,3.35cqi,14px)}
+.pl-lead .pl-route:not(:only-child)>.icon:last-child{display:none}
+.pl-sub>[data-ui=plant-back]{position:sticky;top:3px;z-index:5;backdrop-filter:blur(var(--surface-blur));background:var(--surface);padding:10px 15px;border-radius:20px}
+@media(max-width:365px){.pl-stack .pl-routes{grid-template-columns:1fr}}

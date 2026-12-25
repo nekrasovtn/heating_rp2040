@@ -10,7 +10,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.16",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.17",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -53,6 +53,13 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
           cb.searchParams.set("code","local-test");
           return route.fulfill({contentType:"text/html",body:"<script>location.replace("+JSON.stringify(cb.href)+")</script>"});
         }
+        if(url.pathname==="/api/hassio_ingress/mock/")return route.fulfill({contentType:"text/html",body:`
+          <body data-service-view><div id="app"></div><script>
+          function menu(){document.body.dataset.componentTitle="Сервисные настройки";
+            app.innerHTML='<div class="service-grid"><button data-tab="ctrlH" onclick="heat()"><strong>Отопление</strong></button></div>'}
+          function heat(){document.body.dataset.componentTitle="Отопление";
+            app.innerHTML='<button data-service-back hidden onclick="menu()"></button><div id="sec"><div class="cgrid"><div class="ccard"><h4>Котёл</h4><div class="crow"><span class="t">Мощность</span><input type="number" value="8"></div></div></div></div>'}
+          menu()</script>`});
         if(url.pathname==="/auth/revoke")return route.fulfill({status:200,body:""});
         if(url.pathname==="/auth/token")return route.fulfill({json:{access_token:"test-only",refresh_token:"mock",expires_in:1800}});
         if(url.pathname==="/.well-known/oauth-authorization-server")return route.fulfill({json:{code_challenge_methods_supported:["S256"]}});
@@ -144,6 +151,32 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await page.waitForFunction(()=>{const app=document.querySelector("dom-application");return !app.offline && app.h.connection.connected && app.h.connection.socket!==window.prevSocket;});
       await page.reload();
       await page.locator(".photo[data-theme=folio]").waitFor();
+      await tap("[data-page=settings]");
+      const back=()=>page.evaluate(()=>window.domBack());
+      const checkMore=async()=>{
+        await page.locator("dialog").waitFor({state:"hidden"});
+        assert.deepEqual(await page.evaluate(()=>{const app=document.querySelector("dom-application");return [app.view,!!app.draft]}),["settings",false]);
+      };
+      await tap(".more-page [data-ui=appearance]");
+      await tap("[data-skin=folio]");
+      await back();await checkMore();
+      await tap(".more-page [data-ui=appearance]");
+      await page.locator("[data-look=glass]").evaluate(el=>{
+        el.value="74";el.dispatchEvent(new Event("input",{bubbles:true}));
+        el.dispatchEvent(new Event("change",{bubbles:true}));
+      });
+      assert.equal(await page.locator(".page").evaluate(el=>el.style.getPropertyValue("--surface-opacity")),"59.3%");
+      await tap("[data-ui=save-look]");
+      await checkMore();
+      assert.equal(profile.layout.look.glass,74);
+      await tap(".more-page [data-ui=service]");
+      await tap(".desk-grid button");
+      await page.locator(".service-desk input").fill("мощность");
+      await tap(".desk-list button");
+      await page.frameLocator("iframe[data-updates]").locator(".crow input").waitFor();
+      await back();await page.locator(".desk-list").waitFor();
+      await back();await page.locator(".desk-grid").waitFor();
+      await back();await checkMore();
       account="family";
       await page.reload();
       await page.locator('[data-widget="light.lamp"]').waitFor();
@@ -171,6 +204,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         await page.evaluate(()=>window.domDisplay("auto",true));
         await page.locator('.page[data-base="graphite"] [data-mode="auto"][aria-pressed=true]').waitFor();
       }
+      assert.equal(await page.locator(".more-page [data-ui=service]").count(),0);
       await page.locator('[data-ui="subscribe"]').waitFor();
       await page.locator('[data-ui="server"]').waitFor();
       await page.locator('[data-ui="family"]').waitFor();

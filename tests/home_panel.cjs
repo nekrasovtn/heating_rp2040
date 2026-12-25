@@ -54,7 +54,7 @@ const path = require("node:path");
       ["vacuum", "start", { entity_id: "vacuum.robot" }]);
     await ui("menu");
     await ui("default");
-    assert.deepEqual(await page.evaluate(() => calls.find(m => m.type === "frontend/set_user_data").value),
+    assert.deepEqual(await page.evaluate(() => calls.find(m => m.type === "frontend/set_user_data" && m.value?.default_panel).value),
       { existing: true, default_panel: "boilernaya-home" });
     await ui("edit");
     await page.locator('[data-widget="vacuum.robot"] [data-ui=widget]').click();
@@ -102,11 +102,11 @@ const path = require("node:path");
     assert.ok(await page.locator("article [data-service=start]").isDisabled());
     await page.evaluate(() => dom.setOnline(true));
     const more = () => page.locator("[data-page=settings]").tap();
-    const tapSetting = name => page.locator(`.settings [data-ui="${name}"]`).tap();
+    const tapSetting = name => page.locator(`.more-page [data-ui="${name}"]`).tap();
     await more();
     for (const width of [320, 384, 430]) {
       await page.setViewportSize({ width, height: 812 });
-      const buttons = await page.locator(".settings button").evaluateAll(nodes =>
+      const buttons = await page.locator(".more-page button").evaluateAll(nodes =>
         nodes.map(el => {
           const { top, bottom, height, width } = el.getBoundingClientRect();
           const parent = el.parentElement;
@@ -114,7 +114,7 @@ const path = require("node:path");
           const content = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
           return { top, bottom, height, width, content, fits: el.scrollWidth <= el.clientWidth };
         }));
-      assert.equal(buttons.length, 5);
+      assert.equal(buttons.length, 6);
       buttons.forEach((b, i) => {
         assert.ok(b.fits && b.height >= 48 && Math.abs(b.width - b.content) < 1, JSON.stringify(b));
         if (i) assert.ok(b.top >= buttons[i - 1].bottom);
@@ -136,11 +136,12 @@ const path = require("node:path");
     await ui("edit");
     await ui("cancel");
     await more();
-    await ui("menu");
-    await ui("appearance");
+    await tapSetting("appearance");
     await page.locator("dialog [data-skin=folio]").waitFor();
     await ui("close");
-    await ui("cancel");
+    await page.locator("dialog").waitFor({state:"hidden"});
+    assert.deepEqual(await page.evaluate(()=>[dom.view,!!dom.draft]),["settings",false]);
+    await page.locator("[data-page=home]").tap();
     await ui("menu");
     await page.locator("dialog [data-ui=rooms]").click();
     await page.locator(".room-card").first().click();

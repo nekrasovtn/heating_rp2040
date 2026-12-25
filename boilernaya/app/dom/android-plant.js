@@ -1,13 +1,16 @@
-// Included in the Android build only. Standalone HA panels own their own pages.
+// Shared house view. Separate HA dashboards keep their own navigation.
 const androidPlant=(()=>{
   const tabs=[
     ["heat","Отопление","climate","heating","#ff945c"],
     ["water","Вода","humidity","water","#65b8fa"],
-    ["energy","Энергия","energy",null,"#f3b74c"],
+    ["energy","Энергия","energy","heating","#f3b74c"],
     ["vent","Воздух","fan","ventilation","#4bcab4"]
   ];
   const section=app=>tabs.find(([id])=>id===app.systemTab)||tabs[0];
-  const details=app=>customElements.get("dom-home-systems").pages[section(app)[3]]||[];
+  const details=app=>{
+    const [key,,,kind]=section(app);
+    return customElements.get("dom-home-systems").pages[kind].filter(([id])=>key==="energy"?id==="energy":id!=="energy");
+  };
   function init(app,user){
     app.plantKey="boilernaya.plant.view."+(user||"local");
     app.plantHA=false;
@@ -24,6 +27,8 @@ const androidPlant=(()=>{
     return `<button class="plant-style" data-ui="plant-style" aria-label="${app.plantHA?"Вид приложения":"Вид Home Assistant"}">${icon(app.plantHA?"home":"rooms")}${app.plantHA?"Мой дом":"Вид HA"}</button>`;
   }
   function openDetail(app,id){
+    if(id==="energy")app.systemTab="energy";
+    else if(id && app.systemTab==="energy")app.systemTab="heat";
     const pages=details(app);
     if(id && !pages.some(([page])=>id===page))return;
     if(!app.plantDetail)app.plantScroll=window.scrollY;
@@ -145,9 +150,11 @@ const androidPlant=(()=>{
     const items=(list,render)=>list.filter(present).map(m=>{watch(m[1]);return render(m);}).join("");
     const group=(title,body,action="")=>body?`<section class="pl-group"><div class="row spread"><h2>${title}</h2>${action}</div>${body}</section>`:"";
     const line=(attr,symbol,label,value="")=>`<button class="pl-line" ${attr}>${icon(symbol)}<span>${esc(label)}</span><b>${esc(value)}</b>${icon("right")}</button>`;
-    const more=(id,label,symbol="tune")=>line(`data-plant-page="${id}"`,symbol,label);
+    const more=(id,label,symbol="tune")=>`<button class="pl-route" data-plant-page="${id}">${icon(symbol)}<span>${esc(label)}</span>${icon("right")}</button>`;
     const heading=(id,label)=>`<button class="pl-link" data-plant-page="${id}">${label} ${icon("right")}</button>`;
-    const sectionLinks=(list)=>`<div class="pl-list">${list.map(args=>more(...args)).join("")}</div>`;
+    const sectionLinks=list=>`<div class="pl-routes">${list.map(args=>more(...args)).join("")}</div>`;
+    let shortcuts="",headline="";
+    const liveCount=(list)=>list.filter(m=>states[m[1]]?.attributes.hvac_action==="heating").length;
     const charts=list=>{
       list.forEach(m=>watch(m?.[1]));
       const cards=items(list.filter(m=>m && numeric(states[m[1]])),m=>open(m[1],`<small>${esc(m[0])}</small><strong>${reading(m)}</strong>${spark(app,m[1],app.plantHours)}`,"pl-trend"));
@@ -171,10 +178,14 @@ const androidPlant=(()=>{
       if(controls)body+=`<div class="pl-list">${controls}</div>`;
       body+=group("Комнаты",zones.map(m=>zone(m)).join(""),heading("zones","Все зоны"));
       if(states[l.dhw])body+=group("Горячая вода",zone(["Бойлер",l.dhw,"°"],true)+modeRow(l.recMode,"Рециркуляция","cycle"),heading("boiler","Контур"));
-      body+=group("Тепловой баланс",charts([["На улице",outdoor,"°"],["Дом теряет",loss,"кВт"],["Мощность котла",l.power,"кВт"],["Горячая вода",l.tank,"°"]]),heading("climate","Климат"));
-      advanced=sectionLinks([["scheme","Схема отопления","plant"],...(!zones.length?[["zones","Зоны отопления","rooms"]]:[]),
-        ...(!states[l.dhw]?[["boiler","Бойлер","humidity"]]:[]),["energy","Энергия котла","energy"],
-        ["diag","Диагностика","sensor"],["settings","Настройки отопления"]]);
+      const balance=charts([["На улице",outdoor,"°"],["Дом теряет",loss,"кВт"],["Мощность котла",l.power,"кВт"],["Горячая вода",l.tank,"°"]]);
+      body+=group("Тепловой баланс",balance,heading("climate","Климат"));
+      headline=zones.length?`Греются зоны · ${liveCount(zones)} из ${zones.length}`:"Тепловой контур";
+      shortcuts=sectionLinks([["scheme","Схема","plant"],["overview","Сводка","sensor"],["diag","Диагностика","service"]]);
+      advanced=sectionLinks([...(!zones.length?[["zones","Зоны отопления","rooms"]]:[]),
+        ...(!states[l.dhw]?[["boiler","Бойлер","humidity"]]:[]),
+        ...(!balance?[["climate","Климат","weather"]]:[]),
+        ["settings","Настройки отопления"]]);
     }else if(key==="water"){
       const valves=[plants.ox,plants.soft].filter(Boolean);
       main=["Вода сегодня",B.water_ox_day,"л"];
@@ -194,13 +205,16 @@ const androidPlant=(()=>{
           <span><strong>${title}</strong><small>${washing?"Промывка":present(amount)?reading(amount)+" до промывки":"Ресурс фильтра"}</small></span>${icon("right")}</button>
           <button data-section="wash" data-system="${v.key}">${icon("cycle")}${available(states[link.next])?esc(states[link.next].state):"Промывка"}</button></div>`;
       }).join("");
-      body+=group("Очистка воды",filters?`<div class="pl-trends">${filters}</div>`:"",heading("w_scheme","Схема"));
+      body+=group("Очистка воды",filters?`<div class="pl-trends">${filters}</div>`:"","");
       let stock=items([["BB20 · вход",W["sensor/BB20 in resource"],"%"],["BB20 · выход",W["sensor/BB20 out resource"],"%"]],m=>line('data-plant-page="w_filters"',"cycle",m[0],reading(m)));
       if(states[plants.soft?.links.salt])stock+=line('data-section="brine" data-system="soft"',"salt","Солевой бак",reading(metrics[1]));
       if(stock)body+=`<div class="pl-list">${stock}</div>`;
       if(plants.septic)body+=group("Септик",meterBars(app,plants.septic),heading("w_septic","Подробнее"));
       body+=charts([["Через оксидайзер",plants.ox?.links.flow,"л/мин"],["Через умягчитель",plants.soft?.links.flow,"л/мин"]]);
-      advanced=sectionLinks([...(!filters?[["w_scheme","Схема водоснабжения","plant"]]:[]),["w_regen","Промывки","cycle"],["w_salt","Запас соли","salt"],["w_use","Потребление","sensor"],["w_filters","Картриджи и байпас","humidity"],["w_diag","Диагностика","sensor"],["w_settings","Настройки воды"]]);
+      headline=valves.length?`Фильтры · ${valves.length}`:"Водоснабжение";
+      shortcuts=sectionLinks([["w_scheme","Схема","plant"],["w_overview","Сводка","sensor"],["w_diag","Диагностика","service"]]);
+      advanced=sectionLinks([["w_regen","Промывки","cycle"],["w_salt","Запас соли","salt"],["w_use","Потребление","sensor"],["w_filters","Картриджи и байпас","humidity"],
+        ...(!plants.septic?[["w_septic","Септик","humidity"]]:[]),["w_settings","Настройки воды"]]);
     }else if(key==="vent"){
       main=["Расход воздуха",l.flow,"м³/ч"];
       const exchange=lookup(V,"sensor/V13"),waste=p?.metrics.find(([label])=>label==="Потери");
@@ -209,12 +223,13 @@ const androidPlant=(()=>{
       const method=lookup(V,"select/V18");
       watch(method);
       const control=modeRow(l.mode,"Режим","fan")+(states[method]?line('data-plant-page="v_controls"',"tune","Расчёт расхода",states[method].state):"");
-      body+=group("Управление",control?`<div class="pl-list">${control}</div>`:"",heading("v_controls","Настройки"));
-      body+=group("Воздухообмен",charts([metrics[0],waste,["Дом теряет",loss,"кВт"],metrics[2]]));
+      body+=group("Управление",control?`<div class="pl-list">${control}</div>`:"","");
+      body+=group("Воздухообмен",charts([metrics[0],waste,metrics[2]]));
       const schedule=items([["Работа","V07"],["Пауза","V08"],["Начало","V09"],["Окончание","V10"],["Порог влажности","V19"]].map(([label,code])=>[label,lookup(V,"number/"+code+" ")]),
-        m=>line('data-plant-page="v_controls"',"cycle",m[0],reading(m)));
+        m=>line('data-details="'+esc(m[1])+'"',"clock",m[0],reading(m)));
       if(schedule)body+=group("Автоматика",`<div class="pl-list">${schedule}</div>`);
-      advanced=sectionLinks([["v_overview","Почасовые графики","sensor"],...(!control?[["v_controls","Настройки вентиляции"]]:[])]);
+      headline="Вентиляция";
+      shortcuts=sectionLinks([["v_overview","Почасовые графики","sensor"],["v_controls","Настройки вентиляции","tune"]]);
     }else{
       main=["Мощность дома",l.house,"кВт"];
       metrics=[["Сегодня",l.day,"кВт·ч"],["Стоимость",l.cost,"₽"],["Котёл",l.power,"кВт"]];
@@ -233,6 +248,11 @@ const androidPlant=(()=>{
         body+=group("Фазы котла",`<div class="pl-phases">${loads.join("")}</div>`);
       }
       if(plants.heat)body+=powerPicker(app,plants.heat);
+      headline="Электроэнергия";
+      shortcuts=sectionLinks([["energy","Учёт котла и тарифы","energy"]]);
+      const money=items([["Дом сегодня",B.house_rub_day,"₽"],["Дом за месяц",B.house_rub_month,"₽"],["Котёл сегодня",B.rub_day,"₽"],["Котёл за месяц",B.rub_month,"₽"]],
+        m=>line('data-details="'+esc(m[1])+'"',"energy",m[0],reading(m)));
+      if(money)body+=group("Расходы",`<div class="pl-list">${money}</div>`);
       if(p)advanced=`<div class="pl-list">${line('data-plant="energy"',"energy","Все показания и затраты")}</div>`;
     }
     const candidates=[main,...metrics,...(p?.metrics||[])];
@@ -257,8 +277,8 @@ const androidPlant=(()=>{
     }
     const empty=hero||body?"":'<div class="blank">Нет показаний. Проверьте подключение оборудования в «Бойлерной».</div>';
     return tabsUI+`<div class="pl-screen pl-${key}" style="--pl:${accent}">
-      <div class="pl-lead">${hero}${empty}</div>
-      <div class="pl-stack">${body}${advanced}</div></div>`;
+      <div class="pl-lead"><div class="pl-heading">${icon(glyph)}${esc(headline)}</div>${hero}${empty}${shortcuts}</div>
+      <div class="pl-stack">${body}${group(key==="energy"?"Детализация":"Параметры системы",advanced)}</div></div>`;
   }
   return {screen,init,switcher,handle};
 })();

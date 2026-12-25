@@ -3578,10 +3578,9 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
     with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
         source = [b"(() => {", fh.read()]
     css = _dom_file("house.css")
-    if android:
-        css += b"\n" + _dom_file("android-plant.css")
+    css += b"\n" + _dom_file("android-plant.css")
     source.append(b"const STYLE = " + json.dumps(css.decode()).encode() + b";")
-    source.append(_dom_file("android-plant.js") if android else b"const androidPlant = null;")
+    source.append(_dom_file("android-plant.js"))
     # Reuse the shipped heating/water views in a private scope, without registering HA cards.
     with open(os.path.join(HERE, "integration", "www", "boilernaya-panel.js"), "rb") as fh:
         views, registration, _ = fh.read().partition(b'if (!customElements.get("boilernaya-panel"))')
@@ -3589,7 +3588,7 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
         raise ValueError("Missing panel registration boundary")
     source.extend([b"(() => {", views.replace(b"import.meta.url", b"location.href"),
                    _dom_file("mobile-panel.js"), b"})();"])
-    source.extend(_dom_file(name) for name in ("art.js", "family.js", "equipment.js", "vacuum-maps.js", "vacuum.js", "systems.js", "app.js"))
+    source.extend(_dom_file(name) for name in ("art.js", "family.js", "equipment.js", "vacuum-maps.js", "vacuum.js", "systems.js", "devices.js", "service.js", "app.js"))
     if embedded:
         source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
         with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
@@ -3599,8 +3598,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.6.16"
-ANDROID_SHA256 = "59d1e003c3f8d180dd94ce6ebc87a3cfb7a5c4fdf793ef79ae048a06ed4a67b0"
+ANDROID_VERSION = "0.6.17"
+ANDROID_SHA256 = "5d4dd1c281866eb2128cf876e42893993ee127e9e7add86a8db6481a4e23c10a"
 
 
 @routes.get("/api/android/apk")

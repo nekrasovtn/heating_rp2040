@@ -1,4 +1,4 @@
-// Run against the same Android bundle as prepare.py without a live HA account.
+// Run against the same Android bundle as prepare.js without a live HA account.
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const {execFileSync}=require("node:child_process");
@@ -65,12 +65,18 @@ const path=require("node:path");
       await page.waitForTimeout(360);
       if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,name+".png")});
     };
+    const routes=new Set();
     for(const key of ["heat","water","energy","vent"]){
       await tap("[data-system-tab="+key+"]");
       await page.locator(".pl-"+key+" .pl-graph .chart").waitFor();
+      const links=await page.locator(".pl-screen [data-plant-page]").evaluateAll(els=>els.map(e=>e.dataset.plantPage));
+      assert.equal(links.includes("energy"),key==="energy");
+      for(const id of links)routes.add(id);
       await shot(key);
       assert.equal(await page.locator("dom-home-systems").count(),0);
     }
+    const originals=await page.evaluate(()=>Object.values(customElements.get("dom-home-systems").pages).flat().map(([id])=>id));
+    assert.deepEqual([...routes].sort(),originals.sort());
     await tap("[data-quick='select.mode']");
     await tap(".vent-modes [aria-pressed=false]");
     assert.equal(await page.evaluate(()=>last[2].option),"Выключено");

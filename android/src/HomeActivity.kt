@@ -106,6 +106,7 @@ class HomeActivity : Activity() {
         override fun run(){
             if(!foreground)return
             root.postDelayed(this,4500)
+            if(settingsOverlay!=null)return
             val web=browser?:return
             if(manualServer==currentServer && lastNetwork==connectivity.activeNetwork)return
             if(prefs.getString("inviteTarget",null)==currentServer && prefs.getLong("inviteUntil",0)>System.currentTimeMillis())return
@@ -178,7 +179,7 @@ class HomeActivity : Activity() {
         textSize=16f
         setTextColor(ink)
         switchPadding=dp(14)
-        background=rounded(panel,18)
+        background=rounded(surface(panel,.72),18)
         minHeight=dp(60)
         setPadding(dp(16),dp(12),dp(16),dp(12))
         isChecked=prefs.getBoolean(key,false)
@@ -251,7 +252,7 @@ class HomeActivity : Activity() {
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val form=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            background=rounded(bg,26)
+            background=rounded(surface(bg,.45),26)
             setPadding(dp(20),dp(22),dp(20),dp(14))
         }
         fun add(view:View,gap:Int) {
@@ -279,7 +280,7 @@ class HomeActivity : Activity() {
         fun counter(title:String,read:()->Int,limit:()->Int,change:(Int)->Unit): LinearLayout {
             val strip=LinearLayout(this).apply {
                 gravity=Gravity.CENTER_VERTICAL
-                background=rounded(panel,18)
+                background=rounded(surface(panel,.72),18)
                 setPadding(dp(14),dp(5),dp(5),dp(5))
             }
             strip.addView(caption(title,15,ink),LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
@@ -343,7 +344,7 @@ class HomeActivity : Activity() {
             setOnClickListener { dialog.dismiss() }
         },4)
         dialog.setContentView(ScrollView(this).apply{addView(form)})
-        dialog.window?.setBackgroundDrawable(rounded(bg,26))
+        dialog.window?.setBackgroundDrawable(rounded(surface(bg,.45),26))
         dialog.setCanceledOnTouchOutside(!first)
         dialog.show()
         dialog.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(24),dp(416)),WRAP_CONTENT)
@@ -433,7 +434,7 @@ class HomeActivity : Activity() {
             setSingleLine()
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setTextColor(ink); setHintTextColor(muted)
-            setPadding(dp(14),0,dp(14),0); background=rounded(panel,15)
+            setPadding(dp(14),0,dp(14),0); background=rounded(surface(panel,.72),15)
             importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
         }
         fun action(title:String,primary:Boolean,click:()->Unit){
@@ -456,7 +457,7 @@ class HomeActivity : Activity() {
             else {dialog.dismiss();acceptLink(value)}
         }
         dialog.setContentView(ScrollView(this).apply{addView(box)})
-        dialog.window?.setBackgroundDrawable(rounded(bg,26))
+        dialog.window?.setBackgroundDrawable(rounded(surface(bg,.45),26))
         dialog.show()
         dialog.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(24),dp(416)),WRAP_CONTENT)
     }
@@ -492,7 +493,7 @@ class HomeActivity : Activity() {
                     text="Настройки сети"
                     isAllCaps=false
                     setTextColor(accent)
-                    background=rounded(panel,18)
+                    background=rounded(surface(panel,.72),18)
                     setOnClickListener{setup(saved)}
                 })
             })
@@ -597,7 +598,27 @@ class HomeActivity : Activity() {
         }.start()
     }
 
+    // Keep the live house, scroll position and Back stack under a native settings page.
+    private var settingsOverlay:ScrollView?=null
+    private var glass=26
+    private fun surface(color:Int,scale:Double=1.0)=Color.argb(
+        255-(glass.coerceIn(0,90)*scale).toInt(),Color.red(color),Color.green(color),Color.blue(color))
+    private fun closeSettings(){
+        val overlay=settingsOverlay?:return
+        settingsOverlay=null
+        discovery?.stop()
+        discovery=null
+        refreshSettings=null
+        notificationOption=null
+        onWifiPermission=null
+        root.removeView(overlay)
+        browser?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if(Build.VERSION.SDK_INT>=31)browser?.setRenderEffect(null)
+        browser?.requestFocus()
+    }
+
     private fun clearPage() {
+        closeSettings()
         refreshSettings=null
         routingId++
         checkingRoute=false
@@ -641,7 +662,7 @@ class HomeActivity : Activity() {
         column.addView(Button(this).apply{
             text="Проверить обновления"
             isAllCaps=false
-            background=rounded(panel,18)
+            background=rounded(surface(panel,.72),18)
             setTextColor(ink)
             setOnClickListener{updates.checkNow(true)}
         })
@@ -649,15 +670,23 @@ class HomeActivity : Activity() {
 
     private var setupStep=""
     private var refreshSettings:(()->Unit)?=null
-    private fun setup(previous: String, error: String? = null, step:String="") {
+    private fun setup(previous: String, error: String? = null, step:String="", overlay:Boolean=false) {
         val firstRun = !prefs.getBoolean("onboardingDone", false)
         val mode = step.ifEmpty { if(firstRun)"welcome" else "network" }
-        manualServer=null
+        if(!overlay)manualServer=null
         setupStep=mode
         val invited=Connect.read(readInvitation())!=null
         val remoteOnly=mode=="remote"
-        clearPage()
+        if(overlay)closeSettings() else clearPage()
         val scroll = ScrollView(this).apply { isFillViewport = true }
+        if(overlay){
+            settingsOverlay=scroll
+            browser?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            if(Build.VERSION.SDK_INT>=31)browser?.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
+                dp(14).toFloat(),dp(14).toFloat(),android.graphics.Shader.TileMode.CLAMP))
+            scroll.setBackgroundColor(surface(bg,if(Build.VERSION.SDK_INT>=31) .82 else .24))
+            scroll.isClickable=true
+        }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = if(firstRun) Gravity.CENTER_VERTICAL else Gravity.TOP
@@ -684,7 +713,7 @@ class HomeActivity : Activity() {
                 isAllCaps=false
                 setTextColor(if (primary) bg else ink)
                 textSize=16f
-                background=rounded(if (primary) accent else panel,18)
+                background=rounded(if (primary) accent else surface(panel,.72),18)
                 setOnClickListener { action() }
                 row(this,12,h=dp(54))
             }
@@ -692,8 +721,8 @@ class HomeActivity : Activity() {
             val values=(0 until column.childCount).map { column.getChildAt(it) }.map {
                 when(it){is EditText->it.text.toString();is CompoundButton->it.isChecked;else->null}
             }
-            setup(previous,error,mode)
-            val next=(root.getChildAt(0) as? ScrollView)
+            setup(previous,error,mode,overlay)
+            val next=(root.getChildAt(root.childCount-1) as? ScrollView)
             val fields=next?.getChildAt(0) as? LinearLayout
             if(fields!=null){
                 values.forEachIndexed{i,v->
@@ -725,7 +754,7 @@ class HomeActivity : Activity() {
             fun option(title:String,detail:String,action:()->Unit){
                 val box=LinearLayout(this).apply{
                     gravity=Gravity.CENTER_VERTICAL
-                    background=rounded(panel,21)
+                    background=rounded(surface(panel,.72),21)
                     setPadding(dp(18),dp(17),dp(18),dp(17))
                     setOnClickListener{action()}
                 }
@@ -746,10 +775,10 @@ class HomeActivity : Activity() {
         }
         if(mode=="updates"){
             label("Обновление приложения",28,ink,8,true)
-            label("Мой дом · 0.6.16 · developer",15,muted,8)
+            label("Мой дом · 0.6.17 · developer",15,muted,8)
             section("УСТАНОВКА")
             updateOptions(column)
-            button("Готово",true){openSavedHome(previous)}
+            button("Готово",true){back()}
             return
         }
         label(when(mode){"remote"->"Вход из другой сети"; "address"->"Ваш Home Assistant"; else->"Подключение"},28,ink,8,true)
@@ -781,7 +810,7 @@ class HomeActivity : Activity() {
             setTextColor(ink)
             setHintTextColor(muted)
             textSize=16f
-            background=rounded(panel,17)
+            background=rounded(surface(panel,.72),17)
             setPadding(dp(16),0,dp(16),0)
             setSelection(length())
         }
@@ -794,7 +823,7 @@ class HomeActivity : Activity() {
                 setSingleLine()
                 setTextColor(ink)
                 setHintTextColor(muted)
-                background=rounded(panel,17)
+                background=rounded(surface(panel,.72),17)
                 setPadding(dp(16),0,dp(16),0)
                 textSize=16f
                 row(this,8,h=dp(52))
@@ -885,6 +914,7 @@ class HomeActivity : Activity() {
                 NoticeJob.sync(this)
                 fallbackNetwork=null
                 if(remoteOnly && !invited)manualServer=server
+                closeSettings()
                 if(invited || remoteOnly)openHome(server) else openSavedHome(primary)
                 if (firstRun) root.postDelayed({ chooseFamily(first=true) }, 1400)
             }
@@ -952,7 +982,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.16",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.17",11,muted,26,true).letterSpacing=.10f
     }
 
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray){
@@ -1006,7 +1036,7 @@ class HomeActivity : Activity() {
             isAllCaps=false
             textSize=16f
             setTextColor(ink)
-            background=rounded(panel,18)
+            background=rounded(surface(panel,.72),18)
             setOnClickListener { action() }
             loading.addView(this,LinearLayout.LayoutParams(MATCH_PARENT,dp(54)).apply { topMargin=dp(12) })
         }
@@ -1044,7 +1074,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.16"
+            userAgentString += " BoilernayaAndroid/0.6.17"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
@@ -1093,7 +1123,10 @@ class HomeActivity : Activity() {
                 if(req.isForMainFrame && req.url.path in listOf(Server.PATH+"display",Server.PATH+"subscribe")){
                     view.post {
                         if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START){
-                            if(req.url.path==Server.PATH+"subscribe") addSubscription()
+                            if(req.url.path==Server.PATH+"subscribe"){
+                                glass=req.url.getQueryParameter("glass")?.toIntOrNull()?.coerceIn(0,90)?:26
+                                addSubscription()
+                            }
                             else req.url.getQueryParameter("mode")?.takeIf{it in listOf("light","dark","auto")}?.let {
                                 prefs.edit().putString("displayMode",it).apply()
                                 syncDisplay()
@@ -1104,16 +1137,21 @@ class HomeActivity : Activity() {
                 }
                 if(req.isForMainFrame && req.url.path==Server.PATH+"family"){
                     view.post {
-                        if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START)chooseFamily()
+                        if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START){
+                            glass=req.url.getQueryParameter("glass")?.toIntOrNull()?.coerceIn(0,90)?:26
+                            chooseFamily()
+                        }
                     }
                     return true
                 }
-                if(req.isForMainFrame && req.url.path==Server.PATH+"updates"){
-                    view.post { if(browser===view)setup(prefs.getString("origin",server).orEmpty(),null,"updates") }
-                    return true
-                }
-                if(req.isForMainFrame && req.url.path==Server.PATH+"settings") {
-                    view.post { if(browser===view) setup(prefs.getString("origin",server).orEmpty()) }
+                if(req.isForMainFrame && req.url.path in listOf(Server.PATH+"settings",Server.PATH+"updates")){
+                    view.post {
+                        if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START){
+                            glass=req.url.getQueryParameter("glass")?.toIntOrNull()?.coerceIn(0,90)?:26
+                            setup(prefs.getString("origin",server).orEmpty(),null,
+                                if(req.url.path==Server.PATH+"updates")"updates" else "network",true)
+                        }
+                    }
                     return true
                 }
                 return false
@@ -1160,6 +1198,7 @@ class HomeActivity : Activity() {
     }
 
     private fun back() {
+        if(settingsOverlay!=null)return closeSettings()
         val web=browser ?: run {
             val previous=prefs.getString("origin","").orEmpty()
             if(setupStep=="address" || setupStep=="remote")return setup(previous)
