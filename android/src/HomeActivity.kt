@@ -253,10 +253,21 @@ class HomeActivity : Activity() {
                 }
             }
             add(strip,12)
+            return strip
         }
-        counter("Всего",{total},{12}){total=it;kids=minOf(kids,maxOf(0,total-1))}
-        counter("Из них детей",{kids},{maxOf(0,total-1)}){kids=it}
-        add(note,12)
+        counter("Всего людей",{total},{12}){total=it;kids=minOf(kids,total)}
+        val childCounter=counter("Детей",{kids},{total}){kids=it}
+        val hasKids=CheckBox(this).apply {
+            text="Есть дети"
+            setTextColor(ink)
+            isChecked=kids>0
+            setOnCheckedChangeListener { _, checked ->
+                childCounter.visibility=if(checked) View.VISIBLE else View.GONE
+                if(!checked){kids=0;redraw()}
+            }
+        }
+        add(hasKids,8)
+        childCounter.visibility=if(kids>0) View.VISIBLE else View.GONE
         redraw()
         add(Button(this).apply {
             text=if(first)"Продолжить" else "Сохранить"
