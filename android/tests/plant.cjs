@@ -113,6 +113,27 @@ const path=require("node:path");
         assert.ok(await page.locator(".pl-screen").evaluate(e=>e.scrollWidth<=e.clientWidth));
       }
     }
+    await page.evaluate(()=>{
+      dom.saved=null;
+      dom.plantConfig={maps:{W:{"sensor/Oxidizer resource":"sensor.resource","switch/Septic present":"switch.septic"},
+        B:{water_ox_day:"sensor.today",septic_day:"sensor.waste"}}};
+      const state=(state,unit)=>({state,attributes:{unit_of_measurement:unit}});
+      dom.model={...dom.h,states:{"sensor.resource":state("78","%"),"switch.septic":state("off"),
+        "sensor.today":state("0.25","m³"),"sensor.waste":state("0","л")}};
+      dom.render();
+    });
+    await page.locator(".pl-water").waitFor();
+    assert.equal(await page.locator(".pl-vessel").count(),1);
+    assert.equal(await page.locator("[data-system-tab],[data-plant-page=w_septic],[data-plant-page=w_salt]").count(),0);
+    assert.match(await page.locator(".pl-top").innerText(),/250\s*л/);
+    await tap("[data-ui=plant-style]");
+    await page.locator('dom-home-systems[data-kind=water] .tabs .on').waitFor();
+    assert.equal(await page.locator("dom-home-systems [data-page=w_septic],dom-home-systems [data-page=w_salt]").count(),0);
+    await tap(".dock [data-page=home]");
+    assert.equal(await page.locator('article[data-widget="switch.septic"]').count(),0);
+    assert.doesNotMatch(await page.locator(".facts").innerText(),/Септик/);
+    await page.evaluate(()=>{dom.plantConfig=null;dom.model={...dom.h,states:{}};dom.render();});
+    assert.equal(await page.locator(".dock [data-page=plant]").count(),0);
     assert.deepEqual(errors,[]);
     console.log("Android boiler room passed");
   }finally{await browser.close();}

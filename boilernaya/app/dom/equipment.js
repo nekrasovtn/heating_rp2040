@@ -86,6 +86,8 @@ function plantReading(metric,states){
   if(raw==null || raw==="")return ["—",""];
   if(!Number.isFinite(+raw))return [raw,""];
   const unit=s.attributes.unit_of_measurement || defaultUnit;
+  if(defaultUnit==="л" && /^(?:м|m)(?:³|3)$/.test(unit) && Math.abs(+raw)<1)
+    return [(+raw*1000).toLocaleString("ru",{maximumFractionDigits:1}),"л"];
   return [(+raw).toLocaleString("ru",{maximumFractionDigits:digits}),
     ({"°C":"°","℃":"°","m³":"м³","L":"л","m³/h":"м³/ч","L/min":"л/мин",W:"Вт",kW:"кВт",kWh:"кВт·ч",RUB:"₽",min:"мин",kg:"кг"})[unit]||unit];
 }

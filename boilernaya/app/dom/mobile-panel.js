@@ -56,6 +56,8 @@ class HomeSystems extends BoilernayaPanel {
         if(app.offline || this.owner!==app.h.user?.id)return app.note("Нет связи с домом");
         try{return await app.h.callService(...args);}catch(e){app.note(e.message||"Не удалось выполнить команду");}
       }};
+    this.allowed=new Set(PAGES[kind].filter(([id])=>androidPlant.allows(app,id)).map(([id])=>id));
+    if(!this.allowed.has(this._page))this._page=PAGES[kind][0][0];
     this.inert=!!app.offline;
     if(changed || !this._ctx){
       this._render();
@@ -68,8 +70,12 @@ class HomeSystems extends BoilernayaPanel {
     if(!this.isConnected || !this._hass)return;
     this._hist.want.clear();
     super._render();
+    for(const tab of this.shadowRoot.querySelectorAll(".tabs [data-page]")){
+      if(!this.allowed.has(tab.dataset.page))tab.remove();
+    }
   }
   _go(page){
+    if(!this.allowed.has(page))return;
     if(this.detail && PAGES[this.kind].some(([id])=>id===page)){
       this.dispatchEvent(new CustomEvent("plant-open",{detail:page,bubbles:true,composed:true}));
       return;

@@ -34,6 +34,52 @@ class DomInstall(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(server.web.HTTPServiceUnavailable):
                     await server.android_download(None)
 
+    async def test_home_only_without_integration(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(server, "CARDS_DIR", str(root)))
+        self.enterContext(patch.object(server, "BACKUP_DIR", str(root / "backups")))
+        settings, dashboards, data = {}, {}, {}
+        self.enterContext(patch.object(server, "load_settings", return_value=settings))
+        self.enterContext(patch.object(server, "save_settings"))
+        self.enterContext(patch.object(server, "collect", side_effect=AssertionError("no integration required")))
+
+        async def call(msg):
+            kind, url = msg["type"], msg.get("url_path")
+            if kind == "lovelace/dashboards/list":
+                return [{"url_path": name} for name in dashboards]
+            if kind == "lovelace/dashboards/create":
+                self.assertNotIn(url, dashboards)
+                dashboards[url] = None
+            elif kind == "lovelace/config/save":
+                self.assertIsNone(dashboards[url])
+                dashboards[url] = msg["config"]
+            elif kind == "lovelace/config":
+                return dashboards[url]
+            elif kind == "frontend/get_system_data":
+                return {"value": data.get(msg["key"])}
+            elif kind == "frontend/set_system_data":
+                data[msg["key"]] = msg["value"]
+            elif kind == "lovelace/resources":
+                return []
+            else:
+                self.assertEqual(kind, "lovelace/resources/create")
+
+        self.enterContext(patch.object(server.ha, "call", call))
+        req = AsyncMock()
+        req.json.return_value = {"action": "home_only"}
+        dashboards["boilernaya-home"] = {"views": [{"title": "Другая панель"}]}
+        self.assertEqual((await server.api_dom(req)).status, 400)
+        self.assertEqual(data, {})
+        dashboards.clear()
+        result = await server.api_dom(req)
+        self.assertEqual(result.status, 200, result.text)
+        self.assertTrue(server.dom_status()["installed"])
+        self.assertTrue(settings["home_only"])
+        self.assertEqual(dashboards, {"boilernaya-home": server.home_dashboard({})})
+        data[server.DOM_KEY]["layout"] = {"title": "Наш дом"}
+        self.assertEqual((await server.api_dom(req)).status, 200)
+        self.assertEqual(data[server.DOM_KEY]["layout"]["title"], "Наш дом")
+
     async def test_install_upgrade_and_restore(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

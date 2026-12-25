@@ -54,9 +54,9 @@ function utilityDetails(app,p,utility){
 function plantPage(app){
   const plants=app.plants,states=app.h.states,heat=plants.heat;
   const {B={}}=app.plantConfig?.maps||{};
-  const pages=[["heat","Отопление"],["water","Вода"],["energy","Энергия"],["vent","Воздух"]];
+  const pages=androidPlant.availableTabs(app);
   const tab=app.systemTab||"heat";
-  const nav=`<nav class="system-tabs">${pages.map(([id,label])=>`<button data-system-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</nav>`;
+  const nav=pages.length<2?"":`<nav class="system-tabs">${pages.map(([id,label])=>`<button data-system-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join("")}</nav>`;
   if(tab!=="energy"){
     if(!app.plantConfig?.maps)return nav+'<div class="blank">Нет данных от интеграции «Бойлерная». Проверьте подключение к HA.</div>';
     const kind=({heat:"heating",water:"water",vent:"ventilation"})[tab];
@@ -233,6 +233,9 @@ function factResults(app,query){
     hits.slice(0,100).map(({id,label})=>`<button data-fact-id="${esc(id)}">${esc(label)}<small>${esc(id)}</small></button>`).join("")+
     (hits.length>100?`<small>Найдено ${hits.length}. Уточните поиск.</small>`:hits.length?"":"<small>Ничего не найдено</small>");
 }
+function houseSizeControl(layout){
+  return `<label>Размер карточки дома<select data-home="heroSize">${options([["compact","Компактная"],["normal","Обычная"],["large","Большая"]],layout.heroSize||"normal")}</select></label>`;
+}
 function metricSettings(app){
   const layout=app.draft;
   app.factChoices=Object.keys(app.h.states).filter(id=>/^(sensor|binary_sensor|number|input_number|climate)\./.test(id))
@@ -245,7 +248,7 @@ function metricSettings(app){
     return `<div class="metric-slot"><span>${i+1}</span><button data-slot="${i}"><strong>${esc(name)}</strong> ›</button>
       <input data-caption="${i}" aria-label="Подпись ${i+1}" maxlength="24" placeholder="Подпись" value="${esc(choice.label)}"></div>`;
   }).join("");
-  app.showSheet("facts","Датчики на доме",`<label>Количество датчиков<select data-count>${options([["auto","Автоматически"],...Array.from({length:13},(_,i)=>[String(i),i?String(i):"Скрыть"])],String(count))}</select></label>
+  app.showSheet("facts","Датчики на доме",`${houseSizeControl(layout)}<label>Количество датчиков<select data-count>${options([["auto","Автоматически"],...Array.from({length:13},(_,i)=>[String(i),i?String(i):"Скрыть"])],String(count))}</select></label>
     <small>Нажмите на название, чтобы выбрать датчик. На каждой странице до шести показателей.</small>
     ${fields}<div role="status"></div><button class="primary" data-ui="apply-facts">${app.quickFacts?"Сохранить":"Готово"}</button>`);
   if(app.factSlot!=null){

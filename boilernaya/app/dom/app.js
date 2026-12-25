@@ -493,10 +493,19 @@ class DomApplication extends HTMLElement {
     if(this.defaults)return this.defaults;
     const states=this.h.states, groups=new Map();
     const covered=new Set(Object.values(this.plants).flatMap(p=>p.ids));
+    // Controller switches configure equipment. Leave them available in the manual picker.
+    const maps=this.plantConfig?.maps||{};
+    const controllers=new Set();
+    for(const key of ["H","W","S","V"])for(const id of Object.values(maps[key]||{})){
+      const device=this.entities[id]?.device_id;
+      if(device)controllers.add(device);
+      if(id?.startsWith("switch."))covered.add(id);
+    }
     const system=(this.systems||this.cfg.systems||[]).filter(id=>states[id] && !covered.has(id));
     const priority=["light","climate","vacuum","fan","switch","humidifier","media_player","cover","sensor","weather","scene","input_boolean","binary_sensor","air_purifier","lock","camera","water_heater"];
     for(const [id,s] of Object.entries(states)){
       const reg=this.entities[id], type=domainOf(id);
+      if(type==="switch" && controllers.has(reg?.device_id))continue;
       if(isLauncher(id) || !priority.includes(type) || reg?.hidden || reg?.hidden_by || reg?.entity_category || system.includes(id) || covered.has(id))continue;
       if(type==="sensor" && !SENSORS.has(s.attributes?.device_class))continue;
       if(type==="binary_sensor" && !["window","door","motion","smoke","moisture","opening"].includes(s.attributes?.device_class))continue;
@@ -651,9 +660,12 @@ class DomApplication extends HTMLElement {
     this.metrics=new Map();
     this.plants=equipmentFor(this.plantConfig,this.h.states);
     const scheme=this.plantConfig?.maps?.W?.["select/Water scheme"];
+    const septic=this.plantConfig?.maps?.W?.["switch/Septic present"];
     const signature=Object.keys(this.plants).join()+"/"+this.h.states[scheme]?.state;
     if(signature!==this.plantSignature){this.plantSignature=signature;this.defaults=null;}
-    const l=this.getLayout(), widgets=l.widgets, edit=!!this.draft && !this.quickLook && !this.quickFacts;
+    const l=this.getLayout(), edit=!!this.draft && !this.quickLook && !this.quickFacts;
+    // Keep saved positions while a component is disabled or its configuration is loading.
+    const widgets=edit?l.widgets:l.widgets.filter(w=>!w.equipment || this.plants[w.equipment]);
     this.appearance(l);
     this.deviceClasses=new Map();
     for(const w of widgets)for(const e of w.entities||[]){
@@ -663,7 +675,7 @@ class DomApplication extends HTMLElement {
     if(!edit && !rooms.includes(this.room))this.room=ALL;
     const filter=this.room!==ALL || this.favorites;
     const list=widgets.filter(w=>(this.room===ALL || (w.room||"")===this.room) && (!this.favorites || w.favorite));
-    this.watched=[...new Set([scheme,...widgets.flatMap(w=>this.widgetIds(w))].filter(Boolean))];
+    this.watched=[...new Set([scheme,septic,...Object.values(this.plants).flatMap(p=>p.ids),...widgets.flatMap(w=>this.widgetIds(w))].filter(Boolean))];
     this.vacuumData=new Map();
     for(const w of widgets)for(const e of w.entities)if(e.id.startsWith("vacuum.") && this.h.states[e.id])
       routeData(this,e.id,w);
@@ -673,7 +685,14 @@ class DomApplication extends HTMLElement {
     this.placed=arrange(this.gridItems(list),this.cols);
     this.requests=new Map();
     this.uid=0;
-    const pages={home:["home",l.title||"Мой дом"],plant:["plant","Бойлерная"],scenes:["scene","Сценарии"],settings:["tune","Ещё"]};
+    const tabs=androidPlant.availableTabs(this);
+    if(!tabs.some(([id])=>id===this.systemTab)){
+      this.systemTab=tabs[0]?.[0];
+      this.plantDetail=null;
+    }
+    if(this.plantDetail && !androidPlant.allows(this,this.plantDetail))this.plantDetail=null;
+    if(!tabs.length && this.view==="plant")this.view="home";
+    const pages={home:["home",l.title||"Мой дом"],...(tabs.length?{plant:["plant","Бойлерная"]}:{}),scenes:["scene","Сценарии"],settings:["tune","Ещё"]};
     const title=(this.view==="rooms" || edit) && filter?this.roomName(this.room):this.view==="rooms"?"Комнаты":pages[this.view][1];
     const roomTab=(id,label)=>`<button data-room="${esc(id)}" aria-pressed="${this.room===id && !this.favorites}">${esc(label)}</button>`;
     const admin=this.canEdit;
@@ -949,7 +968,9 @@ class DomApplication extends HTMLElement {
     const climate="Климат",water="Вода и фильтры",energy="Энергия",equipment="Устройства";
     const climateKeys=["aqi","pm25","quality","carbon_dioxide","pm10","volatile_organic_compounds"];
     const air=climateKeys.map(key=>find(key)[0]).filter(Boolean);
-    const filters=find("filter").filter(v=>v.unit==="%").sort((a,b)=>a.n-b.n);
+    const {W={},S={}}=this.plantConfig?.maps||{};
+    const waterIds=new Set([...Object.values(W),...Object.values(S)]);
+    const filters=find("filter").filter(v=>v.unit==="%" && !waterIds.has(v.source)).sort((a,b)=>a.n-b.n);
     const days=find("days").sort((a,b)=>a.n-b.n);
     const humid=find("humidity")[0];
     const linked=(m,glyph,section=climate)=>{if(m)add(section,m.source,glyph,m.label,m.display);};
@@ -972,7 +993,7 @@ class DomApplication extends HTMLElement {
     number(water,this.plants.ox?.links.resource,"cycle","Оксидайзер","%");
     number(water,this.plants.soft?.links.resource,"cycle","Умягчитель","%");
     number(water,B.water_ox_day,"humidity","Вода за день","л");
-    number(water,B.septic_day,"humidity","Септик за день","л");
+    if(this.plants.septic)number(water,B.septic_day,"humidity","Септик за день","л");
     number(energy,B.house_kwh_day,"energy","За день","кВт·ч");
     number(energy,B.house_rub_day,"energy","Расходы за день","₽");
     number(energy,Object.entries(H).find(([key])=>key.startsWith("sensor/K4 Дом: теряет сейчас"))?.[1],"home","Дом теряет","кВт");
@@ -985,6 +1006,7 @@ class DomApplication extends HTMLElement {
       const seen=new Set([...metrics.map(m=>m.id),...(this.getLayout().facts||[]).map(m=>m?.id)]);
       for(const [id,s] of Object.entries(states)){
         if(this.defaultFacts.length>=limit)break;
+        if(!this.plants.septic && (id===B.septic_day || id===B.septic_month || /septic|септик/i.test(id)))continue;
         if(!id.startsWith("sensor.") || seen.has(id) || !numeric(s) || this.entities[id]?.hidden || this.entities[id]?.entity_category)continue;
         this.defaultFacts.push({section:"Датчики",id,label:this.nameOf(id),value:this.status(s),glyph:"sensor"});
         watch(id);
@@ -1007,8 +1029,9 @@ class DomApplication extends HTMLElement {
     if(this.modal==="summary")this.showSummary(true);
     const clock=new Date().toLocaleTimeString("ru",{hour:"2-digit",minute:"2-digit"});
     const rows=visible.length>3?2:visible.length?1:0;
-    return `<section class="summary ${dark?"night":""}" data-rows="${rows}">
-      ${scene(count(lights)>0,states[weather]?.state||"",sun,landscape(this,weather,watch(H["sensor/K1 Улица: температура"])),rows*98+(pages.length>1?36:0),wa?.wind_bearing)}
+    const size=this.getLayout().heroSize;
+    return `<section class="summary ${dark?"night":""}" data-size="${["large","compact"].includes(size)?size:"normal"}" data-rows="${rows}">
+      ${scene(count(lights)>0,states[weather]?.state||"",sun,landscape(this,weather,watch(H["sensor/K1 Улица: температура"])),rows*98+(pages.length>1?36:0)+(size==="large"?1:0),wa?.wind_bearing)}
       <div class="hero ${dark?"night":""}">
       ${primary?`<button class="skycopy" data-details="${esc(primary)}">
       <span class="row">${icon(primary===weather?"weather":"climate")}${primary===weather?"На улице":"В доме"}</span>
@@ -1539,6 +1562,7 @@ class DomApplication extends HTMLElement {
       ${pick("accent","Акцент",AP.ACCENTS)}
       ${pick("palette","Графики",AP.PALETTES)}${pick("anim","Анимации",AP.ANIMS)}</div>
       <label><span><input type="checkbox" data-home="hero" ${l.hero!==false?"checked":""}> Сводка вверху</span></label>
+      ${houseSizeControl(l)}
       <div class="row spread"><button data-ui="metrics">Показатели дома</button><button class="primary" data-ui="${this.quickLook?"save-look":"close"}">${this.quickLook?"Сохранить":"Готово"}</button></div><div role="status"></div>`);
   }
   widgetSheet(w){
@@ -1736,7 +1760,7 @@ class DomApplication extends HTMLElement {
       if(event.type==="input")this.sheet.querySelector(".fact-results").innerHTML=factResults(this,val);
       return;
     }
-    if(this.draft && this.modal==="facts"){
+    if(this.draft && this.modal==="facts" && !home){
       if(el.hasAttribute("data-count") && event.type==="change"){
         this.draft.factCount=val;metricSettings(this);
       }else if(el.dataset.slot!=null || el.dataset.caption!=null){

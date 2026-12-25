@@ -633,9 +633,7 @@ async def generate_all(info: dict | None = None) -> dict[str, dict]:
     return out
 
 
-async def generate_managed_dashboards(info: dict | None = None) -> dict:
-    info = info or await collect()
-    maps = info["maps"]
+def home_dashboard(maps: dict) -> dict:
     systems = [maps.get(kind, {}).get(key) for kind, key in (
         ("B", "wx_outdoor"), ("H", "sensor/K8 Дом: средняя температура"),
         ("H", "sensor/Boiler Бойлер: температура"), ("V", "sensor/V12 Расход вытяжки"),
@@ -643,7 +641,12 @@ async def generate_managed_dashboards(info: dict | None = None) -> dict:
     home = {"title": "Обзор дома", "views": [{"title": "Дом", "path": "overview", "type": "panel",
         "cards": [{"type": "custom:boilernaya-home", "dashboard": DASHBOARDS["home"]["url_path"],
                    "systems": list(dict.fromkeys(entity for entity in systems if entity))}]}]}
-    return {"home": home, **await generate_all(info)}
+    return home
+
+
+async def generate_managed_dashboards(info: dict | None = None) -> dict:
+    info = info or await collect()
+    return {"home": home_dashboard(info["maps"]), **await generate_all(info)}
 
 
 def _home_card(cfg: dict | None) -> dict:
@@ -737,8 +740,8 @@ async def _save_dash(name: str, cfg: dict) -> str:
     return _dash_revision(name, back if back is not None else cfg)
 
 
-async def apply_dashboards(names: list[str] | None, hide_old: list[str]) -> dict:
-    gen = await generate_managed_dashboards()
+async def apply_dashboards(names: list[str] | None, hide_old: list[str], *, home_only=False) -> dict:
+    gen = {"home": home_dashboard({})} if home_only else await generate_managed_dashboards()
     existing = {d["url_path"]: d for d in await ha.call({"type": "lovelace/dashboards/list"})}
     report = {}
     for name, cfg in gen.items():
@@ -747,6 +750,11 @@ async def apply_dashboards(names: list[str] | None, hide_old: list[str]) -> dict
         meta = DASHBOARDS[name]
         exists = meta["url_path"] in existing
         cur = await current_config(meta["url_path"]) if exists else None
+        if home_only and cur is not None:
+            if not _home_card(cur):
+                raise ValueError("Адрес /boilernaya-home занят другой панелью. Измените её адрес в HA.")
+            await install_home_resource()
+            continue
         if cur is not None:
             save_backup(name, cur, "перед обновлением")
         if name == "home":
@@ -3598,8 +3606,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.6.17"
-ANDROID_SHA256 = "5d4dd1c281866eb2128cf876e42893993ee127e9e7add86a8db6481a4e23c10a"
+ANDROID_VERSION = "0.6.18"
+ANDROID_SHA256 = "d2723f1c44f3261dd46b6bb08be32866437c73ca1dc5c55c8611d2ed2d0d5280"
 
 
 @routes.get("/api/android/apk")
@@ -3653,13 +3661,26 @@ async def api_dom(req):
     try:
         async with _dashboard_lock:
             data = await dom_data()
-            if action == "install":
+            if action in ("install", "home_only"):
+                standalone = action == "home_only"
+                url = DASHBOARDS["home"]["url_path"]
+                if standalone:
+                    exists = any(d["url_path"] == url for d in await ha.call({"type": "lovelace/dashboards/list"}))
+                    existing = await current_config(url) if exists else None
+                    if existing is not None and not _home_card(existing):
+                        return fail("Адрес /boilernaya-home занят другой панелью. Измените её адрес в HA.")
                 if data is None:
                     # Only seed once. The existing dashboard and its backups stay intact.
-                    home = _home_card(await current_config(DASHBOARDS["home"]["url_path"]))
+                    home = _home_card(existing if standalone else await current_config(url))
                     data = {k: home[k] for k in ("layout", "systems") if k in home}
                     await ha.call({"type": "frontend/set_system_data", "key": DOM_KEY, "value": data})
                 deploy_dom()
+                if standalone:
+                    await apply_dashboards(["home"], [], home_only=True)
+                    st = load_settings()
+                    st["home_only"] = True
+                    save_settings(st)
+                    return ok(dom_status())
                 try:
                     await install_home_resource()
                 except HAError:

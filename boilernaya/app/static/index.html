@@ -737,6 +737,7 @@ function bindInputs(root) {
     b.disabled = true;
     try {
       S.dom = await api("api/dom", {action, backup:b.dataset.bid});
+      if(action==="home_only"){toast("Мой дом установлен");await refresh();return;}
       toast(action==="install" ? "Мой дом установлен" : action==="backup" ? "Копия сохранена" : "Раскладка восстановлена. Откройте Мой дом заново.");
       render();
     } catch (e) { b.disabled=false; toast(e.message,true); }
@@ -1819,7 +1820,7 @@ function secUpdates() {
   const checkButton=`<div class="row" style="margin:8px 0 14px"><button id="chk" ${busy || FWB.busy ? "disabled" : ""}>Проверить обновления</button></div>`;
   return `${updatesView?mobileUpdateHeader(ha,app,f):`<div class="secthead"><span class="ico">⬆️</span><div><h2>Обновления</h2><div class="hint">Под каждой строкой — что изменится, если обновиться. Прошивка RP2040 обновляется по воздуху около 12 минут, ESP — 3–10 минут; при ошибке контроллер остаётся на текущей версии.</div></div></div>`}
   ${updatesView?"":checkButton+firmware}
-  ${updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}${channelTarget("integration") ? " → в канале " + esc(channelTarget("integration")) : ""}`, componentButton("integration", f.installed, channelTarget("integration")), whatsNew("integration", f.installed, channelTarget("integration")), "integration")}
+  ${!ha.entry && !f.installed && S.settings?.home_only?"":updRow("Компонент «Бойлерная» для HA", `установлен ${esc(f.installed || "—")}${channelTarget("integration") ? " → в канале " + esc(channelTarget("integration")) : ""}`, componentButton("integration", f.installed, channelTarget("integration")), whatsNew("integration", f.installed, channelTarget("integration")), "integration")}
   ${app ? updRow("Приложение «Бойлерная»", `${esc(runningAppVersion(app))}${channelTarget("app") ? " → в канале " + esc(channelTarget("app")) : ""}`, componentButton("app", runningAppVersion(app), channelTarget("app")), whatsNew("app", runningAppVersion(app), channelTarget("app")), "app") : ""}
   ${updatesView && firmware?`<div class="version-heading">Прошивки устройств</div>${firmware}`:""}
   ${updatesView?checkButton:""}
@@ -2297,7 +2298,7 @@ function domInstaller() {
     (window.webkit?.messageHandlers?.externalBus || /Home Assistant|HomeAssistant/i.test(navigator.userAgent));
   if (!d) return "";
   const backups=d.backups||[];
-  const companionOpen=S.plan?.home?.exists?
+  const companionOpen=S.plan?.home?.exists || S.dashboards?.some(d=>d.url_path==="boilernaya-home")?
     '<a target="_top" class="pill" href="/boilernaya-home/overview">Открыть Мой дом</a>':
     '<button data-dapply="home">Создать «Обзор дома»</button>';
   const hint=companion?"Откройте «Обзор дома» → «Ещё» → «На экран Домой». Настройте запуск внутри Home Assistant.":
@@ -3798,10 +3799,28 @@ function render() {
   $("#sub").textContent = `версия ${(S.app?.running_beta ? S.app.beta_version : S.app?.version) || f.bundled || "?"} · отопление и водоочистка`;
   let h = "";
   if (S.error) h += `<div class="card banner bad"><div><b>Нет связи с Home Assistant</b><div class="hint">${esc(S.error)}</div></div><button class="secondary" id="retry">Повторить</button></div>`;
-  if (!f.installed) h += `<div class="card banner info"><div><b>Шаг 0. Установить компонент «Бойлерная» в Home Assistant</b><div class="hint">Приложение скопирует его в custom_components и попросит перезапустить HA.</div></div><button id="install" ${busy ? "disabled" : ""}>Установить</button></div>`;
-  else if (S.settings.restart_needed) h += `<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Компонент «Бойлерная» установлен или обновлён до ${esc(f.installed)}.</div></div><button id="restart" ${busy ? "disabled" : ""}>Перезапустить</button></div>`;
+  const onlyHome=ha && !ha.entry && !rewiz && S.settings.home_only;
+  if(ha && !ha.entry && rewiz && S.settings.home_only && (!f.installed || S.settings.restart_needed)){
+    h+='<button class="ghost" id="cancelwiz">← Вернуться в Мой дом</button>';
+  }
+  if(ha && !ha.entry && !rewiz && (!busy || componentBatchActive || switchingChannel)){
+    if(onlyHome){
+      const exists=S.dashboards?.some(d=>d.url_path==="boilernaya-home");
+      h+=`<div class="tabs"><button class="tab ${tab!=="upd"?"on":""}" data-tab="dash">Мой дом</button>
+        <button class="tab ${tab==="upd"?"on":""}" data-tab="upd">Обновления</button></div>`;
+      if(tab==="upd")h+=`<div class="card"><div id="sec">${secUpdates()}</div></div>`;
+      else h+=`<div class="card"><div class="row spread">
+        ${exists?'<a class="pill" target="_top" href="/boilernaya-home/overview">Открыть «Обзор дома»</a>':'<button data-dom="home_only">Создать «Обзор дома»</button>'}
+        <button class="secondary" data-rewiz>Добавить оборудование</button></div>
+        ${domInstaller()}</div>`;
+    }else h+=`<div class="card banner info"><div><b>Мой дом без оборудования Бойлерной</b>
+      <div class="hint">Создайте «Обзор дома» из устройств Home Assistant. Отопление, воду и вентиляцию можно подключить позже.</div></div>
+      <button data-dom="home_only">Установить «Мой дом»</button></div>`;
+  }
+  if (!onlyHome && !f.installed) h += `<div class="card banner info"><div><b>Шаг 0. Установить компонент «Бойлерная» в Home Assistant</b><div class="hint">Приложение скопирует его в custom_components и попросит перезапустить HA.</div></div><button id="install" ${busy ? "disabled" : ""}>Установить</button></div>`;
+  else if (!onlyHome && S.settings.restart_needed) h += `<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Компонент «Бойлерная» установлен или обновлён до ${esc(f.installed)}.</div></div><button id="restart" ${busy ? "disabled" : ""}>Перезапустить</button></div>`;
   if (busy && !componentBatchActive && !switchingChannel) h += `<div class="spinner"></div>`;
-  else if (ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
+  else if (!onlyHome && ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
     if (!ha.entry || rewiz) h += wizard();
     else {
       const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["connect","Подписка"], ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];

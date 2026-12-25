@@ -6,10 +6,20 @@ const androidPlant=(()=>{
     ["energy","Энергия","energy","heating","#f3b74c"],
     ["vent","Воздух","fan","ventilation","#4bcab4"]
   ];
+  const availableTabs=({plants:p})=>tabs.filter(([id])=>id==="water"?p.ox||p.soft||p.septic:p[id]);
+  function allows(app,id){
+    const p=app.plants,W=app.plantConfig?.maps?.W||{};
+    if(id==="energy")return !!p.energy;
+    if(id==="w_septic")return !!p.septic;
+    if(id==="w_salt")return !!p.soft;
+    if(id==="w_regen")return !!(p.ox||p.soft);
+    if(id==="w_filters")return Object.keys(W).some(k=>/BB20|bypass/i.test(k));
+    return true;
+  }
   const section=app=>tabs.find(([id])=>id===app.systemTab)||tabs[0];
   const details=app=>{
     const [key,,,kind]=section(app);
-    return customElements.get("dom-home-systems").pages[kind].filter(([id])=>key==="energy"?id==="energy":id!=="energy");
+    return customElements.get("dom-home-systems").pages[kind].filter(([id])=>allows(app,id) && (key==="energy"?id==="energy":id!=="energy"));
   };
   function init(app,user){
     app.plantKey="boilernaya.plant.view."+(user||"local");
@@ -27,6 +37,7 @@ const androidPlant=(()=>{
     return `<button class="plant-style" data-ui="plant-style" aria-label="${app.plantHA?"Вид приложения":"Вид Home Assistant"}">${icon(app.plantHA?"home":"rooms")}${app.plantHA?"Мой дом":"Вид HA"}</button>`;
   }
   function openDetail(app,id){
+    if(!allows(app,id))return;
     if(id==="energy")app.systemTab="energy";
     else if(id && app.systemTab==="energy")app.systemTab="heat";
     const pages=details(app);
@@ -67,7 +78,7 @@ const androidPlant=(()=>{
     }
     return true;
   }
-  function landscape(key,active){
+  function landscape(key,active,plants){
     // Section-specific silhouettes, lit by the state of the equipment.
     const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join("");
     const prefix="plant-"+key;
@@ -94,8 +105,10 @@ const androidPlant=(()=>{
           <path d="M31 96 101 118 160 91" stroke-width="3"/>
         </g>`;
     }else if(key==="water"){
-      drawing=`<g fill="none" stroke="#a9d8fa" stroke-width="6"><path d="M15 46H51V31H126V42H174"/></g>
-        ${[0,1].map(i=>`<g transform="translate(${34+i*66} ${5-i*5})">
+      const vessels=[plants.ox,plants.soft].flatMap((p,i)=>p?[i]:[]);
+      if(!vessels.length)return plantArt("septic",prefix,active);
+      drawing=`<g fill="none" stroke="#a9d8fa" stroke-width="6" stroke-linecap="round"><path d="${vessels.length===1?"M30 46H59V30H125V46H154":"M15 46H51V31H126V42H174"}"/></g>
+        ${vessels.map(i=>`<g class="pl-vessel" transform="translate(${vessels.length===1?67:34+i*66} ${5-i*5})">
           <rect x="10" y="12" width="32" height="24" rx="6" fill="${shade}"/>
           <rect x="14" y="16" width="23" height="9" rx="3" fill="#20354b"/>
           <rect x="19" y="19" width="12" height="3" rx="1" fill="#9de0df"/>
@@ -127,7 +140,7 @@ const androidPlant=(()=>{
   }
   function screen(app){
     const [key,,glyph,kind,accent]=section(app);
-    const tabsUI=`<nav class="pl-tabs" aria-label="Системы">${tabs.map(([id,label,iconName,,tone])=>
+    const tabsUI=availableTabs(app).length<2?"":`<nav class="pl-tabs" aria-label="Системы">${availableTabs(app).map(([id,label,iconName,,tone])=>
       `<button data-system-tab="${id}" aria-pressed="${id===key}" style="--pl:${tone}">${icon(iconName)}${label}</button>`).join("")}</nav>`;
     const cfg=app.plantConfig,states=app.h.states,plants=app.plants;
     if(!cfg?.maps)return tabsUI+'<div class="blank">Нет данных «Бойлерной». Проверьте подключение интеграции в HA.</div>';
@@ -152,7 +165,7 @@ const androidPlant=(()=>{
     const line=(attr,symbol,label,value="")=>`<button class="pl-line" ${attr}>${icon(symbol)}<span>${esc(label)}</span><b>${esc(value)}</b>${icon("right")}</button>`;
     const more=(id,label,symbol="tune")=>`<button class="pl-route" data-plant-page="${id}">${icon(symbol)}<span>${esc(label)}</span>${icon("right")}</button>`;
     const heading=(id,label)=>`<button class="pl-link" data-plant-page="${id}">${label} ${icon("right")}</button>`;
-    const sectionLinks=list=>`<div class="pl-routes">${list.map(args=>more(...args)).join("")}</div>`;
+    const sectionLinks=list=>`<div class="pl-routes">${list.filter(([id])=>allows(app,id)).map(args=>more(...args)).join("")}</div>`;
     let shortcuts="",headline="";
     const liveCount=(list)=>list.filter(m=>states[m[1]]?.attributes.hvac_action==="heating").length;
     const charts=list=>{
@@ -211,10 +224,10 @@ const androidPlant=(()=>{
       if(stock)body+=`<div class="pl-list">${stock}</div>`;
       if(plants.septic)body+=group("Септик",meterBars(app,plants.septic),heading("w_septic","Подробнее"));
       body+=charts([["Через оксидайзер",plants.ox?.links.flow,"л/мин"],["Через умягчитель",plants.soft?.links.flow,"л/мин"]]);
-      headline=valves.length?`Фильтры · ${valves.length}`:"Водоснабжение";
+      headline=valves.length===1?`Вода · ${PLANT_NAMES[valves[0].key]}`:valves.length?"Вода · два фильтра":"Водоснабжение";
       shortcuts=sectionLinks([["w_scheme","Схема","plant"],["w_overview","Сводка","sensor"],["w_diag","Диагностика","service"]]);
       advanced=sectionLinks([["w_regen","Промывки","cycle"],["w_salt","Запас соли","salt"],["w_use","Потребление","sensor"],["w_filters","Картриджи и байпас","humidity"],
-        ...(!plants.septic?[["w_septic","Септик","humidity"]]:[]),["w_settings","Настройки воды"]]);
+        ["w_settings","Настройки воды"]]);
     }else if(key==="vent"){
       main=["Расход воздуха",l.flow,"м³/ч"];
       const exchange=lookup(V,"sensor/V13"),waste=p?.metrics.find(([label])=>label==="Потери");
@@ -267,7 +280,7 @@ const androidPlant=(()=>{
       const data=`<span class="pl-read"><span class="pl-label">${esc(mainMetric[0])} ${icon("right")}</span>
           <strong>${esc(n)}<small>${esc(u)}</small></strong>
           ${status?`<span class="pl-state ${view?.warn?"pl-alert":""}">${esc(app.offline?"Нет связи":status)}</span>`:""}</span>
-          ${landscape(key,active && !app.offline)}`;
+          ${landscape(key,active && !app.offline,plants)}`;
       hero=`<div class="pl-hero">${open(id,data,"pl-top")}
         ${open(id,spark(app,id,hours),"pl-graph")}
         <div class="pl-interval">${[1,6,24,168].map((h,i)=>`<button data-plant-hours="${h}" aria-pressed="${h===hours}">${["1 час","6 часов","Сутки","Неделя"][i]}</button>`).join("")}</div>
@@ -280,5 +293,5 @@ const androidPlant=(()=>{
       <div class="pl-lead"><div class="pl-heading">${icon(glyph)}${esc(headline)}</div>${hero}${empty}${shortcuts}</div>
       <div class="pl-stack">${body}${group(key==="energy"?"Детализация":"Параметры системы",advanced)}</div></div>`;
   }
-  return {screen,init,switcher,handle};
+  return {screen,init,switcher,handle,availableTabs,allows};
 })();

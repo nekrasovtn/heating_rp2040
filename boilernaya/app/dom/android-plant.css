@@ -1,7 +1,7 @@
 /* Android boiler room. Scoped to application elements outside the HA shadow root. */
 header .row .plant-style{padding:0 12px;border-radius:22px;font-size:13px;font-weight:600;gap:6px;min-height:40px}
 .plant-style svg.icon{width:16px;height:16px}
-.pl-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:4px;gap:1px;margin:0 0 14px;background:var(--chip);border-radius:calc(var(--radius) * .85)}
+.pl-tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:4px;gap:1px;margin:0 0 14px;background:var(--chip);border-radius:calc(var(--radius) * .85)}
 .pl-tabs button,.pl-tabs button[aria-pressed=true]{flex-direction:column;min-height:58px;gap:4px;padding:4px 0;font-size:clamp(11px,3.55cqi,14px);border-radius:calc(var(--radius)*.68);background:none;color:var(--muted);transition:color .22s,background .22s}
 .pl-tabs button[aria-pressed=true]{background:var(--solid);color:var(--ink);box-shadow:var(--shade);font-weight:620}
 .pl-tabs button[aria-pressed=true] .icon{color:var(--pl)}

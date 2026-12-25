@@ -359,6 +359,10 @@ const path = require("node:path");
     await page.waitForFunction(()=>dom.sheet.querySelector("[data-map] img")?.naturalWidth===240);
     assert.deepEqual(await page.evaluate(()=>mapLoads),["/api/camera_proxy/camera.valetudo_map","/api/image_proxy/image.robot_map"]);
     await close();
+    await page.evaluate(()=>{
+      dom.plantConfig.maps.V={"sensor/V12 Расход вытяжки":"sensor.vent_flow"};
+      dom.model={...dom.h,states:{...dom.h.states,"sensor.vent_flow":{state:"85",attributes:{unit_of_measurement:"м³/ч"}}}};
+    });
     await tap("[data-page=plant]");
     await page.locator(".pl-screen").waitFor();
     assert.equal(await page.locator("[data-plant-page=energy]").count(),0);
@@ -408,6 +412,22 @@ const path = require("node:path");
     await tap("[data-page=home]");
     await tap(".hero [data-ui=facts-edit]");
     await shot("sensors",true);
+    for(const width of [320,1366]){
+      await page.setViewportSize({width,height:840});
+      let previous=0;
+      for(const size of ["compact","normal","large"]){
+        await page.locator("[data-home=heroSize]").selectOption(size);
+        await page.locator(`.summary[data-size="${size}"]`).waitFor();
+        const [height,ratio,aligned]=await hero.evaluate(e=>{
+          const rect=q=>e.querySelector(q).getBoundingClientRect();
+          const a=rect(".sky"),b=rect(".family-film");
+          return [e.clientHeight,a.width/a.height,a.left===b.left && a.top===b.top && a.width===b.width && a.height===b.height];
+        });
+        assert.ok(height>previous && Math.abs(ratio-720/338)<0.002 && aligned);
+        previous=height;
+      }
+    }
+    await page.setViewportSize({width:390,height:840});
     await page.locator("[data-count]").selectOption("2");
     await tap("[data-slot]");
     await page.locator("[data-fact-query]").fill("floor");
@@ -416,6 +436,7 @@ const path = require("node:path");
     await tap("[data-ui=apply-facts]");
     await hero.getByText("Тёплый пол").waitFor();
     assert.equal(await hero.locator(".facts button").count(),2);
+    assert.equal(await page.evaluate(()=>dom.saved.heroSize),"large");
     assert.deepEqual(errors,[]);
     console.log("Home summary passed");
   } finally {await browser.close();}

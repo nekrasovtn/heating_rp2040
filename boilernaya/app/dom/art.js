@@ -251,6 +251,7 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <linearGradient id="beam" x2="0" y2="1"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffd59a" stop-opacity="0"/></linearGradient>
       <pattern id="wood" width="7" height="8" patternUnits="userSpaceOnUse"><rect width="7" height="8" fill="${night?"#80503d":"#bf8354"}"/><path d="M1 0V8" stroke="#674638" stroke-width="2"/><path d="M3 0V8" stroke="#ffca87" opacity=".6"/></pattern>
     </defs>
+    <rect y="-48" width="720" height="49" fill="${sky[0]}"/>
     <rect width="720" height="338" fill="url(#sky)"/>
     ${night?Array.from({length:35},(_,i)=>`<circle cx="${i*103%710}" cy="${i*41%111}" r="${i%2+.65}" fill="#fffae8"/>`).join(""):""}
     <g class="sun-body" transform="translate(${sun.x} ${sun.y})" data-x="${sun.x}" data-y="${sun.y}" opacity="${wet?.22:weather==="cloudy"?.43:1}">
@@ -322,7 +323,7 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <rect x="559" y="198" width="8" height="14" rx="1" fill="#273338"/>
     </g>
     ${frontGarden(depth,pool,season,night,grassColor)}
-    ${pine(716,303,3.5,"#193439")}${pine(251,286,2.48,"#213938")}
+    ${pine(251,286,2.48,"#213938")}
     ${weather==="fog"?'<rect width="720" height="338" fill="#dbe4ed" opacity=".36"/>':""}
     <rect width="720" height="338" fill="url(#haze)"/>
     ${yard?`<g transform="translate(0 337) scale(1 1.87)">
@@ -335,12 +336,25 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <rect width="720" height="201" fill="url(#haze)"/>
     </g>`:""}
     <g class="garden-edge">
-      <rect x="719" width="640" height="338" fill="url(#sky)"/>
-      <path d="M719 139L821 80L942 157L1080 66L1280 182V338H719Z" fill="#778c97" opacity=".8"/>
-      <path d="M719 185Q977 150 1360 197V338H719Z" fill="#486a71"/>
-      ${[761,823,883,940,995,1050,1120,1192,1274].map((x,i)=>pine(x,275,[2.6,3.8,2.4,3.1][i%4],"#274749")).join("")}
-      <path d="M719 265Q950 304 1360 247V338H719Z" fill="${frost?"#c5d5e0":season===3?"#865338":"#34544d"}"/>
+      <path d="M719 0H2450V338H719Z" fill="url(#sky)"/>
+      ${night?Array.from({length:43},(_,i)=>`<circle cx="${738+i*149%1680}" cy="${9+i*47%96}" r="${i%2+.6}" fill="#fffae8" opacity=".7"/>`).join(""):""}
+      <path d="M719 158Q794 96 918 137T1130 111Q1240 60 1360 118T1680 95T2100 136L2450 76V338H719Z" fill="${night?"#454b69":"#879cac"}" opacity=".66"/>
+      <path d="M719 146Q823 129 946 180T1230 161Q1320 107 1510 158T1870 126T2190 155T2450 150V338H719Z" fill="${night?"#34405a":"#64868a"}"/>
+      <path d="M719 210Q865 231 980 201T1310 216T1670 190T2020 197T2450 204V338H719Z" fill="${night?"#27394e":"#4d736a"}"/>
+      <path d="M719 238Q1010 229 1380 249T1930 239T2450 251V338H719Z" fill="${night?"#52647a":"#a5c1ca"}"/>
+      <path d="M848 254h170m-58 8h159m176-5h188m98 12h160m-53-10h85m209 15h210m98-9h153" stroke="#fff" opacity=".23" stroke-width="2"/>
+      <path d="M719 265Q948 256 1154 290T1822 274T2450 259V338H719Z" fill="${grassColor}"/>
+      <path d="M719 261Q948 252 1154 286T1822 270T2450 255V338H719Z" fill="${night?"#748baa":"#b9d1e6"}" opacity="${clamp((depth-.18)*1.8,0,1)}"/>
+      <path d="M765 338Q925 265 1210 312T1860 301T2450 316V338Z" fill="${night?"#202f43":"#425f59"}" opacity=".35"/>
+      <path d="M939 338Q1136 322 1168 299Q1206 277 1517 282Q1229 281 1196 302Q1175 320 1073 338Z" fill="${night?"#76707c":"#d4c6b7"}"/>
+      ${[954,1080,1144,1226,1320,1420].map((x,i)=>`<g transform="translate(${x} ${331-[0,14,30,44,48,50][i]}) scale(${1-i*.116})">
+        <ellipse rx="12" ry="3" fill="#192938" opacity=".35"/>
+        <rect x="-3" y="-25" width="6" height="25" rx="2" fill="#263741"/>
+        <path d="M-3-21H3" stroke="${night?"#ffeac4":"#fdfaf2"}" stroke-width="5"/>
+        ${night?'<circle cy="-21" r="15" fill="url(#halo)" opacity=".55"/>':""}</g>`).join("")}
+      ${[759,796,841,884,1268,1336,1376,1431,1724,1756,1812,2160,2224].map((x,i)=>pine(x,279+i%3*7,[2.8,1.8,2.2,1.4][i%4],night?"#213445":"#2e5553")).join("")}
     </g>
+    ${pine(716,303,3.5,"#193439")}
     ${wet?`<g class="drops ${snow?"snow":""}" stroke="#fff9" stroke-linecap="round" stroke-width="${snow?5:2}">${Array.from({length:65},(_,i)=>`<path d="M${i*59%720} ${i*83%420-70}${snow?"v1":"l-4 12"}"/>`).join("")}</g>`:""}
   </svg><div class="family-film" aria-hidden="true"><canvas width="1120" height="384"></canvas></div>`;
 }
