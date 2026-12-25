@@ -2058,7 +2058,7 @@ class DomApplication extends HTMLElement {
         const r=await fetch("api/connect",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status"})});
         const data=await r.json(); const link=data?.data?.external_url;
         if(!link)return this.note("Подписка Connect ещё не активирована в Бойлерной.");
-        this.showSheet("connect-link","Подписка Connect",`<p>Скопируйте ссылку и вставьте её в Android-приложение «Мой дом».</p><textarea readonly rows="3" data-connect-link>${esc(link)}</textarea>`);
+        this.showSheet("connect-link","Подписка Connect",`<p>Отсканируйте QR-код Android-приложением или используйте полный URL удалённого доступа.</p><ha-qr-code data="${esc(link)}" value="${esc(link)}" scale="5" style="display:block;margin:16px auto;width:240px;height:240px"></ha-qr-code><textarea readonly rows="3" data-connect-link>${esc(link)}</textarea>`);
       }catch{this.note("Не удалось получить ссылку подписки.");}
       return;
     }
@@ -2210,5 +2210,6 @@ class DomApplication extends HTMLElement {
   }
 }
 if(!customElements.get("dom-application"))customElements.define("dom-application",DomApplication);
+
 
 
