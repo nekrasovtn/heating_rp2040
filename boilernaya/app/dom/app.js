@@ -797,7 +797,8 @@ class DomApplication extends HTMLElement {
     const lines=states[feed]?.attributes?.feed;
     if(typeof lines==="string" && lines!==this.lastFeed){
       this.lastFeed=lines;
-      for(const line of lines.split("\n").filter(Boolean).reverse())this.alert("panel-"+line,line,"Бойлерная",!!this.hasFeed);
+      for(const line of lines.split("
+").filter(Boolean).reverse())this.alert("panel-"+line,line,"Бойлерная",!!this.hasFeed);
       if(!this.hasFeed)try{localStorage.setItem(this.alertKey+".feed","1");}catch{}
       this.hasFeed=true;
     }
@@ -852,7 +853,8 @@ class DomApplication extends HTMLElement {
   }
   settings(){
     return `<div class="settings">
-      ${nativeHome?`<button data-ui="family">${icon("home")} Жильцы дома</button>
+      ${nativeHome?`<button data-ui="connect-link">${icon("link")} Ссылка подписки Connect</button>
+      <button data-ui="family">${icon("home")} Жильцы дома</button>
       <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
       <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
         `<button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>`}
@@ -2052,7 +2054,21 @@ class DomApplication extends HTMLElement {
     if(ui==="dismiss-install"){this.installDismissed=true;return this.render();}
     if(ui==="updates" || ui==="service")return this.componentPage(ui);
     if(ui==="install")return this.installApp();
-    if(ui==="companion-settings"){
+'    if(ui==="connect-link"){
+      try{
+        const r=await fetch("api/connect",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status"})});
+        const data=await r.json(); const link=data?.data?.external_url;
+        if(!link)return this.note("Подписка Connect ещё не активирована в Бойлерной.");
+        this.showSheet("connect-link","Подписка Connect",`<p>Скопируйте ссылку и вставьте её в Android-приложение «Мой дом».</p><input readonly value="${esc(link)}" data-connect-link><button class="primary" data-ui="copy-connect-link">Скопировать ссылку</button>`);
+      }catch{this.note("Не удалось получить ссылку подписки.");}
+      return;
+    }
+    if(ui==="copy-connect-link"){
+      const field=this.sheet.querySelector("[data-connect-link]");
+      try{await navigator.clipboard.writeText(field.value);this.note("Ссылка скопирована");}catch{field.select();document.execCommand("copy");this.note("Ссылка скопирована");}
+      return;
+    }
+'    if(ui==="companion-settings"){
       if(!openCompanionSettings())button.textContent="Настройки → Мобильное приложение";
       return;
     }
@@ -2196,3 +2212,4 @@ class DomApplication extends HTMLElement {
   }
 }
 if(!customElements.get("dom-application"))customElements.define("dom-application",DomApplication);
+

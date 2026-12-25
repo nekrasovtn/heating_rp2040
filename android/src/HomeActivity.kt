@@ -350,8 +350,14 @@ class HomeActivity : Activity() {
                 }?.let {
                     Connect.create(it.getQueryParameter("server").orEmpty(), it.getQueryParameter("activation").orEmpty())
                 }
-                if (pending == null) {
-                    setup(saved, "Вставьте корректную ссылку boilernaya://connect из QR-кода Connect.")
+                val existing = Connect.existingHome(input.text.toString().trim())
+                if (existing != null) {
+                    prefs.edit().putString("external", existing.first).putString("connectServer", existing.first)
+                        .putString("connectHome", existing.second).apply()
+                    Toast.makeText(this, "Ссылка подписки сохранена", Toast.LENGTH_LONG).show()
+                    if (saved.isNotEmpty()) openSavedHome(saved) else setup("")
+                } else if (pending == null) {
+                    setup(saved, "Вставьте ссылку Connect из Бойлерной или ссылку boilernaya://connect из QR-кода.")
                 } else {
                     prefs.edit().putString(Connect.PENDING, pending).apply()
                     setup(saved, "Ссылка подписки сохранена. Подключите домашний HA и войдите администратором.")
