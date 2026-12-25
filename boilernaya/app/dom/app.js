@@ -852,7 +852,6 @@ class DomApplication extends HTMLElement {
   }
   settings(){
     return `<div class="settings">
-      <button data-ui="connect-link">${icon("link")} Подписка Connect</button>
       ${nativeHome?`<button data-ui="family">${icon("home")} Жильцы дома</button>
       <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
       <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
@@ -2053,20 +2052,7 @@ class DomApplication extends HTMLElement {
     if(ui==="dismiss-install"){this.installDismissed=true;return this.render();}
     if(ui==="updates" || ui==="service")return this.componentPage(ui);
     if(ui==="install")return this.installApp();
-    if(ui==="connect-link"){
-      try{
-        const r=await fetch("api/connect",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status"})});
-        const data=await r.json(); const link=data?.data?.external_url;
-        if(!link)return this.note("Подписка Connect ещё не активирована в Бойлерной.");
-        this.showSheet("connect-link","Подписка Connect",`<p>Отсканируйте QR-код Android-приложением или используйте полный URL удалённого доступа.</p><ha-qr-code data="${esc(link)}" value="${esc(link)}" scale="5" style="display:block;margin:16px auto;width:240px;height:240px"></ha-qr-code><textarea readonly rows="3" data-connect-link>${esc(link)}</textarea>`);
-      }catch{this.note("Не удалось получить ссылку подписки.");}
-      return;
-    }
-    if(ui==="copy-connect-link"){
-      const field=this.sheet.querySelector("[data-connect-link]");
-      try{await navigator.clipboard.writeText(field.value);this.note("Ссылка скопирована");}catch{field.select();document.execCommand("copy");this.note("Ссылка скопирована");}
-      return;
-    }    if(ui==="companion-settings"){
+    if(ui==="companion-settings"){
       if(!openCompanionSettings())button.textContent="Настройки → Мобильное приложение";
       return;
     }
