@@ -131,6 +131,26 @@ class HomeActivity : Activity() {
     }
     private fun household() = "${prefs.getInt("residents",3)},${prefs.getInt("kids",1)}"
 
+    private fun playWelcome() {
+        if (prefs.getBoolean("welcomeShown", false)) return
+        prefs.edit().putBoolean("welcomeShown", true).apply()
+        val layer = FrameLayout(this).apply { setBackgroundColor(bg) }
+        val home = TextView(this).apply { text = "⌂"; textSize = 112f; setTextColor(accent); gravity = Gravity.CENTER }
+        val person = TextView(this).apply { text = "🧍"; textSize = 54f; alpha = 0f }
+        layer.addView(home, FrameLayout.LayoutParams(MATCH_PARENT, dp(170), Gravity.CENTER))
+        layer.addView(person, FrameLayout.LayoutParams(dp(90), dp(90), Gravity.CENTER).apply { topMargin = dp(45) })
+        root.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        person.animate().alpha(1f).translationX(dp(85).toFloat()).setDuration(650).withEndAction {
+            person.animate().rotationBy(-22f).setDuration(180).withEndAction {
+                person.animate().rotationBy(44f).setDuration(260).withEndAction {
+                    person.animate().rotationBy(-22f).setDuration(180).withEndAction {
+                        layer.animate().alpha(0f).setDuration(420).withEndAction { root.removeView(layer) }.start()
+                    }.start()
+                }.start()
+            }.start()
+        }.start()
+    }
+
     private fun chooseFamily(first:Boolean=false) {
         var total=prefs.getInt("residents",3)
         var kids=prefs.getInt("kids",1)
@@ -247,6 +267,7 @@ class HomeActivity : Activity() {
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
         else if (saved != null) openSavedHome(saved) else setup("")
         if(saved==null && !prefs.contains("residents"))chooseFamily(first=true)
+        if (saved == null && !prefs.getBoolean("welcomeShown", false)) playWelcome()
     }
 
     override fun onNewIntent(intent: Intent) {
