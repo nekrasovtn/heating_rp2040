@@ -26,7 +26,16 @@ import android.view.ViewGroup.LayoutParams.*
 import android.view.inputmethod.EditorInfo
 import android.webkit.*
 import android.widget.*
-import java.io.ByteArrayInputStream\nimport android.util.Base64\nimport android.security.keystore.KeyGenParameterSpec\nimport android.security.keystore.KeyProperties\nimport java.security.KeyStore\nimport javax.crypto.Cipher\nimport javax.crypto.KeyGenerator\nimport javax.crypto.SecretKey\nimport javax.crypto.spec.GCMParameterSpec\nimport java.security.SecureRandom
+import java.io.ByteArrayInputStream
+import android.util.Base64
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import java.security.SecureRandom
 
 class HomeActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
@@ -597,7 +606,9 @@ class HomeActivity : Activity() {
             }
             if (server.startsWith("http://") && !firstRun) {
                 AlertDialog.Builder(this).setTitle("Подключение без шифрования")
-                    .setMessage("$server\n\nПри входе данные могут быть перехвачены. Используйте HTTP только в доверенной домашней сети.")
+                    .setMessage("$server
+
+При входе данные могут быть перехвачены. Используйте HTTP только в доверенной домашней сети.")
                     .setNegativeButton("Отмена",null)
                     .setPositiveButton("Подключиться") { _,_ -> saveAndOpen() }.show()
             } else saveAndOpen()
@@ -695,7 +706,9 @@ class HomeActivity : Activity() {
             setBackgroundColor(bg)
         }
         loading.addView(TextView(this).apply {
-            text="Мой дом\nПодключаемся…\n$server"
+            text="Мой дом
+Подключаемся…
+$server"
             textSize=20f
             gravity=Gravity.CENTER
             setTextColor(ink)
@@ -859,6 +872,7 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 
