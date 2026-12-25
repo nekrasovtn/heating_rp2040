@@ -853,6 +853,12 @@ class DomApplication extends HTMLElement {
   settings(){
     return `<div class="settings">
       <button data-ui="connect-link">${icon("link")} Подписка Connect</button>
+      ${nativeHome?`<button data-ui="family">${icon("home")} Жильцы дома</button>
+      <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
+      <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
+        `<button data-ui="default">${icon("home")} Сделать главной в Home Assistant</button>`}
+    return `<div class="settings">
+      <button data-ui="connect-link">${icon("link")} Подписка Connect</button>
       <button data-ui="family">${icon("home")} Жильцы дома</button>
       <button data-ui="server">${icon("home")} Сеть и адреса HA</button>
       <button data-ui="licenses">${icon("rooms")} О приложении</button>`:
