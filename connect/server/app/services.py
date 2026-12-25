@@ -99,7 +99,9 @@ async def activate_home(
                 )
                 if not port:
                     raise ActivationError("no_available_tunnel_ports")
-                home_label = (activation["label"] or label or f"Дом {home_id.hex[:8]}").strip()
+                # The client's local HA name may contain a resident's name or address.
+                # Only keep the optional operator alias on the server.
+                home_label = activation["label"] or f"Дом {home_id.hex[:8]}"
                 await connection.execute(
                     "INSERT INTO homes(id, label, plan, secret_hash, reverse_port, tunnel_node, subscription_until, lifetime) "
                     "VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
@@ -114,7 +116,7 @@ async def activate_home(
                 )
                 await connection.execute("UPDATE tunnel_ports SET home_id=$1 WHERE port=$2", home_id, port["port"])
                 await connection.execute(
-                    "UPDATE activation_codes SET used_at=now(), used_home=$1 WHERE id=$2", home_id, activation["id"]
+                    "UPDATE activation_codes SET used_at=now(), used_home=$1, label=NULL WHERE id=$2", home_id, activation["id"]
                 )
                 await audit(
                     connection,

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "ui.html" import pages %}
+{% block content %}
+<header class="page-header"><div><p class="overline">Подписки</p><h1>Приглашения <sup>{{ total }}</sup></h1></div><a class="button-primary" href="/connect/admin/activation">＋ Создать приглашение</a></header>
+<nav class="tabs">{% for k,v in [('open','Ожидают'),('used','Активированы'),('expired','Истекли и отменены')] %}<a class="{{ 'selected' if k==state }}" href="?state={{ k }}">{{ v }}</a>{% endfor %}<a href="/connect/admin/homes?state=expiring">Скоро продлевать →</a></nav>
+<section class="panel">{% if rows %}<div class="scroll"><table><thead><tr><th>Для дома</th><th>Срок подписки</th><th>Создано</th><th>{{ 'Использовано' if state=='used' else 'Действует до' }}</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{% if r.serial %}<a href="/connect/admin/equipment/unit/{{ r.serial }}">{{ r.serial }}</a>{% else %}{{ r.label or 'Дом' }}{% endif %}<small>{{ r.id|string|truncate(8,true,'')|upper }}</small></td><td>{{ 'Бессрочно' if r.lifetime else r.duration_days ~ ' дн.' }} · {{ 'Пробный' if r.plan=='trial' else 'Стандартный' }}</td><td data-label="Создано">{{ r.created_at|dt }}</td><td data-label="{{ 'Использовано' if state=='used' else 'Действует до' }}">{{ (r.used_at if r.used_at else r.expires_at)|dt }}</td>
+<td>{% if r.used_home %}<a href="/connect/admin/homes/{{ r.used_home }}">Открыть дом →</a>{% elif state=='open' %}<form method="post" action="/connect/admin/invitations/{{ r.id }}/cancel" data-confirm="Сделать этот QR недействительным?">{{ token() }}<button class="button-danger">Отменить</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{{ pages(pager) }}{% else %}<p>Приглашений в этом списке пока нет.</p>{% endif %}</section>
+{% endblock %}

@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% from "ui.html" import pages %}
+{% block content %}
+<header class="page-header no-print"><div><a href="/connect/admin/equipment?batch={{ batch }}">← Партия № {{ batch }}</a><h1>Этикетки</h1><p>В QR указан только серийный номер. На печать выходит текущая страница.</p></div><button class="button-primary" data-print>Печать / PDF</button></header>
+{{ pages(pager) }}
+<div class="labels">{% for r,image in codes %}<article>{{ image|safe }}<div><b>Бойлерная</b><small>{{ r.title }}</small><code>{{ r.serial }}</code></div></article>{% endfor %}</div>
+{% endblock %}

@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="hero"><div><div class="eyebrow">Оборудование</div><h1>Склад модулей</h1><p>От выпуска партии до активации Connect</p></div></header>
+<section class="panel narrow"><h2>Начать учёт</h2><p>Задайте бонус для каждой модели, выпустите партию и напечатайте серийные номера. При продаже выдайте одноразовый QR или продлите доступ существующему дому.</p>
+<div class="form-note">Перед подключением сохраните резервную копию базы. Connect создаст отдельные таблицы оборудования. Откат приложения сохранит эти таблицы.</div>
+<form method="post" action="/connect/admin/equipment/enable" data-confirm="Создать таблицы учёта в базе Connect?">{{ token() }}<button class="button-primary">Подключить склад</button></form></section>
+{% endblock %}

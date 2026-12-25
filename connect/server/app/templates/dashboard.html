@@ -1,71 +1,44 @@
 {% extends "base.html" %}
-{% block title %}Дома — Бойлерная Connect{% endblock %}
+{% from "ui.html" import icon,table %}
 {% block content %}
-<header class="page-header">
-  <div><p class="overline">Рабочий узел {{ node }}</p><h1>Дома</h1><p>{{ total }} в списке · состояние обновляется агентом узла</p></div>
-  <a class="button-primary" href="/connect/admin/activation">Создать QR</a>
-</header>
-{% for agent in nodes %}
-<p role="status"><strong>{{ agent.node }}</strong> · {{ "Нет свежих данных" if agent.stale else "Последняя сверка" }}
-  {{ agent.finished_at|dt }} · {{ agent.duration_ms }} мс · В очереди {{ agent.pending }} · Без настроек {{ agent.missing }}</p>
-{% else %}<p role="status">Агент ещё не завершил первую сверку.</p>{% endfor %}
-<section class="stats" aria-label="Сводка">
-  <div><strong>{{ stats.active }}</strong><span>Активных</span></div>
-  <div><strong>{{ stats.online }}</strong><span>Порт открыт</span></div>
-  <div><strong>{{ stats.expired }}</strong><span>Истекло</span></div>
-  <div><strong>{{ stats.suspended }}</strong><span>Приостановлено</span></div>
+<header class="hero"><div><div class="eyebrow">Бойлерная Connect</div><h1>Обзор системы</h1>
+<p>Дома, подписки и оборудование</p>
+<a class="button-primary" href="/connect/admin/activation">{{ icon('plus') }} Создать приглашение</a></div></header>
+<div class="kpis">
+{% for label,value,glyph,link in [('Всего домов',stats.total,'homes','homes'),('На связи',stats.online,'online','homes?state=online'),('Активные подписки',stats.active,'gift','homes?state=active'),('Истекают за 7 дней',stats.expiring,'time','homes?state=expiring')] %}
+<a class="kpi t{{ loop.index0 }}" href="/connect/admin/{{ link }}"><i class="tile">{{ icon(glyph) }}</i><span>{{ label }}</span><strong>{{ value }}</strong>{{ icon('right') }}</a>
+{% endfor %}</div>
+<div class="overview-grid">
+<section class="panel chart">
+<div class="line"><h2>Динамика</h2><nav class="seg">{% for n in [7,30,90] %}<a class="{{ 'selected' if period==n }}" href="?metric={{ metric }}&period={{ n }}">{{ n }} дн.</a>{% endfor %}</nav></div>
+<nav class="metrics">{% for k,v in sources.items() %}<a href="?metric={{ k }}&period={{ period }}" class="{{ 'selected' if k==metric }}">{{ v[0] }}</a>{% endfor %}</nav>
+<div class="chartcount"><b>{{ count }}</b> за {{ period }} дней</div>
+<svg class="plot" viewBox="0 0 580 172" role="img" aria-label="{{ sources[metric][0] }} за {{ period }} дней">
+<defs><linearGradient id="wash" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#6e62fc" stop-opacity=".32"/><stop offset="1" stop-color="#6e62fc" stop-opacity=".01"/></linearGradient></defs>
+{% for i in range(5) %}<text x="0" y="{{ 14+i*33 }}">{{ peak*(4-i)//4 }}</text><path d="M36 {{ 10+i*33 }}H564" stroke="#e4e6f4" stroke-dasharray="4 4"/>{% endfor %}
+{% set points %}{% for r in series %}{{ 36+528*loop.index0/(period-1) }},{{ 142-132*r.value/peak }} {% endfor %}{% endset %}
+<polygon points="36,142 {{ points }}564,142" fill="url(#wash)"/>
+<polyline points="{{ points }}" stroke="#6657eb" stroke-width="3.2" stroke-linejoin="round" fill="none"/>
+{% for i in range(7) %}{% set n=((period-1)*i/6)|round|int %}<text x="{{ 36+528*n/(period-1) }}" y="166" text-anchor="middle">{{ series[n].day.strftime('%d.%m') }}</text>{% endfor %}
+{% for r in series %}{% set x=36+528*loop.index0/(period-1) %}<g class="point"><circle cx="{{ x }}" cy="{{ 142-132*r.value/peak }}" r="{{ 4 if loop.last or period==7 else 2 }}"/><rect x="{{ x-264/(period-1) }}" y="0" width="{{ 528/(period-1) }}" height="148" fill="transparent"><title>{{ r.day.strftime('%d.%m') }} · {{ r.value }}</title></rect></g>{% endfor %}
+</svg>
+<details class="series"><summary>Значения по дням</summary>{% for day in series|reverse %}<div class="line"><span>{{ day.day.strftime('%d.%m.%Y') }}</span><b>{{ day.value }}</b></div>{% endfor %}</details>
 </section>
-<section class="stats">
-  <div><strong>{{ stats.recent }}</strong><span>Новых за 30 дней</span></div>
-  <div><strong>{{ stats.expiring }}</strong><span>Истекают за 7 дней</span></div>
-  <div><strong>{{ stats.lifetime }}</strong><span>Бессрочных</span></div>
-  <div><strong>{{ stats.active - stats.online }}</strong><span>Активных без туннеля</span></div>
+<section class="panel breakdown"><div class="line"><h2>Подписки</h2><a href="/connect/admin/homes" aria-label="Все дома">{{ icon('right') }}</a></div>
+{% set total=stats.total or 1 %}
+<svg class="ring" viewBox="0 0 164 164" aria-label="Распределение подписок"><circle cx="82" cy="82" r="68" stroke="#eeeff8"/>
+{% set ns=namespace(offset=0) %}
+{% for n,c in [(stats.active,'#6555ef'),(stats.paused,'#ff954c'),(stats.expired,'#e45982')] %}
+{% if n %}<circle cx="82" cy="82" r="68" transform="rotate(-90 82 82)" stroke="{{ c }}" pathLength="100" stroke-dasharray="{{ n*100/total }} 100" stroke-dashoffset="{{ -ns.offset }}"/>{% endif %}{% set ns.offset=ns.offset+n*100/total %}{% endfor %}
+<text x="82" y="85">{{ stats.active }}</text><text x="82" y="105" class="caption">действуют</text></svg>
+{% for k,v in [('active',stats.active),('suspended',stats.paused),('expired',stats.expired)] %}<a class="line legend" href="/connect/admin/homes?state={{ k }}"><span><i class="dot d{{ loop.index }}"></i>{{ filters[k][0] }}</span><b>{{ v }}</b></a>{% endfor %}
 </section>
-{% if pending %}<details class="panel"><summary>Неиспользованные приглашения · {{ stats.invitations }} (последние 100)</summary>
-{% for item in pending %}<form method="post" action="/connect/admin/invitations/{{ item.id }}/cancel" data-confirm="Отменить это приглашение?">
-<input type="hidden" name="csrf" value="{{ csrf }}">{{ item.label or item.id|string|truncate(12) }} · {{ "Бессрочно" if item.lifetime else item.duration_days ~ " дн." }} · до {{ item.expires_at|dt }}
-<button class="button-danger">Отменить</button></form>{% endfor %}</details>{% endif %}
-<form class="toolbar" method="get" action="/connect/admin">
-  <label class="search-label">Поиск дома<input name="q" value="{{ q }}" type="search" maxlength="80" placeholder="Название или точный UUID"></label>
-  <button class="button-secondary" type="submit">Найти</button>
-  {% if q %}<a class="button-quiet" href="/connect/admin">Сбросить</a>{% endif %}
-</form>
-{% if homes %}
-<div class="table-wrap">
-<table>
-  <thead><tr><th>Дом</th><th>Доступ</th><th>Туннель</th><th>Подписка</th><th>Действия</th></tr></thead>
-  <tbody>
-  {% for home in homes %}
-  <tr>
-    <td><strong>{{ home.label }}</strong><code title="{{ home.id }}">{{ home.id }}</code><small>Добавлен {{ home.created_at|dt }}</small>
-    <details><summary>Переименовать</summary><form method="post" action="/connect/admin/homes/{{ home.id }}/rename">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input name="label" aria-label="Название дома" maxlength="80" required value="{{ home.label }}"><button class="button-secondary">Сохранить</button></form></details></td>
-    <td><span class="status status-{{ home.status }}">{% if home.expired %}Истёк{% elif home.status == 'active' %}Активен{% elif home.status == 'suspended' %}Пауза{% else %}Отозван{% endif %}</span><small>{{ "Пробный" if home.plan=="trial" else "Стандартный" }}</small></td>
-    <td>{% if home.tunnel_online %}<span class="online-dot"></span>Порт открыт{% else %}<span class="offline-dot"></span>Нет{% endif %}<small>{{ home.tunnel_node }} · Порт {{ home.reverse_port }}</small><small>Изменение {{ home.tunnel_changed_at|dt }}</small></td>
-    <td><time>{{ "Бессрочно" if home.lifetime else home.subscription_until|dt }}</time>{% if home.last_lease_at %}<small>Проверка {{ home.last_lease_at|dt }}</small>{% else %}<small>Первая проверка впереди</small>{% endif %}</td>
-    <td class="actions">
-      {% if home.status == 'active' %}
-      <form method="post" action="/connect/admin/homes/{{ home.id }}/suspend"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet" type="submit">Пауза</button></form>
-      {% else %}
-      <form method="post" action="/connect/admin/homes/{{ home.id }}/resume"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet" type="submit">Включить</button></form>
-      {% endif %}
-      {% if not home.lifetime %}<form method="post" action="/connect/admin/homes/{{ home.id }}/lifetime" data-confirm="Сделать подписку бессрочной?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-quiet">Бессрочно</button></form>
-      <form method="post" action="/connect/admin/homes/{{ home.id }}/extend" class="extend-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="days" type="number" value="30" min="1" max="3660" aria-label="Дней продления"><button class="button-secondary" type="submit">Продлить</button></form>{% endif %}
-      <form method="post" action="/connect/admin/homes/{{ home.id }}/revoke" data-confirm="Отозвать доступ «{{ home.label }}»? Дом исчезнет из списка, а его секрет перестанет работать."><input type="hidden" name="csrf" value="{{ csrf }}"><button class="button-danger" type="submit">Отозвать</button></form>
-    </td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table>
 </div>
-{% else %}
-<section class="empty"><h2>Домов пока нет</h2><p>Создайте одноразовый QR и отсканируйте его в приложении «Бойлерная».</p><a class="button-primary" href="/connect/admin/activation">Создать первый QR</a></section>
-{% endif %}
-{% if pages > 1 %}
-<nav class="pagination" aria-label="Страницы">
-  {% if page_number > 1 %}<a href="/connect/admin?page_number={{ page_number - 1 }}&q={{ query }}">Назад</a>{% endif %}
-  <span>Страница {{ page_number }} из {{ pages }}</span>
-  {% if page_number < pages %}<a href="/connect/admin?page_number={{ page_number + 1 }}&q={{ query }}">Далее</a>{% endif %}
-</nav>
-{% endif %}
+<div class="overview-grid">
+<section class="panel"><div class="line"><h2>Последние дома</h2><a href="/connect/admin/homes">Все дома →</a></div>
+{% if recent %}{{ table(recent) }}{% else %}<p>После первой активации здесь появится дом.</p>{% endif %}</section>
+<div class="stack"><a class="panel linkbox" href="/connect/admin/server"><div class="line"><h2>Сервер</h2>{{ icon('right') }}</div><p>{{ node }}</p>
+{% for a in agents if a.node==node %}<span class="pill {{ 'warm' if a.stale or a.missing or a.pending else 'good' }}">{{ 'Проверьте узел' if a.stale or a.missing or a.pending else 'Сверка в норме' }}</span>{% else %}Нет данных сверки{% endfor %}</a>
+<a class="panel linkbox" href="/connect/admin/equipment"><div class="line"><h2>Оборудование</h2>{{ icon('right') }}</div><p>{% if inventory %}На складе <b>{{ inventory.available }}</b> · Продано <b>{{ inventory.sold }}</b></p><p>Ожидают активации <b>{{ inventory.issued }}</b><br>Получили бонус <b>{{ inventory.redeemed }}</b>{% else %}Подключить склад{% endif %}</p></a></div>
+</div>
 {% endblock %}

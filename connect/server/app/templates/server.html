@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-header"><div><p class="overline">{{ node }} · {{ now|dt }}</p><h1>Сервер Connect</h1></div><a class="button-primary" href="/connect/admin/server">{{ icon('updates') }} Обновить</a></header>
+<div class="kpis">{% for k,v in [('cpu','Процессор'),('ram','Память'),('disk','Диск')] %}<section class="kpi t{{ loop.index }}"><span>{{ v }}</span><strong>{{ metrics[k] ~ '%' if k in metrics else '—' }}</strong>{% if k in metrics %}<progress max="100" value="{{ metrics[k] }}" aria-label="{{ v }}"></progress>{% endif %}</section>{% endfor %}
+<section class="kpi"><span>Домов на связи</span><strong>{{ active }}</strong></section></div>
+<div class="overview-grid"><section class="panel"><h2>Узлы доступа</h2>
+{% for a in agents %}<div class="line"><h3>{{ a.node }}</h3><span class="pill {{ 'warm' if a.stale or a.pending or a.missing else 'good' }}">{{ 'Данные устарели' if a.stale else 'Требует внимания' if a.missing or a.pending else 'В норме' }}</span></div>
+<dl><div><dt>Сверка</dt><dd>{{ a.finished_at|dt }}</dd></div><div><dt>Длительность</dt><dd>{{ a.duration_ms }} мс</dd></div><div><dt>Отсутствуют / в ожидании</dt><dd>{{ a.missing }} / {{ a.pending }}</dd></div></dl>{% else %}<p>Узлы ещё не передали данные сверки.</p>{% endfor %}
+<div class="line"><b>Свободные порты</b><b>{{ ports.free }} из {{ ports.total }}</b></div></section>
+<div class="stack"><section class="panel"><h2>Ресурсы</h2>
+<dl><div><dt>Без перезагрузки</dt><dd>{{ metrics.days ~ ' дн.' if 'days' in metrics else '—' }}</dd></div><div><dt>Свободно</dt><dd>{{ metrics.free }} ГиБ</dd></div><div><dt>База данных</dt><dd>{{ size }}</dd></div>
+{% if metrics.traffic %}<div><dt>Входящий</dt><dd>{{ metrics.traffic[0] }} ГиБ</dd></div><div><dt>Исходящий</dt><dd>{{ metrics.traffic[1] }} ГиБ</dd></div>{% endif %}</dl><small>Сумма счётчиков сетевых интерфейсов узла с момента их запуска.</small></section>
+<section class="panel"><h2>Connect {{ version }}</h2><p>{{ 'Копия при обновлении сохранена' if info and info.backup else 'Нет данных о копии при обновлении' }}</p><a href="/connect/admin/updates">Обновления и откат →</a></section></div></div>
+{% endblock %}

@@ -5,7 +5,6 @@ import uuid
 from datetime import timedelta
 from urllib.parse import quote
 
-import asyncpg
 import pyotp
 import qrcode
 import qrcode.image.svg
@@ -14,13 +13,19 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from .db import audit
-from .plans import TERMS, INVITATIONS, LIFETIME_END, home_domain
+from .plans import INVITATIONS, LIFETIME_END, TERMS, home_domain
 from .security import digest, new_token, utcnow, verify_password
 from .services import create_activation
 from .web import templates
 
 router = APIRouter(prefix="/connect/admin")
-PAGE_SIZE = 100
+
+
+def alias(value: str) -> str:
+    value = value.strip()
+    if "@" in value or "://" in value or sum(c.isdigit() for c in value) >= 10 or not value.isprintable():
+        raise HTTPException(400, "Используйте условное название без контактов и ссылок.")
+    return value
 
 
 def redirect_admin(path: str = "") -> RedirectResponse:
@@ -42,7 +47,12 @@ async def current_admin(request: Request):
 
 def valid_csrf(request: Request, admin, csrf: str) -> bool:
     cookie = request.cookies.get("connect_csrf", "")
-    return bool(cookie and csrf and hmac.compare_digest(cookie, csrf) and hmac.compare_digest(admin["csrf_hash"], digest(csrf)))
+    return bool(
+        cookie
+        and csrf
+        and hmac.compare_digest(cookie, csrf)
+        and hmac.compare_digest(admin["csrf_hash"], digest(csrf))
+    )
 
 
 async def require_post_admin(request: Request, csrf: str):
@@ -72,62 +82,6 @@ def page(request: Request, name: str, admin=None, **context):
     )
 
 
-@router.get("", response_class=HTMLResponse)
-async def dashboard(request: Request, page_number: int = 1, q: str = ""):
-    admin = await current_admin(request)
-    if not admin:
-        return redirect_admin("/login")
-    page_number = max(1, min(page_number, 10000))
-    q = q.strip()[:80]
-    async with request.app.state.pool.acquire() as connection:
-        nodes = await connection.fetch(
-            "SELECT node,finished_at,duration_ms,missing,pending, "
-            "finished_at < now()-interval '30 seconds' AS stale FROM reconcile_status ORDER BY node"
-        )
-        stats = await connection.fetchrow(
-            "SELECT "
-            "count(*) FILTER (WHERE status='active' AND subscription_until>now()) AS active, "
-            "count(*) FILTER (WHERE status='active' AND subscription_until>now() AND tunnel_online) AS online, "
-            "count(*) FILTER (WHERE status='suspended') AS suspended, "
-            "count(*) FILTER (WHERE status='active' AND subscription_until<=now()) AS expired, "
-            "count(*) FILTER (WHERE status='active' AND subscription_until>now() "
-            "AND subscription_until<=now()+interval '7 days') AS expiring, "
-            "count(*) FILTER (WHERE lifetime) AS lifetime, "
-            "count(*) FILTER (WHERE created_at>now()-interval '30 days') AS recent, "
-            "(SELECT count(*) FROM activation_codes WHERE used_at IS NULL AND expires_at>now()) AS invitations "
-            "FROM homes WHERE status!='revoked'"
-        )
-        pending = await connection.fetch(
-            "SELECT id,label,expires_at,plan,lifetime,duration_days FROM activation_codes "
-            "WHERE used_at IS NULL AND expires_at>now() ORDER BY created_at DESC LIMIT 100")
-        total = await connection.fetchval(
-            "SELECT count(*) FROM homes WHERE status!='revoked' "
-            "AND ($1='' OR label ILIKE '%'||$1||'%' OR id::text=$1)", q
-        )
-        homes = await connection.fetch(
-            "SELECT *,subscription_until<=now() AS expired FROM homes WHERE status!='revoked' "
-            "AND ($1='' OR label ILIKE '%'||$1||'%' OR id::text=$1) "
-            "ORDER BY created_at DESC LIMIT $2 OFFSET $3",
-            q,
-            PAGE_SIZE,
-            (page_number - 1) * PAGE_SIZE,
-        )
-    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
-    return page(
-        request,
-        "dashboard.html",
-        admin,
-        stats=stats, pending=pending,
-        nodes=nodes,
-        homes=homes,
-        total=total,
-        page_number=page_number,
-        pages=pages,
-        q=q,
-        query=quote(q),
-    )
-
-
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
     if await current_admin(request):
@@ -148,7 +102,9 @@ async def login(
         password_ok = False
         if user and not user["disabled"]:
             password_ok = await run_in_threadpool(verify_password, user["password_hash"], password)
-        totp_ok = bool(user and len(totp) == 6 and pyotp.TOTP(user["totp_secret"]).verify(totp, valid_window=1))
+        totp_ok = bool(
+            user and len(totp) == 6 and pyotp.TOTP(user["totp_secret"]).verify(totp, valid_window=1)
+        )
         if not user or user["disabled"] or not password_ok or not totp_ok:
             return page(request, "login.html", error="Неверный логин, пароль или код приложения")
         token = new_token(32)
@@ -166,12 +122,22 @@ async def login(
             await audit(connection, "admin_login", admin_id=user["id"])
     response = redirect_admin()
     response.set_cookie(
-        "connect_admin", token, max_age=request.app.state.settings.session_seconds,
-        secure=True, httponly=True, samesite="strict", path="/connect/admin",
+        "connect_admin",
+        token,
+        max_age=request.app.state.settings.session_seconds,
+        secure=True,
+        httponly=True,
+        samesite="strict",
+        path="/connect/admin",
     )
     response.set_cookie(
-        "connect_csrf", csrf, max_age=request.app.state.settings.session_seconds,
-        secure=True, httponly=False, samesite="strict", path="/connect/admin",
+        "connect_csrf",
+        csrf,
+        max_age=request.app.state.settings.session_seconds,
+        secure=True,
+        httponly=False,
+        samesite="strict",
+        path="/connect/admin",
     )
     return response
 
@@ -211,8 +177,9 @@ async def activation_create(
 ):
     admin = await require_post_admin(request, csrf)
     try:
-        activation = await create_activation(request.app.state.pool, admin["id"], plan, duration_days,
-                                             term, minutes, label.strip() or None)
+        activation = await create_activation(
+            request.app.state.pool, admin["id"], plan, duration_days, term, minutes, alias(label) or None
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="invalid_activation_parameters") from exc
     link = f"{request.app.state.settings.public_url}/connect/activate?code={activation['code']}"
@@ -227,18 +194,33 @@ async def cancel_invitation(request: Request, invitation_id: uuid.UUID, csrf: st
     admin = await require_post_admin(request, csrf)
     async with request.app.state.pool.acquire() as connection, connection.transaction():
         result = await connection.execute(
-            "UPDATE activation_codes SET expires_at=now() WHERE id=$1 AND used_at IS NULL AND expires_at>now()",
-            invitation_id)
+            "UPDATE activation_codes SET expires_at=now(), label=NULL WHERE id=$1 AND used_at IS NULL AND expires_at>now()",
+            invitation_id,
+        )
         if result != "UPDATE 1":
             raise HTTPException(409, "Приглашение уже использовано или истекло")
-        await audit(connection, "invitation_cancelled", admin_id=admin["id"],
-                    details=f'{{"invitation":"{invitation_id}"}}')
-    return redirect_admin()
+        await audit(
+            connection,
+            "invitation_cancelled",
+            admin_id=admin["id"],
+            details=f'{{"invitation":"{invitation_id}"}}',
+        )
+    return redirect_admin("/invitations")
 
 
 async def change_home(request: Request, home_id: uuid.UUID, action: str, admin, days: int = 30, label=""):
     async with request.app.state.pool.acquire() as connection:
         async with connection.transaction():
+            if action == "clear_alias":
+                # Acquire invitation before home, as in activate_home.
+                await connection.execute("UPDATE activation_codes SET label=NULL WHERE used_home=$1", home_id)
+                result = await connection.execute(
+                    "UPDATE homes SET label=$2 WHERE id=$1", home_id, f"Дом {home_id.hex[:8]}"
+                )
+                if result != "UPDATE 1":
+                    raise HTTPException(404)
+                await audit(connection, "home_clear_alias", admin_id=admin["id"], home_id=home_id)
+                return
             home = await connection.fetchrow("SELECT * FROM homes WHERE id=$1 FOR UPDATE", home_id)
             if not home or home["status"] == "revoked":
                 raise HTTPException(status_code=404)
@@ -254,11 +236,14 @@ async def change_home(request: Request, home_id: uuid.UUID, action: str, admin, 
             elif action == "rename":
                 if not 1 <= len(label.strip()) <= 80:
                     raise HTTPException(400)
-                await connection.execute("UPDATE homes SET label=$2 WHERE id=$1", home_id, label.strip())
+                await connection.execute("UPDATE homes SET label=$2 WHERE id=$1", home_id, alias(label))
             elif action == "lifetime":
                 await connection.execute(
                     "UPDATE homes SET subscription_until=$2, lifetime=true, plan='standard', "
-                    "config_version=config_version+1 WHERE id=$1", home_id, LIFETIME_END)
+                    "config_version=config_version+1 WHERE id=$1",
+                    home_id,
+                    LIFETIME_END,
+                )
             elif action == "extend":
                 if home["lifetime"]:
                     raise HTTPException(409, "Подписка уже бессрочна")
@@ -278,7 +263,13 @@ async def change_home(request: Request, home_id: uuid.UUID, action: str, admin, 
                 )
             else:
                 raise HTTPException(status_code=400)
-            await audit(connection, f"home_{action}", admin_id=admin["id"], home_id=home_id)
+            await audit(
+                connection,
+                f"home_{action}",
+                admin_id=admin["id"],
+                home_id=home_id,
+                details=f'{{"days":{days}}}' if action == "extend" else "{}",
+            )
 
 
 @router.post("/homes/{home_id}/{action}")
@@ -292,7 +283,7 @@ async def home_action(
 ):
     admin = await require_post_admin(request, csrf)
     await change_home(request, home_id, action, admin, days, label)
-    return redirect_admin()
+    return redirect_admin(f"/homes/{home_id}")
 
 
 @router.get("/settings", response_class=HTMLResponse)
@@ -338,8 +329,13 @@ async def settings_update(
                 "UPDATE server_settings SET value=$1,updated_at=now() WHERE key='default_duration_days'",
                 str(default_duration_days),
             )
-            await connection.execute("UPDATE server_settings SET value=$1,updated_at=now() WHERE key='default_term'", default_term)
-            await connection.execute("UPDATE server_settings SET value=$1,updated_at=now() WHERE key='invitation_minutes'", str(minutes))
+            await connection.execute(
+                "UPDATE server_settings SET value=$1,updated_at=now() WHERE key='default_term'", default_term
+            )
+            await connection.execute(
+                "UPDATE server_settings SET value=$1,updated_at=now() WHERE key='invitation_minutes'",
+                str(minutes),
+            )
             await audit(connection, "settings_updated", admin_id=admin["id"])
     return redirect_admin("/settings")
 
@@ -351,15 +347,22 @@ async def audit_page(request: Request):
         return redirect_admin("/login")
     async with request.app.state.pool.acquire() as connection:
         rows = await connection.fetch(
-            "SELECT a.*,u.username,h.label FROM audit_log a "
+            "SELECT a.created_at,a.action,a.home_id,u.username,h.label, a.details->>'serial' AS serial, "
+            "a.details->>'days' AS days,a.details->>'batch' AS batch,a.details->>'sku' AS sku FROM audit_log a "
             "LEFT JOIN admin_users u ON u.id=a.admin_id LEFT JOIN homes h ON h.id=a.home_id "
             "ORDER BY a.created_at DESC LIMIT 200"
         )
     return page(request, "audit.html", admin, rows=rows)
 
+
 @router.post("/routing")
-async def routing(request: Request, csrf: str = Form(default=""), mode: str = Form(),
-                  domain: str = Form(default=""), confirmed: bool = Form(default=False)):
+async def routing(
+    request: Request,
+    csrf: str = Form(default=""),
+    mode: str = Form(),
+    domain: str = Form(default=""),
+    confirmed: bool = Form(default=False),
+):
     admin = await require_post_admin(request, csrf)
     config = request.app.state.settings
     if mode not in {"shared", "prepare", "isolated"}:
@@ -368,8 +371,12 @@ async def routing(request: Request, csrf: str = Form(default=""), mode: str = Fo
         domain = home_domain(domain) if mode != "shared" else ""
     except ValueError as exc:
         raise HTTPException(400, "Введите имя домена без https:// и звёздочки") from exc
-    if mode == "isolated" and (not confirmed or domain != config.homes_domain or domain == config.domain
-                                   or config.domain.endswith("." + domain)):
+    if mode == "isolated" and (
+        not confirmed
+        or domain != config.homes_domain
+        or domain == config.domain
+        or config.domain.endswith("." + domain)
+    ):
         raise HTTPException(400, "Сначала настройте DNS, TLS и CONNECT_HOMES_DOMAIN на узле")
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         if mode == "prepare":
@@ -377,8 +384,11 @@ async def routing(request: Request, csrf: str = Form(default=""), mode: str = Fo
         else:
             changes = {"candidate": domain, "routing": domain}
         for key, value in changes.items():
-            await conn.execute("INSERT INTO server_settings(key,value) VALUES($1,$2) "
-                               "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()",
-                               key + ":" + config.node, value)
+            await conn.execute(
+                "INSERT INTO server_settings(key,value) VALUES($1,$2) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()",
+                key + ":" + config.node,
+                value,
+            )
         await audit(conn, "routing_" + mode, admin_id=admin["id"])
     return redirect_admin("/settings")

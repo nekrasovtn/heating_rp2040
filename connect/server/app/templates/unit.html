@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "ui.html" import timeline %}
+{% macro fields(action) %}{{ token() }}<input type="hidden" name="revision" value="{{ item.revision }}"><input type="hidden" name="action" value="{{ action }}">{% endmacro %}
+{% block content %}
+{% set r=item %}
+<header class="page-header"><div><a href="/connect/admin/equipment?batch={{ r.batch }}">← Партия № {{ r.batch }}</a><h1>{{ r.serial }}</h1><p>{{ r.title }} · {{ r.created_at|shortdate }}</p></div><span class="pill good">{{ stages[r.stage] }}</span></header>
+<div class="overview-grid"><div class="stack">
+<section class="panel"><div class="line"><h2>Бонус Connect</h2><i class="tile t1">{{ icon('gift') }}</i></div>
+<h1>{{ r.days ~ ' дн.' if r.days else 'Без бонуса' }}</h1>
+{% if r.home %}<a href="/connect/admin/homes/{{ r.home }}">Дом получателя →</a>{% endif %}
+{% if r.replaces %}<p>Взамен <a href="{{ r.replaces }}">{{ r.replaces }}</a></p>{% endif %}
+{% if successor %}<p>Заменён на <a href="{{ successor }}">{{ successor }}</a></p>{% endif %}
+{% if r.state=='stock' %}<p>После продажи здесь появятся способы передачи бонуса, если он предусмотрен.</p>
+<form method="post" data-confirm="Отметить модуль как проданный?">{{ fields('sell') }}<button class="button-primary">Отметить продажу</button></form>
+{% elif r.state=='sold' and r.days and not r.home %}
+{% if r.stage=='issued' %}<div class="form-note">Текущий QR действует до {{ r.expires_at|dt }}</div>{% endif %}
+<p>Выберите один способ. Повторная выдача отменяет предыдущий код. Бонус действует с момента активации.</p>
+<form class="toolbar" method="post" {% if r.stage=='issued' %}data-confirm="Отозвать действующий QR и создать новый?"{% endif %}>{{ fields('issue') }}
+<label>Для нового дома · срок QR<select name="minutes">{% for k,v in invitations.items() %}<option value="{{ k }}" {{ 'selected' if k==1440 }}>{{ v }}</option>{% endfor %}</select></label><button class="button-primary">{{ 'Перевыпустить' if r.stage=='issued' else 'Выдать' }} QR</button></form>
+{% if r.stage=='issued' %}<form method="post" data-confirm="Отменить выданный QR?">{{ fields('cancel') }}<button class="button-danger">Отменить QR</button></form>{% endif %}
+<form class="toolbar" method="post" data-confirm="Начислить {{ r.days }} дн. выбранному дому и отменить ранее выданный QR?">{{ fields('credit') }}<label>Для действующего дома<input name="home" required placeholder="Вставьте ID из карточки дома"></label><button>Начислить</button></form>
+{% endif %}</section>
+{% if r.state=='sold' %}<section class="panel"><h2>Обслуживание</h2><p>Продано {{ r.sold_at|dt }}. Использованный бонус останется у дома. Неиспользованный QR будет отозван. При замене неиспользованный бонус переходит на новый модуль.</p>
+<form method="post" class="toolbar" data-confirm="Оформить гарантийную замену?">{{ fields('replace') }}<label>Модуль той же модели со склада<input name="replacement" required placeholder="Серийный номер"></label><button>Заменить</button></form>
+<form method="post" data-confirm="Закрыть продажу и отправить модуль в архив возвратов?">{{ fields('return') }}<button class="button-danger">Оформить возврат</button></form></section>{% endif %}</div>
+<section class="panel"><h2>История модуля</h2>{{ timeline(rows) }}</section></div>
+{% endblock %}

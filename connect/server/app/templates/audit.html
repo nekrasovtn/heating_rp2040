@@ -4,7 +4,7 @@
 <header class="page-header"><div><p class="overline">Последние 200 событий</p><h1>Журнал</h1><p>Без IP-адресов, паролей, токенов и содержимого домашних событий.</p></div></header>
 {% if rows %}
 <div class="table-wrap"><table><thead><tr><th>Время</th><th>Действие</th><th>Администратор</th><th>Дом</th><th>Детали</th></tr></thead><tbody>
-{% for row in rows %}<tr><td>{{ row.created_at|dt }}</td><td><code>{{ row.action }}</code></td><td>{{ row.username or '—' }}</td><td>{{ row.label or '—' }}</td><td><code>{{ row.details }}</code></td></tr>{% endfor %}
+{% for row in rows %}<tr><td>{{ row.created_at|dt }}</td><td>{{ events.get(row.action,row.action) }}</td><td>{{ row.username or '—' }}</td><td>{% if row.home_id %}<a href="/connect/admin/homes/{{ row.home_id }}">{{ row.label }}</a>{% else %}—{% endif %}</td><td>{% if row.serial %}<a href="/connect/admin/equipment/unit/{{ row.serial }}">{{ row.serial }}</a>{% elif row.batch %}<a href="/connect/admin/equipment?batch={{ row.batch }}">Партия № {{ row.batch }}</a>{% elif row.sku %}{{ row.sku }}{% endif %}{% if row.days %} {{ row.days }} дн.{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<section class="empty"><h2>Событий пока нет</h2><p>Здесь появятся входы администратора и изменения доступа.</p></section>{% endif %}
 {% endblock %}

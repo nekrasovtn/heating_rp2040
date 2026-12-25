@@ -1,40 +1,28 @@
+{% from "ui.html" import icon,token with context %}
 <!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>{% block title %}Бойлерная Connect{% endblock %}</title>
-  <link rel="stylesheet" href="/connect/static/admin.css?v=3">
-  <script src="/connect/static/admin.js?v=3" defer></script>
-</head>
-<body class="{% if not admin %}public-page{% endif %}">
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Бойлерная Connect{% endblock %}</title>
+<link rel="stylesheet" href="/connect/static/admin.css?v=30">
+<script src="/connect/static/admin.js?v=30" defer></script></head>
+<body class="{{ 'private' if admin else 'public-page' }}">
 {% if admin %}
-<aside class="sidebar">
-  <a class="brand" href="/connect/admin" aria-label="Бойлерная Connect — обзор">
-    <span class="brand-mark" aria-hidden="true">Б</span>
-    <span><strong>Бойлерная</strong><small>Connect</small></span>
-  </a>
-  <nav aria-label="Основная навигация">
-    <a href="/connect/admin"{% if request.url.path == '/connect/admin' %} aria-current="page"{% endif %}>Дома</a>
-    <a href="/connect/admin/activation"{% if request.url.path == '/connect/admin/activation' %} aria-current="page"{% endif %}>Новый QR</a>
-    <a href="/connect/admin/settings"{% if request.url.path == '/connect/admin/settings' %} aria-current="page"{% endif %}>Настройки</a>
-    {% set release = release_status() if release_status is defined else none %}
-    <a href="/connect/admin/updates"{% if request.url.path == '/connect/admin/updates' %} aria-current="page"{% endif %}>Обновления{% if release and release.candidate %} <span class="release-badge">{{ release.candidate.version }}</span>{% endif %}</a>
-    <a href="/connect/admin/audit"{% if request.url.path == '/connect/admin/audit' %} aria-current="page"{% endif %}>Журнал</a>
-  </nav>
-  <div class="sidebar-foot">
-    <span>{{ domain }}</span>
-    <form method="post" action="/connect/admin/logout">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="button-quiet" type="submit">Выйти</button>
-    </form>
-  </div>
+{% set nav=[('overview','Обзор'),('homes','Дома'),('invitations','Подписки'),('equipment','Оборудование'),('server','Сервер'),('updates','Обновления'),('audit','Журнал'),('settings','Настройки')] %}
+{% set path=request.url.path.split('/')[3:]|first or 'overview' %}
+{% set release=release_status() if release_status is defined else none %}
+<aside id="nav" class="sidebar">
+<a class="brand" href="/connect/admin"><span class="brand-mark"><svg viewBox="0 0 40 40"><path fill="none" stroke="white" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" d="M7 17 20 6l13 11M10 17v14h20V17M15 24l5-5 5 5"/></svg></span><span>Бойлерная<small>CONNECT</small></span></a>
+<nav aria-label="Основная навигация">{% for key,title in nav %}
+{% if loop.first %}<small>Управление</small>{% elif key=='server' %}<small>Система</small>{% endif %}
+<a href="/connect/admin{{ '' if loop.first else '/' ~ key }}" {% if path==key or key=='invitations' and path=='activation' %}aria-current="page"{% endif %}>{{ icon(key) }}{{ title }}{% if key=='updates' and release and release.candidate %}<b class="badge">{{ release.candidate.version }}</b>{% endif %}</a>
+{% endfor %}</nav>
+<div class="sidebar-foot"><a href="/connect/admin/server">{{ icon('server') }}<span>{{ node }}<small>Connect {{ version }}</small></span></a>
+<form method="post" action="/connect/admin/logout">{{ token() }}<button>{{ icon('logout') }} Выйти</button></form></div>
 </aside>
+<button id="veil" aria-label="Закрыть меню" hidden></button>
 {% endif %}
 <main class="main">
-  {% block content %}{% endblock %}
-</main>
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
-</body>
-</html>
+{% if admin %}<div class="topbar"><button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Меню">{{ icon('menu') }}</button><span>Connect</span><em>/</em><b>{{ dict(nav).get(path,'Подписки') }}</b>
+<div class="account"><span>{{ admin.username }}</span><i>{{ admin.username[0]|upper }}</i></div></div>{% endif %}
+{% block content %}{% endblock %}
+</main><div id="toast" class="toast" role="status" aria-live="polite"></div></body></html>

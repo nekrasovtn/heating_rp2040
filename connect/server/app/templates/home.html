@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "ui.html" import state, timeline %}
+{% block content %}
+{% set h=home %}{% set url='/connect/admin/homes/' ~ h.id ~ '/' %}
+<header class="page-header"><div><a href="/connect/admin/homes">← Дома</a><h1>{{ h.label }}</h1></div>{{ state(h) }}</header>
+<div class="overview-grid"><div class="stack">
+<section class="panel"><h2>Подписка</h2>
+<dl><div><dt>Тариф</dt><dd>{{ 'Пробный' if h.plan=='trial' else 'Стандартный' }}</dd></div><div><dt>Доступ до</dt><dd>{{ 'Бессрочно' if h.lifetime else h.subscription_until|dt }}</dd></div></dl>
+{% if h.status!='revoked' %}
+{% if not h.lifetime %}
+<form class="toolbar" method="post" action="{{ url }}extend">{{ token() }}<label>Продлить на число дней<input type="number" min="1" max="3660" name="days" value="90" required></label><button class="button-primary">Продлить</button></form>
+{% endif %}
+<div class="toolbar">{% if not h.lifetime %}<form method="post" action="{{ url }}lifetime" data-confirm="Сделать доступ бессрочным? Вернуть ограниченный срок в консоли нельзя.">{{ token() }}<button>Бессрочно</button></form>{% endif %}
+{% if h.status=='active' %}<form method="post" action="{{ url }}suspend" data-confirm="Приостановить доступ? Срок подписки продолжит идти.">{{ token() }}<button>Приостановить</button></form>
+{% else %}<form method="post" action="{{ url }}resume">{{ token() }}<button>Возобновить</button></form>{% endif %}
+<form method="post" action="{{ url }}revoke" data-confirm="Окончательно отозвать доступ этого дома? Это действие необратимо.">{{ token() }}<button class="button-danger">Отозвать</button></form></div>
+{% endif %}</section>
+<section class="panel"><h2>Подключение</h2>
+<label>ID для начисления бонуса<div class="copy-row"><input readonly id="homeid" value="{{ h.id }}"><button data-copy-target="homeid">Копировать</button></div></label>
+<dl>{% for k,v in [('Узел',h.tunnel_node),('Порт',h.reverse_port or '—'),('Дом создан',h.created_at|dt),('Последнее обращение за доступом',h.last_lease_at|dt),('Смена состояния туннеля',h.tunnel_changed_at|dt)] %}<div><dt>{{ k }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl>
+{% if h.status!='revoked' %}<form method="post" action="{{ url }}rename">{{ token() }}<label>Условное название<input name="label" maxlength="80" required value="{{ h.label }}"></label><p>Используйте псевдоним без ФИО, адреса и контактов.</p><button>Переименовать</button></form>{% endif %}
+<form method="post" class="toolbar" action="{{ url }}clear_alias" data-confirm="Заменить название на технический номер и убрать его из связанного приглашения? Подписка останется без изменений.">{{ token() }}<button>Сбросить название</button></form></section></div>
+<div class="stack"><section class="panel"><h2>Модули</h2>
+{% for r in units %}<p><a href="/connect/admin/equipment/unit/{{ r.serial }}">{{ r.serial }}</a> · {{ stages[r.stage] }}</p>{% else %}<p>Бонусов по модулям ещё нет.</p>{% endfor %}</section>
+<section class="panel"><h2>История дома</h2>{{ timeline(rows) }}</section></div></div>
+{% endblock %}

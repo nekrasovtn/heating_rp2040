@@ -8,16 +8,20 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as HTTPError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .admin import router as admin_router
-from .updates import router as updates_router
 from .api import router as api_router
 from .config import Settings
+from .console import router as console_router
 from .db import create_pool, migrate
-from .web import BASE_DIR
+from .updates import router as updates_router
+from .web import BASE_DIR, templates
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
 
@@ -36,7 +40,9 @@ class SlidingWindowLimiter:
             return False
         entries.append(now)
         if len(self._requests) > 10000:
-            self._requests = defaultdict(deque, {k: v for k, v in self._requests.items() if v and v[-1] > now - window})
+            self._requests = defaultdict(
+                deque, {k: v for k, v in self._requests.items() if v and v[-1] > now - window}
+            )
         return True
 
 
@@ -63,7 +69,9 @@ def same_origin(origin: str, public_url: str) -> bool:
         actual_port = actual.port or (443 if actual.scheme.lower() == "https" else 80)
         expected_port = expected.port or (443 if expected.scheme.lower() == "https" else 80)
         return (actual.scheme.lower(), actual.hostname.lower(), actual_port) == (
-            expected.scheme.lower(), expected.hostname.lower(), expected_port
+            expected.scheme.lower(),
+            expected.hostname.lower(),
+            expected_port,
         )
     except (ValueError, TypeError):
         return False
@@ -124,6 +132,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.exception_handler(HTTPError)
+    @app.exception_handler(RequestValidationError)
+    async def console_error(request: Request, exc):
+        validation = isinstance(exc, RequestValidationError)
+        if not request.url.path.startswith("/connect/admin") or "application/json" in request.headers.get(
+            "accept", ""
+        ):
+            if validation:
+                return await request_validation_exception_handler(request, exc)
+            return await http_exception_handler(request, exc)
+        status = 422 if validation else exc.status_code
+        message = {
+            401: "Войдите в консоль заново.",
+            403: "Обновите страницу и повторите действие.",
+            404: "Запись не найдена.",
+            409: "Данные изменились. Обновите страницу.",
+            422: "Проверьте значения полей.",
+        }.get(status, "Операцию выполнить не удалось.")
+        if (
+            not validation
+            and isinstance(exc.detail, str)
+            and any("а" <= c.lower() <= "я" for c in exc.detail)
+        ):
+            message = exc.detail
+        return templates.TemplateResponse(
+            request=request,
+            name="error.html",
+            status_code=status,
+            context={"message": message, "status": status},
+        )
+
+    app.include_router(console_router)
     app.include_router(api_router)
     app.include_router(admin_router)
     app.include_router(updates_router)

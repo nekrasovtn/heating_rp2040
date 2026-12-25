@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block title %}QR создан — Бойлерная Connect{% endblock %}
 {% block content %}
-<header class="page-header"><div><p class="overline">До {{ activation.expires_at|dt }}</p><h1>Отсканируйте камерой телефона</h1><p>Откроется «Мой дом». Этот код показывается только сейчас; обновление страницы не восстановит его.</p></div></header>
+<header class="page-header"><div><p class="overline">До {{ activation.expires_at|dt }}</p><h1>Отсканируйте камерой телефона</h1><p>Откроется «Мой дом». Этот код показывается только сейчас. Обновление страницы не восстановит его.</p></div></header>
 <section class="activation-result">
   <div class="qr-frame">{{ qr_svg|safe }}</div>
   <div class="activation-details">
     <h2>{{ 'Пробный' if activation.plan == 'trial' else 'Стандартный' }} · {{ "Бессрочно" if activation.lifetime else activation.duration_days ~ " дн." }}</h2>
-    <p>Передайте QR или ссылку лично получателю. После активации повторное использование невозможно. Невостребованное приглашение можно отменить в разделе «Дома».</p>
+    <p>Передайте QR или ссылку лично получателю. После активации повторное использование невозможно. Невостребованное приглашение можно отменить в разделе «Подписки».</p>
     <label>Одноразовая ссылка<div class="copy-row"><input id="activation-link" readonly value="{{ link }}"><button class="button-secondary" type="button" data-copy-target="activation-link">Копировать</button></div></label>
-    <a class="button-primary" href="/connect/admin/activation">Готово</a>
+    <a class="button-primary" href="/connect/admin/invitations">Готово</a>
   </div>
 </section>
 {% endblock %}

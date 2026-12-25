@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-header no-print"><div><a href="/connect/admin/equipment/unit/{{ item.serial }}">← К модулю</a><h1>Передача бонуса</h1><p>Код показывается один раз. Передайте его только покупателю.</p></div><button data-print>Распечатать</button></header>
+<section class="activation-result"><div class="qr-frame">{{ qr_svg|safe }}</div><div>
+<p class="overline">Бойлерная Connect · {{ item.serial }}</p><h2>Доступ на {{ item.days }} дн.</h2><p>Отсканируйте в приложении «Мой дом» для подключения нового дома. Одноразовый QR действует до {{ item.expires_at|dt }}. Срок подписки начнётся после активации.</p>
+<label class="no-print">Личная ссылка<div class="copy-row"><input readonly id="link" value="{{ link }}"><button data-copy-target="link">Копировать</button></div></label>
+</div></section>
+{% endblock %}

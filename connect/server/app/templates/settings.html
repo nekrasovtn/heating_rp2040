@@ -26,7 +26,7 @@
 </form>
 <section class="settings-list">
   <h2>Сервер</h2>
-  <dl><div><dt>Публичный адрес</dt><dd>https://{{ domain }}</dd></div><div><dt>Узел</dt><dd>{{ node }}</dd></div><div><dt>Срок lease</dt><dd>{{ lease_hours }} часов</dd></div><div><dt>Fingerprint Chisel</dt><dd><code>{{ fingerprint }}</code></dd></div></dl>
-  <p class="muted">Домен, срок lease и fingerprint меняются в конфигурации узла с последующей проверкой, чтобы случайное изменение не разорвало тысячи соединений.</p>
+  <dl><div><dt>Публичный адрес</dt><dd>https://{{ domain }}</dd></div><div><dt>Узел</dt><dd>{{ node }}</dd></div><div><dt>Срок доступа узла</dt><dd>{{ lease_hours }} часов</dd></div><div><dt>Отпечаток Chisel</dt><dd><code>{{ fingerprint }}</code></dd></div></dl>
+  <p class="muted">Домен, срок доступа и отпечаток меняются в конфигурации узла с последующей проверкой, чтобы случайное изменение не разорвало тысячи соединений.</p>
 </section>
 {% endblock %}

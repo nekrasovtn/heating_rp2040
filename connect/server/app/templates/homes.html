@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "ui.html" import table, pages %}
+{% block content %}
+<header class="page-header"><div><p class="overline">Удалённый доступ</p><h1>Дома <sup>{{ total }}</sup></h1></div><a class="button-primary" href="/connect/admin/activation">＋ Новый дом</a></header>
+<section class="panel">
+<form class="toolbar"><input type="search" aria-label="Поиск" placeholder="Название или полный ID дома" name="q" maxlength="80" value="{{ q }}">
+<select aria-label="Статус" name="state">{% for k,v in filters.items() %}<option value="{{ k }}" {{ 'selected' if k==state }}>{{ v[0] }}</option>{% endfor %}</select>
+<button>Найти</button><a href="/connect/admin/homes">Сбросить</a></form>
+{% if homes %}{{ table(homes) }}{{ pages(pager) }}{% else %}<p>По этим условиям домов нет.</p>{% endif %}</section>
+{% endblock %}

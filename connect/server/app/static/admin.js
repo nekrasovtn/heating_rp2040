@@ -86,3 +86,25 @@ if (release) {
     });
   }
 }
+
+for (const button of document.querySelectorAll("[data-print]")) {
+  button.addEventListener("click", () => window.print());
+}
+const menu = document.getElementById("menu");
+if (menu) {
+  const veil = document.getElementById("veil");
+  const nav = document.getElementById("nav");
+  function drawer(open) {
+    menu.setAttribute("aria-expanded", String(open));
+    veil.hidden = !open;
+    nav.classList.toggle("open", open);
+    document.querySelector("main").inert = open;
+    (open ? nav.querySelector("a") : menu).focus();
+  }
+  menu.addEventListener("click", () => drawer(true));
+  veil.addEventListener("click", () => drawer(false));
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && !veil.hidden) drawer(false);
+  });
+  matchMedia("(max-width: 930px)").addEventListener("change", () => drawer(false));
+}

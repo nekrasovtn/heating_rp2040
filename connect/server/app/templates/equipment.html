@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "ui.html" import pages %}
+{% set root='/connect/admin/equipment' %}
+{% macro model(m=none) %}
+<form method="post" class="panel model" action="{{ root }}/models">{{ token() }}
+{% if m %}<input type="hidden" name="edit" value="true"><div class="line"><i class="tile t{{ m.sku|length % 4 }}">{{ icon('equipment') }}</i><label class="inline"><input name="active" type="checkbox" {{ 'checked' if m.enabled }}> В продаже</label></div>{% else %}<h2>Новая модель</h2>{% endif %}
+<label>Код<input required maxlength="10" name="sku" pattern="[A-Za-z][A-Za-z0-9]{1,9}" value="{{ m.sku if m else '' }}" placeholder="HE" {{ 'readonly' if m }}></label>
+<label>Модель<input required maxlength="48" name="title" value="{{ m.title if m else '' }}" placeholder="Название модуля"></label>
+<label>Бонус, дней<input type="number" min="0" max="3660" name="days" required value="{{ m.days if m else 90 }}"></label>
+<button class="{{ 'button-primary' if not m }}">{{ 'Сохранить' if m else 'Создать модель' }}</button></form>
+{% endmacro %}
+{% block content %}
+<header class="page-header"><div><p class="overline">Склад и продажи</p><h1>Оборудование</h1></div><a class="button-primary" href="?tab=batches#new">＋ Выпустить партию</a></header>
+<nav class="tabs">{% for k,v in [('units','Модули'),('batches','Партии'),('models','Модели и бонусы')] %}<a class="{{ 'selected' if k==tab }}" href="?tab={{ k }}">{{ v }}</a>{% endfor %}</nav>
+{% if tab=='models' %}<p>Срок бонуса закрепляется за партией при выпуске. Укажите 0 для продажи без бонуса.</p>
+<div class="models">{% for m in models %}{{ model(m) }}{% endfor %}{{ model() }}</div>
+{% elif tab=='batches' %}
+<section class="panel" id="new"><h2>Выпуск партии</h2>
+<form method="post" action="{{ root }}/batches" class="toolbar" data-confirm="Зарегистрировать партию и присвоить серийные номера?">{{ token() }}<input type="hidden" name="reference" value="{{ reference }}">
+<label>Модель и бонус<select name="sku" required>{% for m in models if m.enabled %}<option value="{{ m.sku }}">{{ m.sku }} · {{ m.title }} · {{ m.days }} дн.</option>{% endfor %}</select></label>
+<label>Количество<input required type="number" name="quantity" min="1" max="500" value="10"></label><button class="button-primary">Выпустить</button></form></section>
+<section class="panel">{% if rows %}<div class="scroll"><table><thead><tr><th>Партия</th><th>Модель</th><th>На складе</th><th>Бонус</th><th>Выпущена</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td><a href="?batch={{ r.batch }}">№ {{ r.batch }} →</a></td><td>{{ r.title }}</td><td data-label="На складе">{{ r.remaining }} из {{ r.quantity }}</td><td data-label="Бонус">{{ r.days }} дн.</td><td data-label="Выпущена">{{ r.created_at|dt }}</td><td><a href="{{ root }}/labels/{{ r.batch }}">Этикетки</a></td></tr>{% endfor %}
+</tbody></table></div>{{ pages(pager) }}{% else %}<p>Создайте первую партию, чтобы напечатать этикетки.</p>{% endif %}</section>
+{% else %}
+<div class="stock-stats">{% for k,v in stages.items() %}<a href="?stage={{ k }}" class="{{ 'selected' if k==stage }}">{{ v }}<b>{{ counts.get(k,0) }}</b></a>{% endfor %}</div>
+<section class="panel">
+{% if batch %}<div class="line"><h2>Партия № {{ batch }}</h2><a href="{{ root }}/labels/{{ batch }}">Этикетки →</a></div>{% endif %}
+<form class="toolbar">{% if batch %}<input type="hidden" name="batch" value="{{ batch }}">{% endif %}
+<input type="search" name="q" aria-label="Поиск модулей" maxlength="48" placeholder="Серийный номер или модель" value="{{ q }}">
+<select name="stage" aria-label="Состояние"><option value="">Все статусы</option>{% for k,v in stages.items() %}<option value="{{ k }}" {{ 'selected' if stage==k }}>{{ v }}</option>{% endfor %}</select>
+<button>Найти</button><a href="{{ root }}">Сбросить</a></form>
+{% if rows %}<div class="scroll"><table><thead><tr><th>Серийный номер</th><th>Модель</th><th>Состояние</th><th>Бонус</th><th>Партия</th><th>Дом</th></tr></thead><tbody>
+{% for r in rows %}<tr><td><a href="{{ root }}/unit/{{ r.serial }}">{{ r.serial }}</a>{% if r.replaces %}<small>Замена</small>{% endif %}</td><td>{{ r.title }}</td>
+<td><span class="pill {{ 'good' if r.stage=='activated' else 'warm' if r.stage in ('issued','sold') }}">{{ stages[r.stage] }}</span></td>
+<td data-label="Бонус">{{ r.days }} дн.</td><td><a href="?batch={{ r.batch }}">№ {{ r.batch }}</a></td><td>{% if r.home %}<a href="/connect/admin/homes/{{ r.home }}">Дом →</a>{% else %}—{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{{ pages(pager) }}{% else %}<p>Здесь пока нет модулей. Проверьте фильтры или <a href="?tab=batches">создайте партию</a>.</p>{% endif %}</section>
+{% endif %}
+{% endblock %}
