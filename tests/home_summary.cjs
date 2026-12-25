@@ -178,7 +178,7 @@ const path = require("node:path");
     await tap('[data-widget="switch.desk"] [data-ui=widget]');
     await page.locator("[data-prop=displayClass]").selectOption("light");
     await close();
-    await page.locator('[data-widget="switch.desk"][data-kind=light]').waitFor();
+    await page.locator('.inner > .grid > [data-widget="switch.desk"][data-kind=light]').waitFor();
     await page.evaluate(()=>{dom.saved=structuredClone(dom.draft);});
     await tap("[data-ui=cancel]");
     await hero.locator('.sky[data-lit=true]').waitFor();

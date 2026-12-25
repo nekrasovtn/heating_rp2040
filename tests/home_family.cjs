@@ -87,12 +87,49 @@ const path = require("node:path");
     await page.evaluate(()=>dom.family.draw(25));
     assert.ok(await page.evaluate(()=>JSON.parse(localStorage.getItem(dom.garden.key)).snowman>.9));
     await shoot("snowman");
-    await scene("rest","clear-night",-6,.9,11,23);
+    await scene("evening","clear-night",-6,.9,11,23);
+    assert.deepEqual(await page.evaluate(()=>{
+      const f=dom.family;
+      const pair=f.plan.cast;
+      if(pair.some(a=>a.kid))throw Error("Child out at night");
+      const story=f.plan.story;
+      f.draw(22);
+      if(f.moves.get(1).act!=="focus")throw Error("Second observer did not take over");
+      f.draw(302+18);
+      const next=f.plan.story;
+      document.documentElement.dataset.household="2,1";
+      dom.render();
+      f.draw(10);
+      const count=f.plan.group;
+      document.documentElement.dataset.household="3,1";
+      dom.render();
+      f.draw(10);
+      return [story,pair.length,next,count];
+    }),["scope",2,"lantern",1]);
     await shoot("evening");
-    await scene("inside","lightning",17,0,6);
+    await page.evaluate(()=>{dom.h.states["light.lamp"].state="off";});
+    await scene("rest","clear-night",-6,.9,11,23);
+    assert.equal(await page.evaluate(()=>{
+      const f=dom.family;
+      return !!f.frame || f.c.getImageData(0,0,750,f.canvas.height).data.some(v=>v);
+    }),false);
+    await page.evaluate(()=>{dom.h.states["light.lamp"].state="on";});
+    await scene("inside","lightning",17,0,6,23,3);
+    await page.evaluate(()=>{
+      const f=dom.family;
+      for(const [v,i,x,feet] of [[0,0,467,265],[4,1,293,250]]){
+        f.moves.clear();f.draw(3,v);
+        const pose=f.moves.get(i);
+        if(!pose?.inside || Math.abs(pose.x-x)>1 || Math.abs(pose.y-feet)>1)
+          throw Error("Unexpected floor projection "+JSON.stringify(pose));
+        const pixels=f.c.getImageData((x-169)*2,164,36,64).data;
+        if(pixels.some(v=>v))throw Error("Figure visible below windowsill");
+      }
+    });
     await scene("inside","sunny",24,0,6,14,12,16);
     await scene("mow","sunny",21,0,6);
     await shoot("lawn");
+    assert.equal(await page.evaluate(()=>{dom.family.draw(721+12);return dom.family.plan.story;}),"grill");
     await scene("splash","rainy",17,0,5);
     await shoot("puddles");
     await scene("leaves","partlycloudy",10,0,9);
@@ -180,8 +217,19 @@ const path = require("node:path");
     assert.equal(stories.leaders,2);
     for(const name of ["birds","tea","photo","water","ball","snowballs","lawn","clear","rake","rain","sculpt"])
       assert.ok(stories.names.includes(name),name);
-    await page.evaluate(()=>{dom.family.clock=()=>84;});
     await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.evaluate(()=>{
+      const run=dom.familyRun;
+      run.start=performance.now()-90000;
+      window.dispatchEvent(new Event("boilernaya-foreground"));
+      if(run.start==null || dom.family.clock()>1)throw Error("Return to app did not start an outing");
+      const start=run.start;
+      window.dispatchEvent(new Event("boilernaya-foreground"));
+      dom.render();
+      if(run.start!==start)throw Error("Duplicate outing on redraw");
+      dom.family.clock=()=>84;
+      dom.family.schedule();
+    });
     await page.waitForFunction(()=>dom.family.sleep && !dom.family.frame);
     await page.evaluate(()=>{
       window.oldFamily=dom.family;

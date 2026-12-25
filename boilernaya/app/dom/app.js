@@ -382,6 +382,18 @@ class DomApplication extends HTMLElement {
     this.render();
   }
   connectedCallback(){
+    this.familyRun={start:null,visit:0};
+    this.familyForeground=()=>{
+      // Android can notify before or after WebView becomes visible.
+      const run=this.familyRun;
+      if(document.hidden || run.start==null || performance.now()-run.start>1200){
+        run.start=null;
+        if(!document.hidden && this.family)this.render();
+      }
+      this.family?.schedule();
+    };
+    document.addEventListener("visibilitychange",this.familyForeground);
+    window.addEventListener("boilernaya-foreground",this.familyForeground);
     this.resizeObserver.observe(this.main);
     this.render();
     clearInterval(this.timer);
@@ -389,6 +401,8 @@ class DomApplication extends HTMLElement {
   }
   disconnectedCallback(){
     this.stopPrinter?.();
+    document.removeEventListener("visibilitychange",this.familyForeground);
+    window.removeEventListener("boilernaya-foreground",this.familyForeground);
     this.family?.stop();
     this.family=null;
     this.resizeObserver.disconnect();

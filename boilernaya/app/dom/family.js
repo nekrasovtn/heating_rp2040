@@ -1,7 +1,8 @@
 // The canvas covers only the lower front of the villa, in the same 720 × 338
 // coordinates as the SVG. Figures are decorative, independent of HA presence.
 class GardenFamily {
-  constructor(canvas){
+  constructor(canvas,run){
+    this.run=run;
     this.canvas=canvas;
     this.c=canvas.getContext("2d");
     this.moves=new Map();
@@ -11,7 +12,7 @@ class GardenFamily {
       if(!this.last || now-this.last>=(this.soft?31:15)){
         this.last=now;
         const t=this.clock();
-        this.draw(t);
+        this.draw(t,this.run.visit);
         if(this.next>0){
           this.sleep=setTimeout(()=>this.schedule(),this.next*1000/this.rate);
           return;
@@ -22,20 +23,35 @@ class GardenFamily {
     this.visibility=()=>this.schedule();
     this.motion=matchMedia("(prefers-reduced-motion: reduce)");
     this.motion.addEventListener("change",this.visibility);
-    document.addEventListener("visibilitychange",this.visibility);
+
     this.observer=new IntersectionObserver(([entry])=>{
       this.visible=entry.isIntersecting;
       this.schedule();
     });
     this.observer.observe(canvas);
   }
-  // An absolute timeline avoids starting an outing on every return to Home.
-  clock(){return (Date.now()/1000*this.rate)%2073600;}
+  // One foreground session survives dashboard redraws, tabs and scrolling.
+  clock(){
+    return (performance.now()-this.run.start)*this.rate/1000;
+  }
+  begin(){
+    this.moves.clear();
+    this.plan=null;
+    this.run.start=performance.now();
+    const key="boilernaya.outing."+(this.activity==="evening"?"night":"day");
+    let index=0;
+    try{
+      index=Number(localStorage.getItem(key));
+      if(!Number.isInteger(index) || index<0 || index>=216)index=0;
+      localStorage.setItem(key,String((index+1)%216));
+    }catch{index=Math.floor(Date.now()/1000)%216;}
+    this.run.visit=index;
+  }
   update(sky,motion,garden){
     const household=document.documentElement.dataset.household||"3,1";
     const [total,kids]=household.split(",").map(Number);
     this.count=Number.isInteger(total)?clamp(total,0,12):3;
-    this.children=Number.isInteger(kids)?clamp(kids,0,Math.max(0,this.count-1)):1;
+    this.children=clamp(Number.isInteger(kids)?kids:1,0,this.count);
     this.garden=garden;
     const d=sky.dataset;
     this.weather=d.weather;
@@ -54,14 +70,26 @@ class GardenFamily {
       this.temp!=null && (this.temp< -22 || this.temp>35);
     const wet=/rain/.test(this.weather);
     const sticky=this.depth>=.2 && this.temp!=null && this.temp>=-5 && this.temp<=2;
-    this.activity=hour<7 || hour>=22?"rest":
-      this.night || extreme || wet && (this.wind>7 || this.cold)?"inside":
+    const dark=this.night || hour<7 || hour>=22;
+    const sheltered=extreme || /rain|snow|fog|windy/.test(this.weather) || this.wind>=8 ||
+      this.temp!=null && this.temp< -12;
+    this.clear=/^(clear-night|sunny|partlycloudy)$/.test(this.weather);
+    this.grill=!sheltered && this.temp>=10 && this.wind<6 && this.depth<.05 && this.pool<.15 && hour>=10 && hour<22;
+    this.activity=dark && !this.lit?"rest":
+      this.count===this.children?"inside":
+      dark?sheltered?"inside":"evening":
+      extreme || wet && (this.wind>7 || this.cold)?"inside":
       this.depth>.48?"shovel":sticky?"build":
       this.depth>.12?"snow":wet || this.pool>.15?"splash":this.season===3?"leaves":
       (this.season===2 || this.season===1) && this.temp>=12 && this.pool<.06?"mow":"play";
     this.sticky=sticky;
-    this.rate=this.soft?.78:1;
-    const next=[household,motion,this.activity,this.cold,this.sticky,this.lit,this.depth,garden.snowman].join("/");
+    const rate=this.soft?.78:1;
+    if(this.run.start!=null && this.rate && this.rate!==rate){
+      const now=performance.now();
+      this.run.start=now-(now-this.run.start)*this.rate/rate;
+    }
+    this.rate=rate;
+    const next=[household,motion,this.activity,this.clear,this.grill,this.cold,this.sticky,this.lit,this.depth,garden.snowman].join("/");
     if(next!==this.state){
       this.state=next;
       this.schedule();
@@ -72,8 +100,11 @@ class GardenFamily {
     clearTimeout(this.sleep);
     this.sleep=this.frame=this.last=0;
     if(!this.visible || document.hidden || !this.canvas.isConnected || !this.activity)return;
-    if(this.still || this.motion.matches || !this.count || this.activity==="rest")this.draw(109);
-    else this.frame=requestAnimationFrame(this.tick);
+    if(this.still || this.motion.matches || !this.count || this.activity==="rest")this.draw(84);
+    else{
+      if(this.run.start==null)this.begin();
+      this.frame=requestAnimationFrame(this.tick);
+    }
   }
   stop(){
     cancelAnimationFrame(this.frame);
@@ -81,7 +112,7 @@ class GardenFamily {
     this.frame=this.sleep=0;
     this.observer.disconnect();
     this.motion.removeEventListener("change",this.visibility);
-    document.removeEventListener("visibilitychange",this.visibility);
+
     this.visible=false;
   }
   oval(x,y,rx,ry,color){
@@ -96,7 +127,7 @@ class GardenFamily {
   }
   // A planted foot travels backwards in body space at walking speed. Its
   // partner swings clear of the ground, heel first, before exchanging roles.
-  person(i,x,y,dir,scale,act="",beat=0,inside=false,jump=0){
+  person(i,x,y,dir,scale,act="",beat=0,inside=false,jump=0,pose={}){
     const c=this.c,t=this.time,{id,kid}=this.cast[i];
     const coat=["#137e94","#db4b3b","#f7ae29","#73559f","#39815c","#336ca8"][id%6];
     const trim=["#92e2da","#ffbf6d","#fff2b7","#ffcfce","#bcf2b1","#a4dffc"][id%6];
@@ -107,14 +138,17 @@ class GardenFamily {
     const smooth=dt>0 && dt<.25;
     const mix=(a,b,s)=>a+(b-a)*s;
     const follow=(key,value,speed=10)=>smooth?mix(prev[key],value,1-Math.exp(-dt*speed)):value;
-    const face=follow("face",dir,8);
+    const face=follow("face",dir,7);
+    const gaze=follow("gaze",pose.gaze??dir,11);
+    const pitch=follow("pitch",pose.pitch||0,7);
+    const crouch=follow("crouch",pose.crouch||0,9);
     const distance=smooth?Math.hypot(x-prev.x,(y-prev.y)*1.24)/scale:0;
     const stride=kid?32:38;
     const phase=smooth?(prev.phase+distance/stride)%1:0;
     const walk=follow("walk",smooth?clamp(distance/dt/22,0,1):0,14);
     const bending=["dig","build","rake","gather","roll"].includes(act);
-    const lean=follow("lean",.025+walk*.085+(bending?.45*beat:act==="mow"?.12:0));
-    const liftHands=follow("liftHands",act==="photo"?18*beat:act==="tea"?14*beat:act==="throw"?22*beat:0);
+    const lean=follow("lean",.025+walk*.085+(pose.bend||0)+(bending?.45*beat:act==="mow"?.12:0));
+    const liftHands=follow("liftHands",act==="photo"?19*beat:act==="tea"?16*beat:act==="throw"?22*beat:0);
     const wave=follow("wave",act==="wave" || act==="jump"?1:0);
     const cross=follow("cross",act==="angry"?1:0);
     const tool=["dig","rake","mow"].includes(act);
@@ -122,11 +156,12 @@ class GardenFamily {
     const reach=follow("reach",holding?1:0);
     const kick=follow("kick",act==="kick"?1:0,17);
     const prop=holding?act:smooth && reach>.02?prev.prop:"";
-    const propSide=prop && smooth && prev.prop===prop?prev.propSide:dir;
-    this.moves.set(i,{id,t,x,y,inside,face,phase,walk,lean,wave,cross,reach,kick,prop,propSide,liftHands,act});
+    const propSide=prop && smooth && prev.prop===prop?prev.propSide:Math.sign(dir)||1;
+    const motion={id,t,x,y,inside,face,gaze,pitch,crouch,phase,walk,lean,wave,cross,reach,kick,prop,propSide,liftHands,act};
+    this.moves.set(i,motion);
     const breath=Math.sin(t*2.35+id*1.7);
     const pulse=Math.sin(phase*Math.PI*2);
-    const hips=21+walk*(1.9*pulse*pulse-.8)-lean*5+breath*.38;
+    const hips=21+walk*(1.45*pulse*pulse-.68)-lean*5+breath*.38-crouch;
     c.save();c.translate(x,y);c.scale(scale,scale);
     if(!inside)this.oval(0,0,17-jump*.19,3.8,"#15263748");
     c.translate(0,-jump);
@@ -138,16 +173,19 @@ class GardenFamily {
       const lift=walk*swing*swing*7+Math.min(1,jump/15)*(side>0?4:8)+(side<0?kick*6:0);
       const hx=side*3,hy=-hips,fy=-3-lift;
       const bend=Math.sqrt(Math.max(0,10.2**2-((foot-hx)**2+(fy-hy)**2)/4));
-      this.stroke(side===1?"#253047":"#374860",6.5,hx,hy,(hx+foot)/2+face*bend*.78,(hy+fy)/2,foot,fy);
+      const length=Math.hypot(foot-hx,fy-hy)||1;
+      const knee=face*bend*.87/length;
+      this.stroke(side===1?"#253047":"#374860",6.5,hx,hy,(hx+foot)/2+(fy-hy)*knee,(hy+fy)/2-(foot-hx)*knee,foot,fy);
       this.stroke(boot,5.5,foot-face,fy,foot+face*4,fy+walk*swing);
     }
     const sx=face*(lean*21+cross*3),sy=-hips-18+lean*5;
     const shoulder=7-3*Math.abs(face),sway=walk*Math.cos(phase*Math.PI*2)*9;
+    const mug=prop==="tea"?liftHands/16:0;
     const arm=side=>{
       const start=sx+side*shoulder;
       let hand=start+side*(2+sway*face),level=sy+17-walk*2;
       if(reach){
-        hand=mix(hand,sx+face*(side>0?18:10),reach);
+        hand=mix(hand,sx+face*((side>0?18:10)-mug*4),reach);
         level=mix(level,sy+(side>0?12:5)-liftHands,reach);
         if(prop==="feed" && side<0){
           hand+=face*beat*14;level-=beat*9;
@@ -159,8 +197,19 @@ class GardenFamily {
         hand=mix(hand,sx+face*14,cross);
         level=mix(level,sy-7+2*Math.sin(t*9),cross);
       }
-      const elbow=(start+hand)/2-face*(3+wave*3+reach*2);
-      this.stroke(side>0?"#364450":coat,6.6,start,sy,elbow,(sy+level)/2+3+5*(wave+cross),hand,level);
+      // Hand targets are in the yard plane, so grips stay on moving props.
+      const target=side<0?pose.hand:pose.farHand;
+      if(target){
+        const w=target[2]??1;
+        hand=mix(hand,(target[0]-x)/scale,w);
+        level=mix(level,(target[1]-y+jump)/scale,w);
+      }
+      const dx=hand-start,dy=level-sy,d=Math.hypot(dx,dy)||1;
+      const turn=clamp(dx/4,-1,1);
+      const bend=Math.sqrt(Math.max(0,11**2-d*d/4))*(.48+.52*Math.min(1,Math.abs(dx)/9));
+      const elbow=(start+hand)/2-turn*dy/d*bend;
+      const elbowY=(sy+level)/2+Math.abs(dx)/d*bend;
+      this.stroke(side>0?"#364450":coat,6.6,start,sy,elbow,elbowY,hand,level);
       this.oval(hand,level,3.6,3.8,winter?boot:skin);
     };
     arm(1);
@@ -170,21 +219,22 @@ class GardenFamily {
     this.stroke(trim,4,sx-8,sy-5,sx+8,sy-5);
     if(winter)this.stroke(trim,4,sx-6*face,sy-5,sx-14*face,sy+Math.sin(t*4+id));
     const r=kid?14:11;
-    c.save();c.translate(sx+2*face,sy-17+breath*.22);
-    c.rotate(face*(lean*.61+cross*.15+.04*Math.sin(t*1.65+id)));
-    if(id%3===1)this.oval(-10*face,-2+walk*pulse,7,10,hair);
+    const look=gaze;
+    c.save();c.translate(sx+2*look,sy-17+breath*.22);
+    c.rotate(look*(lean*.61+cross*.15+pitch+.033*Math.sin(t*1.65+id)));
+    if(id%3===1)this.oval(-10*look,-2+walk*pulse,7,10,hair);
     this.oval(0,0,r+1,r+1,hair);
-    this.oval(3*face,1,r-2,r-1,skin);
+    this.oval(3*look,1,r-2,r-1,skin);
     const blink=clamp(Math.abs((t+.71*id)%4.9-.11)*11,.1,1);
     for(const side of [-1,1]){
-      const eye=4.5*side+face*3;
-      if(side*face<-.7)continue;
+      const eye=4.5*side+look*3;
+      if(side*look<-.7)continue;
       this.oval(eye,0,1.55,2.1*blink,boot);
       if(cross>.15)this.stroke(hair,1.8,eye-3*side,-3,eye+2*side,-3-cross*3);
     }
-    this.oval(-face,4,2.6,1.8,"#f59075");
-    this.oval((r+1)*face,3,2,1.7,"#ffb488");
-    this.stroke(hair,4,-7*face,-1,-6*face,-6,6*face,-10);
+    this.oval(-look,4,2.6,1.8,"#f59075");
+    this.oval((r+1)*look,3,2,1.7,"#ffb488");
+    this.stroke(hair,4,-7*look,-1-8*(1-Math.abs(look)),-6*look,-8,6*look,-10);
     if(winter){
       this.oval(-1,-8,r+1,8,coat);
       this.stroke(trim,5,-r,-5,r,-6);
@@ -203,7 +253,7 @@ class GardenFamily {
       c.save();c.globalAlpha*=reach;c.translate(sx,sy);
       c.scale(propSide,1);
       if(["tea","photo","water","basket","feed","throw"].includes(prop)){
-        this.accessory(prop,beat,liftHands);
+        c.translate(-4*mug,0);this.accessory(prop,beat,liftHands);
       }else if(prop==="umbrella"){
         this.stroke(boot,2.6,13,12,13,-46);
         c.fillStyle=trim;c.beginPath();c.arc(13,-32,30,Math.PI,2*Math.PI);c.fill();
@@ -236,29 +286,55 @@ class GardenFamily {
     }
     arm(-1);
     if(act==="skip"){
-      const offset=-6+58*Math.sin((t-i)*4);
+      const offset=-14+50*Math.sin((t-i)*4);
       c.beginPath();c.moveTo(-10,-22);
       c.bezierCurveTo(-40,-22+offset,40,-22+offset,10,-22);
       c.lineWidth=2.3;c.strokeStyle="#f25d44";c.stroke();
     }
     c.restore();
   }
-  room(i,leaving){
-    const c=this.c,t=this.time;
-    // Clip to individual panes, leaving the facade and window frames in front.
+  // Feet follow the floor behind the facade, not the bottom of the glass.
+  // At the side wall both floor height and perspective vary with x.
+  room(i,t,seed,depart=false){
+    const c=this.c,actor=this.cast[i];
+    const pane=depart?i:actor.kid?1:(i+Math.floor(seed/3))%3;
+    const [center,span]=[[467,36],[625,67],[309,50]][pane];
+    const dir=depart?(pane===1?-1:1):seed%2?1:-1;
+    const smooth=u=>{u=clamp(u,0,1);return u*u*(3-2*u);};
+    const pause=1.7+seed%3*.46;
+    const stop=center+(pane===2?dir*16:pane===1?dir*5:0);
+    const arrive=span/26+.5,leave=arrive+pause;
+    // Enter at walking speed, decelerate at the glass, then continue
+    // through the opposite jamb. A glance begins before the body turns.
+    const delta=depart?t*37:t<arrive?-span*(1-t/arrive)**1.45:
+      t>leave?span*((t-leave)/arrive)**1.45:0;
+    const x=stop+dir*delta;
+    if(Math.abs(x-center)>span+18)return;
+    const feet=pane===0?265-(x-center)*.065:pane===1?255-(x-center)*.071:253+(x-center)*.2;
+    const size=(pane===0?1.07:pane===1?.92:1.04+(x-center)*.001)*(actor.kid?.77:1);
+    const look=depart?0:smooth((t-arrive+.65)/.7)*smooth((leave-t+.18)/.56);
+    const sip=smooth((t-arrive)/.68)*smooth((leave-t)/.72);
+    const cup=!depart && !actor.kid && seed%3===0;
+    const pose={gaze:dir*(1-look)+look*.18*Math.sin(t*2),pitch:-.11*look};
+    if(!cup && look>0){
+      const angle=Math.sin((t-arrive)*6.8);
+      pose.hand=[x-(pane===1?13:6)+angle*3,feet-(pane===1?52:47)*size,look];
+    }
     c.save();c.beginPath();
-    if(i===0)c.rect(458,181,19,46);
-    else if(i===1){
+    if(pane===0)c.rect(459.5,181,17,45.5);
+    else if(pane===1){
       c.rect(588,180,21,76);c.rect(615,181,28,72);c.rect(649,182,7,70);
     }else{
       c.rect(285,179,16,39);c.rect(318,173,15,48);
     }
     c.clip();
-    const [center,feet,span]=[[467,237,10],[623,254,32],[310,226,25]][i];
-    const phase=t*.69+i*2;
-    const x=center+Math.sin(phase)*span-leaving*65;
-    c.globalAlpha=this.lit?.88:this.night?.46:.75;
-    this.person(i,x,feet,Math.cos(phase)>0?1:-1,this.cast[i].kid?.62:.87,"",0,true);
+    c.globalAlpha=this.lit?.89:.76;
+    this.person(i,x,feet,dir*(1-.82*look),size,cup?"tea":"",sip,true,0,pose);
+    // Keep glass highlights and the back of the sofa in front of occupants.
+    if(pane===1){
+      c.fillStyle="#182832aa";c.fillRect(588,241,68,17);
+      this.stroke("#fff6e533",5,603,177,586,238);
+    }else this.stroke("#fff6e51a",3,center+7,176,center-5,219);
     c.restore();
   }
   snowman(x,y,progress,size=1){
@@ -358,9 +434,16 @@ class GardenFamily {
   // Give each visit a stable cast and story. Returning to the card halfway
   // through an outing resumes the same scene instead of drawing a new group.
   outing(visit){
-    const key=[visit,this.count,this.children,this.activity,this.sticky].join("/");
+    const key=[visit,this.count,this.children,this.activity,this.sticky,this.clear,this.grill].join("/");
     if(this.plan?.key===key)return this.plan;
     const cast=this.residents(visit);
+    // Night walks only cast adults. A single resident can stargaze alone.
+    if(this.activity==="evening"){
+      const n=this.count-this.children;
+      const pair=Array.from({length:Math.min(2,n)},(_,i)=>({id:(visit+i)%n,kid:false}));
+      const story=this.clear && visit%2===0?"scope":this.grill && visit%4===3?"grill":"lantern";
+      return this.plan={key,cast:pair,story,group:pair.length};
+    }
     const mode=[0,1,2,1,2,0,2,0,1][visit%9];
     const adults=cast.filter(a=>a && !a.kid);
     const leader=adults[(visit+Math.floor(visit/3))%adults.length];
@@ -385,7 +468,104 @@ class GardenFamily {
     else if(group===1)story=["birds","tea",task,this.activity==="mow"?"water":"photo"][(rotation+1)%4];
     else if(mode===2)story=[games,"birds","photo",task][rotation%4];
     else story=[task,"birds",games,this.activity==="mow"?"water":"photo",task,games][rotation%6];
+    if(this.grill && [2,5,6].includes(visit%9) && ["mow","play","leaves"].includes(this.activity))story="grill";
     return this.plan={key,cast,story,group,build:this.sticky && !this.garden.snowman};
+  }
+  // The barrel rotates about the fork. The eyepiece is also the actor's target.
+  telescope(t,angle){
+    const c=this.c;
+    c.save();c.translate(327,239);
+    this.oval(1,75,46,6,"#14213255");
+    for(const [x,y] of [[5,68],[-31,76],[26,78]]){
+      this.stroke("#182738",6,0,9,x,y);
+      this.stroke("#9daac0",3,0,9,x*.72,y*.76);
+      this.stroke("#273443",6,x-2,y,x+2,y);
+    }
+    this.stroke("#7186a1",3,-15,36,13,37);
+    this.stroke("#21324a",11,0,15,0,-1);
+    c.rotate(angle);
+    this.stroke("#233548",10,8,0,36,0);
+    this.stroke("#d8e1e9",6,24,0,36,0);
+    this.stroke("#182433",7,35,-4,35,4);
+    this.stroke("#26374b",5,-13,-5,-11,-13,4,-13);
+    this.stroke("#21314a",20,-31,0,11,0);
+    this.stroke("#d9e8ef",16,-29,0,12,0);
+    this.stroke("#fbfbff",3,-30,-4,9,-4);
+    this.stroke("#344c66",8,-32,-9,-32,9);
+    this.oval(-36,0,3.8,11,"#74e3ff");
+    this.stroke("#f4ae59",4,-23,-7,-23,7);
+    this.oval(0,0,7.5,7.5,"#29425a");this.oval(0,0,3.5,3.5,"#97b4c6");
+    this.oval(21,6,4,4,"#e39851");
+    c.restore();
+  }
+  heart(x,y,u){
+    if(u<=0 || u>=1)return;
+    const c=this.c;
+    c.save();c.translate(x+Math.sin(5*u)*3,y-17*u);
+    const s=Math.min(1,6*u,5*(1-u))*(1+.1*Math.sin(u*13));
+    c.scale(s,s);c.globalAlpha*=Math.min(1,4*(1-u));
+    c.fillStyle="#ff796c";c.beginPath();c.moveTo(0,7);
+    c.bezierCurveTo(-20,-6,-6,-14,0,-6);
+    c.bezierCurveTo(6,-14,20,-6,0,7);c.fill();
+    this.oval(-4,-5,2,1.3,"#ffe5cf");c.restore();
+  }
+  glow(x,y,r,alpha){
+    const c=this.c,g=c.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,"#ffdd8e");g.addColorStop(1,"#ff932500");
+    c.save();c.globalAlpha*=alpha;this.oval(x,y,r,r,g);c.restore();
+  }
+  lantern(x,y){
+    this.glow(x,y+15,42,.53);
+    this.stroke("#363340",2.5,x-7,y+9,x,y,x+7,y+9);
+    this.stroke("#283647",16,x,y+12,x,y+23);
+    this.stroke("#ffbe53",12,x,y+12,x,y+22);
+    this.stroke("#fff7be",6,x,y+15,x,y+20);
+    for(const dy of [9,26])this.stroke("#473546",4,x-8,y+dy,x+8,y+dy);
+  }
+  barbecue(t,flip,serve){
+    const c=this.c;
+    c.save();c.translate(388,313);
+    this.oval(0,0,45,6,"#18263166");
+    for(const i of [-1,1]){
+      this.stroke("#283747",5,i*19,-24,i*24,-2);
+      this.stroke("#546579",2,i*18,-19,i*22,-4);
+      this.oval(i*24,-2,4,3,"#172a38");
+    }
+    this.stroke("#354957",4,-22,-9,22,-9);
+    this.glow(0,-37,43,.38+.1*Math.sin(7*t));
+    c.fillStyle="#2a3545";c.fillRect(-32,-37,64,17);
+    this.stroke("#101f32",5,-33,-37,33,-37);
+    for(let i=0;i<7;i++){
+      const x=-25+8*i;
+      this.oval(x,-25,2,2,i%2?"#ff8b38":"#ea5531");
+      const heat=(t*1.35+i*.47)%1;
+      this.oval(x,-35-4*heat,4,4+heat*3,"#ff7629");
+      this.oval(x,-37,2,2+heat*4,"#ffd252");
+    }
+    // The nearest skewer rolls and rises with the cook's hand.
+    for(let i=0;i<3;i++){
+      const turn=i===2?flip:0;
+      const y=-50+i*6-turn*10;
+      this.stroke("#c9d2d7",2.4,-35,y,36,y);
+      this.stroke("#914f2f",4,-42,y,-30,y);
+      for(let j=0;j<5;j++){
+        this.oval(-20+j*10,y,5,4,j%2?"#f19845":"#b94b2c");
+        this.oval(-21+j*10,y-2+4*turn,3,1.5,j%2?"#f7d064":"#723c29");
+      }
+    }
+    for(let j=0;j<4;j++){
+      const life=(t*.42+j*.25)%1,dx=Math.sin(t+j)*8+life*(7+this.wind);
+      c.save();c.globalAlpha*=.38*Math.sin(life*Math.PI);
+      this.oval(dx-12+j*6,-52-56*life,4+life*9,6+life*8,"#fdf6e3");c.restore();
+    }
+    if(serve>0){
+      const x=58,y=-38;
+      for(const side of [-1,1])this.stroke("#473546",3,x+side*9,y+3,x+side*12,-1);
+      this.stroke("#98633d",5,x-17,y+4,x+17,y+4);
+      this.oval(x,y,16,5,"#eef1e6");
+      for(let i=0;i<3;i++)this.oval(x-8+i*8,y-4,5,3,i===1?"#87b64a":"#be5838");
+    }
+    c.restore();
   }
   yard(t,visit){
     const {cast,story,group,build}=this.outing(visit);
@@ -414,7 +594,83 @@ class GardenFamily {
     }
     const first=crew[0],second=crew[1],third=crew[2],mate=crew[partner];
     const work=(p,x,face,gesture,b=beat)=>Object.assign(p,{x,face,gesture,beat:b,jump:0});
-    if(story==="clear"){
+    const c=this.c;
+    const equipment=draw=>{
+      c.save();c.globalAlpha=ease(0,.8)-ease(40,44);draw();c.restore();
+    };
+    if(story==="scope"){
+      // Take turns at the eyepiece. The first observer steps behind the
+      // second on the way round, then they meet on the path back.
+      const tilt=ease(8.7,10.6)-ease(13,14.4)+.48*(ease(21,22.3)-ease(24,25.4));
+      const angle=.38+.14*tilt;
+      const ex=327+35*Math.cos(angle),ey=239+35*Math.sin(angle);
+      equipment(()=>this.telescope(t,angle));
+      const swap=second?ease(15.6,19.5):0,meet=ease(26.5,29.3);
+      const touch=second?ease(28.7,29.7)-ease(31.3,32.4):0;
+      const observer=(p,x,y,focus,point,face)=>{
+        work(p,x,face,focus?"focus":"watch");
+        p.y=y;
+        const scale=p===first?1.11:1.04;
+        const sink=Math.max(0,(ey-y)/scale+52);
+        p.pose={bend:.55*focus,crouch:sink*focus,pitch:-.94*focus-.49*point,
+          hand:focus?[ex,ey+7,focus]:touch?[430,279,touch]:[x-24,y-55,point],
+          farHand:[ex+7,ey+12,focus]};
+      };
+      const a=ease(7.5,9)-ease(13.9,15.2),b=ease(19.8,21.5)-ease(24.8,26.2);
+      const x=388+90*swap;
+      observer(first,x+(second?447-x:52)*meet,311-(second?24*(ease(15,16.3)-ease(18.9,20.2)):0),
+        a+(second?0:b),second?pulse(20.3,23.2):pulse(16,18.3),second && t>15.5 && t<19?1:-1);
+      if(second){
+        observer(second,476-89*ease(16.6,19.8)+26*meet,315-5*ease(19,20)+2*meet,b,
+          pulse(10,12.6)+pulse(14,15.6),t>26.4?1:-1);
+        this.heart(430,229,arrive(29,33));
+      }
+    }else if(story==="lantern"){
+      const walk=ease(9,16.4),back=ease(23.4,31.8);
+      const x=379-112*walk+186*back;
+      const pause=ease(16.1,17.4)-ease(22,23.3);
+      const join=second?pause:0;
+      work(first,x,t<17.3 || !second && t<22?-1:1,"lantern");
+      first.y=312+Math.sin(walk*Math.PI)*6;
+      first.pose={pitch:-.32*pause,gaze:t<16.8 || !second && t<21?-1:1,
+        hand:[x+19,first.y-31,join]};
+      if(second){
+        const xx=x+56-18*pause-9*back;
+        work(second,xx,t<23.4?-1:1,"watch");
+        second.y=first.y+3;
+        second.pose={pitch:-.23*pulse(18.5,21),hand:[x+19,first.y-31,join]};
+        this.heart(x+19,229,arrive(18.1,22.1));
+      }
+      if(!this.cold)for(let k=0;k<6;k++){
+        const life=(t*.33+k*.41)%1;
+        const fx=230+k*47+14*Math.sin(k+t*.9),fy=266+16*Math.sin(2*k+t*1.35);
+        const light=Math.sin(life*Math.PI)**2*(ease(6,9)-ease(29,33));
+        this.glow(fx,fy,10,.5*light);
+        this.oval(fx,fy,2*light,2*light,"#fff9a6");
+      }
+    }else if(story==="grill"){
+      const flip=pulse(10,12.7)+pulse(16.8,18.6)+pulse(22.5,25);
+      const turn=ease(8,9.3)-ease(13.1,14.3)+ease(15.1,16.4)-ease(19,20.2)+ease(21,22.2)-ease(25.3,26.4);
+      const serve=second && !cast[1].kid;
+      equipment(()=>this.barbecue(t,flip,serve));
+      work(first,315+10*turn,1,"grill");
+      first.y=313;
+      first.pose={pitch:.22*turn,bend:.2*turn,crouch:2*turn,
+        hand:[346,275-flip*10,turn],farHand:[342,269,.6*turn]};
+      if(serve){
+        const offer=ease(11,13)-ease(15.5,17)+ease(23,25)-ease(27.5,29);
+        work(second,504-32*offer,-1,"serve");
+        second.y=315;
+        second.pose={bend:.27*offer,pitch:.3*offer,hand:[453,273,offer],
+          farHand:[480,250,pulse(9,11)+pulse(18,21)]};
+      }
+      if(third){
+        const skip=ease(11,15)-ease(21,25);
+        work(third,553+53*skip,t>=11 && t<18?1:-1,playful?"skip":"photo",pulse(16,20));
+        if(playful)third.jump=14*Math.max(0,Math.sin((t-2)*4))*pulse(9,27);
+      }
+      if(crew[5])work(crew[5],186,1,"tea",pulse(16,20));
+    }else if(story==="clear"){
       const x=433-ease(10,31)*(packed?88:115);
       work(first,x,-1,"dig");
       if(t>9)this.stroke("#c3ac96",9,x-26,301,442,298);
@@ -591,35 +847,53 @@ class GardenFamily {
     const poses=[];
     for(const [i,actor] of this.cast.entries()){
       if(!actor)continue;
-      let {x:goal,y,gesture,face,jump,beat:rhythm}=crew[i];
+      let {x:goal,y,gesture,face,jump,beat:rhythm,pose}=crew[i];
       const start=[1,3.2,5.2,7.3,9.3,11.3][i];
-      const end=group===1?29:[34,36.3,32,30,28,26][i];
+      const end=group===1?33:[34,36.3,32,30,28,26][i];
       const duration=clamp(Math.abs(goal-529)/46+1.3,2.1,5.2);
-      const out=ease(start,start+duration),back=ease(end,end+duration);
+      // Step off the porch before turning along the path. Accelerate
+      // over the first stride and slow down again over the last one.
+      const travel=u=>u<.2?u*u/.32:u>.8?1-(1-u)**2/.32:(u-.1)/.8;
+      const out=travel(arrive(start,start+duration)),back=travel(arrive(end,end+duration));
       const fraction=out-back;
       const strolling=out<1 || back>0;
-      const px=529+(goal-529)*fraction,py=265+(y-265)*fraction+Math.sin(fraction*Math.PI)*7;
+      const path=clamp((fraction-.1)/.9,0,1);
+      const step=clamp(fraction/.22,0,1);
+      const px=529+(goal-529)*path;
+      const py=265+16*step*step*(3-2*step)+(y-281)*path+Math.sin(path*Math.PI)*6;
       if(strolling){
         face=(goal<529?-1:1)*(back>0?-1:1);
         gesture="";
-      }else if(t<8 || t>end-.5)gesture=actor.kid?"wave":"";
+        pose={pitch:.22*(1-step)};
+      }else if(t<7.5 || t>end-.5)gesture=actor.kid?"wave":"";
       if(strolling || t<8)jump=0;
       const door=ease(start-.65,start+.16)-ease(end+duration-.35,end+duration+.42);
-      if(!fraction && i<3)this.room(i,door);
-      poses.push({i,px,py,face,gesture,fraction,door,actor,jump,rhythm});
+      if(t<start && i<3)this.room(i,t-start+[.91,2,2.6][i],visit,true);
+      poses.push({i,px,py,face,gesture,fraction,door,actor,jump,rhythm,pose});
     }
     const aperture=Math.max(...poses.map(p=>Math.max(0,p.door-Math.min(1,p.fraction*3))));
     if(aperture>0){
       this.c.fillStyle=this.lit?"#ffdb98":"#647481";
       this.c.fillRect(518,192,22*aperture,71);
     }
-    for(const p of poses){
+    for(const p of poses.sort((a,b)=>a.py-b.py)){
       if(!p.fraction)continue;
       this.c.save();
       const f=clamp(p.fraction*5,0,1);
       this.c.globalAlpha=f*f*(3-2*f);
-      const size=(p.actor.kid?.83:p.i===0?1.11:1.04)*(.73+.27*p.fraction);
-      this.person(p.i,p.px,p.py,p.face,size,p.gesture,p.rhythm,false,p.jump);
+      const size=(p.actor.kid?.83:p.i===0?1.11:1.04)*(.78+.22*p.fraction);
+      if(p.fraction<.1){
+        this.c.beginPath();this.c.rect(516-p.fraction*110,182,26+p.fraction*220,156);this.c.clip();
+      }
+      const lamp=story==="lantern" && !p.i;
+      const hx=p.px-16*size+1.6*Math.sin(t*5),hy=p.py-33*size;
+      if(lamp)p.pose.farHand=[hx,hy];
+      this.person(p.i,p.px,p.py,p.face,size,p.gesture,p.rhythm,false,p.jump,p.pose);
+      if(lamp){
+        this.c.translate(hx,hy);
+        this.c.scale(size,size);
+        this.lantern(0,0);
+      }
       this.c.restore();
     }
   }
@@ -637,7 +911,7 @@ class GardenFamily {
     if(firstKid>0 && firstKid!==2)[group[2],group[firstKid]]=[group[firstKid],group[2]];
     return group;
   }
-  draw(t){
+  draw(t,offset=0){
     const c=this.c;
     c.setTransform(2,0,0,2,-320,-292);
     c.clearRect(160,146,560,192);
@@ -653,7 +927,7 @@ class GardenFamily {
     // a single silhouette sometimes crosses a window. No idle animation loop.
     const cycle=t%1080;
     const index=cycle<302?0:cycle<721?1:2;
-    const visit=Math.floor(t/1080)*3+index;
+    const visit=Math.floor(t/1080)*3+index+offset;
     const local=cycle-[0,302,721][index];
     const end=[302,419,359][index];
     const windows=[0,104+visit%31,221+visit%41];
@@ -669,7 +943,7 @@ class GardenFamily {
       this.cast=this.residents(visit);
       const slots=this.cast.flatMap((actor,i)=>actor && i<3?[i]:[]);
       const i=slots[(visit+j)%slots.length];
-      this.room(i,Math.max(0,1-Math.min(local-start,start+9-local)));
+      this.room(i,local-start,visit+j);
       return;
     }
     this.next=end-local;
@@ -680,7 +954,7 @@ function syncFamily(app){
   const canvas=app.main.querySelector(".family-film canvas");
   if(app.family?.canvas!==canvas){
     app.family?.stop();
-    app.family=canvas?new GardenFamily(canvas):null;
+    app.family=canvas?new GardenFamily(canvas,app.familyRun):null;
   }
   if(canvas)app.family.update(app.main.querySelector(".sky"),app.page.dataset.motion,app.garden);
 }
