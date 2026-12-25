@@ -26,7 +26,7 @@ import android.view.ViewGroup.LayoutParams.*
 import android.view.inputmethod.EditorInfo
 import android.webkit.*
 import android.widget.*
-import java.io.ByteArrayInputStream
+import java.io.ByteArrayInputStream\nimport android.util.Base64\nimport android.security.keystore.KeyGenParameterSpec\nimport android.security.keystore.KeyProperties\nimport java.security.KeyStore\nimport javax.crypto.Cipher\nimport javax.crypto.KeyGenerator\nimport javax.crypto.SecretKey\nimport javax.crypto.spec.GCMParameterSpec\nimport java.security.SecureRandom
 
 class HomeActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
@@ -132,7 +132,34 @@ class HomeActivity : Activity() {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
-    private fun household() = "${prefs.getInt("residents",3)},${prefs.getInt("kids",1)}"
+    private fun household() = "${prefs.getInt("residents",3)},${prefs.getInt("kids",1)}"    private fun authSecret(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getKey("boilernaya_auth", null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder("boilernaya_auth", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+        return generator.generateKey()
+    }
+    private fun loadAuthTokens(): String {
+        val raw = prefs.getString("haAuthTokensEncrypted", "").orEmpty()
+        if (raw.isBlank()) return ""
+        return runCatching {
+            val bytes = Base64.decode(raw, Base64.NO_WRAP)
+            val iv = bytes.copyOfRange(0, 12)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, authSecret(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+    private fun saveAuthTokens(value: String?) {
+        if (value.isNullOrBlank()) { prefs.edit().remove("haAuthTokensEncrypted").apply(); return }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, authSecret(), GCMParameterSpec(128, iv))
+        val out = iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString("haAuthTokensEncrypted", Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+    }
 
     private fun playWelcome() {
         if (prefs.getBoolean("onboardingDone", false)) return
@@ -832,6 +859,7 @@ class HomeActivity : Activity() {
             "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }
+
 
 
 

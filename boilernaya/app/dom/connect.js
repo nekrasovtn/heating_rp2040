@@ -77,7 +77,7 @@
     const link=app.androidLaunchLink();
     if(link)launch.insertAdjacentHTML("beforeend",link);
   }
-  const saveTokens = data => data ? localStorage.setItem(key,JSON.stringify(data)) : localStorage.removeItem(key);
+  const saveTokens = data => {\n    const raw=data?JSON.stringify(data):"";\n    try{window.BoilernayaAuth?.save(raw);}catch{}\n    if(data)localStorage.setItem(key,raw); else localStorage.removeItem(key);\n  };
   async function logout() {
     connection?.close();
     if(androidClient)sessionStorage.setItem("dom.loggedOut","1");
@@ -140,7 +140,7 @@
     const timeout=setTimeout(()=>promptUser("Дом долго не отвечает. Проверьте подключение к сети.",true),12000);
     try {
       auth=await HAWS.getAuth({hassUrl:location.origin, redirectUrl:here, limitHassInstance:true,
-        saveTokens, loadTokens:async()=>JSON.parse(localStorage.getItem(key))});
+        saveTokens, loadTokens:async()=>{\n          try{const raw=window.BoilernayaAuth?.load();if(raw)return JSON.parse(raw);}catch{}\n          return JSON.parse(localStorage.getItem(key));\n        }});
       history.replaceState(null,"",here);
       connection=await HAWS.createConnection({auth});
       const callWS=msg=>connection.sendMessagePromise(msg);
@@ -195,3 +195,4 @@
   else if((androidClient && !sessionStorage.getItem("dom.loggedOut")) || localStorage.getItem(key) || new URLSearchParams(location.search).has("auth_callback"))start();
   else promptUser("Войдите под своей учётной записью, чтобы управлять устройствами дома.");
 })();
+
