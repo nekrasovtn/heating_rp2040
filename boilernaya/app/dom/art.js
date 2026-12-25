@@ -30,9 +30,9 @@ function advanceWeather(g,to){
   g.pool=clamp((equilibrium+(g.pool-equilibrium)*Math.exp(-(source+dry)*wet))*Math.exp(-dry*(h-wet)),0,1);
   g.at=to;
 }
-function saveGarden(g){
+function saveGarden(g,app){
   g.saved=g.at;
-  try{localStorage.setItem(g.key,JSON.stringify(g));}catch{}
+  try{localStorage.setItem(g.key,JSON.stringify(g));}catch{}\n  if(app?.h?.callWS)void app.h.callWS({type:"frontend/set_user_data",key:"boilernaya_garden",value:{...g}}).catch(()=>{});
 }
 async function replayWeather(app,g,id,outdoor,replay){
   const {from,to,base}=replay;
@@ -103,7 +103,13 @@ function landscape(app,id,outdoor){
     }
     app.garden.model=3;
   }
-  const g=app.garden;
+'  const g=app.garden;
+  if(!app.gardenSharedLoaded && app.h?.callWS){
+    app.gardenSharedLoaded=true;
+    void app.h.callWS({type:"frontend/get_user_data",key:"boilernaya_garden"}).then(data=>{
+      if(data?.value?.at && (!g.at || data.value.at>=g.at)){Object.assign(g,data.value);saveGarden(g);app.refresh();}
+    }).catch(()=>{});
+  }'
   if(from==null && now-g.at>2*gardenHour)from=Math.max(now-168*gardenHour,g.at);
   if(from!=null && app.h.callWS && (id || outdoor)){
     app.gardenReplay={base:{...g},from,to:now,upgrading};
@@ -117,7 +123,7 @@ function landscape(app,id,outdoor){
   if(from!=null)Object.assign(g,sample);
   advanceWeather(g,now);
   Object.assign(g,sample);
-  if(upgrading || changed || !g.saved || now-g.saved>300000)saveGarden(g);
+  if(upgrading || changed || !g.saved || now-g.saved>300000)saveGarden(g,app);
   return {wind:g.wind,temp:g.temp,depth:Math.round(g.depth*1000)/1000,pool:Math.round(g.pool*100)/100};
 }
 // Snow shrinks toward the shaded edges, revealing gravel, grass and thaw pools.
@@ -441,3 +447,4 @@ function interior(name,index,lit) {
   ];
   return `<svg class="interior" viewBox="0 0 240 175" aria-hidden="true"><ellipse cx="122" cy="145" rx="112" ry="12" fill="#0001"/>${objects[n]}${plant}</svg>`;
 }
+
