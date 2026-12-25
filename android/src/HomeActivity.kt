@@ -267,6 +267,7 @@ class HomeActivity : Activity() {
         } else if (prefs.getBoolean("rendererFailed", false)) setup(saved.orEmpty(), webError)
         else if (saved != null) openSavedHome(saved) else setup("")
         if (saved == null && !prefs.getBoolean("welcomeShown", false)) playWelcome()
+        if (saved == null && !prefs.contains("residents")) root.postDelayed({ chooseFamily(first=true) }, 900)
     }
 
     override fun onNewIntent(intent: Intent) {

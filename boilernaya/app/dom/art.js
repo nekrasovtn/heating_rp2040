@@ -32,7 +32,8 @@ function advanceWeather(g,to){
 }
 function saveGarden(g,app){
   g.saved=g.at;
-  try{localStorage.setItem(g.key,JSON.stringify(g));}catch{}\n  if(app?.h?.callWS)void app.h.callWS({type:"frontend/set_user_data",key:"boilernaya_garden",value:{...g}}).catch(()=>{});
+  try{localStorage.setItem(g.key,JSON.stringify(g));}catch{}
+  if(app?.h?.callWS)void app.h.callWS({type:"frontend/set_user_data",key:"boilernaya_garden",value:{...g}}).catch(()=>{});
 }
 async function replayWeather(app,g,id,outdoor,replay){
   const {from,to,base}=replay;
@@ -103,13 +104,13 @@ function landscape(app,id,outdoor){
     }
     app.garden.model=3;
   }
-'  const g=app.garden;
+  const g=app.garden;
   if(!app.gardenSharedLoaded && app.h?.callWS){
     app.gardenSharedLoaded=true;
     void app.h.callWS({type:"frontend/get_user_data",key:"boilernaya_garden"}).then(data=>{
       if(data?.value?.at && (!g.at || data.value.at>=g.at)){Object.assign(g,data.value);saveGarden(g);app.refresh();}
     }).catch(()=>{});
-  }'
+  }
   if(from==null && now-g.at>2*gardenHour)from=Math.max(now-168*gardenHour,g.at);
   if(from!=null && app.h.callWS && (id || outdoor)){
     app.gardenReplay={base:{...g},from,to:now,upgrading};
