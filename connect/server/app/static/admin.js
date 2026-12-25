@@ -75,9 +75,24 @@ if (release) {
       busy(true);
       progress.textContent = "Передаём запрос службе обновлений…";
       try {
-        const response = await fetch(form.action, {method: "POST", body, headers: {Accept: "application/json"}});
-        if ([401,403,409].includes(response.status)) return location.reload();
-        if (!response.ok) throw new Error();
+        // The input named "action" shadows HTMLFormElement.action.
+        const url = form.getAttribute("action") || location.pathname;
+        const response = await fetch(url, {method: "POST", body, headers: {Accept: "application/json"}});
+        if (response.status === 401) return location.reload();
+        if (!response.ok) {
+          busy(false);
+          progress.textContent = ({
+            403: "Обновите страницу для проверки сеанса и повторите действие.",
+            409: "Состояние изменилось. Обновите страницу и проверьте историю.",
+            503: "Служба обновлений недоступна. Проверьте её состояние на сервере."
+          })[response.status] || "Запрос отклонён сервером (HTTP " + response.status + ").";
+          return;
+        }
+        if (!(await response.json()).accepted) {
+          busy(false);
+          progress.textContent = "Служба не подтвердила запрос. Обновите страницу.";
+          return;
+        }
         setTimeout(poll, 1500);
       } catch {
         progress.textContent = "Ответ не получен. Проверяем состояние сервера…";
