@@ -83,3 +83,16 @@ git add releases/developer.json
 ```
 
 Публикуйте код вместе с подписанным пакетом в ветке developer. Один лишь коммит кода не считается выпуском. Файл первой установки 0.2.0 оставляйте неизменным. Его можно собрать параметром `--installer` на исходном коммите с доступной историей Git. Контрольная сумма пересобранного ZIP может отличаться из-за временных меток.
+
+### Встроенные страницы Supervisor после установки r5
+
+Если при входе через общий домен Connect браузер блокирует окно «Бойлерной», проверьте ответ на `curl -sSI https://boilernaia.duckdns.org/api/hassio_ingress/`. Код 404 без сеанса ожидаем. При `X-Frame-Options: DENY` один раз обновите политику Nginx на VPS. Обновления из админки ограничены приложением Connect.
+
+```bash
+cd "$HOME" &&
+curl -fsS --proto '=https' -o connect-ingress.py https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/developer/connect/updater/ingress.py &&
+echo 'e60871b23961887546287efc437eb4f13a110e4d89634f1e26d58bad4d08a9f6  connect-ingress.py' | sha256sum -c - &&
+sudo /usr/bin/python3 -I connect-ingress.py
+```
+
+Скрипт сохраняет копию конфигурации рядом с исходным файлом, проверяет Nginx и перечитывает настройки. При ошибке проверки или перезагрузки восстанавливает файл. Только пути `/api/hassio_ingress/` получают `SAMEORIGIN`. Вход, админка Connect и остальные пути сохраняют `DENY`. Откройте HA заново.

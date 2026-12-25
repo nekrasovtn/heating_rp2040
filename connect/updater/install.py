@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 import worker as w
+import ingress
 
 UNIT = "boilernaya-connect-updater.service"
 DOMAIN = "boilernaia.duckdns.org"
@@ -95,7 +96,8 @@ def tls_config(current):
                 re.fullmatch(r"(?i)proxy_set_header\s+" + header + r'\s+""\s*;', contents[index]),
                 "Conflicting upstream header " + header,
             )
-    return "".join(lines)
+    site = "".join(lines)
+    return ingress.migrate(site) if ingress.OLD in site else site
 
 
 def plan(bootstrap, files):

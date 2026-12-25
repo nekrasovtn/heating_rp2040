@@ -69,7 +69,7 @@ def bootstrap(path, release):
             known.setdefault(name, []).append(worker.digest(value))
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.write(HERE / "install.py", "__main__.py")
-        for name in ["worker.py", "release.pub", UNIT]:
+        for name in ["worker.py", "ingress.py", "release.pub", UNIT]:
             z.write(HERE / name, name)
         z.writestr("release.json", release)
         z.writestr("bootstrap.json", worker.encode(dict(known=known, extra=extra)))

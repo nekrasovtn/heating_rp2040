@@ -394,3 +394,15 @@ def test_preflight_real_nginx_include_order(tmp_path, monkeypatch):
         install.check_nginx_candidate({w.RUNTIME: duplicate})
     install.check_nginx_candidate({w.RUNTIME: w.RUNTIME.read_bytes()})
     assert initial == {p: p.read_bytes() for p in initial}
+
+
+def test_ingress_migration_is_scoped_and_repeatable():
+    import ingress
+
+    path = Path(__file__).parent.parent / "infra/nginx/connect-tls.conf"
+    site = path.read_text()
+    old = site.replace(ingress.NEW, ingress.OLD)
+    assert old != site and ingress.migrate(old) == ingress.migrate(site) == site
+    assert '^/api/hassio_ingress/' in site and 'set $connect_frames DENY;' in site
+    with pytest.raises(RuntimeError):
+        ingress.migrate(old + ingress.OLD)
