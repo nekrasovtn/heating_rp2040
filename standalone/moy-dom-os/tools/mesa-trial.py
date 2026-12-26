@@ -1,0 +1,240 @@
+#!/usr/bin/python3
+"""Tanix W2 / Alpha 3 HDMI: validate and activate Mesa for Moy Dom only."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import quote
+from urllib.request import urlopen
+
+# From Debian trixie-backports main/binary-arm64, verified with Debian archive keys.
+VERSION = '26.1.6-1~bpo13+1'
+PACKAGES = {
+    'libegl-mesa0': (123348, '4b4e8d64e75e76df35fdeece1a64f7b5f3d191858cc320b60b7ad00c1eefa4b4'),
+    'libgbm1': (53076, '28cdb6cde1389c0ecc7d5f2ccf835e713518a584e819bcd67a707cd36e9dba85'),
+    'libgl1-mesa-dri': (50424, '2c6a34f2f07c4953e69cc0032c862a9290f4ae4568cb02282edd154f8ff9e1fa'),
+    'libglx-mesa0': (117092, '89297daa7cfb80a83cae400075cf33e568ce9851bf6a1990af42fa5e7e7979b7'),
+    'mesa-libgallium': (10874900, '942fe4957bc735bf53d61f9bc1180cc3bca8a7cd84abcfb6501b8391654c1a03'),
+}
+ORIGINAL = 'moy-panel.service'
+DROPIN = ORIGINAL + '.d/80-moy-mesa.conf'
+TIMER = 'moy-mesa-return'
+TEMP = Path('/run/systemd/system') / DROPIN
+SAVED = Path('/etc/systemd/system') / DROPIN
+ROOT = Path('/opt/moy-dom-os')
+CACHE = ROOT / ('mesa-' + VERSION)
+LIB = 'usr/lib/aarch64-linux-gnu'
+DRI = '/' + LIB + '/dri'
+SERVICE_SHA = 'e0ce5965962ee886d416a3411b604609acb60ac6296b57ca59a4965ec532cfec'
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def ctl(*args):
+    return subprocess.check_output(['systemctl', *args], text=True, timeout=70).strip()
+
+
+def active(name):
+    state = subprocess.run(['systemctl', 'is-active', name], text=True, timeout=10,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return state.stdout.strip() in ('active', 'activating', 'reloading')
+
+
+def download(name):
+    size, digest = PACKAGES[name]
+    filename = quote(f'{name}_{VERSION}_arm64.deb', safe='+~')
+    with urlopen('https://deb.debian.org/debian/pool/main/m/mesa/' + filename, timeout=60) as response:
+        data = response.read(size+1)
+    require(len(data) == size and hashlib.sha256(data).hexdigest() == digest,
+            'Сумма пакета не совпала: ' + name)
+    return data
+
+
+def prepare(work):
+    # No apt sources, package installation, maintainer scripts or kernel changes.
+    packages = work / 'packages'
+    for name in PACKAGES:
+        print('Проверка', name, flush=True)
+        deb = work / (name + '.deb')
+        deb.write_bytes(download(name))
+        subprocess.run(['dpkg-deb', '-x', str(deb), str(packages)], check=True)
+    lib = packages / LIB
+    # The existing /dri directory is a mount point inside the read-only SquashFS.
+    # Place the matching EGL, GLX, GBM and Gallium libraries alongside the DRI loader.
+    layer = work / 'layer'
+    layer.mkdir(mode=0o755)
+    for entry in ['libEGL_mesa.so.0', 'libGLX_mesa.so.0', 'libgbm.so.1',
+                  'libgallium-' + VERSION + '.so', 'gbm/dri_gbm.so', 'dri/libdril_dri.so']:
+        dest = layer / entry.removeprefix('dri/')
+        dest.parent.mkdir(exist_ok=True)
+        shutil.copyfile(lib / entry, dest)
+        dest.chmod(0o644)
+    (layer / 'gbm').chmod(0o755)
+    for link in (lib / 'dri').glob('*_dri.so'):
+        if link.is_symlink() and os.readlink(link) == 'libdril_dri.so':
+            (layer / link.name).symlink_to('libdril_dri.so')
+    for name in ['meson', 'panfrost']:
+        require((layer / (name + '_dri.so')).is_file(), 'Нет драйвера ' + name)
+    shutil.copytree(packages / 'usr/share/doc', layer / 'doc', symlinks=True)
+    return layer
+
+
+def config():
+    return (f'[Service]\nBindReadOnlyPaths={CACHE}:{DRI}\n'
+            f'Environment=LIBGL_DRIVERS_PATH={DRI} GBM_BACKENDS_PATH={DRI}/gbm\n'
+            f'Environment=LD_LIBRARY_PATH={DRI}:/{LIB}/libproxy\n')
+
+
+def write_config(path):
+    path.parent.mkdir(mode=0o755, exist_ok=True)
+    require(not path.parent.is_symlink() and path.parent.stat().st_uid == 0
+            and not path.parent.stat().st_mode & 0o022, 'Проверьте права ' + str(path.parent))
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w') as f:
+        f.write(config())
+        f.flush()
+        os.fchmod(f.fileno(), 0o644)
+        os.link(f.name, path)  # Atomic, never replace an existing config.
+
+
+def check_log(lines):
+    require(not re.search(r'No usable crtc/encoder pair for connector "?HDMI[0-9]+', lines),
+            'Qt не получил выход HDMI.')
+    renderers = [s for s in lines.splitlines() if 'OpenGL VENDOR:' in s and 'RENDERER:' in s]
+    for line in renderers:
+        require('Mali-G31' in line and 'Panfrost' in line and 'Mesa 26.1.6' in line,
+                'Не загрузился Panfrost 26.1.6 для Mali-G31. ' + line)
+    return renderers[0] if renderers and 'UI ready' in lines else ''
+
+
+def invocation():
+    return ctl('show', ORIGINAL, '-p', 'InvocationID', '--value')
+
+
+def wait_ready(previous):
+    current = invocation()
+    require(re.fullmatch('[a-f0-9]{32}', current) and current != previous, 'Панель не перезапустилась.')
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        require(active(ORIGINAL) and invocation() == current, 'Панель прервала запуск.')
+        lines = subprocess.check_output(['journalctl', '-b', '--no-pager', '-o', 'cat',
+                                         '_SYSTEMD_UNIT=' + ORIGINAL,
+                                         '_SYSTEMD_INVOCATION_ID=' + current],
+                                        text=True, errors='replace', timeout=8)
+        line = check_log(lines)
+        if line:
+            print(line, flush=True)
+            return
+    raise ValueError('Не удалось подтвердить загрузку интерфейса за 90 секунд.')
+
+
+def restart():
+    ctl('daemon-reload')
+    ctl('reset-failed', ORIGINAL)
+    ctl('restart', ORIGINAL)
+
+
+def undo():
+    for path in (SAVED, TEMP):
+        if path.exists():
+            require(not path.is_symlink() and path.read_text() == config(), 'Конфликт ' + str(path))
+            path.unlink()
+    restart()
+    if active(TIMER + '.timer'):
+        ctl('stop', TIMER + '.timer')
+    if not CACHE.is_symlink() and (CACHE / '.trial').is_file():
+        shutil.rmtree(CACHE)
+    print('«Мой дом» снова использует встроенную Mesa.')
+
+
+def launch():
+    # If SSH or this process dies, systemd removes only the volatile drop-in.
+    # A reboot also discards it. Never call panel.py restore or start a desktop.
+    previous = invocation()
+    target = shlex.quote(str(TEMP))
+    fallback = (f'if [ -f {target} ]; then rm -f {target}; systemctl daemon-reload; '
+                'systemctl reset-failed moy-panel.service; systemctl restart moy-panel.service; fi')
+    subprocess.run(['systemd-run', '--quiet', '--collect', '--unit=' + TIMER,
+                    '--on-active=4min', '--timer-property=AccuracySec=1s',
+                    '/bin/sh', '-ec', fallback], check=True)
+    require(active(TIMER + '.timer'), 'Таймер защиты не запустился.')
+    print('Перезапускаю «Мой дом» и проверяю графику и загрузку интерфейса.', flush=True)
+    try:
+        write_config(TEMP)
+        restart()
+        wait_ready(previous)
+        require(active(TIMER + '.timer') and TEMP.read_text() == config(), 'Проверка прервана.')
+        write_config(SAVED)
+        TEMP.unlink()
+        ctl('daemon-reload')
+        ctl('stop', TIMER + '.timer')
+    except BaseException:
+        undo()
+        raise
+    print('«Мой дом» использует Panfrost 26.1.6. Настройка сохранена.')
+
+
+def install():
+    require(platform.machine() == 'aarch64' and active(ORIGINAL),
+            'Требуется запущенная панель ARM64.')
+    require(not Path('/etc/moy-dom-os/trial').exists(),
+            'Сначала завершите установку «Моего дома» командой keep.')
+    require(Path('/etc/moy-dom-os/renderer').read_text().strip() == 'auto',
+            'Установленная панель запущена с отключённым GPU.')
+    stock = (Path('/etc/systemd/system') / ORIGINAL).read_bytes()
+    require(hashlib.sha256(stock).hexdigest() == SERVICE_SHA,
+            'Неизвестная версия службы. Ничего не изменено.')
+    if SAVED.exists() and SAVED.read_text() == config():
+        print('Настройка Mesa 26.1.6 уже сохранена.')
+        return
+    require(not active(TIMER + '.timer') and not any(p.exists() or p.is_symlink() for p in (TEMP, SAVED)),
+            'Уже идёт проверка или имя настройки занято.')
+    require(shutil.disk_usage(ROOT).free > 160*1024**2, 'Нужно 160 МиБ в /opt.')
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        layer = prepare(Path(folder))
+        if CACHE.exists():
+            require(not CACHE.is_symlink() and CACHE.is_dir() and (CACHE / '.trial').is_file(),
+                    'Каталог для пробы занят.')
+            CACHE.rename(Path(folder) / 'previous')
+        (layer / '.trial').touch()
+        layer.rename(CACHE)
+    launch()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['install', 'undo'])
+    args = parser.parse_args()
+    require(os.getuid() == 0, 'Запустите через sudo /usr/bin/python3 -I')
+    os.environ.clear()
+    os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', LANG='C.UTF-8')
+    os.umask(0o022)
+    import fcntl
+    with open('/run/moy-mesa-trial.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(not ROOT.is_symlink() and ROOT.stat().st_uid == 0 and not ROOT.stat().st_mode & 0o022,
+                'Небезопасный каталог панели.')
+        if args.action == 'install':
+            install()
+        elif SAVED.exists() or TEMP.exists() or (CACHE / '.trial').is_file():
+            undo()
+        else:
+            print('Обновление Mesa не установлено.')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        sys.exit('Ошибка: ' + str(err))

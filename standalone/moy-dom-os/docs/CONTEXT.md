@@ -26,3 +26,11 @@ live запускается без ввода адреса и ключа по SS
 ## Alpha 3 · HDMI на Tanix W2
 
 В журнале Tanix W2 сервис работал, хотя Qt сообщил «No usable crtc/encoder pair for connector "HDMI1"». В момент загрузки card1-HDMI-A-1 работал в режиме 1024×768, EDID не получен. Наличие второго выхода на общей линии CRTC требует проверки. В Qt 6.8.2 (qkmsdevice.cpp) выбор CRTC предшествует обработке mode. Используем QT_QPA_EGLFS_KMS_CONNECTOR_INDEX по позиции ID из drmModeGetResources. При отсутствии EDID не копируем размер из файла предыдущей загрузки. Повторный запуск через retry не требует пересборки Alpha 3. Служба moy-hdmi проверяет журнал при пробе. Подтверждения на реальной плате пока нет.
+
+## Tanix W2 · отдельное обновление Mesa
+
+После исправления HDMI журнал S905W2 показывает CX101, 1920×1200 при 61,519 Гц, Qt RHI на Mesa 25.0.7 с Mali-G31 (Panfrost). Это подтверждение ускорения Qt. Путь композиции Chromium и причина низкой скорости не установлены.
+
+Для [Bifrost v7](https://docs.mesa3d.org/drivers/panfrost.html) поддерживается Panfrost GLES 3.1. [Linux 6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/gpu/drm/panfrost/panfrost_gpu.c) учитывает особенности Amlogic G31. Бинарная libMali требует совместимый интерфейс ядра kbase. PanVK предназначен для Vulkan и [в Mesa 26.1.6 отключён по умолчанию для v7](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.1.6/src/panfrost/vulkan/panvk_physical_device.c#L412-421).
+
+tools/mesa-trial.py обновляет пользовательскую часть Panfrost через отдельную настройку systemd. SHA-256 пакетов взяты из подписанного индекса Debian trixie-backports ARM64. Сторонние библиотеки в репозиторий не добавлялись. В эмуляции ARM64 проверены загрузка EGLFS/KMS, модулей meson и panfrost и создание контекста EGL 1.5 / GLES 3.1 на softpipe. Реальный GPU и вывод HDMI требуют проверки на Tanix.
