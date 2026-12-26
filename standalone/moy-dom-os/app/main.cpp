@@ -221,8 +221,21 @@ int main(int argc,char **argv){
     auto size=qEnvironmentVariable("MOY_SIZE").split('x');
     if(size.size()==2)window->resize(size[0].toInt(),size[1].toInt());
     else window->showFullScreen();
-    QObject::connect(window,&QQuickWindow::beforeRendering,window,[]{
-        if(auto *ctx=QOpenGLContext::currentContext())qInfo()<<"GPU"<<ctx->functions()->glGetString(GL_RENDERER);
+    QObject::connect(window,&QQuickWindow::beforeRendering,window,[window]{
+        // Query the live Qt scene graph context on its render thread.
+        auto *context=QOpenGLContext::currentContext();
+        if(!context)return;
+        auto get=[context](GLenum name){
+            return QString::fromLatin1(reinterpret_cast<const char*>(context->functions()->glGetString(name)));
+        };
+        const auto renderer=get(GL_RENDERER);
+        const auto version=get(GL_VERSION);
+        if(renderer.isEmpty())return;
+        qInfo().noquote()<<"MoyDom Qt renderer:"<<renderer<<"|"<<version;
+        QMetaObject::invokeMethod(window,[window,renderer,version]{
+            window->setProperty("driverVersion",version);
+            window->setProperty("driverName",renderer);
+        },Qt::QueuedConnection);
     },Qt::ConnectionType(Qt::DirectConnection|Qt::SingleShotConnection));
     if(app.arguments().contains("--capture"))
         QTimer::singleShot(4500,window,[window,&app]{app.exit(window->grabWindow().save("render.png")?0:4);});

@@ -48,4 +48,47 @@ Window {
         interval:90000;running:screen.ready
         onTriggered:if(!screen.online && osHost.testing())osHost.reject()
     }
+    property string driverName: ""
+    property string driverVersion: ""
+    Rectangle {
+        id: badge
+        readonly property real unit: Math.max(13,Math.min(26,screen.height/43))
+        readonly property bool cpu: /llvmpipe|softpipe|swrast|swiftshader|software/i.test(screen.driverName)
+        readonly property bool mali: /Mali/i.test(screen.driverName)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: unit*1.25
+        width: Math.min(screen.width-24, unit*32)
+        height: labels.height+unit*1.5
+        radius: unit
+        color: "#f51a202c"
+        border.color: cpu ? "#f8aa66" : "#7f96b5"
+        visible: hide.running && screen.driverName.length>0
+        Column {
+            id: labels
+            anchors.centerIn: parent
+            width: parent.width-badge.unit*2
+            spacing: badge.unit*0.25
+            Text {
+                id: driver
+                width: parent.width
+                text: (badge.cpu ? "Qt · CPU · " : badge.mali ? "Qt · GPU · " : "Qt · ") + screen.driverName
+                color: badge.cpu ? "#ffc28a" : "#ffffff"
+                font.pixelSize: badge.unit
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
+            Text {
+                id: detail
+                width: parent.width
+                text: screen.driverVersion
+                font.pixelSize: badge.unit*0.82
+                color: "#ced9ee"
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
+        }
+        Timer { id: hide; interval: 15000; running: screen.driverName.length>0 }
+    }
 }

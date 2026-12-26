@@ -30,6 +30,12 @@ TIMER = 'moy-mesa-return'
 TEMP = Path('/run/systemd/system') / DROPIN
 SAVED = Path('/etc/systemd/system') / DROPIN
 ROOT = Path('/opt/moy-dom-os')
+PANEL = Path('/etc/moy-dom-os')
+SOURCE = Path(__file__).resolve().parents[1]
+ASSETS = {
+    'bin/moy-dom': 'f625b263b9a1b6d532c645da4f570aab34314d695573685b46616b425dde8ffe',
+    'app/Main.qml': 'e73aea257081791ba7653e277e2dbb869a1fcbce6dc3329c2cea1b4530449542',
+}
 CACHE = ROOT / ('mesa-' + VERSION)
 LIB = 'usr/lib/aarch64-linux-gnu'
 DRI = '/' + LIB + '/dri'
@@ -87,11 +93,19 @@ def prepare(work):
     for name in ['meson', 'panfrost']:
         require((layer / (name + '_dri.so')).is_file(), 'Нет драйвера ' + name)
     shutil.copytree(packages / 'usr/share/doc', layer / 'doc', symlinks=True)
+    for name, digest in ASSETS.items():
+        data = (SOURCE / name).read_bytes()
+        require(hashlib.sha256(data).hexdigest() == digest, 'Проверьте выпуск ' + name)
+        dest = layer / Path(name).name
+        dest.write_bytes(data)
+        dest.chmod(0o755 if name.startswith('bin/') else 0o644)
     return layer
 
 
 def config():
     return (f'[Service]\nBindReadOnlyPaths={CACHE}:{DRI}\n'
+            f'BindReadOnlyPaths={CACHE}/moy-dom:/opt/moy-dom/moy-dom\n'
+            f'BindReadOnlyPaths={CACHE}/Main.qml:/opt/moy-dom/Main.qml\n'
             f'Environment=LIBGL_DRIVERS_PATH={DRI} GBM_BACKENDS_PATH={DRI}/gbm\n'
             f'Environment=LD_LIBRARY_PATH={DRI}:/{LIB}/libproxy\n')
 
@@ -121,6 +135,27 @@ def invocation():
     return ctl('show', ORIGINAL, '-p', 'InvocationID', '--value')
 
 
+def logs(current):
+    return subprocess.check_output(['journalctl', '-b', '--no-pager', '-o', 'cat',
+                                    '_SYSTEMD_UNIT=' + ORIGINAL,
+                                    '_SYSTEMD_INVOCATION_ID=' + current],
+                                   text=True, errors='replace', timeout=8)
+
+
+def status():
+    current = invocation()
+    require(active(ORIGINAL) and re.fullmatch('[a-f0-9]{32}', current), 'Панель не запущена.')
+    lines = logs(current).splitlines()
+    require(current == invocation(), 'Панель перезапускается.')
+    native = next((s for s in lines if s.startswith('MoyDom Qt renderer:')), None)
+    if native:
+        print(native)
+        return
+    line = next((s for s in lines if 'OpenGL VENDOR:' in s and 'RENDERER:' in s), None)
+    require(line, 'В журнале текущего запуска ещё нет данных о графике Qt.')
+    print('Графика Qt ·', line.split('RENDERER:', 1)[1].strip())
+
+
 def wait_ready(previous):
     current = invocation()
     require(re.fullmatch('[a-f0-9]{32}', current) and current != previous, 'Панель не перезапустилась.')
@@ -128,10 +163,7 @@ def wait_ready(previous):
     while time.monotonic() < deadline:
         time.sleep(2)
         require(active(ORIGINAL) and invocation() == current, 'Панель прервала запуск.')
-        lines = subprocess.check_output(['journalctl', '-b', '--no-pager', '-o', 'cat',
-                                         '_SYSTEMD_UNIT=' + ORIGINAL,
-                                         '_SYSTEMD_INVOCATION_ID=' + current],
-                                        text=True, errors='replace', timeout=8)
+        lines = logs(current)
         line = check_log(lines)
         if line:
             print(line, flush=True)
@@ -185,18 +217,33 @@ def launch():
     print('«Мой дом» использует Panfrost 26.1.6. Настройка сохранена.')
 
 
-def install():
+def dedicated():
+    # The existing Alpha 3 gates already exclude the desktop while active exists.
+    # Only remove Moy Dom trial metadata, never delete desktop files or touch SSH.
+    require((PANEL / 'active').is_file() and not (PANEL / 'demo').exists(),
+            'Требуется установленный «Мой дом» с настоящим подключением.')
+    require(not active('moy-restore.service'), 'Сейчас идёт возврат предыдущего запуска.')
+    ctl('enable', ORIGINAL, 'moy-interface.timer')
+    (PANEL / 'trial').unlink(missing_ok=True)
+    ctl('disable', '--now', 'moy-restore.timer', 'moy-hdmi.service')
+    require((PANEL / 'active').is_file() and active(ORIGINAL), 'Проверьте запуск «Моего дома».')
+    (PANEL / 'previous').unlink(missing_ok=True)
+    print('Автозапуск «Моего дома» включён постоянно. Возврат рабочего стола отключён.', flush=True)
+
+
+def install(permanent):
     require(platform.machine() == 'aarch64' and active(ORIGINAL),
             'Требуется запущенная панель ARM64.')
-    require(not Path('/etc/moy-dom-os/trial').exists(),
-            'Сначала завершите установку «Моего дома» командой keep.')
     require(Path('/etc/moy-dom-os/renderer').read_text().strip() == 'auto',
             'Установленная панель запущена с отключённым GPU.')
     stock = (Path('/etc/systemd/system') / ORIGINAL).read_bytes()
     require(hashlib.sha256(stock).hexdigest() == SERVICE_SHA,
             'Неизвестная версия службы. Ничего не изменено.')
+    if permanent:
+        dedicated()
+    require(not (PANEL / 'trial').exists(), 'Завершите установку или укажите --dedicated.')
     if SAVED.exists() and SAVED.read_text() == config():
-        print('Настройка Mesa 26.1.6 уже сохранена.')
+        status()
         return
     require(not active(TIMER + '.timer') and not any(p.exists() or p.is_symlink() for p in (TEMP, SAVED)),
             'Уже идёт проверка или имя настройки занято.')
@@ -214,19 +261,24 @@ def install():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['install', 'undo'])
+    parser.add_argument('action', choices=['install', 'undo', 'status'])
+    parser.add_argument('--dedicated', action='store_true',
+                        help='Оставить автозапуск «Моего дома» без возврата рабочего стола')
     args = parser.parse_args()
     require(os.getuid() == 0, 'Запустите через sudo /usr/bin/python3 -I')
     os.environ.clear()
     os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', LANG='C.UTF-8')
     os.umask(0o022)
+    if args.action == 'status':
+        status()
+        return
     import fcntl
     with open('/run/moy-mesa-trial.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(not ROOT.is_symlink() and ROOT.stat().st_uid == 0 and not ROOT.stat().st_mode & 0o022,
                 'Небезопасный каталог панели.')
         if args.action == 'install':
-            install()
+            install(args.dedicated)
         elif SAVED.exists() or TEMP.exists() or (CACHE / '.trial').is_file():
             undo()
         else:

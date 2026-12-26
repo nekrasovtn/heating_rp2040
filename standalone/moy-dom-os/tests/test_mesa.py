@@ -105,3 +105,33 @@ class MesaTest(unittest.TestCase):
                 self.assertFalse(temp.exists())
                 self.assertEqual((d/'events').exists(), pending)
             self.assertEqual((d/'events').read_text().splitlines()[-1], 'restart moy-panel.service')
+
+    def test_badge_assets(self):
+        for name, digest in mesa['ASSETS'].items():
+            self.assertEqual(hashlib.sha256((ROOT / name).read_bytes()).hexdigest(), digest)
+            self.assertIn(':/opt/moy-dom/' + Path(name).name, mesa['config']())
+
+    def test_dedicated(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            for name in ['active', 'trial', 'previous', 'channel']:
+                (folder / name).touch()
+            calls = []
+            with patch.dict(mesa, PANEL=folder, ctl=lambda *a:calls.append(a),
+                            active=lambda unit:unit == 'moy-panel.service'):
+                mesa['dedicated']()
+                mesa['dedicated']()
+            self.assertEqual({p.name for p in folder.iterdir()}, {'channel', 'active'})
+            self.assertIn(('enable', 'moy-panel.service', 'moy-interface.timer'), calls)
+            self.assertIn(('disable', '--now', 'moy-restore.timer', 'moy-hdmi.service'), calls)
+
+    def test_status_uses_current_process(self):
+        text = 'MoyDom Qt renderer: Mali-G31 (Panfrost) | OpenGL ES 3.1 Mesa 25.0.7'
+        with patch.dict(mesa, active=lambda name: True, logs=lambda x: text,
+                        invocation=lambda:'a'*32), patch('builtins.print') as output:
+            mesa['status']()
+            output.assert_called_once_with(text)
+        with patch.dict(mesa, active=lambda name: True, logs=lambda x: text,
+                        invocation=Mock(side_effect=['a'*32, 'b'*32])):
+            with self.assertRaises(ValueError):
+                mesa['status']()
