@@ -161,10 +161,10 @@ class MesaTest(unittest.TestCase):
                         restart.assert_called_once()
                     wait.assert_called_once_with('a'*32)
 
-    @unittest.skipUnless((ROOT/'dist').is_dir(), 'Requires the two previous archives in the Git checkout')
+    @unittest.skipUnless((ROOT/'dist').is_dir(), 'Requires previous archives in the Git checkout')
     def test_native_migration(self):
         import tarfile
-        for release in ('native','surface','graphics'):
+        for release in ('fps','native','surface','graphics'):
             with self.subTest(release=release), tempfile.TemporaryDirectory() as d:
                 shell=Path(d)/'Main.qml'
                 with tarfile.open(ROOT/'dist'/f'moy-dom-os-alpha3-{release}.tar.xz') as archive:

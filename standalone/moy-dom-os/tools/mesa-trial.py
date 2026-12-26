@@ -34,10 +34,11 @@ PANEL = Path('/etc/moy-dom-os')
 SOURCE = Path(__file__).resolve().parents[1]
 GRAPHICS_QML = 'e73aea257081791ba7653e277e2dbb869a1fcbce6dc3329c2cea1b4530449542'
 SURFACE_QML = 'c64d6226dc0890e2e489a68bb40bd218b117fb5d907c86303e64a3d1cc5e7126'
+FPS_QML = '215736df3407d3cb38dd04b5030c18d8f766fcd1252db0081e844e32bcd5e882'
 NATIVE_QML = '1cf86f2de00e8a29cb9842ef25fbdbcace8cd2dfa1f26fdb20d203a0ffee19f4'
 ASSETS = {
     'bin/moy-dom': 'f625b263b9a1b6d532c645da4f570aab34314d695573685b46616b425dde8ffe',
-    'app/Main.qml': '215736df3407d3cb38dd04b5030c18d8f766fcd1252db0081e844e32bcd5e882',
+    'app/Main.qml': '33fbaab96d05f3c367cfd61fc6da3af7800919510cc1bcafb0ad8969fd6a051d',
 }
 CACHE = ROOT / ('mesa-' + VERSION)
 LIB = 'usr/lib/aarch64-linux-gnu'
@@ -271,7 +272,7 @@ def update_surface():
     if old == new:
         status()
         return
-    require(hashlib.sha256(old).hexdigest() in (GRAPHICS_QML, SURFACE_QML, NATIVE_QML), 'Неизвестная версия оболочки.')
+    require(hashlib.sha256(old).hexdigest() in (GRAPHICS_QML, SURFACE_QML, NATIVE_QML, FPS_QML), 'Неизвестная версия оболочки.')
     require(not active(TIMER + '.timer') and not TEMP.exists(), 'Уже идёт проверка Mesa.')
     previous = invocation()
     print('Обновляю отрисовку WebEngine. Сохраняю драйвер и настройки HDMI.', flush=True)

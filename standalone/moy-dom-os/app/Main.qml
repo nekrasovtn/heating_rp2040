@@ -36,19 +36,88 @@ Window {
                 sheet.textContent = ${JSON.stringify(screen.panelStyle)};
                 root.append(sheet);
 
-                // Keep one inexpensive state throughout a fling, including gaps
-                // between scroll events on slower panels and photo backgrounds.
-                let pending;
-                function pan() {
-                    if (!pending) host.toggleAttribute("data-moy-pan", true);
-                    clearTimeout(pending);
-                    pending = setTimeout(() => {
-                        host.removeAttribute("data-moy-pan");
-                        pending = 0;
-                    }, 260);
+                // The bundled dashboard already defers its HA refresh and family
+                // canvas in scrollTick/scrollIdle. Group short scrollend events
+                // into a single gesture without changing the HA or Android client.
+                const tick = host.scrollTick, idle = host.scrollIdle;
+                const dashboard = typeof tick==="function" && typeof idle==="function"
+                                  && host.page && host.main && host.sheet;
+                if (dashboard) {
+                    window.removeEventListener("scroll", tick);
+                    document.removeEventListener("scrollend", idle);
+                }
+                let timer, owned = false, sky, outOfView = false;
+                const paused = new Set();
+                function skyMotion() {
+                    const hold = !!timer || outOfView || document.hidden;
+                    if (!timer) host.toggleAttribute("data-moy-sky-hidden", outOfView);
+                    if (hold && sky?.isConnected) {
+                        // CSS animation-play-state does not cover Web Animations.
+                        for (const a of sky.getAnimations({subtree:true})) {
+                            if (a.playState!=="running" || a.animationName || a.transitionProperty) continue;
+                            a.pause();
+                            paused.add(a);
+                        }
+                    } else {
+                        for (const a of paused) {
+                            if (a.playState==="paused" && a.effect?.target?.isConnected) a.play();
+                        }
+                        paused.clear();
+                    }
+                }
+                const observer = new IntersectionObserver(entries=>{
+                    for (const e of entries) if(e.target===sky) {
+                        outOfView = !e.isIntersecting;
+                        // Crossing the viewport during a swipe needs no style change.
+                        if (!timer) skyMotion();
+                    }
+                });
+                function bindSky() {
+                    const next = root.querySelector(".summary .sky");
+                    if (next===sky) return;
+                    observer.disconnect();
+                    paused.clear();
+                    sky = next;
+                    outOfView = false;
+                    host.removeAttribute("data-moy-sky-hidden");
+                    if (sky) {
+                        observer.observe(sky);
+                        skyMotion();
+                    }
+                }
+                if (host.main) new MutationObserver(bindSky).observe(host.main,{childList:true});
+                bindSky();
+                function finish() {
+                    clearTimeout(timer);
+                    timer = 0;
+                    host.removeAttribute("data-moy-pan");
+                    skyMotion();
+                    if (owned) {
+                        owned = false;
+                        idle.call(host);
+                    }
+                }
+                function pan(event) {
+                    const first = !timer;
+                    clearTimeout(timer);
+                    timer = setTimeout(finish, 280);
+                    if (first) {
+                        skyMotion();
+                        host.setAttribute("data-moy-pan","");
+                    }
+                    if (dashboard && !owned && event.type==="scroll" && event.target===document &&
+                        !host.draft && !host.sheet?.open) {
+                        tick.call(host);
+                        owned = host.scrolling===true;
+                        if (owned) clearTimeout(host.idleTimer);
+                    }
                 }
                 for (const event of ["touchmove","scroll","wheel"])
                     window.addEventListener(event, pan, {capture:true, passive:true});
+                document.addEventListener("visibilitychange",()=>{
+                    if (document.hidden && timer) finish();
+                    else skyMotion();
+                });
             })()`)
         }
         settings.javascriptCanOpenWindows:false
@@ -72,10 +141,10 @@ Window {
         .native .summary.night :is(.fact-settings,.facts button) {
             background-image:linear-gradient(130deg,#14243888,#1b2b4147);
         }
-        .native .summary {contain:paint;will-change:transform}
-        .native .dock {will-change:transform}
+        .native .summary {contain:paint}
+        :host([data-moy-sky-hidden]) .native .summary .sky * {animation-play-state:paused!important}
         .native .moving .grid[data-browse]>article {animation-fill-mode:backwards}
-        :host([data-moy-pan]) .native .grid[data-browse]>article {box-shadow:none!important}
+        :host([data-moy-pan]) .native .inner :is(svg *, .machine *, .hero *){animation-play-state:paused!important}
         .native:not(.photo) .grid[data-browse]>article,
         .native:not(.photo) .dock,
         .native:not(.photo) .inner :is(.pl-hero,.pl-zone,.pl-trend,.pl-list,.pl-filter,.pl-split,.pl-route),

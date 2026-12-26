@@ -25,6 +25,7 @@ METER = """
         lastSwipe=""
         console.info("Meter checks OK")
     }
+    Timer { interval: 8000; running: true; onTriggered: Qt.exit(0) }
     onFpsChanged: if(online && fps>0) console.info("Live sample",fps)
 """
 PROBE = r"""
@@ -44,6 +45,7 @@ window.addEventListener("load", () => setTimeout(() => {
             requestAnimationFrame(frame);
             return;
         }
+        window.dispatchEvent(new Event("probe-finished"));
         readings.sort((a,b)=>a-b);
         const tile = root.querySelector(".grid[data-browse] article");
         console.warn("SCROLL " + JSON.stringify({
@@ -60,6 +62,41 @@ window.addEventListener("load", () => setTimeout(() => {
 """
 
 
+GESTURE = r"""
+window.addEventListener("probe-finished", async () => {
+    const host = document.querySelector("dom-application");
+    const wait = () => new Promise(resolve => setTimeout(resolve, 600));
+    const sky = () => host.shadowRoot.querySelector(".summary .sky");
+    const clouds = () => Array.from(sky().querySelectorAll(".drift"), c=>c.flight?.playState);
+    const check = (ok, message) => { if (!ok) throw Error(message); };
+    scrollTo(0, document.documentElement.scrollHeight);
+    await wait();
+    check(sky().getBoundingClientRect().bottom < 0 && clouds().every(s=>s==="paused"), "offscreen");
+    scrollTo(0, 0);
+    await wait();
+    check(clouds().length && clouds().every(s=>s==="running"), "visible");
+    let changes = 0;
+    const observer = new MutationObserver(records=>{
+        const states = records.map(r=>r.oldValue.split(" ").includes("in-scroll"));
+        states.push(host.page.classList.contains("in-scroll"));
+        changes += records.filter((r,i)=>states[i]!==states[i+1]).length;
+    });
+    observer.observe(host.page, {attributeOldValue:true, attributeFilter:["class"]});
+    for (let i=0; i<40; ++i) {
+        document.dispatchEvent(new Event("scroll"));
+        document.dispatchEvent(new Event("scrollend"));
+    }
+    host.refresh();
+    check(host.scrolling && host.pendingRefresh && clouds().every(s=>s==="paused"), "during gesture");
+    await wait();
+    observer.disconnect();
+    check(!host.scrolling && !host.pendingRefresh && changes===2, "gesture end, transitions " + changes);
+    check(!host.hasAttribute("data-moy-pan") && clouds().every(s=>s==="running"), "resume");
+    console.warn("Gesture checks OK");
+});
+"""
+
+
 def run(binary, qml, check):
     with tempfile.TemporaryDirectory() as work:
         d=Path(work)
@@ -73,10 +110,15 @@ def run(binary, qml, check):
             (d/'Main.qml').write_text(qml.read_text().rstrip()[:-1]+METER+'\n}\n')
         with (d/'platform.js').open('a') as f:
             f.write(PROBE)
+            if check:
+                f.write(GESTURE)
         env=dict(os.environ, HOME=work, MOY_DATA=str(d/'profile'), MOY_SIZE='1920x1200',
                  QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
                  QTWEBENGINE_CHROMIUM_FLAGS='--disable-gpu --disable-dev-shm-usage')
-        result=subprocess.run([str(d/'moy-dom'),'--demo','--capture'],cwd=d,env=env,
+        args=[str(d/'moy-dom'),'--demo']
+        if not check:
+            args.append('--capture')
+        result=subprocess.run(args,cwd=d,env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,text=True,timeout=22)
         lines=[s.split('SCROLL ',1)[1] for s in result.stdout.splitlines() if 'SCROLL {' in s]
         if result.returncode or not lines or 'UI ready' not in result.stdout:
@@ -85,6 +127,7 @@ def run(binary, qml, check):
         print(qml.name, data, flush=True)
         assert data['dy']>0
         if check:
+            assert 'Gesture checks OK' in result.stdout, result.stdout
             assert 'Meter checks OK' in result.stdout and 'Live sample' in result.stdout, result.stdout
             assert 'MoyDom Chromium · Композиция CPU · Растр CPU' in result.stdout, result.stdout
             assert data['installed'] and data['filter']=='none'
