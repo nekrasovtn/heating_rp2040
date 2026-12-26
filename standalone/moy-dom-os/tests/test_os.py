@@ -94,12 +94,12 @@ class Fixtures(unittest.TestCase):
             self.assertFalse(any(f.exists() for f in (path,env['ACTIVE'],env['TRIAL'])))
             self.assertEqual(commands[-1],('--no-block','start',unit))
 
-    def test_url(self):
-        for url in ('http://8.8.8.8:8123','https://foo:pass@home','file:///etc','https://host/#x'):
-            with self.assertRaises(ValueError):
-                panel['validate_url'](url)
-        for url in ('https://home.example','http://192.168.10.2:8123'):
-            self.assertEqual(panel['validate_url'](url),url)
+    def test_unattended(self):
+        import inspect
+        source=inspect.getsource(panel['install'])
+        self.assertNotIn('input(',source)
+        self.assertNotIn('getpass',source)
+        self.assertNotIn('home.json',source)
 
     def test_debian_lock(self):
         data=json.loads((root/'os/packages.json').read_text())

@@ -13,6 +13,23 @@ function attachPanel(config) {
     return !editing&&performance.now()-last>=300000?2:1;
   };
   const labels={server:"Подключение",subscribe:"Подписка",family:"Жильцы в доме","app-version":"Обновления",logout:"Учетная запись"};
+  let leaving=false;
+  async function logout(){
+    if(leaving)return;
+    leaving=true;
+    try {
+      const result=await fetch("/logout",{method:"POST"});
+      if(!result.ok)throw Error();
+    } catch {
+      leaving=false;
+      if(!app.hidden)app.note("Не удалось выйти. Попробуйте снова.");
+    }
+  }
+  function account(){
+    app.showSheet("advanced","Подключение",'<p id="panel-host"></p><p>Чтобы подключить другой дом или сменить пользователя, выйдите из текущей учётной записи.</p><button class="primary" id="panel-exit">Выйти на этой панели</button>');
+    app.sheet.querySelector("#panel-host").textContent=config.server;
+    app.sheet.querySelector("#panel-exit").onclick=logout;
+  }
   function family(){
     const [n,k]=document.documentElement.dataset.household.split(",").map(Number);
     const numbers=(value,min,max)=>Array.from({length:max-min+1},(_,i)=>'<option '+(value===min+i?'selected':'')+'>'+(min+i)+'</option>').join("");
@@ -34,23 +51,46 @@ function attachPanel(config) {
       const mode=button.dataset.mode;
       if(["dark","light","auto"].includes(mode)){localStorage.setItem("panel.theme",mode);window.moyTheme(mode);}
     } else if(ui==="family")family();
+    else if(!config.demo && (ui==="server"||ui==="logout"))account();
     else {
       const body={
-        server:"Сервер Home Assistant задаётся при установке панели. Сетью управляет Linux.",
+        server:"Демонстрация без подключения к дому.",
         subscribe:"Управление подпиской доступно в приложении «Бойлерная».",
         "app-version":"Проверяем новые карточки каждые 30 минут. Обновление применяется после пяти минут простоя.",
-        logout:"Чтобы сменить учётную запись, смените токен в настройках панели по SSH."
+        logout:"В демонстрации нет учётной записи."
       };
       app.showSheet("advanced",labels[ui],'<p>Мой дом OS · интерфейс '+config.version+'</p><p>'+body[ui]+'</p>');
     }
   },true);
   if(!config.demo) {
-    const auth=HAWS.createLongLivedTokenAuth(config.server,config.token);
-    delete config.token;
-    HAWS.getAuth=async()=>auth;
-    // The kiosk session belongs to its Linux account. Do not revoke an HA token on a failed reconnect.
-    auth.revoke=async()=>{};
-    const retry=()=>{if(!launch.hidden&&!document.hidden)location.reload()};
+    let expires=0, pending, accessToken="", invalid=false;
+    const auth={
+      wsUrl:"ws"+config.server.slice(4)+"/api/websocket",
+      get accessToken(){return accessToken;},
+      get expired(){return Date.now()>=expires;},
+      refreshAccessToken(){
+        if(!pending)pending=fetch("/session",{cache:"no-store"}).then(r=>r.json()).then(data=>{
+          invalid=!!data.invalid;
+          if(invalid)throw HAWS.ERR_INVALID_AUTH;
+          if(!data.token||data.ttl<=0)throw Error("Нет связи с домом");
+          accessToken=data.token;
+          expires=Date.now()+data.ttl-Math.min(30000,data.ttl/3);
+        }).finally(()=>{pending=null;});
+        return pending;
+      },
+      revoke:logout
+    };
+    HAWS.getAuth=async()=>{
+      if(auth.expired)await auth.refreshAccessToken();
+      return auth;
+    };
+    const enter=document.getElementById("enter");
+    document.addEventListener("click",event=>{
+      if(event.target.id==="forget"||(event.target===enter&&(invalid||enter.textContent.startsWith("Войти")))){
+        event.preventDefault();event.stopImmediatePropagation();logout();
+      }
+    },true);
+    const retry=()=>{if(!invalid&&!leaving&&!launch.hidden&&!document.hidden)location.reload()};
     setTimeout(retry,45000);
     window.addEventListener("online",retry);
     return;

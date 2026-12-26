@@ -1,10 +1,8 @@
 #!/usr/bin/python3
 """Root-side setup for the dedicated display. Never write a boot device or start the GUI as root."""
 import argparse
-import getpass
 import grp
 import hashlib
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -16,7 +14,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlsplit
 
 APP=Path('/opt/moy-dom-os')
 UNITS=Path('/etc/systemd/system')
@@ -250,19 +247,6 @@ def inspect():
     return seen
 
 
-def validate_url(value):
-    p=urlsplit(value)
-    check(p.hostname and p.netloc and not p.username and not p.password and not p.query and not p.fragment
-          and not re.search(r'[\s\\@]',value) and p.scheme in ('http','https') and p.port!=0,'Проверьте адрес HA')
-    if p.scheme=='http':
-        try:
-            host=ipaddress.ip_address(p.hostname)
-        except ValueError:
-            raise ValueError('Для HTTP используйте локальный IP. Для имени хоста нужен HTTPS.')
-        check(host.is_private and not host.is_unspecified and not host.is_multicast,'По внешней сети нужен HTTPS.')
-    return value.rstrip('/')
-
-
 def install(image, demo, digest, channel, renderer):
     seen=inspect()
     old=old_display()
@@ -273,11 +257,6 @@ def install(image, demo, digest, channel, renderer):
     check(image.is_file() and image.stat().st_size>1000000,'Укажите образ SquashFS')
     check(re.fullmatch('[a-f0-9]{64}',digest),'Укажите SHA-256 образа')
     check(not TRIAL.exists(),'Предыдущая проба не завершена. Выполните restore.')
-    if not demo:
-        check(sys.stdin.isatty(),'Для ввода токена нужен терминал.')
-        url=validate_url(input('Адрес HA: ').strip())
-        token=getpass.getpass('Долгосрочный токен HA (ввод скрыт): ').strip()
-        check(len(token)>30 and not re.search(r'\s',token),'Проверьте токен')
     try:
         u=pwd.getpwnam(USER)
         check(u.pw_dir==str(DATA) and u.pw_shell=='/usr/sbin/nologin' and u.pw_uid>0,'Имя пользователя занято')
@@ -304,9 +283,14 @@ def install(image, demo, digest, channel, renderer):
         if folder!=DATA:
             check(folder.stat().st_uid==0 and not folder.stat().st_mode & 0o022,'Проверьте права '+str(folder))
     os.chown(DATA,u.pw_uid,u.pw_gid);DATA.chmod(0o700)
+    units={}
     for unit in SERVICES:
         path=UNITS/unit
-        check(not path.is_symlink() and (not path.exists() or path.read_bytes()==Path(__file__).with_name(unit).read_bytes()),
+        stock=Path(__file__).with_name(unit).read_bytes()
+        # Allow only our original timer and its longer first-login variant.
+        live=stock.replace(b'OnActiveSec=5min',b'OnActiveSec=15min') if unit=='moy-restore.timer' else stock
+        units[unit]=stock if demo else live
+        check(not path.is_symlink() and (not path.exists() or path.read_bytes() in (stock,live)),
               'Конфликт службы '+unit)
     staged=APP/'panel.squashfs'
     put(staged,image)
@@ -329,9 +313,9 @@ def install(image, demo, digest, channel, renderer):
         put(CONFIG/'demo','1')
     else:
         (CONFIG/'demo').unlink(missing_ok=True)
-        put(DATA/'home.json',json.dumps(dict(url=url,token=token)),0o600,u)
+        print('Адрес и вход в Home Assistant — на сенсорном экране после перезагрузки.')
     for unit in SERVICES:
-        put(UNITS/unit,Path(__file__).with_name(unit))
+        put(UNITS/unit,units[unit])
     put(CONFIG/'previous',json.dumps(old))
     for unit in old:
         path=gate(unit)
@@ -341,7 +325,7 @@ def install(image, demo, digest, channel, renderer):
     ctl('enable','moy-panel.service','moy-restore.timer','moy-interface.timer')
     put(TRIAL,read(Path('/proc/sys/kernel/random/boot_id')))
     put(ACTIVE,'1')
-    print('Проба готова. После перезагрузки есть 5 минут на keep. Иначе вернётся прежний запуск.')
+    print(f'Проба готова. После перезагрузки есть {5 if demo else 15} минут на keep. Иначе вернётся прежний запуск.')
 
 
 def restore():

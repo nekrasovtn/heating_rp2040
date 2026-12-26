@@ -39,11 +39,12 @@ static const QUrl entry("moy://panel"+prefix+"index.html");
 using Job=QWebEngineUrlRequestJob;
 using Json=QJsonObject;
 
+#include "session.h"
+
 class Shell final: public QWebEngineUrlSchemeHandler {
     Q_OBJECT
     QNetworkAccessManager network;
-    const Json account=QJsonDocument::fromJson(readFile(dataDir()+"/home.json")).object();
-    const QString server=account["url"].toString();
+    Session session;
     const bool demo=QCoreApplication::arguments().contains("--demo");
     QString assets=dir()+"/assets";
     QByteArray revision;
@@ -57,14 +58,14 @@ class Shell final: public QWebEngineUrlSchemeHandler {
     void api(Job *job) {
         const auto path=job->requestUrl().path();
         static const QRegularExpression allowed("^/api/(config/script/config/[a-z0-9_]+|(?:image|camera)_proxy/[a-z0-9_.]+)$");
-        if(demo || !allowed.match(path).hasMatch() || job->requestUrl().hasQuery()
+        if(demo || !session.active() || session.bearer.isEmpty() || !allowed.match(path).hasMatch() || job->requestUrl().hasQuery()
             || !QList<QByteArray>{"GET","POST","DELETE"}.contains(job->requestMethod())
             || (!path.startsWith("/api/config/") && job->requestMethod()!="GET")){
             job->fail(Job::RequestDenied);return;
         }
-        QNetworkRequest req(QUrl(server+path));
+        QNetworkRequest req(QUrl(session.server+path));
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
-        req.setRawHeader("Authorization","Bearer "+account["token"].toString().toUtf8());
+        req.setRawHeader("Authorization","Bearer "+session.bearer.toUtf8());
         req.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
         req.setTransferTimeout(15000);
         QByteArray payload;
@@ -112,6 +113,30 @@ public:
             }
         }
     }
+    QString profileDir()const{return demo?dataDir()+"/demo-profile":session.profile();}
+    Q_INVOKABLE bool signedIn()const{return demo||session.active();}
+    Q_INVOKABLE QString address()const{return session.server;}
+    Q_INVOKABLE QString signIn(QString address){return signedIn()?QString():session.start(address);}
+    Q_INVOKABLE void cancel(){session.cancel();}
+    Q_INVOKABLE bool navigate(QUrl url){
+        return session.navigate(url,[this](QString error){
+            QTimer::singleShot(0,this,[this,error]{emit loginDone(error);});
+        });
+    }
+    Q_SIGNAL void loginDone(QString error);
+    Q_INVOKABLE void typeKey(QString text){
+        QPointer<QObject> target=QGuiApplication::focusObject();
+        if(!target)return;
+        int key=0;
+        if(text=="⌫"){key=Qt::Key_Backspace;text.clear();}
+        else if(text=="↵"){key=Qt::Key_Return;text="\r";}
+        else if(text=="⇥"){key=Qt::Key_Tab;text="\t";}
+        else if(text.size()==1&&text.front().unicode()<128)key=text.front().toUpper().unicode();
+        QKeyEvent press(QEvent::KeyPress,key,Qt::NoModifier,text);
+        QCoreApplication::sendEvent(target,&press);
+        QKeyEvent release(QEvent::KeyRelease,key,Qt::NoModifier,text);
+        if(target)QCoreApplication::sendEvent(target,&release);
+    }
     QString version() const { return QString::fromUtf8(readFile(assets+"/version").trimmed()); }
     Q_INVOKABLE bool newer() const {const auto id=pending();return !id.isEmpty() && id!=revision;}
     Q_INVOKABLE bool testing() const {return trial;}
@@ -135,6 +160,17 @@ public:
             job->fail(Job::RequestDenied);return;
         }
         const auto path=u.path();
+        if(path=="/session" && !demo && job->requestMethod()=="GET"){
+            session.access(job,[](Job *j,const Json &result){
+                send(j,"application/json",QJsonDocument(result).toJson(QJsonDocument::Compact));
+            });
+            return;
+        }
+        if(path=="/logout" && !demo && job->requestMethod()=="POST"){
+            if(session.logout())send(job,"application/json","{}");
+            else job->fail(Job::RequestFailed);
+            return;
+        }
         if(path.startsWith("/api/")) {api(job);return;}
         const QString file=path.mid(prefix.size());
         if(!path.startsWith(prefix) || !QRegularExpression("^[A-Za-z0-9_-]+[.][a-zA-Z0-9]+$").match(file).hasMatch()
@@ -147,9 +183,8 @@ public:
         if(contents.isEmpty()||type.isEmpty()){job->fail(Job::UrlNotFound);return;}
         if(file=="session.js") contents=readFile(dir()+"/platform.js");
         if(file=="connect.js"){
-            Json setup{{"server",server},{"demo",demo},{"version",QString::fromUtf8(readFile(assets+"/version").trimmed())}};
+            Json setup{{"server",session.server},{"demo",demo},{"version",QString::fromUtf8(readFile(assets+"/version").trimmed())}};
             if(demo)setup["states"]=QJsonDocument::fromJson(readFile(dir()+"/demo.json")).array();
-            else setup["token"]=account["token"].toString();
             QByteArray bridge="("+readFile(dir()+"/bridge.js")+"\n)("+QJsonDocument(setup).toJson(QJsonDocument::Compact)+");\n";
             if(demo)contents=bridge;
             else contents=bridge+contents;
@@ -169,8 +204,9 @@ int main(int argc,char **argv){
     Shell host;
     QQuickWebEngineProfile profile;
     profile.setStorageName("house");
+    profile.setHttpCacheType(QQuickWebEngineProfile::MemoryHttpCache);
     profile.setOffTheRecord(false);
-    profile.setPersistentStoragePath(dataDir()+"/profile");
+    profile.setPersistentStoragePath(host.profileDir());
     profile.setHttpUserAgent(profile.httpUserAgent()+" BoilernayaAndroid/"+
         host.version());
     profile.installUrlSchemeHandler("moy",&host);

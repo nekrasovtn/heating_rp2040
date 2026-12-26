@@ -9,11 +9,18 @@ Window {
     height: 720
     color: "#131a22"
     property bool online: false
+    property bool ready: osHost.signedIn()
+    Loader {
+        anchors.fill:parent
+        active:!screen.ready
+        sourceComponent:SignIn {onConnected:screen.ready=true}
+    }
     WebEngineView {
         id: view
         anchors.fill: parent
         profile: osProfile
-        focus: true
+        visible: screen.ready
+        focus: screen.ready
         backgroundColor: screen.color
         zoomFactor: Math.max(.85,Math.min(3, Math.max(width,height)/1152, Math.min(width,height)/720))
         settings.javascriptCanOpenWindows:false
@@ -25,10 +32,10 @@ Window {
                 request.reject()
         }
         onRenderProcessTerminated: (terminationStatus,exitCode) => Qt.exit(2)
-        Component.onCompleted: url="moy://panel/boilernaya-android/index.html"
+        url: screen.ready?"moy://panel/boilernaya-android/index.html":"about:blank"
     }
     Timer {
-        interval: 3000; repeat:true; running:true
+        interval: 3000; repeat:true; running:screen.ready
         onTriggered: view.runJavaScript("window.moyPanelCheck?.()||0", result => {
             if (result>0) {
                 screen.online=true
@@ -38,7 +45,7 @@ Window {
         })
     }
     Timer {
-        interval:90000;running:true
+        interval:90000;running:screen.ready
         onTriggered:if(!screen.online && osHost.testing())osHost.reject()
     }
 }

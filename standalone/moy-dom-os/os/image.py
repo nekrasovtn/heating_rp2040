@@ -62,7 +62,7 @@ def assemble(root, archive, binary, cache):
     for filename in ['resolv.conf','hosts','localtime','machine-id']:
         (root/'etc'/filename).touch()
     (root/'etc/nsswitch.conf').write_text('hosts: files dns\n')
-    (root/'etc/os-release').write_text('ID=moy-dom\nNAME="Мой дом OS"\nVERSION_ID=0.5.0-alpha2\n')
+    (root/'etc/os-release').write_text('ID=moy-dom\nNAME="Мой дом OS"\nVERSION_ID=0.5.0-alpha3\n')
     dest = root/'opt/moy-dom'
     if binary.read_bytes()[:6] != b'\x7fELF\x02\x01' or binary.read_bytes()[18:20]!=b'\xb7\x00':
         raise ValueError("Нужен исполняемый файл ARM64")
