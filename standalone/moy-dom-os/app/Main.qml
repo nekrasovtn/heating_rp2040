@@ -51,7 +51,7 @@ PanelWindow {
                 let timer, owned = false, sky, outOfView = false;
                 const paused = new Set();
                 function skyMotion() {
-                    const hold = !!timer || outOfView || document.hidden;
+                    const hold = !!timer || outOfView || document.hidden || host.sheet?.open;
                     if (!timer) host.toggleAttribute("data-moy-sky-hidden", outOfView);
                     if (hold && sky?.isConnected) {
                         // CSS animation-play-state does not cover Web Animations.
@@ -92,6 +92,36 @@ PanelWindow {
                 }
                 if (host.main) new MutationObserver(bindSky).observe(host.main,{childList:true});
                 bindSky();
+                // The live dashboard sits behind the native dialog. Pause its
+                // visuals, but keep HA updates and the foreground controls live.
+                if (host.sheet && host.main && !host.main.contains(host.sheet)) {
+                    let clickTime = 0, generation = 0;
+                    host.main.addEventListener("click", event => {
+                        clickTime = event.timeStamp;
+                        // Only attribute a synchronous open to this activation.
+                        const stamp = clickTime;
+                        setTimeout(() => { if (clickTime===stamp) clickTime=0; },0);
+                    },true);
+                    const syncSheet = () => {
+                        const id = ++generation;
+                        const start = clickTime;
+                        if (host.sheet.open && start && ["device","equipment"].includes(host.modal)) {
+                            const built = performance.now();
+                            // Two animation callbacks approximate the first paint
+                            // opportunity. They do not measure display scan-out.
+                            requestAnimationFrame(() => requestAnimationFrame(() => {
+                                if (id===generation && host.sheet.open)
+                                    window.moyCardTimes = [Math.round(built-start),Math.round(performance.now()-start)];
+                            }));
+                        }
+                        host.main.classList.toggle("in-scroll",host.sheet.open);
+                        skyMotion();
+                        host.family?.schedule();
+                    };
+                    new MutationObserver(syncSheet).observe(host.sheet,{attributeFilter:["open"]});
+                    if (host.sheet.open) syncSheet();
+                }
+
                 // Pass a single interval back with the existing health check.
                 // No per-event calls across the WebEngine process boundary.
                 let firstMove, lastMove, recent;
@@ -178,15 +208,19 @@ PanelWindow {
         :host([data-moy-pan]) .native dialog::backdrop {
             backdrop-filter:none!important;
         }
+        .native .inner.in-scroll, .native .inner.in-scroll * {
+            animation-play-state:paused!important;
+        }
     `
     readonly property string surface: "WebEngine " + view.width + "×" + view.height
                                      + "  →  Qt " + screen.width + "×" + screen.height
     property bool geometryReported: false
     Timer {
         interval: screen.online ? 3000 : 750; repeat:true; running:screen.ready
-        onTriggered: view.runJavaScript("[window.moyPanelCheck?.()||0,window.moyTakeGesture?.()||[]]", data => {
+        onTriggered: view.runJavaScript("[window.moyPanelCheck?.()||0,window.moyTakeGesture?.()||[],window.moyCardTimes||[]]", data => {
             if (!data) return
             screen.readGesture(data[1])
+            screen.readCard(data[2])
             const result=data[0]
             if (result>0) {
                 if (!screen.geometryReported) {
@@ -231,8 +265,17 @@ PanelWindow {
     function readGesture(bounds) {
         if (bounds && bounds.length===2) osHost.windowGesture(bounds[0],bounds[1])
     }
+    property string cardReport: ""
+    function readCard(times) {
+        if (times && times.length===2)
+            cardReport="Карточка  ·  разметка " + times[0] + " мс  ·  до кадра ≈ " + times[1] + " мс"
+    }
     function showDetails() {
-        view.runJavaScript("window.moyTakeGesture?.()||[]", bounds=>screen.readGesture(bounds))
+        view.runJavaScript("[window.moyTakeGesture?.()||[],window.moyCardTimes||[]]", data=>{
+            if (!data) return
+            screen.readGesture(data[0])
+            screen.readCard(data[1])
+        })
         details = true
         hide.restart()
         if (!probe.active && (!checkedAt || composition==="?" || raster==="?"))
@@ -353,10 +396,7 @@ PanelWindow {
         radius: unit
         color: "#f51a202c"
         border.color: cpu ? "#f8aa66" : "#7f96b5"
-        property bool confirm: false
-        property bool denied: false
         visible: screen.details
-        onVisibleChanged: { confirm=false; denied=false }
         Column {
             id: labels
             anchors.centerIn: parent
@@ -411,6 +451,15 @@ PanelWindow {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
             }
+            Text {
+                width: parent.width
+                visible: screen.cardReport.length>0
+                text: screen.cardReport
+                color: "#ced9ee"
+                font.pixelSize: badge.unit*.8
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
             Grid {
                 width: parent.width
                 visible: screen.stages.length>=6
@@ -435,34 +484,6 @@ PanelWindow {
                             if (!col) return row===1 ? "Пауза" : "Среднее"
                             return String(screen.stages[(row-1)*6+col-1] ?? "—")
                         }
-                    }
-                }
-            }
-            Rectangle {
-                width: parent.width
-                height: badge.unit*2.35
-                radius: badge.unit*.63
-                visible: cpuRasterTrial || (screen.composition==="GPU" && screen.raster==="GPU" && screen.lastSwipe.length>0)
-                color: badge.confirm ? "#714b3a" : "#30445e"
-                Text {
-                    anchors.centerIn: parent
-                    width: parent.width-badge.unit
-                    horizontalAlignment: Text.AlignHCenter
-                    font.pixelSize: badge.unit*.82
-                    fontSizeMode: Text.HorizontalFit
-                    color: "#f4f8ff"
-                    text: badge.denied ? "Сейчас переключение недоступно" :
-                          badge.confirm ? "Перезапустить панель? Нажмите ещё раз" :
-                          cpuRasterTrial ? "Завершить пробу и вернуть обычный режим" :
-                          "Проверить растр на CPU на один запуск"
-                }
-                TapHandler {
-                    onTapped: {
-                        hide.restart()
-                        if (badge.confirm) {
-                            badge.confirm=false
-                            badge.denied=!osHost.switchRaster()
-                        } else badge.confirm=true
                     }
                 }
             }

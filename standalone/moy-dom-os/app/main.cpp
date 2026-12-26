@@ -74,18 +74,6 @@ public:
     }
 };
 
-// A single-use request, consumed before Chromium starts. Do not copy arguments
-// from the writable data directory. A failed trial restarts in the normal mode.
-static QString rasterFile(){return dataDir()+"/raster-once";}
-static bool rasterTest=false;
-static void takeRasterRequest(){
-    if (readFile(rasterFile())!="cpu" || !QFile::remove(rasterFile())) return;
-    auto flags=qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
-    if (flags.contains("--disable-gpu") || flags.contains("--enable-gpu-rasterization")) return;
-    if (!flags.isEmpty()) flags+=" ";
-    rasterTest=qputenv("QTWEBENGINE_CHROMIUM_FLAGS", flags+"--disable-gpu-rasterization");
-}
-
 class Shell final: public QWebEngineUrlSchemeHandler {
     Q_OBJECT
     QNetworkAccessManager network;
@@ -187,16 +175,12 @@ public:
         }
         return values;
     }
-    Q_INVOKABLE bool switchRaster(){
-        if (!loaded || trial || newer() || (!demo && qgetenv("QT_QPA_PLATFORM")!="eglfs"))
-            return false;
-        if (!rasterTest && !writeFile(rasterFile(),"cpu")) return false;
-        // The panel unit has Restart=always. No system configuration changes.
-        QTimer::singleShot(0,qApp,[]{ QCoreApplication::quit(); });
-        return true;
-    }
+    // A previous Main.qml may still be mounted during an interrupted update.
+    Q_INVOKABLE bool switchRaster() const { return false; }
     Shell(){
         QDir().mkpath(dataDir());
+        // Discard any one-shot request left by the old mixed rendering test.
+        QFile::remove(dataDir()+"/raster-once");
         // An interrupted trial must not loop on a crashing renderer.
         const auto last=checkedId(dataDir()+"/attempt");
         if(!last.isEmpty() && last!=readFile(dataDir()+"/ready"))
@@ -302,7 +286,7 @@ int main(int argc,char **argv){
         qputenv("QSG_NO_DEPTH_BUFFER","1");
         qputenv("QSG_NO_STENCIL_BUFFER","1");
     }
-    takeRasterRequest();
+
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc,argv);
     app.setApplicationName("MoyDom");
@@ -319,19 +303,13 @@ int main(int argc,char **argv){
     QQmlApplicationEngine engine;
     auto *ctx=engine.rootContext();
     ctx->setContextProperty("osHost",&host);
-    ctx->setContextProperty("cpuRasterTrial",rasterTest);
+    ctx->setContextProperty("cpuRasterTrial",false); // Compatibility with Alpha 3 Raster.
     ctx->setContextProperty("osProfile",&profile);
     engine.load(QUrl::fromLocalFile(dir()+"/Main.qml"));
     if(engine.rootObjects().isEmpty())return 2;
     auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if(!window)return 3;
     host.monitor(window);
-    if (rasterTest) {
-        qInfo()<<"MoyDom trial: CPU raster requested for one launch";
-        QTimer::singleShot(90000,window,[window]{
-            if (!window->property("online").toBool()) QCoreApplication::quit();
-        });
-    }
     auto size=qEnvironmentVariable("MOY_SIZE").split('x');
     if(size.size()==2)window->resize(size[0].toInt(),size[1].toInt());
     else window->showFullScreen();

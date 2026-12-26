@@ -134,47 +134,11 @@ def run(binary, qml, check):
             assert (data['width'],data['height'])==(1920,1200)
 
 
-def raster_trial(binary):
-    """Simulate the systemd restarts with a disposable demo profile."""
-    with tempfile.TemporaryDirectory() as work:
-        d=Path(work)
-        shutil.copytree(binary.parent/'assets',d/'assets')
-        shutil.copy2(binary,d/'moy-dom')
-        for path in (ROOT/'app').iterdir():
-            if path.suffix in ('.js','.qml','.json'):
-                shutil.copyfile(path,d/path.name)
-        env=dict(os.environ, HOME=work, MOY_DATA=str(d/'profile'), MOY_RELEASES=str(d/'unused'),
-                 QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
-                 QTWEBENGINE_CHROMIUM_FLAGS='--use-gl=disabled --disable-dev-shm-usage')
-        qml=d/'Main.qml'
-        base=qml.read_text().rstrip()[:-1]
-        for i,expected in enumerate(['false','true','false']):
-            qml.write_text(base+"""
-    Timer {
-        interval: 500; running: screen.online
-        onTriggered: {
-            console.info("Raster trial",cpuRasterTrial)
-            if (LAST_RUN) Qt.exit(0)
-            else if (!osHost.switchRaster()) Qt.exit(7)
-        }
-    }
-}
-""".replace("LAST_RUN","true" if i==2 else "false"))
-            result=subprocess.run([str(d/'moy-dom'),'--demo'],cwd=d,env=env,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,text=True,timeout=22)
-            assert result.returncode==0 and 'Raster trial '+expected in result.stdout, result.stdout
-            assert (d/'profile/raster-once').exists()==(i==0)
-        print("Single-launch raster trial OK")
-
-
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('--compare', type=Path)
-    parser.add_argument('--raster', action='store_true')
     args=parser.parse_args()
     if args.compare:
         run(args.binary.resolve(),args.compare,False)
     run(args.binary.resolve(),ROOT/'app/Main.qml',True)
-    if args.raster:
-        raster_trial(args.binary.resolve())
