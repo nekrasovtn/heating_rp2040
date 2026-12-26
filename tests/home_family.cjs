@@ -108,20 +108,20 @@ const path = require("node:path");
     assert.equal(await page.evaluate(()=>dom.family.life.hill),2);
     assert.equal(await visit(5,13),"slide");
     await shoot("slide");
-    assert.equal(await visit(3,14),"ski");
+    assert.equal(await visit(3,22),"ski");
     assert.ok(await page.evaluate(()=>dom.family.life.away && dom.family.next>800));
     assert.deepEqual(await page.evaluate(()=>{
       const f=dom.family;
       f.begin();f.draw(1);
       const back=f.run.trip.back;
-      f.draw(14);
+      f.draw(22);
       return [back,!!f.life.away];
     }),[true,false]);
-    assert.equal(await visit(8,14),"sled");
+    assert.equal(await visit(8,18),"sled");
     assert.ok(await page.evaluate(()=>{
       const f=dom.family;
-      f.draw(915); const back=f.run.trip.back;
-      f.draw(930);
+      f.draw(918); const back=f.run.trip.back;
+      f.draw(936);
       return back && !f.life.away;
     }));
     await scene("evening","clear-night",-6,.9,11,23);
@@ -168,7 +168,7 @@ const path = require("node:path");
         const pose=f.moves.get(i);
         if(!pose?.inside || Math.abs(pose.x-x)>1 || Math.abs(pose.y-feet)>1)
           throw Error("Unexpected floor projection "+JSON.stringify(pose));
-        const pixels=f.c.getImageData((x-169)*2,164,36,64).data;
+        const pixels=f.c.getImageData((x-9)*2,164,36,64).data;
         if(pixels.some(v=>v))throw Error("Figure visible below windowsill");
       }
     });
@@ -179,7 +179,7 @@ const path = require("node:path");
       const f=dom.family;
       f.draw(0);
       // The solid pier at the right edge of the glazing obscures this pass.
-      if(f.c.getImageData((650-160)*2,(182-146)*2,12,136).data.some(v=>v))
+      if(f.c.getImageData(650*2,(182-146)*2,12,136).data.some(v=>v))
         throw Error("Resident visible through the column");
     });
     await page.evaluate(()=>{
@@ -311,7 +311,7 @@ const path = require("node:path");
       window.dispatchEvent(new Event("boilernaya-foreground"));
       dom.render();
       if(run.start!==start)throw Error("Duplicate outing on redraw");
-      dom.family.clock=()=>84;
+      dom.family.clock=()=>dom.family.run.delay+150;
       dom.family.schedule();
     });
     await page.waitForFunction(()=>dom.family.sleep && !dom.family.frame);
@@ -322,6 +322,51 @@ const path = require("node:path");
     await page.waitForFunction(()=>!dom.family.frame && !dom.family.sleep && !dom.family.visible);
     await page.evaluate(()=>dom.main.querySelector(".summary").style.display="");
     await page.waitForFunction(()=>dom.family.sleep && !dom.family.frame);
+    // Keep an already decorated tree visible through the last holiday.
+    // The following visit takes it down even if another task is pending.
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.clock.setFixedTime(new Date(2027,0,14,13));
+    await page.evaluate(()=>{
+      dom.garden.depth=.9;
+      dom.render();
+      const f=dom.family;
+      f.life.tree=true;
+      f.saveLife();
+      f.draw(0,0,true);
+      if(f.project()==="packTree" || !f.c.getImageData(1260,140,45,90).data.some(x=>x))
+        throw Error("Tree missing during holidays");
+    });
+    await page.clock.setFixedTime(new Date(2027,0,15,13));
+    await page.evaluate(()=>{
+      dom.render();
+      const f=dom.family;
+      f.begin();f.draw(2);
+      if(f.plan.story!=="packTree")throw Error("Tree removal did not start");
+      f.draw(48);
+      if(f.life.tree || JSON.parse(localStorage.getItem(f.run.storage)).tree)
+        throw Error("Tree removal did not persist");
+      const rnd=Math.random;
+      try{
+        const sequence=[];
+        for(const value of [0,0,.99,.99,.99,0]){
+          Math.random=()=>value;
+          if(!sequence.length)f.life.streak=0;
+          f.begin();
+          sequence.push(f.run.delay===0);
+        }
+        if(sequence.join()!=="true,true,false,false,true,true")throw Error("Unexpected cadence "+sequence);
+        if(f.life.streak!==2)throw Error("Missing session history");
+        f.life.away={kind:"bike",ids:[0],at:Date.now(),household:f.count+"/"+f.children};
+        f.begin();
+        if(f.run.delay)throw Error("Return delayed on quiet visit");
+        f.draw(0);f.draw(6);
+        const remote=f.moves.get(0).x;
+        f.draw(17);
+        if(remote>=200 || f.moves.get(0).x<=390)throw Error("Return path did not reach house");
+        f.draw(21);
+        if(f.life.away)throw Error("Trip still active");
+      }finally{Math.random=rnd;}
+    });
     await page.evaluate(()=>dom.remove());
     assert.equal(await page.evaluate(()=>oldFamily.visible || !!dom.family),false);
     assert.deepEqual(errors,[]);

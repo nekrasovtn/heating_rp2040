@@ -583,7 +583,7 @@ article[data-kind=media_player]{background:radial-gradient(circle at 30% 10%,#98
 .summary .garden-edge{display:none}
 .summary.night{background:#213147}
 .family-film{position:absolute;inset:0 auto auto 0;z-index:-1;pointer-events:none;overflow:hidden}
-.family-film canvas{position:absolute;left:22.22222%;top:43.19527%;width:77.77778%;height:56.80473%}
+.family-film canvas{position:absolute;left:0;top:43.19527%;width:100%;height:56.80473%}
 .summary .hero{height:var(--frame);padding-top:12px;background:none;border:0;box-shadow:none;backdrop-filter:none}
 .summary .hero:before{display:none}
 .summary .facts{align-items:stretch;gap:0;padding:0}

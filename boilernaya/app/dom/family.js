@@ -1,10 +1,10 @@
-// The canvas covers only the lower front of the villa, in the same 720 × 338
+// The canvas covers the yard and path to the trees, in the same 720 × 338
 // coordinates as the SVG. Figures are decorative, independent of HA presence.
 // Durations include the walk out and back. Keep the longest outing well
 // inside the shortest gap (302 s) so the next start never moves.
 const outingSeconds={
-  decorate:72,pile:52,shape:57,slide:48,plant:48,assemble:64,bounce:44,
-  inflate:54,swim:60,bike:12,ski:12,sled:12,forest:12,
+  decorate:72,packTree:65,pile:52,shape:57,slide:54,plant:48,assemble:64,bounce:44,
+  inflate:54,swim:60,bike:20,ski:21,sled:17,forest:25,
   clear:34,photo:36,birds:40,rain:42,tea:45,snowballs:46,ball:48,
   water:50,rake:51,sculpt:54,lantern:55,lawn:58,scope:46,grill:105,dinner:120
 };
@@ -12,6 +12,10 @@ const outingSeconds={
 function gestureAt(t,a,b,r=1){
   const smooth=u=>{u=clamp(u,0,1);return u*u*(3-2*u);};
   return smooth((t-a)/r)*smooth((b-t)/r);
+}
+function yardEase(value){
+  const u=clamp(value,0,1);
+  return u*u*(3-2*u);
 }
 class GardenFamily {
   constructor(canvas,run){
@@ -25,7 +29,10 @@ class GardenFamily {
       if(!this.last || now-this.last>=(this.soft?31:15)){
         this.last=now;
         const t=this.clock();
-        this.draw(t,this.run.visit);
+        if(t<this.run.delay && !this.life.away){
+          this.draw(0,0,true);
+          this.next=this.run.delay-t;
+        }else this.draw(Math.max(0,t-(this.run.delay||0)),this.run.visit);
         if(this.next>0){
           this.sleep=setTimeout(()=>this.schedule(),this.next*1000/this.rate);
           return;
@@ -61,6 +68,14 @@ class GardenFamily {
       localStorage.setItem(key,String((index+1)%216));
     }catch{index=Math.floor(Date.now()/1000)%216;}
     this.run.visit=index;
+    // Keep the cadence across cold starts. Two quiet visits guarantee
+    // a scene next time. Two active visits guarantee a pause.
+    const l=this.life;
+    const streak=Number.isInteger(l.streak)?clamp(l.streak,-2,2):0;
+    const show=!streak || !!l.away || streak<=-2 || (streak<2 && Math.random()<(streak>0?.36:.64));
+    l.streak=show?Math.min(2,Math.max(0,streak)+1):Math.max(-2,Math.min(0,streak)-1);
+    this.run.delay=show?0:75+Math.floor(Math.random()*91);
+    this.saveLife();
   }
   update(sky,motion,garden){
     const household=document.documentElement.dataset.household||"3,1";
@@ -159,11 +174,11 @@ class GardenFamily {
     const pitch=follow("pitch",pose.pitch||0,7);
     const crouch=follow("crouch",pose.crouch||0,9);
     const distance=smooth?Math.hypot(x-prev.x,(y-prev.y)*1.24)/scale:0;
-    const stride=kid?32:38;
-    const phase=smooth?(prev.phase+distance/stride)%1:0;
+    const stride=kid?32:37;
+    const phase=smooth?(prev.phase+Math.min(distance/stride,dt*1.92))%1:0;
     const walk=follow("walk",smooth && !pose.glide?clamp(distance/dt/22,0,1):0,14);
     const bending=["dig","build","rake","gather","roll"].includes(act);
-    const lean=follow("lean",.025+walk*.085+(pose.bend||0)+(bending?.45*beat:act==="mow"?.12:0));
+    const lean=follow("lean",.025+walk*.085+(pose.bend||0)+(bending?.48*beat:act==="mow"?.12:act==="water"?.2*beat:0));
     const liftHands=follow("liftHands",act==="photo"?19*beat:act==="tea"?16*beat:act==="throw"?22*beat:0);
     const wave=follow("wave",act==="wave" || act==="jump"?1:0);
     const cross=follow("cross",act==="angry"?1:0);
@@ -173,39 +188,52 @@ class GardenFamily {
     const kick=follow("kick",act==="kick"?1:0,17);
     const prop=holding?act:smooth && reach>.02?prev.prop:"";
     const propSide=prop && smooth && prev.prop===prop?prev.propSide:Math.sign(dir)||1;
-    const motion={id,t,x,y,inside,face,gaze,pitch,crouch,phase,walk,lean,wave,cross,reach,kick,prop,propSide,liftHands,act};
+    const axis=follow("axis",pose.axis??(distance>.01?(x-prev.x)/(distance*scale):dir),15);
+    const motion={id,t,x,y,inside,face,gaze,pitch,crouch,phase,walk,lean,wave,cross,reach,kick,prop,propSide,liftHands,act,axis};
     this.moves.set(i,motion);
     const breath=Math.sin(t*2.35+id*1.7);
     const pulse=Math.sin(phase*Math.PI*2);
-    const hips=21+walk*(1.45*pulse*pulse-.68)-lean*5+breath*.38-crouch;
+    // Work in the actor's local frame. Feet stay on the ground during
+    // stance. The swing phase clears the toe before the heel lands.
+    const facing=pose.track??face;
+    const strideAxis=axis;
+    const seat=clamp(pose.seat||0,0,1);
+    const weight=bending?beat*(1-walk):0;
+    const hips=(pose.hips??(21-lean*4-crouch-weight*2.7))+
+      walk*(1.55*pulse*pulse-.92)+breath*.29;
     c.save();c.translate(x,y);c.scale(scale,scale);
-    if(!inside)this.oval(0,0,17-jump*.19,3.8,"#15263748");
+    if(!inside && !pose.noShadow)this.oval(0,0,Math.max(5,16-jump*.19),3.2,"#15263748");
     c.translate(0,-jump);
     for(const side of [1,-1]){
       const f=(phase+(side===1?.5:0))%1,u=(f-.5)*2;
       const swing=f>.5?Math.sin(u*Math.PI):0;
       const offset=f<=.5?.25-f:-.25+.5*u-Math.sin(u*2*Math.PI)*.145;
-      let foot=mix(side*4,face*offset*stride+side*2*(1-Math.abs(face)),walk)+(side<0?kick*14*face:0);
-      const sit=pose.seat||0;
-      foot=mix(foot,face*(12+side*2),sit);
-      if(pose.pedal!=null)foot=face*(4+side*7*Math.cos(pose.pedal));
-      let lift=walk*swing*swing*7+Math.min(1,jump/15)*(side>0?4:8)+(side<0?kick*6:0);
-      if(pose.pedal!=null)lift=6-side*7*Math.sin(pose.pedal);
-      const hx=side*3,hy=-hips,fy=-3-lift;
-      const bend=Math.sqrt(Math.max(0,10.2**2-((foot-hx)**2+(fy-hy)**2)/4));
+      let foot=mix(side*(4+weight*1.6),strideAxis*offset*stride+side*2.5*(1-Math.abs(strideAxis)),walk);
+      let lift=walk*swing*swing*6+Math.min(1,jump/18)*(side>0?4:8);
+      let ankle=walk*(swing*.42-.27*Math.max(0,1-f*8))*facing;
+      if(side<0){foot+=kick*14*facing;lift+=kick*6;}
+      foot=mix(foot,facing*(12+side*2),seat);
+      const target=pose.feet?.[side>0?0:1];
+      if(target){
+        const w=target[2]??1;
+        foot=mix(foot,target[0],w);lift=mix(lift,target[1],w);
+        ankle=mix(ankle,target[3]||0,w);
+      }
+      const hx=side*(3-1.6*Math.abs(facing)),hy=-hips,fy=-3-lift;
       const length=Math.hypot(foot-hx,fy-hy)||1;
-      const knee=face*bend*.87/length;
-      const kx=mix((hx+foot)/2+(fy-hy)*knee,face*12+side*2,sit);
-      const ky=mix((hy+fy)/2-(foot-hx)*knee,hy+1,sit);
+      const knee=facing*Math.sqrt(Math.max(0,10.6**2-length*length/4))/length;
+      const kx=mix((hx+foot)/2+(fy-hy)*knee,facing*12+side*2,seat);
+      const ky=mix((hy+fy)/2-(foot-hx)*knee,hy+1,seat);
       this.stroke(side===1?"#253047":"#374860",6.5,hx,hy,kx,ky,foot,fy);
-      this.stroke(boot,5.5,foot-face,fy,foot+face*4,fy+walk*swing);
+      this.stroke(boot,5.5,foot-facing,fy-ankle,foot+facing*4,fy+4*ankle);
     }
-    const sx=face*(lean*21+cross*3),sy=-hips-18+lean*5;
-    const shoulder=7-3*Math.abs(face),sway=walk*Math.cos(phase*Math.PI*2)*9;
+    const sway=walk*Math.cos(phase*Math.PI*2)*8;
+    const sx=face*(lean*21+cross*3)+sway*(1-Math.abs(face))*.15,sy=-hips-18+lean*5;
+    const shoulder=7-3*Math.abs(face);
     const mug=prop==="tea"?liftHands/16:0;
     const arm=side=>{
       const start=sx+side*shoulder;
-      let hand=start+side*(2+sway*face),level=sy+17-walk*2;
+      let hand=start+side*(2+sway*strideAxis),level=sy+18-walk*(1+side*pulse);
       if(reach){
         hand=mix(hand,sx+face*((side>0?18:10)-mug*4),reach);
         level=mix(level,sy+(side>0?12:5)-liftHands,reach);
@@ -226,6 +254,10 @@ class GardenFamily {
         hand=mix(hand,(target[0]-x)/scale,w);
         level=mix(level,(target[1]-y+jump)/scale,w);
       }
+      // Avoid stretching arms across the scene when a prop is still
+      // out of reach, e.g. approaching the table or handing off a tool.
+      const limit=Math.min(1,23/Math.max(1,Math.hypot(hand-start,level-sy)));
+      hand=start+(hand-start)*limit;level=sy+(level-sy)*limit;
       const dx=hand-start,dy=level-sy,d=Math.hypot(dx,dy)||1;
       const turn=clamp(dx/4,-1,1);
       const bend=Math.sqrt(Math.max(0,11**2-d*d/4))*(.48+.52*Math.min(1,Math.abs(dx)/9));
@@ -246,6 +278,7 @@ class GardenFamily {
     c.rotate(look*(lean*.61+cross*.15+pitch+.033*Math.sin(t*1.65+id)));
     if(id%3===1)this.oval(-10*look,-2+walk*pulse,7,10,hair);
     this.oval(0,0,r+1,r+1,hair);
+    c.save();c.globalAlpha*=1-(pose.away||0);
     this.oval(3*look,1,r-2,r-1,skin);
     const blink=clamp(Math.abs((t+.71*id)%4.9-.11)*11,.1,1);
     for(const side of [-1,1]){
@@ -257,6 +290,7 @@ class GardenFamily {
     this.oval(-look,4,2.6,1.8,"#f59075");
     this.oval((r+1)*look,3,2,1.7,"#ffb488");
     this.stroke(hair,4,-7*look,-1-8*(1-Math.abs(look)),-6*look,-8,6*look,-10);
+    c.restore();
     if(winter){
       this.oval(-1,-8,r+1,8,coat);
       this.stroke(trim,5,-r,-5,r,-6);
@@ -266,6 +300,12 @@ class GardenFamily {
       this.stroke(trim,4,-r,-6,r+4*face,-6);
     }
     c.restore();
+    if(pose.away){
+      c.save();c.globalAlpha*=pose.away;
+      this.stroke("#384561",15,0,sy+4,0,sy+10);
+      this.stroke(trim,3,-4,sy+10,4,sy+10);
+      c.restore();
+    }
     if(cross>.03){
       c.save();c.globalAlpha*=cross;c.translate(sx,-hips-64);c.scale(cross,cross);
       this.stroke("#f44e36",3.3,-7,-4,-1,-2,0,-8,2,-2,8,-4,4,1,7,6,0,3,-4,8,-4,2,-9,2);
@@ -461,6 +501,7 @@ class GardenFamily {
     const now=new Date(),month=now.getMonth(),date=now.getDate(),year=now.getFullYear();
     const day=Math.floor(Date.UTC(year,month,date)/86400000);
     this.festive=month===11 && date>=15 || month===0 && date<=14;
+    this.afterHolidays=month===0 && date>14 || month===1;
     const winter=month<6?year-1:year;
     const key=(this.garden.key||"local").split(".garden.")[0]+".yard-v1";
     if(this.run.storage!==key){
@@ -475,6 +516,7 @@ class GardenFamily {
     const life=this.life=this.run.life;
     this.day=day;
     if(life.winter!==winter)Object.assign(life,{winter,tree:false,hill:0});
+    if(life.tree && !this.festive && !this.afterHolidays)life.tree=false;
     if(life.summer!==year)Object.assign(life,{summer:year,flowers:false,bounce:false,pool:false});
     if(this.depth<.12 && life.hill){
       life.hill=0;
@@ -497,6 +539,7 @@ class GardenFamily {
   }
   project(){
     const l=this.life;
+    if(this.afterHolidays && l.tree)return "packTree";
     if(this.festive && !l.tree)return "decorate";
     if(this.activity==="evening" || this.activity==="splash")return;
     if(this.depth>=.2 && l.snowDay!==this.day){
@@ -518,7 +561,8 @@ class GardenFamily {
     if(!job || Date.now()<job.until)return;
     delete this.life.started;
     if(job.day>=this.day-90 && job.day<=this.day && (
-      job.story==="decorate" && this.festive ||
+      job.story==="decorate" && (this.festive || this.afterHolidays) ||
+      job.story==="packTree" && this.afterHolidays ||
       ["pile","shape","sculpt"].includes(job.story) && this.depth>=.2 ||
       ["plant","water","assemble","inflate"].includes(job.story) && this.summer))
       this.finishTask(job.story,job.day);
@@ -526,7 +570,7 @@ class GardenFamily {
   }
   finishTask(story,day=this.day){
     const l=this.life;
-    if(story==="decorate")l.tree=true;
+    if(story==="decorate" || story==="packTree")l.tree=story==="decorate";
     else if(["pile","shape","sculpt"].includes(story)){
       l.snowDay=day;
       if(story==="sculpt"){
@@ -561,7 +605,7 @@ class GardenFamily {
     if(this.summer && l.flowers && this.day>l.planted)games.push("water");
     const fresh=games.filter(g=>g!==l.last);
     let task;
-    if(project && l.last!==project && (visit%2 || l.projectDay!==this.day)){
+    if(project==="packTree" || project && l.last!==project && (visit%2 || l.projectDay!==this.day)){
       task=project;
       l.projectDay=this.day;
     }
@@ -821,6 +865,59 @@ class GardenFamily {
     c.restore();
   }
   // Scenery lives in the same world coordinates as the performers.
+  // A lap goes up the steps on the left, down the chute, then across
+  // the flat foreground. Only the sliding part follows the hill profile.
+  slide(actor,elapsed){
+    const repeat=elapsed>=26.2;
+    const u=Math.max(0,elapsed-(repeat?26.2:11));
+    const step=clamp(u/.74,0,5);
+    const n=Math.floor(step),q=step-n;
+    const rise=n+yardEase((q-.14)/.8);
+    const ready=yardEase((u-3.7)/.74);
+    const sit=gestureAt(u,4.35,8.85,.75);
+    const board=gestureAt(u,3.8,9.3,.73);
+    const push=gestureAt(u,4.65,5.65,.43);
+    const brake=gestureAt(u,6.85,8.25,.44);
+    // Ease downhill under gravity, then coast and stop on the runout.
+    const slide=clamp((u-5.3)/2.54,0,1);
+    const travel=slide<.64?slide*slide/.64:1-(1-slide)**2/.36;
+    const loop=repeat?0:yardEase((u-9.75)/5.35);
+    const right=1-2*gestureAt(u,9.35,15.2,.52);
+    const x=210+11*step+9*ready+155*travel-219*loop;
+    const y=310-9.4*rise-3*ready+(this.hill(x)-262)*gestureAt(u,5.2,9.7,.3)
+      +50*yardEase((u-9.4)/.3)+15*Math.sin(Math.PI*loop);
+    const slope=Math.atan((this.hill(x+6)-this.hill(x-6))/12)*sit;
+    const pose={glide:step<5 || board>.15,axis:right,seat:sit,
+      hips:21-13*sit-2*Math.sin(Math.PI*q),pitch:.33*(1-ready)+.16*brake,
+      bend:.19*(1-ready)+.34*push-.2*sit+.41*brake,
+      disc:{flat:board,angle:slope}};
+    if(step<5){
+      // The trailing foot pushes off while the other clears the next tread.
+      pose.feet=[1,-1].map(side=>{
+        const lifts=(n%2?1:-1)===side;
+        const across=lifts?yardEase(q):0;
+        const ahead=lifts?2*across-1:0;
+        return [11*(ahead-q),9.4*(ahead+n-rise)+1.4+(lifts?5*Math.sin(Math.PI*q):0),1];
+      });
+    }else if(sit){
+      pose.feet=[1,-1].map(side=>[16+side*2,4+side-3*brake-14*Math.sin(slope),sit,.16*brake]);
+    }
+    Object.assign(actor,{x,y,face:right,gesture:sit?"ride":"climb",jump:0,pose});
+  }
+  saucer(p,size){
+    const c=this.c,{px:x,py:y,face}=p;
+    const {flat,angle}=p.pose.disc;
+    const dx=face*14*(1-flat),dy=-19+17*flat;
+    const hx=x+(dx+flat*face*6)*size,hy=y+(dy-6)*size;
+    p.pose.hand=[hx,hy];
+    p.pose.farHand=[x-9*size,y-8*size,flat];
+    c.save();c.translate(x+dx*size,y+dy*size);c.scale(size,size);
+    c.rotate(angle+(1-flat)*face*.25);
+    this.oval(0,0,6+14*flat,14-10*flat,"#ae3540");
+    this.oval(0,-2,5+15*flat,13-10*flat,"#ff6c48");
+    this.stroke("#ffe49a",1.9,-4,-4,4,-4);
+    c.restore();
+  }
   hill(x){
     const u=clamp((x-274)/126,0,1);
     return 308-46*(1-u*u*(3-2*u));
@@ -846,11 +943,19 @@ class GardenFamily {
       }
       c.restore();
     }
-    const lights=progress("decorate",l.tree);
-    if(this.festive && (lights || s==="decorate")){
-      this.stroke("#633e33",9,641,278,641,300);
+    const packing=s==="packTree";
+    const lights=packing?1-yardEase((t-9)/12):progress("decorate",l.tree);
+    if((this.festive || this.afterHolidays) && l.tree || packing || s==="decorate"){
+      const trunk=packing?1-yardEase((t-26)/.85):s==="decorate"?yardEase((t-5)/.9):1;
+      if(trunk)this.stroke("#633e33",9,641,300-22*trunk,641,300);
       for(let j=0;j<3;j++){
+        // Lift each section free, fold its branches and stack by the base.
+        const fold=packing?yardEase((t-21-j*1.73)/1.62):
+          s==="decorate"?1-yardEase((t-5.3-(2-j)*.94)/.94):0;
+        if(fold===1)continue;
         const w=23+j*7,y=203+j*22;
+        c.save();c.translate(641-23*fold,y+22+(265-y)*fold-9*Math.sin(Math.PI*fold));
+        c.rotate(-1.54*fold);c.scale(1-.9*fold,1-.42*fold);c.translate(-641,-y-22);
         c.fillStyle=["#245352","#276961","#30816b"][2-j];
         c.beginPath();c.moveTo(641,y);c.lineTo(641+w,y+44);c.quadraticCurveTo(641,y+51,641-w,y+44);c.fill();
         const count=Math.floor(lights*18)-6*(2-j);
@@ -860,6 +965,7 @@ class GardenFamily {
           this.oval(x,by,6+Math.sin(this.time*2+i*1.7),6,color+"40");
           this.oval(x,by,3,3,color);
         }
+        c.restore();
       }
       if(lights>.94){
         c.fillStyle="#ffda66";c.beginPath();
@@ -907,18 +1013,19 @@ class GardenFamily {
     if(!trip)return false;
     const {cast,kind}=trip;
     this.cast=cast;
+    const duration=outingSeconds[kind];
     let age=time-trip.start;
-    if(age>=12 && !trip.back){
+    if(age>=duration && !trip.back){
       if(!l.away){
         l.ride=kind;
         l.away={kind,ids:cast.map(a=>a.id),at:Date.now(),household:this.count+"/"+this.children};
         this.saveLife();
       }
-      const wait=Math.min(900-(age-12)/this.rate,900-(Date.now()-l.away.at)/1000);
+      const wait=Math.min(900-(age-duration)/this.rate,900-(Date.now()-l.away.at)/1000);
       if(wait>0){this.next=wait*this.rate;return true;}
       trip.back=true;trip.start=time;age=0;
     }
-    if(age>=12){
+    if(age>=duration){
       delete l.away;
       l.last="return";
       this.run.trip=null;
@@ -926,47 +1033,102 @@ class GardenFamily {
       return false;
     }
     this.time=age;
-    const c=this.c,dir=trip.back?1:-1;
-    for(const [i,actor] of cast.entries()){
-      const u=clamp((trip.back?12-age:age)-1.9*i,0,10);
-      if(u<=0 || u>=10)continue;
-      const walk=clamp(u/2.5,0,1),ride=clamp((u-2.5)/7.5,0,1);
-      const distance=373*ride*(.45+.55*ride);
-      const x=529-66*walk-distance,y=265+(39+i*14)*walk;
-      const size=(actor.kid?.8:1)*( .8+.2*walk);
-      c.save();c.globalAlpha=clamp(walk*5,0,1);
-      if(kind==="forest"){
-        this.person(i,x,y,dir,size,"hike",0,false,0,{hand:[x+dir*15,y-24*size]});
-        c.save();c.translate(x+dir*15,y-16*size);c.scale(size,size);
-        c.strokeStyle="#78402a";c.lineWidth=2;c.beginPath();c.arc(0,0,10,Math.PI,0);c.stroke();
-        if(trip.back)for(const j of [-7,1,7]){
-          this.stroke("#ffe5b1",4,j,0,j,-6);this.oval(j,-6,5,3,j===1?"#ff8b38":"#a54b20");
-        }
-        this.stroke("#bd763d",10,-7,3,7,3);this.stroke("#f5bc63",3,-11,-1,11,-1);
-        c.restore();
-      }else{
-        const mount=clamp((u-2.1)*2.5,0,1);
-        const phase=dir*distance/14;
-        c.save();c.translate(Math.min(463,x),304+i*14);c.scale(dir*size,size);
-        c.globalAlpha*=clamp(walk*2,0,1);
-        if(kind==="bike"){
-          for(const a of [-20,22]){
-            this.oval(a,-13,14,14,"#192e48");this.oval(a,-13,11,11,"#93b7c8");
-            for(let j=0;j<4;j++){
-              const b=phase+j*Math.PI/4,dx=10*Math.cos(b),dy=10*Math.sin(b);
-              this.stroke("#fff9",1,a-dx,-13-dy,a+dx,-13+dy);
+    const c=this.c,sign=trip.back?-1:1;
+    const trail=trip.trail??=this.trail();
+    // Stagger the doors and parking positions. Return in reverse order so
+    // nobody rides through a parked bicycle or through the front door.
+    const actors=cast.map((actor,i)=>{
+      const u=(trip.back?duration-age:age)-2.55*i;
+      const span=duration-2.55*(cast.length-1)-.35;
+      const hiking=kind==="forest",start=hiking?2.8:4.15;
+      const dock=i?0:72;
+      const progress=clamp((u-start)/(span-start),0,1);
+      const ramp=hiking?progress:progress<.18?progress**2/.3276:(progress-.09)/.91;
+      const distance=(trail.length-1-dock)*ramp;
+      const index=Math.min(trail.length-1,dock+distance),v=index%1;
+      const a=trail[Math.floor(index)],b=trail[Math.ceil(index)];
+      const y=a.y+(b.y-a.y)*v,scale=a.scale+(b.scale-a.scale)*v;
+      const heading=a.heading+(b.heading-a.heading)*v;
+      const ride=yardEase((u-2.85)/1.17);
+      const walk=yardEase((u-.24)/2.75);
+      const path=yardEase((u-.77)/2.25);
+      const px=529+(a.x+(b.x-a.x)*v-529)*path;
+      const py=265+16*yardEase((u-.24)/.76)+(y-281)*walk;
+      const factor=actor.kid?.81:1;
+      const near=.8+.2*walk;
+      const size=factor*scale*near;
+      const turn=heading*sign;
+      const away=trip.back?0:1-Math.abs(turn);
+      const side=turn<0?-1:1;
+      const ratio=.08+.92*Math.abs(turn);
+      const face=sign*(-.12-.88*yardEase((u-.35)/1.1))*(1-ride)+turn*ride;
+      return {actor,i,u,span,ride,hiking,px,py,size,face,away,side,ratio,
+        x:a.x+(b.x-a.x)*v,y,factor,scale,distance};
+    });
+    this.door(Math.max(...actors.map(p=>gestureAt(p.u,-.23,1.42,.51))));
+    for(const p of actors.sort((a,b)=>a.py-b.py)){
+      const {i,u,span,ride,hiking,px,py,size,face,away,side,ratio,x,y,factor,scale,distance}=p;
+      const r=factor*scale;
+      const phase=sign*distance/factor;
+      const fade=yardEase((span-u)/.65);
+      const pose={away,glide:!hiking && ride>.25,axis:face,pitch:.16*(1-ride)};
+      const ski=kind==="ski";
+      const cycle=phase*(2*Math.PI/79);
+      const stride=yardEase(distance/31);
+      const crank=phase/18;
+      const roller=kind==="bike";
+      const height=ride*(roller?6:ski?1:7);
+      const point=(dx,dy)=>[x+side*ratio*r*dx,y+r*dy,ride];
+      c.save();c.globalAlpha=fade;
+      if(!hiking){
+        c.save();c.translate(x,y);c.scale(r*side*ratio,r);
+        this.oval(0,0,35,3.8,"#162b4440");
+        if(roller){
+          for(const j of [-20,22]){
+            this.oval(j,-13,13,13,"#172a43");this.oval(j,-13,10.6,10.6,"#b5ced7");
+            for(let k=0;k<4;k++){
+              const angle=distance/factor/13+k*Math.PI/4;
+              const dx=10*Math.cos(angle),dy=10*Math.sin(angle);
+              this.stroke("#f5ffff",1,j-dx,-13-dy,j+dx,-13+dy);
             }
+            this.oval(j,-13,2,2,"#263950");
           }
-          this.stroke("#ff8045",3,-20,-13,-5,-28,4,-12,-20,-13);
-          this.stroke("#ff8045",3,-5,-28,18,-28,4,-12);
-          this.stroke("#182c40",3,22,-13,17,-37,23,-37);
-          this.stroke("#182c40",4,-11,-29,0,-29);
-        }else if(kind==="ski"){
-          for(const j of [-1,1]){
-            const a=j*7*Math.sin(phase);
-            this.stroke(j>0?"#ed6244":"#146091",3,a-30,j,a+25,j,a+31,-4);
-            this.stroke("#435773",2,a-15,-2,a+14,-33);
+          this.stroke("#ff8045",3,-20,-13,-4,-27,4,-12,-20,-13);
+          this.stroke("#ff8045",3,-4,-27,17,-28,4,-12);
+          this.stroke("#182c40",3,22,-13,16,-38,20,-38);
+          this.stroke("#182c40",4,-10,-27,1,-27);
+          const cx=6*Math.cos(crank),cy=6*Math.sin(crank);
+          this.stroke("#2a4256",2,4-cx,-12-cy,4+cx,-12+cy);
+          for(const j of [-1,1])this.stroke("#25384b",2,1+j*cx,-12+j*cy,7+j*cx,-12+j*cy);
+          pose.feet=[1,-1].map(j=>[side*ratio*(4+j*cx),6-j*cy,ride,.12*j*side*Math.cos(crank)]);
+          pose.bend=ride*(.28+.035*Math.sin(crank*2));
+          pose.hips=21+ride*(.4*Math.cos(crank*2)-.5);
+          pose.pitch=-pose.bend*.6;
+          pose.hand=point(20,-38);pose.farHand=point(17,-38);
+        }else if(ski){
+          // Alternate a planted ski with a forward glide. During each
+          // push the pole tip stays fixed on the snow behind the hand.
+          const feet=[];
+          const press=Math.sin(cycle*2-.5)*stride;
+          pose.bend=ride*(.16+.1*press);
+          pose.hips=20-1.6*press;
+          for(const j of [1,-1]){
+            const a=cycle+(j===1?0:Math.PI);
+            const reach=Math.sin(a)*stride;
+            const lift=2.3*Math.max(0,Math.cos(a))*stride;
+            const foot=12*reach;
+            this.stroke(j>0?"#e36745":"#146091",2.7,foot-24,j-lift,foot+24,j-lift,foot+30,-4-lift);
+            feet.push([side*ratio*foot,lift-j,ride,side*lift*.05]);
+            const hx=6-13*reach,hy=-34+5*reach-2*press;
+            const plant=((a/(2*Math.PI)+.25)%1+1)%1;
+            const tip=plant<.49?14-79*plant:-24.71+38.71*yardEase((plant-.49)/.51);
+            const ty=plant<.49?0:-7*Math.sin(Math.PI*(plant-.49)/.51);
+            const tx=-11+(tip+11)*stride;
+            this.stroke("#384561",1.9,tx,ty,hx,hy,hx+1,hy-3);
+            this.stroke("#eb704a",2.3,tx-2,ty-2,tx+2,ty-2);
+            pose[j>0?"farHand":"hand"]=point(hx,hy);
           }
+          pose.feet=feet;
         }else{
           this.stroke("#223a4d",14,-30,-8,6,-8);
           for(let j=0;j<6;j++){
@@ -977,21 +1139,61 @@ class GardenFamily {
           this.stroke("#243348",8,-19,-25,2,-25);
           this.stroke("#243348",3,25,-20,17,-37,12,-37);
           this.oval(33,-23,6,3,"#ffeaaa");
-          for(let j=0;j<5;j++){
-            const a=(ride*13+j*.2)%1;this.oval(-34-a*31,-6-12*a,3+3*a,3,"#fff9");
+          if(distance>1)for(let j=0;j<6;j++){
+            const a=(distance/26+j*.17)%1;this.oval(-34-a*31,-6-12*a,3+3*a,3,"#fff9");
           }
+          pose.seat=ride;pose.bend=ride*(.21+.034*Math.sin(phase*.35));
+          pose.hand=point(15,-37);pose.farHand=point(17,-37);
         }
         c.restore();
-        const ski=kind==="ski";
-        const hand=j=>[x+dir*size*(ski?14+j*7*Math.sin(phase):kind==="bike"?21:15),y-size*(ski?33:37),mount];
-        this.person(i,x,y-(ski?2:kind==="bike"?6:8)*mount*size,dir,size,kind,0,false,0,{
-          glide:!ski && mount>.5,seat:kind==="sled"?mount:0,bend:mount*(ski?.11:.26),
-          pedal:kind==="bike" && mount>.5?phase* .6:undefined,hand:hand(1),farHand:hand(-1)
-        });
+      }
+      if(u>.22 && u<span){
+        c.globalAlpha*=yardEase((u-.22)/.46);
+        if(hiking)pose.hand=[px+face*15*size,py-24*size];
+        if(trip.back)pose.away=1-yardEase((u-.3)/.95);
+        this.person(i,px,py-height*size,face,size,kind,0,false,0,pose);
+        if(hiking){
+          c.save();c.translate(px+face*15*size,py-16*size);c.scale(size,size);
+          c.rotate(Math.sin(phase/6)*.12);
+          c.strokeStyle="#78402a";c.lineWidth=2;c.beginPath();c.arc(0,0,10,Math.PI,0);c.stroke();
+          if(trip.back)for(const j of [-7,1,7]){
+            this.stroke("#ffe5b1",4,j,0,j,-6);this.oval(j,-6,5,3,j===1?"#ff8b38":"#a54b20");
+          }
+          this.stroke("#bd763d",10,-7,3,7,3);this.stroke("#f5bc63",3,-11,-1,11,-1);
+          c.restore();
+        }
       }
       c.restore();
     }
     return true;
+  }
+  // Sample the projected trail once per trip. One step through this
+  // table corresponds to one unit on the ground, even near the horizon.
+  trail(){
+    const out=[];
+    let prev,length=0;
+    const segment=(ax,ay,bx,by,cx,cy,dx,dy)=>{
+      for(let j=0;j<=640;j++){
+        const u=j/640,v=1-u;
+        const x=v**3*ax+3*v*v*u*bx+3*v*u*u*cx+u**3*dx;
+        const y=v**3*ay+3*v*v*u*by+3*v*u*u*cy+u**3*dy;
+        const tx=v*v*(bx-ax)+2*v*u*(cx-bx)+u*u*(dx-cx);
+        const ty=v*v*(by-ay)+2*v*u*(cy-by)+u*u*(dy-cy);
+        const scale=1-.81*yardEase((321-y)/80);
+        if(prev)length+=Math.hypot(x-prev.x,(y-prev.y)*1.5)/scale;
+        prev={x,y,scale,heading:tx/Math.hypot(tx,2.1*ty)};
+        while(out.length<=length)out.push(prev);
+      }
+    };
+    segment(480,319,333,331,102,326,102,282);
+    segment(102,282,102,256,172,251,224,242);
+    return out;
+  }
+  door(open){
+    if(open<=0)return;
+    const c=this.c;
+    c.fillStyle=this.lit?"#ffdb98":"#647481";c.fillRect(518,192,22*open,71);
+    this.stroke("#5e493e",2,518+22*open,193,518+22*open,262);
   }
   duration(plan){
     // Leave the last resident a few seconds to do something before returning.
@@ -1045,15 +1247,36 @@ class GardenFamily {
       plan.completed=true;
       this.finishTask(story);
     }
-    if(story==="decorate"){
-      const rise=ease(9,24),hang=busy?(.5+.5*Math.sin(elapsed*3)):0;
-      work(first,587+22*rise,1,"hang");
-      first.pose={pitch:-.32*rise,hand:[613+8*rise,284-65*rise-6*hang,hang],crouch:8*(1-rise)};
-      if(second){
-        work(second,688-11*rise,-1,"hang");
-        second.pose={hand:[657,284-52*rise,1-hang],pitch:-.22*rise};
+    if(story==="decorate" || story==="packTree"){
+      const pack=story==="packTree",rise=pack?1-ease(9,21):ease(9,24);
+      const turn=(elapsed-8)/3.45;
+      for(const [j,p] of [first,second].entries())if(p){
+        const d=j?-1:1,cycle=turn+j*.44;
+        const reach=gestureAt(cycle%1,.14,.95,.32)*pulse(9,25);
+        const load=gestureAt(cycle%1,0,.42,.18)*pulse(9,25);
+        const x=641-d*(51-26*rise);
+        work(p,x,d,"hang");
+        p.y=298;
+        const raise=rise*reach;
+        p.pose={pitch:.3*load-.41*raise,bend:.39*load+.22*reach,
+          crouch:9*load+6*(1-rise)*reach,hand:[x+d*19,280-46*rise,reach],
+          farHand:[x+d*12,282,load]};
+        if(pack && t>=20.5){
+          const join=ease(20.5,21.5),bend=join-ease(26.5,28);
+          p.x+=d*join*16;
+          const fold=clamp((t-21)/1.73,0,3);
+          const pull=Math.sin(Math.PI*(fold%1));
+          p.pose={pitch:.25*bend,bend:(.37+.2*pull)*bend,crouch:7*bend,
+            hand:[p.x+d*16,251+31*ease(21,26)-9*pull,bend]};
+        }
+        if(!j && pack)p.pose.bundle=ease(22,26.8);
       }
       if(third)work(third,506+36*ease(10,15),1,t<23?"basket":"wave");
+      equipment(()=>{
+        this.stroke("#824632",13,566,298,589,298);
+        this.stroke("#e5a667",5,562,291,593,291);
+        for(let i=0;i<Math.ceil((1-rise)*4);i++)this.oval(566+i*7,289,3,3,i%2?"#ed7865":"#ffdc76");
+      });
     }else if(story==="pile" || story==="shape" || story==="plant" || story==="assemble" || story==="inflate"){
       const x={pile:304,shape:304,plant:384,assemble:276,inflate:592}[story];
       const width={pile:81,shape:81,plant:37,assemble:55,inflate:62}[story];
@@ -1073,25 +1296,28 @@ class GardenFamily {
       if(actor!==first)work(first,story==="swim"?481:450,story==="swim"?1:-1,"photo",pulse(12,16)+pulse(21,26));
       if(second)work(second,story==="swim"?685:548,-1,"wave");
       if(story==="bounce"){
-        const jump=Math.max(0,Math.sin(elapsed*3.65));
+        const age=Math.max(0,elapsed-11);
+        const u=(age/1.26)%1;
+        const lift=clamp((u-.22)/.78,0,1);
+        const spring=age>0 && u<.22?Math.sin(Math.PI*u/.22):0;
+        const flight=4*lift*(1-lift);
+        const high=wave*(37+8*Math.sin(.93*age));
         work(actor,276,1,"jump");
-        actor.y=289;actor.jump=(jump*jump*.35+.65*jump)*47*wave;
-        actor.pose={glide:true,crouch:Math.max(0,-Math.sin(elapsed*3.65))*8*wave};
+        actor.y=289+spring*3;actor.jump=flight*high;
+        const arms=wave*yardEase((u-.07)/.32)*(1-yardEase((u-.69)/.31));
+        actor.pose={glide:true,crouch:spring*9*wave,bend:.28*spring,pitch:-.15*arms,
+          hand:[257,263-25*arms-flight*high],farHand:[294,263-25*arms-flight*high]};
       }else if(story==="slide"){
-        const u=(t-10)/10;
-        const phase=u<0?0:u>=2?1:u%1;
-        const down=clamp(phase/.37,0,1),back=clamp((phase-.44)/.56,0,1);
-        const x=274+132*(down*down-back);
-        const sit=gestureAt(phase,.005,.48,.06);
-        work(actor,x,back>0?-1:1,sit?"ride":"climb");
-        actor.y=this.hill(x)-3;
-        actor.pose={glide:sit>.2,seat:sit,crouch:7*sit,bend:-.15*sit};
-        if(sit>.05)this.stroke("#e45c3d",5,x-14,actor.y,x+18,actor.y,x+22,actor.y-5);
+        this.slide(actor,elapsed);
+        if(actor!==first)work(first,478,-1,"photo",pulse(12,17)+pulse(23,28));
       }else{
-        const x=592+30*Math.sin(elapsed*1.3)*wave;
-        work(actor,x,Math.cos(elapsed*1.3)>0?1:-1,"splash");
+        const stroke=elapsed*3.2;
+        const x=592+30*Math.sin(elapsed*.75)*wave;
+        work(actor,x,Math.cos(elapsed*.75)>0?1:-1,"splash");
         actor.y=313;
-        actor.pose={glide:true,crouch:7*beat,hand:[x+19,286-25*beat],farHand:[x-19,261+25*beat]};
+        actor.pose={glide:true,crouch:5+2.7*Math.sin(stroke),pitch:.15*Math.cos(stroke),
+          hand:[x+14+6*Math.cos(stroke),276-13*Math.sin(stroke)],
+          farHand:[x-14+6*Math.cos(stroke),276+13*Math.sin(stroke)]};
         foreground=()=>{
           c.beginPath();c.ellipse(592,292,61,11,0,0,Math.PI);c.fillStyle="#41c9ee";c.fill();
           this.stroke("#77dbe8",12,538,304,561,309,621,309,646,304);
@@ -1271,7 +1497,13 @@ class GardenFamily {
       if(busy){
         const u=clamp((f-1.1)/1.35,0,1);
         const from=sender.x+sender.face*21,to=receiver.x+receiver.face*20;
+        const aim=gestureAt(f,.1,1.52,.38);
+        const catchBall=gestureAt(f,1.93,3.35,.48);
+        sender.pose={bend:.26*aim,crouch:3*aim,pitch:-.24*aim};
+        receiver.pose={bend:.29*catchBall,crouch:6*catchBall,pitch:.16*catchBall};
         if(snowy){
+          sender.pose.hand=[from,sender.y-48,aim];
+          receiver.pose.hand=[to,receiver.y-35,catchBall];
           sender.gesture=f<1.1?"throw":"wave";
           sender.beat=ease(t-f+.36,t-f+1.1);
           receiver.gesture=f<2.45?"wave":"gather";
@@ -1362,7 +1594,8 @@ class GardenFamily {
       if(!actor)continue;
       let {x:goal,y,gesture,face,jump,beat:rhythm,pose}=crew[i];
       const start=[1,3.2,5.2,7.3,9.3,11.3][i];
-      const duration=clamp(Math.abs(goal-529)/46+1.3,2.1,5.2);
+      const length=Math.hypot(goal-529,(y-265)*1.32);
+      const duration=clamp(length/(actor.kid?60:56)+.83,2.15,5.8);
       const leave=story==="dinner"?(i?33:36):group===1?33:[34,36.3,32,30,28,26][i];
       const end=Math.max(start+duration+1,seconds-46+leave);
       const travelTime=at=>clamp((elapsed-at)/duration,0,1);
@@ -1372,26 +1605,34 @@ class GardenFamily {
       const out=travel(travelTime(start)),back=travel(travelTime(end));
       const fraction=out-back;
       const strolling=out<1 || back>0;
-      const path=clamp((fraction-.1)/.9,0,1);
+      const path=clamp((fraction-.09)/.91,0,1);
+      const turn=yardEase(path/.23);
+      const threshold=yardEase(fraction/.24);
       const step=clamp(fraction/.22,0,1);
-      const px=529+(goal-529)*path;
+      const px=529+(goal-529)*path*(.64+.36*turn);
       const around=(story==="dinner" || story==="grill") && !i;
-      const py=265+16*step*step*(3-2*step)+(y-281)*path+Math.sin(path*Math.PI)*(around?22:6);
+      const skirt=story==="slide" && goal<300?34:around?22:6;
+      const py=265+16*threshold+(y-281)*path+Math.sin(path*Math.PI)*skirt;
+      const disc=pose?.disc,bundle=pose?.bundle;
       if(strolling){
-        face=(goal<529?-1:1)*(back>0?-1:1);
+        const sign=(goal<529?-1:1)*(back>0?-1:1);
+        face=sign*(.1+.9*turn);
         gesture="";
-        pose={pitch:.22*(1-step)};
+        pose={pitch:.26*(1-step),away:back>0?1-turn:0,disc,bundle,
+          axis:sign*turn,gaze:sign*yardEase(path/.13)};
       }else if(elapsed<7.5 || elapsed>end-.5)gesture=actor.kid?"wave":"";
       if(strolling || t<8)jump=0;
+      if(!strolling && actor.kid && gesture==="skip"){
+        // The feet land before the next rope pass.
+        const load=Math.max(0,-Math.sin((elapsed-i)*4));
+        pose={...pose,crouch:load*4.5,bend:.14*load};
+      }
       const door=gestureAt(elapsed,start-.65,end+duration+.42,.8);
       if(elapsed<start && i<3)this.room(i,elapsed-start+[.91,2,2.6][i],visit,true);
       poses.push({i,px,py,face,gesture,fraction,door,actor,jump,rhythm,pose});
     }
     const aperture=Math.max(...poses.map(p=>Math.max(0,p.door-Math.min(1,p.fraction*3))));
-    if(aperture>0){
-      this.c.fillStyle=this.lit?"#ffdb98":"#647481";
-      this.c.fillRect(518,192,22*aperture,71);
-    }
+    this.door(aperture);
     for(const p of poses.sort((a,b)=>a.py-b.py)){
       if(!p.fraction)continue;
       this.c.save();
@@ -1400,6 +1641,19 @@ class GardenFamily {
       const size=(p.actor.kid?.83:p.i===0?1.11:1.04)*(.78+.22*p.fraction);
       if(p.fraction<.1){
         this.c.beginPath();this.c.rect(516-p.fraction*110,182,26+p.fraction*220,156);this.c.clip();
+      }
+      if(p.pose?.disc)this.saucer(p,size);
+      if(p.pose?.bundle){
+        const lift=ease(26,28),d=p.face;
+        const x=p.px+d*18*size,y=p.py-9-24*size*lift;
+        p.pose.hand=[x,y+3,p.pose.bundle];
+        p.pose.farHand=[x-6*d,y,p.pose.bundle];
+        const c=this.c;
+        c.save();c.translate(x,y);c.scale(size*(d<0?-1:1),size*p.pose.bundle);
+        this.stroke("#264e40",11,-16,0,16,0);
+        for(let i=-2;i<3;i++)this.stroke("#31725a",5,5*i-7,-7,5*i,0,5*i-7,7);
+        this.stroke("#e3be80",3,5,-7,5,7);
+        c.restore();
       }
       const lamp=story==="lantern" && !p.i;
       const hx=p.px-16*size+1.6*Math.sin(t*5),hy=p.py-33*size;
@@ -1430,8 +1684,8 @@ class GardenFamily {
   }
   draw(t,offset=0,still=false){
     const c=this.c;
-    c.setTransform(2,0,0,2,-320,-292);
-    c.clearRect(160,146,560,192);
+    c.setTransform(2,0,0,2,0,-292);
+    c.clearRect(0,146,720,192);
     c.lineJoin="round";c.lineCap="round";
     this.time=t;
     this.next=0;

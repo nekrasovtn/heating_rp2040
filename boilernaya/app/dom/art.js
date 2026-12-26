@@ -341,6 +341,8 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <rect x="559" y="198" width="8" height="14" rx="1" fill="#273338"/>
     </g>
     ${frontGarden(depth,pool,season,night,grassColor)}
+    <path d="M470 333C295 338 90 336 90 282C90 250 172 248 224 240L224 244C176 254 114 259 114 282C114 313 343 314 470 305Z"
+      fill="${depth>.12?"#93aec5":night?"#958277":"#d3b797"}" opacity=".53"/>
     ${pine(251,286,2.48,"#213938")}
     ${weather==="fog"?'<rect width="720" height="338" fill="#dbe4ed" opacity=".36"/>':""}
     <rect width="720" height="338" fill="url(#haze)"/>
@@ -374,7 +376,7 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
     </g>
     ${pine(716,303,3.5,"#193439")}
     ${wet?`<g class="drops ${snow?"snow":""}" stroke="#fff9" stroke-linecap="round" stroke-width="${snow?5:2}">${Array.from({length:65},(_,i)=>`<path d="M${i*59%720} ${i*83%420-70}${snow?"v1":"l-4 12"}"/>`).join("")}</g>`:""}
-  </svg><div class="family-film" aria-hidden="true"><canvas width="1120" height="384"></canvas></div>`;
+  </svg><div class="family-film" aria-hidden="true"><canvas width="1440" height="384"></canvas></div>`;
 }
 
 window.boilernayaSplash=()=>{
