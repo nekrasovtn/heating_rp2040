@@ -135,3 +135,37 @@ class MesaTest(unittest.TestCase):
                         invocation=Mock(side_effect=['a'*32, 'b'*32])):
             with self.assertRaises(ValueError):
                 mesa['status']()
+
+    def test_surface_update(self):
+        for failure in (False, True):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as d:
+                cache = Path(d)
+                shell = cache/'Main.qml'
+                shell.write_bytes(b'graphics')
+                restart = Mock()
+                wait = Mock(side_effect=ValueError('failed') if failure else None)
+                with patch.dict(mesa, CACHE=cache, trusted_directory=lambda folder:True,
+                                GRAPHICS_QML=hashlib.sha256(b'graphics').hexdigest(),
+                                active=lambda name:False, invocation=lambda:'a'*32,
+                                restart=restart, wait_ready=wait, status=Mock(), TEMP=cache/'unit'):
+                    if failure:
+                        with self.assertRaises(ValueError):
+                            mesa['update_surface']()
+                        self.assertEqual(shell.read_bytes(),b'graphics')
+                        self.assertEqual(restart.call_count,2)
+                    else:
+                        mesa['update_surface']()
+                        self.assertEqual(shell.read_bytes(),(ROOT/'app/Main.qml').read_bytes())
+                        self.assertEqual(shell.stat().st_mode & 0o777, 0o644)
+                        mesa['update_surface']()
+                        restart.assert_called_once()
+                    wait.assert_called_once_with('a'*32)
+
+    def test_surface_rejects_unknown_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            shell = Path(d)/'Main.qml'
+            shell.write_bytes(b'customized')
+            with patch.dict(mesa,CACHE=Path(d),trusted_directory=lambda folder:True):
+                with self.assertRaises(ValueError):
+                    mesa['update_surface']()
+            self.assertEqual(shell.read_bytes(),b'customized')

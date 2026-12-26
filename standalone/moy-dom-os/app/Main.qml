@@ -17,12 +17,19 @@ Window {
     }
     WebEngineView {
         id: view
-        anchors.fill: parent
+        // Preserve the Android layout in CSS pixels. Let the Qt scene graph
+        // sample the smaller WebEngine texture directly, without an extra layer.
+        readonly property real layoutZoom: Math.max(.85,Math.min(3,
+            Math.max(screen.width,screen.height)/1152, Math.min(screen.width,screen.height)/720))
+        transformOrigin: Item.TopLeft
+        scale: Math.max(1,layoutZoom)
+        width: Math.ceil(screen.width/scale)
+        height: Math.ceil(screen.height/scale)
         profile: osProfile
         visible: screen.ready
         focus: screen.ready
         backgroundColor: screen.color
-        zoomFactor: Math.max(.85,Math.min(3, Math.max(width,height)/1152, Math.min(width,height)/720))
+        zoomFactor: layoutZoom/scale
         settings.javascriptCanOpenWindows:false
         settings.localContentCanAccessFileUrls:false
         settings.fullScreenSupportEnabled:false
@@ -34,10 +41,17 @@ Window {
         onRenderProcessTerminated: (terminationStatus,exitCode) => Qt.exit(2)
         url: screen.ready?"moy://panel/boilernaya-android/index.html":"about:blank"
     }
+    readonly property string surface: "WebEngine " + view.width + "×" + view.height
+                                     + "  →  Qt " + screen.width + "×" + screen.height
+    property bool geometryReported: false
     Timer {
         interval: 3000; repeat:true; running:screen.ready
         onTriggered: view.runJavaScript("window.moyPanelCheck?.()||0", result => {
             if (result>0) {
+                if (!screen.geometryReported) {
+                    screen.geometryReported=true
+                    console.info("MoyDom " + screen.surface)
+                }
                 screen.online=true
                 osHost.healthy()
                 if(result===2 && osHost.newer()) Qt.exit(42)
@@ -82,7 +96,7 @@ Window {
             Text {
                 id: detail
                 width: parent.width
-                text: screen.driverVersion
+                text: screen.driverVersion + "\n" + screen.surface
                 font.pixelSize: badge.unit*0.82
                 color: "#ced9ee"
                 horizontalAlignment: Text.AlignHCenter

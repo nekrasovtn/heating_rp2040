@@ -32,9 +32,10 @@ SAVED = Path('/etc/systemd/system') / DROPIN
 ROOT = Path('/opt/moy-dom-os')
 PANEL = Path('/etc/moy-dom-os')
 SOURCE = Path(__file__).resolve().parents[1]
+GRAPHICS_QML = 'e73aea257081791ba7653e277e2dbb869a1fcbce6dc3329c2cea1b4530449542'
 ASSETS = {
     'bin/moy-dom': 'f625b263b9a1b6d532c645da4f570aab34314d695573685b46616b425dde8ffe',
-    'app/Main.qml': 'e73aea257081791ba7653e277e2dbb869a1fcbce6dc3329c2cea1b4530449542',
+    'app/Main.qml': 'c64d6226dc0890e2e489a68bb40bd218b117fb5d907c86303e64a3d1cc5e7126',
 }
 CACHE = ROOT / ('mesa-' + VERSION)
 LIB = 'usr/lib/aarch64-linux-gnu'
@@ -147,6 +148,9 @@ def status():
     require(active(ORIGINAL) and re.fullmatch('[a-f0-9]{32}', current), 'Панель не запущена.')
     lines = logs(current).splitlines()
     require(current == invocation(), 'Панель перезапускается.')
+    geometry = next((s for s in lines if 'MoyDom WebEngine ' in s), None)
+    if geometry:
+        print(geometry)
     native = next((s for s in lines if s.startswith('MoyDom Qt renderer:')), None)
     if native:
         print(native)
@@ -231,6 +235,44 @@ def dedicated():
     print('Автозапуск «Моего дома» включён постоянно. Возврат рабочего стола отключён.', flush=True)
 
 
+def trusted_directory(folder):
+    return not folder.is_symlink() and folder.stat().st_uid == 0 and not folder.stat().st_mode & 0o022
+
+
+def update_surface():
+    # Reuse the installed graphics layer unchanged except for its bound QML file.
+    # An already running service retains its old inode until restart.
+    require(trusted_directory(CACHE),
+            'Проверьте права каталога Mesa.')
+    path = CACHE / 'Main.qml'
+    require(not path.is_symlink() and path.is_file(), 'Нет файла оболочки.')
+    old = path.read_bytes()
+    new = (SOURCE / 'app/Main.qml').read_bytes()
+    require(hashlib.sha256(new).hexdigest() == ASSETS['app/Main.qml'], 'Проверьте выпуск Main.qml')
+    if old == new:
+        status()
+        return
+    require(hashlib.sha256(old).hexdigest() == GRAPHICS_QML, 'Неизвестная версия оболочки.')
+    require(not active(TIMER + '.timer') and not TEMP.exists(), 'Уже идёт проверка Mesa.')
+    previous = invocation()
+    print('Обновляю отрисовку WebEngine. Сохраняю драйвер и настройки HDMI.', flush=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+        stage = Path(folder) / 'Main.qml'
+        backup = Path(folder) / 'original'
+        stage.write_bytes(new)
+        stage.chmod(0o644)
+        os.link(path, backup)
+        try:
+            stage.replace(path)
+            restart()
+            wait_ready(previous)
+        except BaseException:
+            backup.replace(path)
+            restart()
+            raise
+    status()
+
+
 def install(permanent):
     require(platform.machine() == 'aarch64' and active(ORIGINAL),
             'Требуется запущенная панель ARM64.')
@@ -243,7 +285,7 @@ def install(permanent):
         dedicated()
     require(not (PANEL / 'trial').exists(), 'Завершите установку или укажите --dedicated.')
     if SAVED.exists() and SAVED.read_text() == config():
-        status()
+        update_surface()
         return
     require(not active(TIMER + '.timer') and not any(p.exists() or p.is_symlink() for p in (TEMP, SAVED)),
             'Уже идёт проверка или имя настройки занято.')
@@ -275,7 +317,7 @@ def main():
     import fcntl
     with open('/run/moy-mesa-trial.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        require(not ROOT.is_symlink() and ROOT.stat().st_uid == 0 and not ROOT.stat().st_mode & 0o022,
+        require(trusted_directory(ROOT),
                 'Небезопасный каталог панели.')
         if args.action == 'install':
             install(args.dedicated)
