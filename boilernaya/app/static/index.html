@@ -164,11 +164,11 @@ details summary{cursor:pointer;font-weight:600;margin:6px 0}
 .fsteps li{display:flex;gap:10px;align-items:flex-start}.fsteps .n{width:24px;height:24px;border-radius:50%;background:var(--chip);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
 .fsteps li.done .n{background:var(--ok);color:#fff}.fsteps li.cur .n{background:var(--accent);color:#fff}
 a.btn{display:inline-block;text-decoration:none;border-radius:10px;padding:9px 16px;background:var(--accent);color:#fff;font-weight:600}
-.connect-pair{display:grid;grid-template-columns:minmax(180px,220px) 1fr;gap:18px;align-items:center;margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--chip)}
+.connect-pair{display:grid;grid-template-columns:minmax(200px,290px) minmax(0,1fr);gap:18px;align-items:center;margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--chip)}
 .connect-qr{background:#fff;border-radius:10px;padding:10px;display:grid;place-items:center;min-height:180px}
-.connect-qr svg{display:block;width:100%;height:auto;max-width:200px;image-rendering:pixelated}
+.connect-qr svg{display:block;width:100%;height:auto;max-width:270px;shape-rendering:crispEdges;image-rendering:pixelated}
 .connect-url{display:block;margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font-size:13px;line-height:1.45;overflow-wrap:anywhere;user-select:all}
-@media (max-width:600px){.connect-pair{grid-template-columns:1fr}.connect-qr{justify-self:center;width:220px}}
+@media (max-width:600px){.connect-pair{grid-template-columns:1fr}.connect-qr{justify-self:center;width:min(290px,100%)}}
 button:disabled{opacity:.6;cursor:default}
 .role{border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}.role.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 .role .rh{display:flex;gap:12px;align-items:center;cursor:pointer}.role .ri{font-size:24px}.role .rh b{font-size:15px}.role .rh small{display:block;color:var(--muted);font-size:12.5px}

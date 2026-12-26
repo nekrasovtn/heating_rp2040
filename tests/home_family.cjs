@@ -84,10 +84,46 @@ const path = require("node:path");
     await shoot("thaw");
     await scene("shovel","snowy",-2,.96);
     assert.ok(await page.locator(".banks g[transform]").count()>=5);
-    await page.evaluate(()=>dom.family.draw(25));
+    // One project stage per day even across foreground events.
+    const visit=(index,seconds)=>page.evaluate(([v,t])=>{
+      const f=dom.family;
+      f.begin(); f.draw(1,v); f.draw(t,v);
+      return f.plan.story;
+    },[index,seconds]);
+    assert.equal(await page.evaluate(()=>dom.family.life.started?.story || (dom.family.life.tree && "decorate")),"decorate");
+    assert.equal(await visit(1,37),"sculpt");
+    assert.ok(await page.evaluate(()=>dom.family.life.tree));
+    await shoot("tree");
     assert.ok(await page.evaluate(()=>JSON.parse(localStorage.getItem(dom.garden.key)).snowman>.9));
     await shoot("snowman");
-    assert.equal(await page.evaluate(()=>{dom.family.draw(34);return dom.family.next;}),70);
+    assert.notEqual(await visit(7,16),"pile");
+    const day=async n=>{
+      await page.clock.setFixedTime(new Date(2026,11,n,14));
+      await page.evaluate(()=>dom.render());
+    };
+    await day(22);
+    assert.equal(await visit(0,6),"pile");
+    await day(23);
+    assert.equal(await visit(1,41),"shape");
+    assert.equal(await page.evaluate(()=>dom.family.life.hill),2);
+    assert.equal(await visit(5,13),"slide");
+    await shoot("slide");
+    assert.equal(await visit(3,14),"ski");
+    assert.ok(await page.evaluate(()=>dom.family.life.away && dom.family.next>800));
+    assert.deepEqual(await page.evaluate(()=>{
+      const f=dom.family;
+      f.begin();f.draw(1);
+      const back=f.run.trip.back;
+      f.draw(14);
+      return [back,!!f.life.away];
+    }),[true,false]);
+    assert.equal(await visit(8,14),"sled");
+    assert.ok(await page.evaluate(()=>{
+      const f=dom.family;
+      f.draw(915); const back=f.run.trip.back;
+      f.draw(930);
+      return back && !f.life.away;
+    }));
     await scene("evening","clear-night",-6,.9,11,23);
     assert.deepEqual(await page.evaluate(()=>{
       const f=dom.family;
@@ -120,7 +156,8 @@ const path = require("node:path");
     await scene("rest","clear-night",-6,.9,11,23);
     assert.equal(await page.evaluate(()=>{
       const f=dom.family;
-      return !!f.frame || f.c.getImageData(0,0,750,f.canvas.height).data.some(v=>v);
+      f.moves.clear(); f.draw(1);
+      return !!f.frame || !!f.moves.size;
     }),false);
     await page.evaluate(()=>{dom.h.states["light.lamp"].state="on";});
     await scene("inside","lightning",17,0,6,23,3);
@@ -154,6 +191,18 @@ const path = require("node:path");
       f.draw(721+105);
       if(f.next!==22)throw Error("Grill did not end");
     });
+    assert.equal(await page.evaluate(()=>dom.family.life.started.story),"plant");
+    for(const [i,name] of ["water","assemble","inflate"].entries()){
+      await page.clock.setFixedTime(new Date(2026,6,22+i,14));
+      await page.evaluate(()=>dom.render());
+      assert.equal(await visit(0,45),name);
+    }
+    assert.equal(await visit(1,17),"bounce");
+    await shoot("bounce");
+    assert.equal(await visit(3,6),"bike");
+    await shoot("bike");
+    assert.equal(await visit(9,17),"swim");
+    await shoot("swim");
     await scene("splash","rainy",17,0,5);
     await shoot("puddles");
     await scene("leaves","partlycloudy",10,0,9);
@@ -186,15 +235,23 @@ const path = require("node:path");
     await page.locator('[data-ui="snow-cover"]').tap();
     await page.locator('[data-ui="set-snow"][data-level="2"]').tap();
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem(dom.garden.key)).depth),.78);
+    // Exercise the underlying cast rotation independently of travel and projects.
     const groups=await page.evaluate(()=>{
       const f=dom.family;
       const result=[];
+      f.life.hill=0;
+      f.life.tree=false;
+      f.festive=false;
+      f.life.snowDay=f.day;
       for(const size of ["0,0","1,0","2,1","3,0","3,1","5,2","12,4"]){
         document.documentElement.dataset.household=size;
         dom.render();
         const seen=new Set(),kids=new Set();
-        for(const start of [0,302,721,1080,1801,2462]){
+        for(const start of [0,302,721,1382,1801,2160,2462]){
           f.moves.clear();
+          f.life.tree=true;
+          f.life.snowDay=f.day;
+          f.festive=false;
           const active=new Set();
           for(const at of [.4,3.8,7.2,12,16,19,30,39,44]){
             f.draw(start+at);
@@ -225,6 +282,9 @@ const path = require("node:path");
         f.activity=season;
         for(let v=0;v<18;v++){
           const start=Math.floor(v/3)*1080+[0,302,721][v%3];
+          if(v%5===3)continue; // departure and return tested above
+          f.festive=false;
+          f.life.snowDay=f.day;
           f.draw(start+15);
           const plan=f.plan;
           if(plan.cast[0].kid)throw Error("Child operating equipment");
@@ -239,7 +299,7 @@ const path = require("node:path");
     });
     assert.deepEqual(stories.sizes,[1,2,3]);
     assert.equal(stories.leaders,2);
-    for(const name of ["birds","tea","photo","water","ball","snowballs","lawn","clear","rake","rain","sculpt"])
+    for(const name of ["birds","tea","photo","ball","snowballs","lawn","clear","rake","rain"])
       assert.ok(stories.names.includes(name),name);
     await page.emulateMedia({reducedMotion:"no-preference"});
     await page.evaluate(()=>{

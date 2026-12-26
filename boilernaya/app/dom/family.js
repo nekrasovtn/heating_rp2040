@@ -3,6 +3,8 @@
 // Durations include the walk out and back. Keep the longest outing well
 // inside the shortest gap (302 s) so the next start never moves.
 const outingSeconds={
+  decorate:72,pile:52,shape:57,slide:48,plant:48,assemble:64,bounce:44,
+  inflate:54,swim:60,bike:12,ski:12,sled:12,forest:12,
   clear:34,photo:36,birds:40,rain:42,tea:45,snowballs:46,ball:48,
   water:50,rake:51,sculpt:54,lantern:55,lawn:58,scope:46,grill:105,dinner:120
 };
@@ -47,7 +49,9 @@ class GardenFamily {
   }
   begin(){
     this.moves.clear();
-    this.plan=null;
+    this.plan=this.run.plan=this.run.trip=null;
+    this.calendar();
+    this.resumeTask();
     this.run.start=performance.now();
     const key="boilernaya.outing."+(this.activity==="evening"?"night":"day");
     let index=0;
@@ -94,13 +98,14 @@ class GardenFamily {
       this.depth>.12?"snow":wet || this.pool>.15?"splash":this.season===3?"leaves":
       (this.season===2 || this.season===1) && this.temp>=12 && this.pool<.06?"mow":"play";
     this.sticky=sticky;
+    this.calendar();
     const rate=this.soft?.78:1;
     if(this.run.start!=null && this.rate && this.rate!==rate){
       const now=performance.now();
       this.run.start=now-(now-this.run.start)*this.rate/rate;
     }
     this.rate=rate;
-    const next=[household,motion,this.activity,this.clear,this.grill,this.cold,this.sticky,this.lit,this.depth,garden.snowman].join("/");
+    const next=[household,this.day,this.run.storage,motion,this.activity,this.clear,this.grill,this.cold,this.sticky,this.lit,this.depth,garden.snowman].join("/");
     if(next!==this.state){
       this.state=next;
       this.schedule();
@@ -156,7 +161,7 @@ class GardenFamily {
     const distance=smooth?Math.hypot(x-prev.x,(y-prev.y)*1.24)/scale:0;
     const stride=kid?32:38;
     const phase=smooth?(prev.phase+distance/stride)%1:0;
-    const walk=follow("walk",smooth?clamp(distance/dt/22,0,1):0,14);
+    const walk=follow("walk",smooth && !pose.glide?clamp(distance/dt/22,0,1):0,14);
     const bending=["dig","build","rake","gather","roll"].includes(act);
     const lean=follow("lean",.025+walk*.085+(pose.bend||0)+(bending?.45*beat:act==="mow"?.12:0));
     const liftHands=follow("liftHands",act==="photo"?19*beat:act==="tea"?16*beat:act==="throw"?22*beat:0);
@@ -183,7 +188,9 @@ class GardenFamily {
       let foot=mix(side*4,face*offset*stride+side*2*(1-Math.abs(face)),walk)+(side<0?kick*14*face:0);
       const sit=pose.seat||0;
       foot=mix(foot,face*(12+side*2),sit);
-      const lift=walk*swing*swing*7+Math.min(1,jump/15)*(side>0?4:8)+(side<0?kick*6:0);
+      if(pose.pedal!=null)foot=face*(4+side*7*Math.cos(pose.pedal));
+      let lift=walk*swing*swing*7+Math.min(1,jump/15)*(side>0?4:8)+(side<0?kick*6:0);
+      if(pose.pedal!=null)lift=6-side*7*Math.sin(pose.pedal);
       const hx=side*3,hy=-hips,fy=-3-lift;
       const bend=Math.sqrt(Math.max(0,10.2**2-((foot-hx)**2+(fy-hy)**2)/4));
       const length=Math.hypot(foot-hx,fy-hy)||1;
@@ -448,17 +455,149 @@ class GardenFamily {
   }
   // Give each visit a stable cast and story. Returning to the card halfway
   // through an outing resumes the same scene instead of drawing a new group.
+  // Only decorative state is local to this HA profile. No actual presence,
+  // GPS data or device events are used to simulate an outing.
+  calendar(){
+    const now=new Date(),month=now.getMonth(),date=now.getDate(),year=now.getFullYear();
+    const day=Math.floor(Date.UTC(year,month,date)/86400000);
+    this.festive=month===11 && date>=15 || month===0 && date<=14;
+    const winter=month<6?year-1:year;
+    const key=(this.garden.key||"local").split(".garden.")[0]+".yard-v1";
+    if(this.run.storage!==key){
+      this.run.storage=key;
+      this.run.life={};
+      this.run.plan=this.run.trip=null;
+      try{
+        const data=JSON.parse(localStorage.getItem(key));
+        if(data && typeof data==="object" && !Array.isArray(data))this.run.life=data;
+      }catch{}
+    }
+    const life=this.life=this.run.life;
+    this.day=day;
+    if(life.winter!==winter)Object.assign(life,{winter,tree:false,hill:0});
+    if(life.summer!==year)Object.assign(life,{summer:year,flowers:false,bounce:false,pool:false});
+    if(this.depth<.12 && life.hill){
+      life.hill=0;
+      this.saveLife();
+    }
+    this.summer=this.season===2 && this.depth<.07;
+    if(this.run.trip && this.run.trip.cast.some(a=>a.id>=this.count || a.kid!==(a.id>=this.count-this.children)))
+      this.run.trip=null;
+    if(life.away && (!["bike","ski","sled","forest"].includes(life.away.kind) ||
+       life.away.household!==this.count+"/"+this.children || !Number.isFinite(life.away.at) ||
+       !Array.isArray(life.away.ids) || !life.away.ids.length || life.away.ids.length>2 ||
+       life.away.ids.some(id=>!Number.isInteger(id) || id<0 || id>=this.count))){
+      delete life.away;
+      this.run.trip=null;
+      this.saveLife();
+    }
+  }
+  saveLife(){
+    try{localStorage.setItem(this.run.storage,JSON.stringify(this.life));}catch{}
+  }
+  project(){
+    const l=this.life;
+    if(this.festive && !l.tree)return "decorate";
+    if(this.activity==="evening" || this.activity==="splash")return;
+    if(this.depth>=.2 && l.snowDay!==this.day){
+      if(!this.garden.snowman && (this.sticky || l.hill===2))return "sculpt";
+      if(!l.hill)return "pile";
+      if(l.hill===1)return "shape";
+    }
+    if(this.summer && this.temp>=12 && l.warmDay!==this.day){
+      if(!l.flowers)return "plant";
+      if(!l.watered || l.watered<l.planted)return "water";
+      if(this.children && !l.bounce)return "assemble";
+      if(this.temp>=20 && !l.pool)return "inflate";
+    }
+  }
+  // A short visit is enough to start a project. Finish it off screen
+  // on the next launch, but credit the day work actually began.
+  resumeTask(){
+    const job=this.life.started;
+    if(!job || Date.now()<job.until)return;
+    delete this.life.started;
+    if(job.day>=this.day-90 && job.day<=this.day && (
+      job.story==="decorate" && this.festive ||
+      ["pile","shape","sculpt"].includes(job.story) && this.depth>=.2 ||
+      ["plant","water","assemble","inflate"].includes(job.story) && this.summer))
+      this.finishTask(job.story,job.day);
+    else this.saveLife();
+  }
+  finishTask(story,day=this.day){
+    const l=this.life;
+    if(story==="decorate")l.tree=true;
+    else if(["pile","shape","sculpt"].includes(story)){
+      l.snowDay=day;
+      if(story==="sculpt"){
+        this.garden.snowman=this.depth;
+        saveGarden(this.garden);
+      }else l.hill=story==="shape"?2:1;
+    }else if(["plant","water","assemble","inflate"].includes(story)){
+      l.warmDay=day;
+      if(story==="plant"){l.flowers=true;l.planted=day;}
+      if(story==="water")l.watered=day;
+      if(story==="assemble")l.bounce=true;
+      if(story==="inflate")l.pool=true;
+    }else return;
+    delete l.started;
+    this.saveLife();
+  }
   outing(visit){
-    const key=[visit,this.count,this.children,this.activity,this.sticky,this.clear,this.grill].join("/");
-    if(this.plan?.key===key)return this.plan;
+    const key=[visit,this.count,this.children,this.activity,this.run.storage].join("/");
+    if(this.run.plan?.key===key)return this.plan=this.run.plan;
+    const l=this.life;
+    const plan=this.routine(visit,key);
+    const night=this.activity==="evening";
+    const snow=this.depth>=.2;
+    const project=this.project();
+    const trip=!night && this.activity!=="splash" && this.wind<9 && visit%5===3;
+    const nextTrip=snow?(l.ride==="ski"?"sled":"ski"):
+      this.season===3 || this.summer && l.ride==="bike"?"forest":this.temp>=9?"bike":null;
+    const games=[];
+    if(l.hill===2 && this.depth>=.12)games.push("slide");
+    if(this.summer && l.bounce && this.children)games.push("bounce");
+    if(this.summer && l.pool && this.temp>=20)games.push("swim");
+    if(this.summer && l.flowers && this.day>l.planted)games.push("water");
+    const fresh=games.filter(g=>g!==l.last);
+    let task;
+    if(project && l.last!==project && (visit%2 || l.projectDay!==this.day)){
+      task=project;
+      l.projectDay=this.day;
+    }
+    else if(trip && nextTrip)task=nextTrip;
+    else if(!night && this.activity!=="splash" && fresh.length && (visit%2 || !l.last || l.last==="return"))
+      task=fresh[Math.floor(visit/2)%fresh.length];
+    if(task){
+      plan.story=task;
+      plan.project=task===project;
+      plan.cast=night?plan.cast:this.residents(visit).slice(0,3);
+      if(["bike","ski","sled","forest"].includes(task)){
+        plan.cast=plan.cast.filter(Boolean).slice(0,task==="sled"?1:2);
+        plan.travel=true;
+      }
+    }else if(plan.story===l.last && this.activity!=="splash"){
+      plan.story=night?(this.clear && l.last!=="scope"?"scope":l.last==="tea"?"photo":"tea"):
+        l.last==="birds"?"photo":"birds";
+    }
+    plan.group=plan.cast.filter(Boolean).length;
+    if(plan.group===1 && ["ball","snowballs"].includes(plan.story))plan.story="tea";
+    plan.build=plan.story==="sculpt";
+    this.run.plan=this.plan=plan;
+    l.last=plan.story;
+    this.saveLife();
+    return plan;
+  }
+  routine(visit,key){
     const cast=this.residents(visit);
     // Night walks only cast adults. A single resident can stargaze alone.
     if(this.activity==="evening"){
       const n=this.count-this.children;
       const pair=Array.from({length:Math.min(2,n)},(_,i)=>({id:(visit+i)%n,kid:false}));
-      const story=pair.length===2 && visit%4===0?"dinner":
-        this.clear && visit%2===0?"scope":this.grill && visit%4===3?"grill":"lantern";
-      return this.plan={key,cast:pair,story,group:pair.length};
+      const story=[pair.length===2?"dinner":"tea","lantern",this.clear?"scope":"photo",
+        this.grill?"grill":"tea","photo",this.clear?"scope":"tea",pair.length===2?"dinner":"photo",
+        this.grill?"grill":"tea"][visit%8];
+      return {key,cast:pair,story,group:pair.length};
     }
     const mode=[0,1,2,1,2,0,2,0,1][visit%9];
     const adults=cast.filter(a=>a && !a.kid);
@@ -474,18 +613,18 @@ class GardenFamily {
     const group=cast.filter(Boolean).length;
     const snow=["shovel","snow","build"].includes(this.activity);
     const task={
-      shovel:"clear",snow:"birds",build:"sculpt",mow:"lawn",
+      shovel:"clear",snow:"birds",build:"snowballs",mow:"lawn",
       play:"birds",leaves:"rake",splash:"rain"
     }[this.activity];
     const rotation=Math.floor(visit/3);
     const games=snow?"snowballs":"ball";
     let story;
     if(this.activity==="splash")story="rain";
-    else if(group===1)story=["birds","tea",task,this.activity==="mow"?"water":"photo"][(rotation+1)%4];
+    else if(group===1)story=["birds","tea",task,"photo"][(rotation+1)%4];
     else if(mode===2)story=[games,"birds","photo",task][rotation%4];
-    else story=[task,"birds",games,this.activity==="mow"?"water":"photo",task,games][rotation%6];
+    else story=[task,"birds",games,"photo",task,games][rotation%6];
     if(this.grill && [2,5,6].includes(visit%9) && ["mow","play","leaves"].includes(this.activity))story="grill";
-    return this.plan={key,cast,story,group,build:this.sticky && !this.garden.snowman};
+    return {key,cast,story,group};
   }
   // The barrel rotates about the fork. The eyepiece is also the actor's target.
   telescope(t,angle){
@@ -681,6 +820,179 @@ class GardenFamily {
     }
     c.restore();
   }
+  // Scenery lives in the same world coordinates as the performers.
+  hill(x){
+    const u=clamp((x-274)/126,0,1);
+    return 308-46*(1-u*u*(3-2*u));
+  }
+  yardProps(plan,t=0){
+    const c=this.c,l=this.life,s=plan?.story;
+    const advance=clamp((t-8)/16,0,1);
+    const progress=(name,done)=>s===name?advance:done?1:0;
+    const hill=s==="pile"?advance:s==="shape"?1+advance:l.hill;
+    if(hill && this.depth>=.12){
+      c.save();c.translate(0,308);c.scale(1,Math.min(1,hill)*Math.min(1,this.depth/.2));c.translate(0,-308);
+      this.oval(307,308,99,8,"#52769455");
+      c.fillStyle="#a6c8e0";c.beginPath();c.moveTo(207,309);
+      c.quadraticCurveTo(235,257,269,262);
+      c.bezierCurveTo(322,262,340,307,407,307);c.lineTo(407,312);c.closePath();c.fill();
+      c.strokeStyle="#f6fcff";c.lineWidth=9;c.beginPath();c.moveTo(211,305);
+      c.quadraticCurveTo(238,260,271,262);c.bezierCurveTo(323,262,342,308,404,308);c.stroke();
+      if(hill>1){
+        c.globalAlpha=hill-1;
+        for(let i=0;i<4;i++)this.stroke("#6485a9",3,219+i*11,300-i*9,230+i*11,300-i*9);
+        this.stroke("#83d5ee",4,269,261,288,263,309,269,347,293,376,305,400,307);
+        this.stroke("#bf684c",3,264,260,264,232,281,237,264,241);
+      }
+      c.restore();
+    }
+    const lights=progress("decorate",l.tree);
+    if(this.festive && (lights || s==="decorate")){
+      this.stroke("#633e33",9,641,278,641,300);
+      for(let j=0;j<3;j++){
+        const w=23+j*7,y=203+j*22;
+        c.fillStyle=["#245352","#276961","#30816b"][2-j];
+        c.beginPath();c.moveTo(641,y);c.lineTo(641+w,y+44);c.quadraticCurveTo(641,y+51,641-w,y+44);c.fill();
+        const count=Math.floor(lights*18)-6*(2-j);
+        for(let i=0;i<Math.min(6,count);i++){
+          const x=641+(i-2.5)*w*.31,by=y+41-1.2*(i-2.5)**2;
+          const color=["#ffd472","#ff826f","#80ede3"][(i+j)%3];
+          this.oval(x,by,6+Math.sin(this.time*2+i*1.7),6,color+"40");
+          this.oval(x,by,3,3,color);
+        }
+      }
+      if(lights>.94){
+        c.fillStyle="#ffda66";c.beginPath();
+        for(let i=0;i<10;i++){
+          const a=i*Math.PI/5,r=i%2?5:12;c.lineTo(641+Math.sin(a)*r,204-Math.cos(a)*r);
+        }
+        c.fill();
+      }
+    }
+    if(!this.summer)return;
+    const plant=progress("plant",l.flowers);
+    if(plant){
+      this.oval(383,305,29,6,"#76462f");
+      c.save();c.translate(366,305);c.scale(1,plant*(l.watered?1:.65));this.flowers(0,0);c.restore();
+    }
+    const bed=progress("assemble",l.bounce && this.children);
+    if(bed){
+      this.oval(276,309,51,7,"#232e3f40");
+      for(const x of [234,255,296,318])this.stroke("#526176",4,x,309,x,309-18*bed);
+      this.oval(276,310-18*bed,52,10,"#1586ad");
+      this.oval(276,306-18*bed,52,10,"#60e4e6");
+      this.oval(276,306-18*bed,44,7,"#283653");
+    }
+    const pool=progress("inflate",l.pool);
+    if(pool){
+      this.oval(592,311,65,10,"#17395355");
+      for(let i=0;i<3;i++)this.oval(592,306-i*7*pool,61,11,["#357dc3","#6adbdc","#e7faff"][i]);
+      this.oval(592,306-14*pool,54,8,"#37bbee");
+      for(let i=0;i<4;i++){
+        const x=552+i*21+Math.sin(this.time*2+i)*4;
+        this.stroke("#bcf4ff",1.6,x,304+i%2*4-14*pool,x+9,304+i%2*4-14*pool);
+      }
+    }
+  }
+  // Departure and return share a path. Once out of view, wake only for
+  // the return. A foreground event starts the return immediately.
+  journey(time){
+    const l=this.life;
+    let trip=this.run.trip;
+    if(!trip && l.away){
+      const {kind,ids}=l.away;
+      const cast=ids.map(id=>({id,kid:id>=this.count-this.children}));
+      trip=this.run.trip={kind,cast,start:time,back:true};
+    }
+    if(!trip)return false;
+    const {cast,kind}=trip;
+    this.cast=cast;
+    let age=time-trip.start;
+    if(age>=12 && !trip.back){
+      if(!l.away){
+        l.ride=kind;
+        l.away={kind,ids:cast.map(a=>a.id),at:Date.now(),household:this.count+"/"+this.children};
+        this.saveLife();
+      }
+      const wait=Math.min(900-(age-12)/this.rate,900-(Date.now()-l.away.at)/1000);
+      if(wait>0){this.next=wait*this.rate;return true;}
+      trip.back=true;trip.start=time;age=0;
+    }
+    if(age>=12){
+      delete l.away;
+      l.last="return";
+      this.run.trip=null;
+      this.saveLife();
+      return false;
+    }
+    this.time=age;
+    const c=this.c,dir=trip.back?1:-1;
+    for(const [i,actor] of cast.entries()){
+      const u=clamp((trip.back?12-age:age)-1.9*i,0,10);
+      if(u<=0 || u>=10)continue;
+      const walk=clamp(u/2.5,0,1),ride=clamp((u-2.5)/7.5,0,1);
+      const distance=373*ride*(.45+.55*ride);
+      const x=529-66*walk-distance,y=265+(39+i*14)*walk;
+      const size=(actor.kid?.8:1)*( .8+.2*walk);
+      c.save();c.globalAlpha=clamp(walk*5,0,1);
+      if(kind==="forest"){
+        this.person(i,x,y,dir,size,"hike",0,false,0,{hand:[x+dir*15,y-24*size]});
+        c.save();c.translate(x+dir*15,y-16*size);c.scale(size,size);
+        c.strokeStyle="#78402a";c.lineWidth=2;c.beginPath();c.arc(0,0,10,Math.PI,0);c.stroke();
+        if(trip.back)for(const j of [-7,1,7]){
+          this.stroke("#ffe5b1",4,j,0,j,-6);this.oval(j,-6,5,3,j===1?"#ff8b38":"#a54b20");
+        }
+        this.stroke("#bd763d",10,-7,3,7,3);this.stroke("#f5bc63",3,-11,-1,11,-1);
+        c.restore();
+      }else{
+        const mount=clamp((u-2.1)*2.5,0,1);
+        const phase=dir*distance/14;
+        c.save();c.translate(Math.min(463,x),304+i*14);c.scale(dir*size,size);
+        c.globalAlpha*=clamp(walk*2,0,1);
+        if(kind==="bike"){
+          for(const a of [-20,22]){
+            this.oval(a,-13,14,14,"#192e48");this.oval(a,-13,11,11,"#93b7c8");
+            for(let j=0;j<4;j++){
+              const b=phase+j*Math.PI/4,dx=10*Math.cos(b),dy=10*Math.sin(b);
+              this.stroke("#fff9",1,a-dx,-13-dy,a+dx,-13+dy);
+            }
+          }
+          this.stroke("#ff8045",3,-20,-13,-5,-28,4,-12,-20,-13);
+          this.stroke("#ff8045",3,-5,-28,18,-28,4,-12);
+          this.stroke("#182c40",3,22,-13,17,-37,23,-37);
+          this.stroke("#182c40",4,-11,-29,0,-29);
+        }else if(kind==="ski"){
+          for(const j of [-1,1]){
+            const a=j*7*Math.sin(phase);
+            this.stroke(j>0?"#ed6244":"#146091",3,a-30,j,a+25,j,a+31,-4);
+            this.stroke("#435773",2,a-15,-2,a+14,-33);
+          }
+        }else{
+          this.stroke("#223a4d",14,-30,-8,6,-8);
+          for(let j=0;j<6;j++){
+            const a=-31+((j*7+distance)%42);this.stroke("#8997aa",2,a,-4,a+2,-9);
+          }
+          this.stroke("#243348",4,10,-2,40,-2,46,-7);
+          this.stroke("#ee5544",13,-31,-18,18,-18,32,-23);
+          this.stroke("#243348",8,-19,-25,2,-25);
+          this.stroke("#243348",3,25,-20,17,-37,12,-37);
+          this.oval(33,-23,6,3,"#ffeaaa");
+          for(let j=0;j<5;j++){
+            const a=(ride*13+j*.2)%1;this.oval(-34-a*31,-6-12*a,3+3*a,3,"#fff9");
+          }
+        }
+        c.restore();
+        const ski=kind==="ski";
+        const hand=j=>[x+dir*size*(ski?14+j*7*Math.sin(phase):kind==="bike"?21:15),y-size*(ski?33:37),mount];
+        this.person(i,x,y-(ski?2:kind==="bike"?6:8)*mount*size,dir,size,kind,0,false,0,{
+          glide:!ski && mount>.5,seat:kind==="sled"?mount:0,bend:mount*(ski?.11:.26),
+          pedal:kind==="bike" && mount>.5?phase* .6:undefined,hand:hand(1),farHand:hand(-1)
+        });
+      }
+      c.restore();
+    }
+    return true;
+  }
   duration(plan){
     // Leave the last resident a few seconds to do something before returning.
     return Math.max(outingSeconds[plan.story],plan.group>3?41:0);
@@ -723,7 +1035,74 @@ class GardenFamily {
       c.save();c.globalAlpha=ease(0,.8)-ease(40,44);draw();c.restore();
     };
     let foreground;
-    if(story==="dinner"){
+    this.yardProps(plan,t);
+    if(plan.project && !plan.started && t>=5 && t<24){
+      plan.started=true;
+      this.life.started={story,day:this.day,until:Date.now()+1000*(seconds-elapsed)/this.rate};
+      this.saveLife();
+    }
+    if(!plan.completed && t>=24){
+      plan.completed=true;
+      this.finishTask(story);
+    }
+    if(story==="decorate"){
+      const rise=ease(9,24),hang=busy?(.5+.5*Math.sin(elapsed*3)):0;
+      work(first,587+22*rise,1,"hang");
+      first.pose={pitch:-.32*rise,hand:[613+8*rise,284-65*rise-6*hang,hang],crouch:8*(1-rise)};
+      if(second){
+        work(second,688-11*rise,-1,"hang");
+        second.pose={hand:[657,284-52*rise,1-hang],pitch:-.22*rise};
+      }
+      if(third)work(third,506+36*ease(10,15),1,t<23?"basket":"wave");
+    }else if(story==="pile" || story==="shape" || story==="plant" || story==="assemble" || story==="inflate"){
+      const x={pile:304,shape:304,plant:384,assemble:276,inflate:592}[story];
+      const width={pile:81,shape:81,plant:37,assemble:55,inflate:62}[story];
+      const side=story==="plant" || story==="inflate"?1:-1;
+      const tool=story==="pile"?"dig":story==="shape"?"rake":"gather";
+      for(const [p,d] of [[first,side],[second,-side]])if(p){
+        const lift=p===first?beat:1-beat;
+        work(p,x-d*(width+26-10*ease(10,23)),d,t>25?"photo":tool,t>25?pulse(26,30):lift);
+        p.y=310;
+        p.pose={crouch:busy?lift*8:0,pitch:.25};
+        if(tool==="gather")p.pose.hand=[p.x+18*d,295-8*lift,pulse(10,24)];
+      }
+      if(third)work(third,story==="inflate"?440:488,side,t>24?"wave":"basket");
+    }else if(story==="bounce" || story==="slide" || story==="swim"){
+      const actor=third && playful?third:first;
+      const wave=pulse(10,30);
+      if(actor!==first)work(first,story==="swim"?481:450,story==="swim"?1:-1,"photo",pulse(12,16)+pulse(21,26));
+      if(second)work(second,story==="swim"?685:548,-1,"wave");
+      if(story==="bounce"){
+        const jump=Math.max(0,Math.sin(elapsed*3.65));
+        work(actor,276,1,"jump");
+        actor.y=289;actor.jump=(jump*jump*.35+.65*jump)*47*wave;
+        actor.pose={glide:true,crouch:Math.max(0,-Math.sin(elapsed*3.65))*8*wave};
+      }else if(story==="slide"){
+        const u=(t-10)/10;
+        const phase=u<0?0:u>=2?1:u%1;
+        const down=clamp(phase/.37,0,1),back=clamp((phase-.44)/.56,0,1);
+        const x=274+132*(down*down-back);
+        const sit=gestureAt(phase,.005,.48,.06);
+        work(actor,x,back>0?-1:1,sit?"ride":"climb");
+        actor.y=this.hill(x)-3;
+        actor.pose={glide:sit>.2,seat:sit,crouch:7*sit,bend:-.15*sit};
+        if(sit>.05)this.stroke("#e45c3d",5,x-14,actor.y,x+18,actor.y,x+22,actor.y-5);
+      }else{
+        const x=592+30*Math.sin(elapsed*1.3)*wave;
+        work(actor,x,Math.cos(elapsed*1.3)>0?1:-1,"splash");
+        actor.y=313;
+        actor.pose={glide:true,crouch:7*beat,hand:[x+19,286-25*beat],farHand:[x-19,261+25*beat]};
+        foreground=()=>{
+          c.beginPath();c.ellipse(592,292,61,11,0,0,Math.PI);c.fillStyle="#41c9ee";c.fill();
+          this.stroke("#77dbe8",12,538,304,561,309,621,309,646,304);
+          c.beginPath();c.ellipse(592,292,59,11,0,0,Math.PI);c.lineWidth=5;c.strokeStyle="#e7faff";c.stroke();
+          if(busy)for(let i=0;i<8;i++){
+            const f=(elapsed*1.6+i*.13)%1;
+            this.oval(x+(i%2?1:-1)*(12+24*f),288-82*f*(1-f),2,3,"#b6f8ff");
+          }
+        };
+      }
+    }else if(story==="dinner"){
       foreground=this.dinner(elapsed,crew,equipment);
     }else if(story==="scope"){
       // Take turns at the eyepiece. The first observer steps behind the
@@ -823,17 +1202,10 @@ class GardenFamily {
       }
     }
     if(story==="sculpt" || story==="clear"){
-      const builder=story==="sculpt"?first:second;
-      const canBuild=builder && build;
-      if(canBuild){
-        const left=builder===first;
-        work(builder,left?535:626,left?1:-1,t<24?"build":"photo",t<24?beat:pulse(25,29));
+      if(build){
+        work(first,535,1,t<24?"build":"photo",t<24?beat:pulse(25,29));
         if(t<24)this.snowman(580,310,arrive(8,24));
-        else if(!this.garden.snowman){
-          this.garden.snowman=this.depth;
-          saveGarden(this.garden);
-          this.snowman(580,310,1);
-        }
+        else this.snowman(580,310,1);
       }
       if(third && !packed){
         // Roll a snowball up to the builder, then back up for a photograph.
@@ -926,12 +1298,12 @@ class GardenFamily {
           this.stroke("#77b942",2,x-19+u*27,297-u*(1-u)*69,x-15+u*27,295-u*(1-u)*69);
         }
       }
-      const gardener=story==="water"?first:second;
+      const gardener=story==="water"?first:null;
       if(gardener){
         const base=gardener===first?324:634;
         const side=gardener===first?1:-1;
         work(gardener,base+side*32*ease(15,20),side,"water",pulse(10,15)+pulse(20,26));
-        this.flowers(base+(side>0?42:-78),305);
+
       }
       if(playful && !packed){
         // The child follows the butterfly, pausing as it settles on a flower.
@@ -1067,7 +1439,11 @@ class GardenFamily {
       const size=Math.sqrt(Math.min(1,this.depth/this.garden.snowman));
       this.snowman(580,310,1,size);
     }
-    if(still || !this.count || this.activity==="rest")return;
+    if(still || !this.count || this.activity==="rest"){this.yardProps();return;}
+    if(this.run.trip || this.life.away){
+      this.yardProps();
+      if(this.journey(t))return;
+    }
     // Three outings per 18 minutes with different breaks. During the gaps,
     // a single silhouette sometimes crosses a window. No idle animation loop.
     const cycle=t%1080;
@@ -1076,12 +1452,19 @@ class GardenFamily {
     const local=cycle-[0,302,721][index];
     const end=[302,419,359][index];
     const outside=this.activity!=="inside";
-    const plan=outside?this.outing(visit):null;
+    const plan=outside && local<=120?this.outing(visit):null;
     const duration=plan?this.duration(plan):0;
     if(local<duration){
+      if(plan.travel){
+        this.run.trip={kind:plan.story,cast:plan.cast,start:t-local};
+        this.yardProps();
+        this.journey(t);
+        return;
+      }
       this.yard(local,visit,plan);
       return;
     }
+    this.yardProps();
     const windows=[0,Math.max(duration+22,104+visit%31),221+visit%41];
     for(const [j,start] of windows.entries()){
       if(outside && !j)continue;

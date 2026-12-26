@@ -12,10 +12,6 @@ import android.view.Gravity
 import android.view.TextureView
 import android.view.WindowManager
 import android.widget.*
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -27,6 +23,22 @@ class QrActivity : Activity(), TextureView.SurfaceTextureListener {
     private val worker = Executors.newSingleThreadExecutor()
     private var camera: Camera? = null
     private var active = false
+    private val decoder = QrDecoder()
+    private var misses = 0
+    private var focusMode: String? = null
+
+    private fun focus(cam: Camera) {
+        if (camera !== cam || focusMode == null) return
+        runCatching {
+            cam.cancelAutoFocus()
+            cam.autoFocus { _, current ->
+                // Release the focus lock so continuous AF can follow changes in distance.
+                preview.postDelayed({
+                    if (current === camera) runCatching { current.cancelAutoFocus() }
+                }, 1100)
+            }
+        }
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -34,10 +46,11 @@ class QrActivity : Activity(), TextureView.SurfaceTextureListener {
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
         preview = TextureView(this)
+        preview.setOnClickListener { camera?.let { focus(it) } }
         root.addView(preview, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         preview.surfaceTextureListener = this
         hint = TextView(this).apply {
-            text = "Наведите камеру на QR-код Connect"
+            text = "Поместите QR-код в центр экрана. Нажмите для фокусировки."
             textSize = 18f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -85,8 +98,10 @@ class QrActivity : Activity(), TextureView.SurfaceTextureListener {
             val size = params.supportedPreviewSizes.minBy { kotlin.math.abs(it.width * it.height - 1280*720) }
             params.setPreviewSize(size.width,size.height)
             params.previewFormat = android.graphics.ImageFormat.NV21
-            if (Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE in params.supportedFocusModes)
-                params.focusMode = Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE
+            focusMode = listOf(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE,
+                Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO, Camera.Parameters.FOCUS_MODE_AUTO)
+                .firstOrNull { it in params.supportedFocusModes.orEmpty() }
+            focusMode?.let { params.focusMode = it }
             cam.parameters = params
             val w = if (rotation%180==0) size.width else size.height
             val h = if (rotation%180==0) size.height else size.width
@@ -94,7 +109,10 @@ class QrActivity : Activity(), TextureView.SurfaceTextureListener {
             preview.layoutParams = FrameLayout.LayoutParams((w*scale).roundToInt(),(h*scale).roundToInt(),Gravity.CENTER)
             cam.setPreviewTexture(surface)
             cam.startPreview()
-            scan(cam,size.width,size.height)
+            val actual = cam.parameters.previewSize
+            misses = 0
+            if (focusMode == Camera.Parameters.FOCUS_MODE_AUTO) focus(cam)
+            scan(cam,actual.width,actual.height)
         } catch (_:Exception) {
             stopCamera()
             hint.text = "Не удалось открыть камеру. Проверьте разрешение или введите ссылку."
@@ -106,10 +124,7 @@ class QrActivity : Activity(), TextureView.SurfaceTextureListener {
         cam.setOneShotPreviewCallback { data,_ ->
             if (cam !== camera || !active) return@setOneShotPreviewCallback
             worker.execute {
-                val raw = runCatching {
-                    val source = PlanarYUVLuminanceSource(data,w,h,0,0,w,h,false)
-                    QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text.trim()
-                }.getOrNull()
+                val raw = try { decoder.decode(data,w,h) } catch (_: RuntimeException) { null }
                 runOnUiThread {
                     if (cam !== camera || !active) return@runOnUiThread
                     if (raw != null && raw.length <= 4096 &&
@@ -119,7 +134,12 @@ class QrActivity : Activity(), TextureView.SurfaceTextureListener {
                         finish()
                     } else {
                         if (raw != null) hint.text = "Это другой QR-код. Покажите приглашение или ссылку дома Connect."
-                        preview.postDelayed({ scan(cam,w,h) },140)
+                        misses++
+                        if (misses % 18 == 0) {
+                            focus(cam)
+                            if (raw == null) hint.text = "Приблизьте код или отодвиньте телефон, чтобы были видны все четыре угла."
+                        }
+                        preview.postDelayed({ scan(cam,w,h) },85)
                     }
                 }
             }

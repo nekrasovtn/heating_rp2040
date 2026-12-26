@@ -48,6 +48,7 @@ const path = require("node:path");
     await hero.waitFor();
     assert.equal(await hero.locator(".fact-page").first().locator("button").count(),6);
     await hero.locator('.fact-pager [aria-pressed=true]').waitFor();
+    assert.equal(await hero.locator('.fact-pager').innerText(),"");
     assert.equal(await hero.locator(".drift").evaluateAll(nodes=>nodes.filter(n=>n.getAnimations().length).length),6);
     const motion=await hero.evaluate(e=>{
       const cloud=e.querySelector(".drift"),flight=cloud.flight;
@@ -175,6 +176,11 @@ const path = require("node:path");
     const tap=sel=>page.locator(sel).first().tap();
     const close=async()=>{await tap("dialog [data-ui=close]");await page.locator("dialog").waitFor({state:"hidden"});};
     await tap("[data-ui=edit]");
+    for(const size of ["large","compact","normal"]){
+      await tap(`[data-ui=house-size][data-size=${size}]`);
+      await page.locator(`.summary[data-size=${size}]`).waitFor();
+      assert.equal(await page.evaluate(()=>dom.draft.heroSize),size);
+    }
     await tap('[data-widget="switch.desk"] [data-ui=widget]');
     await page.locator("[data-prop=displayClass]").selectOption("light");
     await close();

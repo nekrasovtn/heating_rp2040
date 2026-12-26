@@ -575,8 +575,8 @@ article[data-kind=media_player]{background:radial-gradient(circle at 30% 10%,#98
 .summary{display:block;position:relative;isolation:isolate;overflow:hidden;border:0;background:#d9e3ea;backdrop-filter:none}
 /* The family canvas shares the illustration's 720 × 338 coordinate system. */
 .summary{--view:100cqi;--lift:0px;--scene:calc(var(--view) * 338 / 720);--frame:var(--scene)}
-.summary[data-size=normal]:not([data-rows="0"]){--frame:min(var(--scene),42cqi)}
-.summary[data-size=compact]{--lift:clamp(-32px,-6cqi,-14px);--frame:calc(var(--scene) + var(--lift) - 4.5cqi)}
+.summary[data-size=normal]:not([data-rows="0"]){--lift:-5cqi;--frame:calc(var(--scene) + var(--lift))}
+.summary[data-size=compact]{--lift:-9cqi;--frame:calc(var(--scene) + var(--lift))}
 .summary[data-size=large]{--view:104cqi;--lift:4cqi;--frame:calc(var(--scene) + 8cqi)}
 .summary>.sky,.summary .family-film{width:var(--view);height:var(--scene);left:calc((100cqi - var(--view)) / 2);top:var(--lift);mask-image:none}
 .summary>.sky{overflow:visible}
@@ -596,7 +596,7 @@ article[data-kind=media_player]{background:radial-gradient(circle at 30% 10%,#98
 .summary .house-open span{left:calc(-66.667% + 13px);top:6px;right:auto;z-index:2}
 .summary .hero .skycopy{padding-top:18px}
 @container(min-width:670px){
- .summary[data-size=normal]:not([data-rows="0"]){--frame:var(--scene)}
+ .summary[data-size=normal]:not([data-rows="0"]){--lift:0px;--frame:var(--scene)}
  .summary{display:grid;grid-template-columns:var(--view) minmax(0,1fr);gap:0;--view:clamp(344px,51cqi,536px)}
  .summary[data-size=compact]{--view:clamp(318px,38cqi,384px);--lift:0px;--frame:var(--scene)}
  .summary[data-size=large]{--view:clamp(360px,55cqi,674px);--lift:0px;--frame:var(--scene)}
@@ -717,11 +717,13 @@ article.full[data-kind=climate] .zone-graph .small{display:none}
 
 .summary:has(.fact-pager) .fact-page{padding-bottom:5px}
 @container(max-width:340px){.summary .hero .skycopy{padding-top:23px}.summary .hero .skycopy .big{margin:0}}
-.fact-pager{display:flex;align-items:center;justify-content:center;gap:0;align-self:center;justify-self:center;position:relative;margin:-5px auto 4px;height:20px;background:#10293baa;border-radius:20px;width:fit-content;color:#fff;padding-inline:4px 10px}
+.fact-pager{display:flex;align-items:center;justify-content:center;gap:0;align-self:center;justify-self:center;position:relative;margin:-5px auto 4px;height:20px;background:#10293baa;border-radius:20px;width:fit-content;color:#fff;padding-inline:4px}
 .fact-pager button{min-height:28px;width:30px;padding:0;background:none;color:inherit}
 .fact-pager i{height:6px;width:6px;background:#fff8;border-radius:8px;transition:width .24s}
 .fact-pager [aria-pressed=true] i{width:21px;background:white}
-.fact-pager span{font-size:11px;letter-spacing:0;margin-inline-start:5px}
+.house-sizes{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;border-radius:16px;background:var(--card);margin:8px 0 16px}
+.house-sizes button{min-width:0;padding:0 3px;border-radius:12px;background:transparent;font-size:clamp(11px,3.4cqi,14px)}
+.house-sizes [aria-pressed=true]{color:var(--accent);background:var(--solid);box-shadow:inset 0 0 0 1px currentColor}
 @container(min-width:670px){
  .summary:has(.fact-pager) .hero{grid-row:1/3}
  .summary:has(.fact-pager) .facts{align-self:center}

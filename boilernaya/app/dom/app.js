@@ -763,7 +763,12 @@ class DomApplication extends HTMLElement {
     else if(this.view==="scenes")body=this.scenes();
     else if(this.view==="settings")body=this.settings();
     else body=`${edit?`<div class="tools"><button data-ui="add">${icon("add")} Карточка</button><button data-ui="look">${icon("tune")} Вид</button>
-        <button data-ui="cancel">Отмена</button><button class="primary" data-ui="save" ${this.saving?"disabled":""}>Сохранить</button></div>`:
+        <button data-ui="cancel">Отмена</button><button class="primary" data-ui="save" ${this.saving?"disabled":""}>Сохранить</button></div>
+        ${this.view==="home" && l.hero!==false?`${this.hero()}
+          <div class="house-sizes" role="group" aria-label="Размер карточки дома">
+            ${[["compact","Компактная"],["normal","Обычная"],["large","Большая"]].map(([value,label])=>
+              `<button data-ui="house-size" data-size="${value}" aria-pressed="${(l.heroSize||"normal")===value}">${label}</button>`).join("")}
+          </div>`:""}`:
         this.view==="rooms"?"":`${l.hero===false?"":this.hero()}<nav>${roomTab(ALL,"Весь дом")}${widgets.some(w=>w.favorite)?`<button data-icon-only data-ui="favorites" aria-label="Избранное" aria-pressed="${!!this.favorites}">${icon("heart")}</button>`:""}${rooms.map(r=>roomTab(r,this.roomName(r))).join("")}</nav>`}
       <div class="grid" ${edit?"":"data-browse"} style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
       ${list.length?"":`<div class="blank"><h2>Пока нет устройств</h2><p>Выберите устройства, которые хотите видеть на экране.</p>${admin?'<button data-ui="edit">Настроить обзор</button>':""}</div>`}`;
@@ -1143,7 +1148,7 @@ class DomApplication extends HTMLElement {
       </div>${pages.length?`<div class="facts" aria-label="Показатели дома">${pages.join("")}</div>`:""}
       ${pages.length>1?`<div class="fact-pager" aria-label="Страницы датчиков">
         ${pages.map((_,i)=>`<button data-fact-page="${i}" aria-label="Показатели ${i+1} из ${pages.length}"><i></i></button>`).join("")}
-        <span>Листайте ↔</span></div>`:""}</section>`;
+        </div>`:""}</section>`;
   }
   showSummary(update=false){
     if(!update)this.showSheet("summary","Состояние дома",`${this.canEdit?'<button data-ui="facts-edit">Настроить датчики дома</button>':""}<button data-ui="snow-cover">Уточнить снег во дворе</button><div class="house-report"></div>`);
@@ -2479,7 +2484,12 @@ class DomApplication extends HTMLElement {
       }
       return compose(this,Math.min(i,steps.length-1));
     }
-    if(ui==="metrics" && this.draft){this.remember();return metricSettings(this);}
+    if(ui==="house-size" && this.draft){
+      this.remember();
+      this.draft.heroSize=button.dataset.size;
+      return this.render();
+    }
+    if((ui==="metrics" || ui==="facts-edit") && this.draft){this.remember();return metricSettings(this);}
     if(this.modal==="facts" && button.dataset.slot!=null){
       this.factSlot=+button.dataset.slot;
       this.showSheet("choose-fact","Выбор датчика",`<input type="search" data-fact-query placeholder="Поиск по названию или ID" aria-label="Поиск датчика">
