@@ -13,7 +13,7 @@ const marker=Buffer.from('if (!customElements.get("boilernaya-panel"))');
 const idx=panel.indexOf(marker); if(idx<0) throw new Error('Missing panel registration boundary');
 const views=panel.subarray(0,idx).toString().replaceAll('import.meta.url','location.href');
 const parts=[Buffer.from('(() => {'),appearance,Buffer.from('const STYLE = '+JSON.stringify(css.toString())+';'),fs.readFileSync(path.join(root,'dom','android-plant.js')),Buffer.from('(() => {'),Buffer.from(views),fs.readFileSync(path.join(root,'dom','mobile-panel.js')),Buffer.from('})();')];
-for(const n of ['art.js','family.js','equipment.js','vacuum-maps.js','vacuum.js','systems.js','devices.js','service.js','app.js']) parts.push(fs.readFileSync(path.join(root,'dom',n)));
+for(const n of ['art.js','family.js','equipment.js','vacuum-maps.js','vacuum.js','systems.js','devices.js','service.js','app.js','android-widgets.js']) parts.push(fs.readFileSync(path.join(root,'dom',n)));
 parts.push(Buffer.from('})();'));
 fs.writeFileSync(path.join(out,'house.js'),Buffer.concat(parts.map(x=>Buffer.isBuffer(x)?x:Buffer.from(x))));
 const index=fs.readFileSync(path.join(out,'index.html'),'utf8').replace('?v=__VERSION__','');

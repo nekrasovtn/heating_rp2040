@@ -1,0 +1,10 @@
+<ViewFlipper xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:inAnimation="@anim/drift_in" android:outAnimation="@anim/drift_out"
+        android:autoStart="true" android:flipInterval="2600">
+    <ImageView android:id="@+id/cloud_0" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+    <ImageView android:id="@+id/cloud_1" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+    <ImageView android:id="@+id/cloud_2" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+    <ImageView android:id="@+id/cloud_3" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+    <ImageView android:id="@+id/cloud_4" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+    <ImageView android:id="@+id/cloud_5" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
+</ViewFlipper>

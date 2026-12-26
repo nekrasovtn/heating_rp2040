@@ -1,0 +1,6 @@
+<ViewFlipper xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:inAnimation="@anim/snow_in" android:outAnimation="@anim/snow_out"
+        android:autoStart="true" android:flipInterval="5900">
+        <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/w_flakes"/>
+        <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/w_flakes"/>
+    </ViewFlipper>

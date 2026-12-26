@@ -445,6 +445,7 @@ class DomApplication extends HTMLElement {
   set model(h){
     const prev=this.h;
     this.h=h;
+    this.queueWidgets?.();
     if(this.view==="plant" && prev?.user?.id===h?.user?.id && h?.states)this.main.querySelector("dom-home-systems")?.bind(this);
     if(!prev || h?.user?.id!==prev.user?.id){
       if(prev){
@@ -507,6 +508,7 @@ class DomApplication extends HTMLElement {
           this.shared=data?.ui||{};
           this.weather=data?.weather;
           this.plantConfig=data;
+          this.queueWidgets?.();
         }
         else if(key==="entities" && Array.isArray(data?.entities)){
           this.fallback.entities=Object.fromEntries(data.entities.map(e=>[e.ei,{area_id:e.ai,device_id:e.di,platform:e.pl,hidden:e.hb,entity_category:e.ec}]));
@@ -1017,6 +1019,7 @@ class DomApplication extends HTMLElement {
         <section><h3>Тема приложения</h3><div class="display-options" role="group" aria-label="Цветовая тема">
           ${modes.map(([key,symbol,title])=>`<button data-ui="display" data-mode="${key}" aria-pressed="${mode===key}">${icon(symbol)}${title}</button>`).join("")}</div></section>
         <section class="more-extra"><div>
+          ${this.widgetGallery?'<button data-ui="widgets"><i>'+icon("home")+'</i><span>Виджеты<small>Рабочий стол Android</small></span><b>›</b></button>':""}
           <button data-ui="advanced" aria-haspopup="dialog"><i>${icon("service")}</i><span>Дополнительно<small>Жильцы, приложение и выход</small></span><b>›</b></button>
         </div></section>
       </div>`;
@@ -2573,6 +2576,8 @@ class DomApplication extends HTMLElement {
     if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
     if(nativeHome){
+      if(ui==="widgets")return this.widgetGallery?.();
+      if(ui==="pin-widget" || ui==="rear")return this.widgetAction?.(ui,button.dataset.key);
       if(ui==="advanced")return this.extraSettings();
       if(ui==="support")return this.supportSheet();
       if(ui==="kind"){

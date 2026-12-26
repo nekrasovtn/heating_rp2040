@@ -62,8 +62,17 @@ class SessionVault(private val context:Context, private val origin:String, homeI
                 val raw=msg.data?:return
                 if(raw.length>65536)return
                 if(raw.startsWith("dom-mail:")){
-                    val host=context as? HomeActivity?:return
                     val req=runCatching { org.json.JSONObject(raw.substring(9)) }.getOrNull()?:return
+                    if(req.optString("action")=="snapshot"){
+                        val ok=current!=null && runCatching { Widgets.accept(context,req.getJSONObject("data")) }.getOrDefault(false)
+                        sender.postMessage(WebMessage(org.json.JSONObject().put("ok",ok).put("id",req.optInt("id")).toString()))
+                        return
+                    }
+                    val host=context as? HomeActivity?:return
+                    if(req.optString("action")=="widgets"){
+                        sender.postMessage(WebMessage(Widgets.info(host,org.json.JSONObject()).put("id",req.optInt("id")).toString()))
+                        return
+                    }
                     fun respond(ok:Boolean){
                         if(port===pair[0])sender.postMessage(WebMessage(ConnectJob.status(host)
                             .put("ok",ok).put("id",req.optInt("id")).toString()))
@@ -92,6 +101,9 @@ class SessionVault(private val context:Context, private val origin:String, homeI
                             "permissions" -> host.startActivity(android.content.Intent(
                                 android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,host.packageName))
+                            "widgetPrefs" -> Widgets.settings(host,req.getJSONObject("data"))
+                            "pin-widget" -> check(Widgets.pin(host,req.getJSONObject("data").getString("key")))
+                            "rear" -> check(Widgets.present(host,req.getJSONObject("data").getInt("key")))
                             "status" -> Unit
                             else -> error("action")
                         }
@@ -99,14 +111,17 @@ class SessionVault(private val context:Context, private val origin:String, homeI
                     }.isSuccess)
                     return
                 }
-                if(raw.isEmpty()){ConnectJob.clear(context);NoticeJob.sync(context)}
+                if(raw.isEmpty()){Widgets.clear(context);ConnectJob.clear(context);NoticeJob.sync(context)}
                 if(runCatching{save(raw)}.isSuccess)current=prefs.getString(slot,null)
             }
         })
         val onlyMail=!prefs.getBoolean("notifications",true) ||
             (context is NoticeJob && !prefs.getBoolean("background",true))
         val fallback=if(ConnectJob.fallback(context))prefs.getLong("mailFallback",0) else 0
-        web.evaluateJavascript("window.domDirectMail=${ConnectJob.enabled(context) || !ConnectJob.wanted(context)};"+
+        val widget=if(context is HomeActivity)Widgets.destination(context.intent) else null
+        if(widget!=null && context is HomeActivity)context.intent.action=null
+        web.evaluateJavascript(Widgets.init(context)+"window.domWidgetOpen="+org.json.JSONObject.quote(widget.orEmpty())+";"+
+            "window.domDirectMail=${ConnectJob.enabled(context) || !ConnectJob.wanted(context)};"+
             "window.domOnlyConnect=$onlyMail;window.domFallbackSince=$fallback",null)
         if(context is HomeActivity && context.intent?.action==ConnectJob.OPEN){
             web.evaluateJavascript("window.domOpenSupport=true",null)

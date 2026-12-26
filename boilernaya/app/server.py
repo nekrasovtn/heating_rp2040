@@ -3617,6 +3617,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
     source.extend([b"(() => {", views.replace(b"import.meta.url", b"location.href"),
                    _dom_file("mobile-panel.js"), b"})();"])
     source.extend(_dom_file(name) for name in ("art.js", "family.js", "equipment.js", "vacuum-maps.js", "vacuum.js", "systems.js", "devices.js", "service.js", "app.js"))
+    if android:
+        source.append(_dom_file("android-widgets.js"))
     if embedded:
         source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
         with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
@@ -3626,8 +3628,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.6.27"
-ANDROID_SHA256 = "7d0cd3ec81751ca18bb98eb6bde4809290155550d4827a38be04a8042c079c66"
+ANDROID_VERSION = "0.6.28"
+ANDROID_SHA256 = "d146e9325259d00d5ba0d14a790cbce2296e9edbb550fd230d1818755ec874fa"
 
 
 @routes.get("/api/android/apk")

@@ -10,7 +10,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.27",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.28",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -29,6 +29,8 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
             channel.port1.onmessage=e=>{
               if(!e.data.startsWith("dom-mail:"))return sessionStorage.setItem("mock-vault",e.data);
               const {action,id,data}=JSON.parse(e.data.slice(9));
+              if(action==="snapshot")window.widgetSnapshot=data;
+              if(action==="pin-widget")window.pinned=data.key;
               if(action==="enable" && data.token==="read-only")enabled=true;
               if(action==="disable")enabled=false;
               if(action==="home")({ha,background}=data);
@@ -149,6 +151,11 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
           await page.waitForFunction(()=>window.noticeResult);
           assert.deepEqual(await page.evaluate(()=>window.noticeResult),expected);
         }
+        await page.evaluate(()=>{window.domNoAlerts=true;window.domWidgets=true;delete window.noticeResult;});
+        await page.addScriptTag({url:origin+"/boilernaya-android/notices.js"});
+        await page.waitForFunction(()=>window.noticeResult && window.widgetSnapshot?.cards.home);
+        assert.deepEqual(await page.evaluate(()=>window.noticeResult),[]);
+        await page.evaluate(()=>{window.domNoAlerts=false;});
         background=false;
       }
       await page.locator('[data-ui=menu]').tap();
@@ -204,6 +211,14 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         await page.locator("dialog").waitFor({state:"hidden"});
         assert.deepEqual(await page.evaluate(()=>{const app=document.querySelector("dom-application");return [app.view,!!app.draft]}),["settings",false]);
       };
+      if(origin.startsWith("https:")){
+        await tap(".more-page [data-ui=widgets]");
+        await verifySheet("widgets");
+        assert.equal(await page.locator(".wg-grid button").count(),8);
+        await tap('.wg-grid button[data-key=home]');
+        await page.waitForFunction(()=>window.pinned==="home");
+        await back();await checkMore();
+      }
       await tap("[data-ui=support]");
       await verifySheet("ask");
       await tap('[data-kind=idea]');
