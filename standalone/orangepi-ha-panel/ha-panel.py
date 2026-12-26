@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 APP = "opi-ha-panel"
 LAUNCH = '/usr/bin/python3 -I "$HOME/.local/lib/opi-ha-panel/ha-panel.py" run'
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 def require(ok, message):
@@ -216,16 +216,48 @@ def gtk_modules():
     return Gtk, Gdk, GLib, WebKit2
 
 
+def bullseye_apt(root):
+    # The security mirror still lists packages whose binaries have moved to the archive.
+    # Do not import stale mirror indexes or change the board's normal APT configuration.
+    sources = root / "panel.list"
+    lists = root / "lists"
+    lists.mkdir()
+    key = "/usr/share/keyrings/debian-archive-keyring.gpg"
+    sources.write_text(
+        f"deb [signed-by={key}] https://deb.debian.org/debian bullseye main\n"
+        f"deb [signed-by={key}] https://archive.debian.org/debian-security bullseye-security main\n",
+        encoding="ascii",
+    )
+    # APT drops privileges to _apt while fetching indexes.
+    sources.chmod(0o644)
+    lists.chmod(0o755)
+    root.chmod(0o755)
+    return ["/usr/bin/apt-get", "-o", f"Dir::Etc::sourcelist={sources}",
+            "-o", "Dir::Etc::sourceparts=-", "-o", f"Dir::State::lists={lists}/",
+            "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
+            "-o", "Acquire::Languages=none", "-o", "Acquire::Retries=2",
+            "-o", "APT::Update::Error-Mode=any"]
+
+
 def dependencies():
-    # Only use the distribution's configured, signed repositories.
-    package = "gir1.2-webkit2-4.0" if Path("/etc/debian_version").read_text().startswith("11.") else "gir1.2-webkit2-4.1"
+    bullseye = Path("/etc/debian_version").read_text().strip().split(".")[0] == "11"
+    package = "gir1.2-webkit2-4.0" if bullseye else "gir1.2-webkit2-4.1"
     packages = ["python3-gi", "gir1.2-gtk-3.0", package, "fonts-dejavu-core", "adwaita-icon-theme", "ca-certificates"]
-    if all(subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}", item],
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout == b"installed" for item in packages):
+    missing = [item for item in packages if subprocess.run(
+        ["/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}", item],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout != b"installed"]
+    if not missing:
         return
     print("Устанавливаю компоненты GTK и WebKit для панели…", flush=True)
-    subprocess.run(["/usr/bin/apt-get", "install", "-y", "--no-install-recommends", "--no-remove", *packages],
-                   check=True)
+    install = ["install", "-y", "--no-install-recommends", "--no-remove", *missing]
+    if bullseye:
+        print("Debian 11 · временные индексы Debian и архива безопасности", flush=True)
+        with tempfile.TemporaryDirectory(prefix="opi-ha-apt-", dir="/var/tmp") as tmp:
+            apt = bullseye_apt(Path(tmp))
+            subprocess.run([*apt, "update"], check=True)
+            subprocess.run([*apt, *install], check=True)
+    else:
+        subprocess.run(["/usr/bin/apt-get", *install], check=True)
 
 
 def cli():
@@ -684,7 +716,7 @@ if __name__ == "__main__":
     try:
         cli()
     except subprocess.CalledProcessError:
-        sys.exit("Не удалось установить зависимости. Выполните sudo apt-get update и повторите установку.")
+        sys.exit("Ошибка APT. Автозапуск не изменён. Проверьте строки Err: и E: выше.")
     except (ValueError, KeyError, OSError, ImportError) as error:
         print("Ошибка:", error, file=sys.stderr)
         sys.exit(1)

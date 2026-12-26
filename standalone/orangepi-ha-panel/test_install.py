@@ -5,6 +5,8 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
+import subprocess
 
 app = runpy.run_path(str(Path(__file__).with_name("ha-panel.py")))
 launch = app["LAUNCH"].encode()
@@ -22,6 +24,34 @@ class Installation(unittest.TestCase):
         self.stdout = contextlib.redirect_stdout(io.StringIO())
         self.stdout.__enter__()
         self.addCleanup(self.stdout.__exit__, None, None, None)
+
+    def test_bullseye_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = app["bullseye_apt"](root)
+            self.assertIn("Dir::Etc::sourceparts=-", args)
+            self.assertIn(f"Dir::State::lists={root}/lists/", args)
+            self.assertIn(f"Dir::Etc::sourcelist={root}/panel.list", args)
+            lines = (root / "panel.list").read_text().splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(all("[signed-by=/usr/share/keyrings/debian-archive-keyring.gpg]" in line for line in lines))
+            self.assertTrue(lines[0].endswith("https://deb.debian.org/debian bullseye main"))
+            self.assertTrue(lines[1].endswith("https://archive.debian.org/debian-security bullseye-security main"))
+
+    def test_apt_error_stops_before_install(self):
+        def fake(cmd, **kwargs):
+            if cmd[0] == "/usr/bin/dpkg-query":
+                return subprocess.CompletedProcess(cmd, 1, stdout=b"")
+            self.assertEqual(cmd[-1], "update")
+            raise subprocess.CalledProcessError(100, cmd)
+
+        tempdir = tempfile.TemporaryDirectory
+        with patch.object(Path, "read_text", return_value="11.11"), \
+                patch.object(tempfile, "TemporaryDirectory", side_effect=lambda **kw: tempdir(dir=self.files.home)), \
+                patch.object(subprocess, "run", side_effect=fake):
+            with self.assertRaises(subprocess.CalledProcessError):
+                app["dependencies"]()
+        self.assertEqual(list(self.files.home.iterdir()), [self.files.session])
 
     def test_roundtrip(self):
         f = self.files
