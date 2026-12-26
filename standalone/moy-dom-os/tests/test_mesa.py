@@ -161,6 +161,20 @@ class MesaTest(unittest.TestCase):
                         restart.assert_called_once()
                     wait.assert_called_once_with('a'*32)
 
+    @unittest.skipUnless((ROOT/'dist').is_dir(), 'Requires the two previous archives in the Git checkout')
+    def test_native_migration(self):
+        import tarfile
+        for release in ('surface','graphics'):
+            with self.subTest(release=release), tempfile.TemporaryDirectory() as d:
+                shell=Path(d)/'Main.qml'
+                with tarfile.open(ROOT/'dist'/f'moy-dom-os-alpha3-{release}.tar.xz') as archive:
+                    shell.write_bytes(archive.extractfile('moy-dom-os/app/Main.qml').read())
+                with patch.dict(mesa, CACHE=Path(d), trusted_directory=lambda folder:True,
+                                active=lambda name:False, invocation=lambda:'a'*32, TEMP=Path(d)/'unit',
+                                restart=Mock(), wait_ready=Mock(), status=Mock()):
+                    mesa['update_surface']()
+                    self.assertEqual(shell.read_bytes(),(ROOT/'app/Main.qml').read_bytes())
+
     def test_surface_rejects_unknown_file(self):
         with tempfile.TemporaryDirectory() as d:
             shell = Path(d)/'Main.qml'

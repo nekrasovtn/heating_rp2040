@@ -17,19 +17,40 @@ Window {
     }
     WebEngineView {
         id: view
-        // Preserve the Android layout in CSS pixels. Let the Qt scene graph
-        // sample the smaller WebEngine texture directly, without an extra layer.
-        readonly property real layoutZoom: Math.max(.85,Math.min(3,
-            Math.max(screen.width,screen.height)/1152, Math.min(screen.width,screen.height)/720))
-        transformOrigin: Item.TopLeft
-        scale: Math.max(1,layoutZoom)
-        width: Math.ceil(screen.width/scale)
-        height: Math.ceil(screen.height/scale)
+        anchors.fill: parent
         profile: osProfile
         visible: screen.ready
         focus: screen.ready
         backgroundColor: screen.color
-        zoomFactor: layoutZoom/scale
+        zoomFactor: Math.max(.85,Math.min(3, Math.max(width,height)/1152, Math.min(width,height)/720))
+        onLoadingChanged: function(info) {
+            if (info.status !== WebEngineView.LoadSucceededStatus ||
+                url.toString() !== "moy://panel/boilernaya-android/index.html") return
+            // Only the local dashboard. The sign-in view and the APK stay untouched.
+            runJavaScript(`(() => {
+                const host = document.querySelector("dom-application");
+                const root = host?.shadowRoot;
+                if (!root || root.getElementById("moy-native-glass")) return;
+                const sheet = document.createElement("style");
+                sheet.id = "moy-native-glass";
+                sheet.textContent = ${JSON.stringify(screen.panelStyle)};
+                root.append(sheet);
+
+                // Keep one inexpensive state throughout a fling, including gaps
+                // between scroll events on slower panels and photo backgrounds.
+                let pending;
+                function pan() {
+                    if (!pending) host.toggleAttribute("data-moy-pan", true);
+                    clearTimeout(pending);
+                    pending = setTimeout(() => {
+                        host.removeAttribute("data-moy-pan");
+                        pending = 0;
+                    }, 260);
+                }
+                for (const event of ["touchmove","scroll","wheel"])
+                    window.addEventListener(event, pan, {capture:true, passive:true});
+            })()`)
+        }
         settings.javascriptCanOpenWindows:false
         settings.localContentCanAccessFileUrls:false
         settings.fullScreenSupportEnabled:false
@@ -41,11 +62,34 @@ Window {
         onRenderProcessTerminated: (terminationStatus,exitCode) => Qt.exit(2)
         url: screen.ready?"moy://panel/boilernaya-android/index.html":"about:blank"
     }
+    // Tint the readouts over the animated sky. Keep card opacity,
+    // theme colours and motion, but avoid sampling the background for each tile.
+    readonly property string panelStyle: `
+        .native .summary :is(.fact-settings,.facts button) {
+            backdrop-filter:none!important;
+            background-image:linear-gradient(130deg,#fff8,#f5faff47);
+        }
+        .native .summary.night :is(.fact-settings,.facts button) {
+            background-image:linear-gradient(130deg,#14243888,#1b2b4147);
+        }
+        .native .summary {contain:paint;will-change:transform}
+        .native .dock {will-change:transform}
+        .native .moving .grid[data-browse]>article {animation-fill-mode:backwards}
+        :host([data-moy-pan]) .native .grid[data-browse]>article {box-shadow:none!important}
+        .native:not(.photo) .grid[data-browse]>article,
+        .native:not(.photo) .dock,
+        .native:not(.photo) .inner :is(.pl-hero,.pl-zone,.pl-trend,.pl-list,.pl-filter,.pl-split,.pl-route),
+        :host([data-moy-pan]) .native :is(.dock,.inner *),
+        :host([data-moy-pan]) .native dialog,
+        :host([data-moy-pan]) .native dialog::backdrop {
+            backdrop-filter:none!important;
+        }
+    `
     readonly property string surface: "WebEngine " + view.width + "×" + view.height
                                      + "  →  Qt " + screen.width + "×" + screen.height
     property bool geometryReported: false
     Timer {
-        interval: 3000; repeat:true; running:screen.ready
+        interval: screen.online ? 3000 : 750; repeat:true; running:screen.ready
         onTriggered: view.runJavaScript("window.moyPanelCheck?.()||0", result => {
             if (result>0) {
                 if (!screen.geometryReported) {
