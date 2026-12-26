@@ -108,6 +108,46 @@ class Installation(unittest.TestCase):
                 address(value)
 
 
+class Graphics(unittest.TestCase):
+    def test_only_known_options(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = app["Files"](Path(d))
+            original = command.replace(b"--no-first-run", b"--use-gl=egl --other-option --enable-zero-copy")
+            app["atomic"](files.backup, prefix + original)
+            flags = app["previous_graphics"](files)
+            self.assertEqual(flags, ["--use-gl=egl", "--enable-zero-copy"])
+            self.assertEqual(app["graphics_flags"]("normal", flags), [])
+            self.assertNotIn("--use-gl=egl", app["graphics_flags"]("cpu", flags))
+            self.assertIn("--disable-gpu", app["graphics_flags"]("cpu", flags))
+            self.assertIn("--use-gl=egl", app["graphics_flags"]("fast", flags))
+            self.assertNotIn("--other-option", app["graphics_flags"]("fast", ["--other-option"]))
+
+    def test_gpu_label(self):
+        gpu = {"featureStatus": {"gpu_compositing": "enabled"},
+               "auxAttributes": {"glRenderer": "Mesa llvmpipe (LLVM)"}}
+        self.assertIn("CPU", app["gpu_summary"]({"gpu": gpu}))
+        gpu["auxAttributes"]["glRenderer"] = "Mali-T720"
+        self.assertIn("GPU", app["gpu_summary"]({"gpu": gpu}))
+        self.assertIn("не определено", app["gpu_summary"]({}))
+
+    def test_optional_cached_apk(self):
+        import os
+        import zipfile
+        if not os.environ.get("TEST_PANEL_APK"):
+            self.skipTest("Укажите TEST_PANEL_APK для проверки APK")
+        apk = Path(os.environ["TEST_PANEL_APK"])
+        self.assertEqual(app["digest"](apk.read_bytes()), app["APK_HASH"])
+        with zipfile.ZipFile(apk) as z:
+            code = z.read("assets/house.js")
+        full = app["adapt"]("house.js", code, False)
+        light = app["adapt"]("house.js", code, True)
+        self.assertIn(b"syncFamily(this);", full)
+        self.assertNotIn(b"syncFamily(this);", light)
+        self.assertIn(b"this.opiLast", light)
+        for text in [light, full]:
+            subprocess.run(["node", "--check"], input=text, check=True)
+
+
 class Releases(unittest.TestCase):
     def setUp(self):
         root = Path(__file__).parent

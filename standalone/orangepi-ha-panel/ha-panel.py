@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 APP = "opi-ha-panel"
 LAUNCH = '/usr/bin/python3 -I "$HOME/.local/lib/opi-ha-panel/ha-panel.py" run'
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 
 
 def require(ok, message):
@@ -79,7 +79,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def replace_browser(source):
+def replace_browser(source, *, graphics=None):
     """Match one shell command, including continuation lines. Never evaluate shell input."""
     lines = source.decode("utf-8").splitlines(keepends=True)
     matches = []
@@ -101,6 +101,8 @@ def replace_browser(source):
         tokens = list(lexer)
         if not any(t == "--kiosk" or t.startswith("--kiosk=") for t in tokens):
             continue
+        if graphics is not None:
+            graphics.extend(t for t in tokens if t in SAFE_GRAPHICS)
         # A trailing '&' or a common log redirection is not another startup command.
         background = tokens[-1] == "&"
         if background:
@@ -354,6 +356,10 @@ button#save:active { background: #54b7af; }
     border: 1px solid rgba(152,178,210,.48); margin: 0; }
 #dock button { font-size: 24px; padding: 0; min-height: 43px; min-width: 43px;
     background: transparent; border: none; color: #d7efff; }
+#dock button#speed { font-size: 15px; padding: 0 10px; }
+#mode-title {font-weight:bold; font-size:17px;}
+#mode-hint {font-size:13px;color:#c0ccdf;}
+#chosen {background:#143f49; border-color:#70e1ce; color:#97f2df;}
 #dock button#meter { font-size: 15px; min-width: 46px; }
 #dock button#handle { min-width: 29px; font-size: 19px; }
 #dock button:active, #dock button#lit { color: #71e2ce; background: #2a4357; }
@@ -561,7 +567,130 @@ CONTROLS = r"""
 """
 
 
-def adapt(name, data):
+# Keep the normal Chromium path available on boards with a working GPU.
+PROFILES = {
+    "fast": ("Лёгкий", "Меньше эффектов, статичный дом и экономия ресурсов"),
+    "cpu": ("Без GPU", "Рисует процессор. Попробуйте при рывках и артефактах"),
+    "normal": ("Обычный", "Системные настройки Chromium и анимации версии 2.0"),
+}
+
+
+# Reuse only known video options from the old working kiosk, never shell commands.
+SAFE_GRAPHICS = frozenset({
+    "--disable-gpu", "--disable-gpu-compositing", "--disable-accelerated-2d-canvas",
+    "--use-gl=egl", "--use-gl=desktop", "--use-gl=angle", "--use-angle=gles",
+    "--enable-gpu-rasterization", "--disable-gpu-rasterization", "--enable-zero-copy",
+    "--disable-zero-copy", "--disable-dev-shm-usage",
+})
+
+
+def previous_graphics(files):
+    options = []
+    try:
+        replace_browser(files.backup.read_bytes(), graphics=options)
+    except (OSError, ValueError):
+        return []
+    return options
+
+
+def graphics_flags(profile, previous=()):
+    if profile == "normal":
+        return []
+    flags = ["--disable-smooth-scrolling", "--force-prefers-reduced-motion",
+             "--num-raster-threads=2"]
+    if profile == "cpu":
+        flags.extend(["--disable-gpu", "--disable-gpu-compositing", "--disable-accelerated-2d-canvas"])
+    elif profile == "fast":
+        flags.extend(v for v in previous if v in SAFE_GRAPHICS)
+    return flags
+
+
+def gpu_summary(info):
+    gpu = info.get("gpu") or {}
+    attrs = gpu.get("auxAttributes") or {}
+    renderer = str(attrs.get("glRenderer") or "")
+    mode = str((gpu.get("featureStatus") or {}).get("gpu_compositing", ""))
+    kind = "не определено"
+    if mode.startswith("enabled"):
+        kind = "GPU"
+    elif mode.startswith(("disabled", "unavailable")):
+        kind = "CPU"
+    # Show only a short local label. Do not retain Chromium's system report.
+    match = re.search(r"swiftshader|llvmpipe|softpipe|panfrost|mali[- ]?[a-z0-9]+|lima", renderer, re.I)
+    label = match[0] if match else renderer[:45]
+    if label.lower() == "disabled":
+        label = "без ускорения"
+    if re.search(r"swiftshader|llvmpipe|softpipe", label, re.I):
+        kind = "CPU"
+    return " · ".join(filter(None, (kind, label)))
+
+
+def board_summary():
+    notes = []
+    try:
+        mem = Path("/proc/meminfo").read_text()
+        available = int(re.search(r"MemAvailable:\s*(\d+)", mem)[1]) // 1024
+        notes.append(f"Свободно {available} МБ")
+    except (OSError, ValueError, TypeError):
+        pass
+    try:
+        temp = float(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000
+        if 0 < temp < 140:
+            notes.append(f"Датчик платы {temp:.0f} °C")
+    except (OSError, ValueError):
+        pass
+    return "   ·   ".join(notes)
+
+
+LITE_STYLE = """
+.page,.palette{--shade:none!important;--surface-blur:0px!important;--sheet-blur:0px!important}
+.page:not(.photo):before{display:none!important}
+.page.photo:before{contain:paint}
+.page :is(article,.dock,.hero,.summary,.system-face,.more-tiles button,.fact-page button){
+  box-shadow:none!important;filter:none!important}
+.page .dock{background:var(--solid)!important}
+.page .grid[data-browse]>article{contain:layout paint style}
+.page :is(.grid,.summary,.dock) *{filter:none!important;animation:none!important;transition:none!important}
+.page .summary .sky{contain:paint}
+.page .summary .sky [filter]{filter:none}
+.page .summary .family-film{display:none}
+"""
+
+
+def light_client(text):
+    # This applies to the pinned APK in memory only. Keep the saved HA layout intact.
+    changes = [
+        ('this.page.dataset.motion=ui.anim||"full";', 'this.page.dataset.motion="off";'),
+        ('if(markup.includes(\'class="sky"\'))moveSky(this);\n    syncFamily(this);', ''),
+        ('''if(change && !edit && this.ui.anim!=="off"){
+        void this.main.offsetWidth;
+        this.main.classList.add("moving");
+      }''', ''),
+        ('this.page.classList.add("in-scroll");', ''),
+        ('this.page.classList.remove("in-scroll");', ''),
+        ('this.idleTimer=setTimeout(this.scrollIdle,150);', 'this.idleTimer=setTimeout(this.scrollIdle,350);'),
+        ('</style><div class="palette">', LITE_STYLE + '</style><div class="palette">'),
+        # Fold bursts of state changes into a single render. Direct controls still render immediately.
+        ('    this.frame=requestAnimationFrame(()=>{\n      this.frame=0;',
+         '''    if(this.opiTimer)return;
+    const wait=Math.max(0,400-(performance.now()-(this.opiLast||0)));
+    if(wait>0){
+      this.opiTimer=setTimeout(()=>{this.opiTimer=0;this.refresh();},wait+1);
+      return;
+    }
+    this.frame=requestAnimationFrame(()=>{
+      this.opiLast=performance.now();
+      this.frame=0;'''),
+        ('clearTimeout(this.toastTimer);\n    clearTimeout(this.cameraTimer);',
+         'clearTimeout(this.toastTimer);\n    clearTimeout(this.opiTimer);this.opiTimer=0;\n    clearTimeout(this.cameraTimer);'),
+    ]
+    for old, new in changes:
+        require(text.count(old) == 1, "Неизвестный формат интерфейса «Мой дом»")
+        text = text.replace(old, new)
+    return text
+
+
+def adapt(name, data, light=True):
     if name not in ("house.js", "connect.js"):
         return data
     text = data.decode()
@@ -589,6 +718,8 @@ def adapt(name, data):
                             '.dock{will-change:transform}.page .summary{contain:paint}'
                             '.native .grid[data-browse]>article{box-shadow:none}'
                             '</style><div class="palette">')
+        if light:
+            text = light_client(text)
     elif name == "connect.js":
         text = text.replace("forget.onclick=logout;", '''
           forget.onclick=logout;
@@ -598,7 +729,7 @@ def adapt(name, data):
     return text.encode()
 
 
-def resources(folder):
+def resources(folder, light=True):
     cache = folder / (APK_HASH + ".apk")
     raw = cache.read_bytes() if cache.is_file() else b""
     if digest(raw) != APK_HASH:
@@ -615,7 +746,7 @@ def resources(folder):
             name = path.split("/")[1]
             kind = name.rsplit(".", 1)[-1]
             if kind in MIME and name not in ("welcome-art.js", "splash.html"):
-                assets[PREFIX + name] = (MIME[kind], adapt(name, archive.read(path)))
+                assets[PREFIX + name] = (MIME[kind], adapt(name, archive.read(path), light))
     return assets
 
 
@@ -630,17 +761,17 @@ METER = r"""
   if(document.getElementById("opi-meter"))return;
   const tag=document.createElement("button");
   tag.id="opi-meter";
-  tag.style.cssText="position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:auto;background:#111b2bee;color:white;font:600 14px sans-serif;border:0;border-radius:12px;padding:12px 16px;box-shadow:0 3px 14px #0003";
+  tag.style.cssText="position:fixed;white-space:nowrap;max-width:96vw;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:auto;background:#111b2bee;color:white;font:600 14px sans-serif;border:0;border-radius:12px;padding:12px 16px;box-shadow:0 3px 14px #0003";
   tag.textContent="Прокрутите экран в течение 12 секунд";
   document.body.appendChild(tag);
-  let frame=0,last=null,moving=0,count=0,time=0,stalls=0;
+  let frame=0,last=null,moving=0,count=0,time=0,stalls=0,maxGap=0;
   function tick(now){
     if(last!==null && now>last){
       const dt=now-last;
       time+=dt;count++;
-      if(dt>50)stalls++;
+      if(dt>50)stalls++;maxGap=Math.max(dt,maxGap);
     }
-    if(now-moving<90){
+    if(performance.now()-moving<100){
       last=now;frame=requestAnimationFrame(tick);
     }else{
       last=null;frame=0;
@@ -660,7 +791,7 @@ METER = r"""
   const timer=setTimeout(()=>{
     finish();
     tag.textContent=time<650?"Мало прокрутки, повторите замер":
-      Math.round(count*1000/time)+" FPS · пауз дольше 50 мс: "+stalls+" · "+(time/1000).toFixed(1)+" с";
+      Math.round(count*1000/time)+" FPS · паузы >50 мс "+stalls+" · макс. "+Math.round(maxGap)+" мс";
     setTimeout(()=>tag.remove(),15000);
   },12000);
 })();
@@ -669,8 +800,9 @@ METER = r"""
 
 class Kiosk:
     """One local Chromium instance. No network debugging port, input only to our tab."""
-    def __init__(self, path, rect, glib, listener):
+    def __init__(self, path, rect, glib, listener, flags):
         self.callback = listener
+        self.renderer = "Нет данных"
         self.glib = glib
         self.session = None
         self.serial = 0
@@ -701,7 +833,7 @@ class Kiosk:
                 "os.dup2(b,4,inheritable=True); os.execv(sys.argv[3],sys.argv[3:])",
                 str(read), str(send), executable, "--remote-debugging-pipe",
                 "--user-data-dir=" + str(path), "--ozone-platform=x11",
-                "--kiosk", "--noerrdialogs", "--no-first-run", "--no-default-browser-check",
+                *flags, "--kiosk", "--noerrdialogs", "--no-first-run", "--no-default-browser-check",
                 "--disable-session-crashed-bubble", "--disable-background-networking",
                 "--window-position=%d,%d" % (rect.x, rect.y),
                 "--window-size=%d,%d" % (rect.width, rect.height), "--disable-features=Translate", "about:blank"],
@@ -732,7 +864,7 @@ class Kiosk:
             return
         self.serial += 1
         msg = dict(id=self.serial, method=method, params=params or {})
-        if self.session and not method.startswith(("Target.", "Browser.")):
+        if self.session and not method.startswith(("Target.", "Browser.", "SystemInfo.")):
             msg["sessionId"] = self.session
         if done:
             self.callbacks[self.serial] = done
@@ -831,13 +963,17 @@ class Kiosk:
             self.lost()
             return
         self.call("Browser.getWindowForTarget", dict(targetId=self.target_id), self.fullscreen)
+        self.call("SystemInfo.getInfo", {}, self.graphics_info)
         self.call("Page.enable")
-        self.call("Runtime.enable")
+        self.call("Runtime.enable")  # Needed for isolated keyboard binding events.
         self.call("Runtime.addBinding", dict(name="opiKeyboard", executionContextName="opi.touch"))
-        self.call("Fetch.enable", dict(patterns=[dict(urlPattern="*://*/boilernaya-android/*")]))
+        self.intercept = False
         js = FOCUS
         self.call("Page.addScriptToEvaluateOnNewDocument",
                   dict(source=js, worldName="opi.touch"), lambda _: self.callback("ready"))
+
+    def graphics_info(self, info):
+        self.renderer = gpu_summary(info)
 
     def fullscreen(self, info):
         if "windowId" in info and info["bounds"]["windowState"] != "fullscreen":
@@ -918,6 +1054,9 @@ def run(files):
     class Panel:
         def __init__(self):
             self.cfg = read_json(files.settings)
+            self.profile = self.cfg.get("profile", "fast")
+            if self.profile not in PROFILES:
+                self.profile = "fast"
             self.language = 0
             self.symbols = self.shift = self.editing = False
             self.timer = 0
@@ -948,6 +1087,7 @@ def run(files):
             root.pack_end(self.keys, False, False, 0)
             self.setup_browser()
             self.setup_editor()
+            self.setup_graphics()
             self.draw_keys()
             if self.cfg.get("url"):
                 self.open_home()
@@ -959,7 +1099,7 @@ def run(files):
             if not self.cfg.get("home", True):
                 return None
             try:
-                return resources(files.data)
+                return resources(files.data, self.profile != "normal")
             except (OSError, ValueError, zipfile.BadZipFile):
                 if (files.data / "updates/next.json").is_file():
                     raise
@@ -984,6 +1124,7 @@ def run(files):
             self.menu.set_name("handle")
             self.tools = box(False, 1)
             self.measure = button("FPS", self.measure_scroll, "meter")
+            self.tools.add(button("Скорость", self.graphics, "speed"))
             self.tools.add(self.measure)
             self.tools.add(button("⌨", lambda: self.keyboard(not self.pad.get_visible())))
             self.tools.add(button("↻", self.open_home))
@@ -1034,6 +1175,72 @@ def run(files):
                 self.restart = True
                 Gtk.main_quit()
 
+        def setup_graphics(self):
+            pane = box(True, 10)
+            pane.set_name("editor")
+            self.stack.add_named(pane, "graphics")
+            top = box()
+            title = box(True, 2)
+            title.add(label("ORANGE PI   /   " + VERSION, "kicker"))
+            title.add(label("Скорость панели", "title"))
+            top.pack_start(title, True, True, 0)
+            top.add(button("Закрыть", self.close_editor))
+            pane.pack_start(top, False, False, 0)
+            self.render_info = label("", "help")
+            self.memory = label("", "help")
+            pane.pack_start(self.render_info, False, False, 0)
+            pane.pack_start(self.memory, False, False, 0)
+            self.modes = {}
+            for key, (title, hint) in PROFILES.items():
+                choice = button("", lambda v=key: self.select_mode(v))
+                content = box(True, 3)
+                content.set_valign(Gtk.Align.CENTER)
+                content.set_margin_start(8)
+                content.add(label(title, "mode-title"))
+                content.add(label(hint, "mode-hint"))
+                choice.remove(choice.get_child())
+                choice.add(content)
+                self.modes[key] = choice
+                pane.pack_start(choice, True, True, 0)
+            row = box()
+            self.summary = label("", "help")
+            row.pack_start(self.summary, True, True, 0)
+            self.apply = button("Применить", self.apply_graphics, "save")
+            row.add(self.apply)
+            pane.pack_start(row, False, False, 0)
+
+        def graphics(self):
+            self.stop_timer()
+            self.keyboard(False)
+            self.editing = True
+            self.dock.hide()
+            self.win.show_all()
+            self.stack.set_visible_child_name("graphics")
+            self.keys.hide()
+            self.win.get_window().raise_()
+            self.memory.set_text(board_summary())
+            renderer = self.chrome.renderer if self.chrome else "Нет данных"
+            self.render_info.set_text(f"{self.rect.width} × {self.rect.height}   ·   Отрисовка   {renderer}")
+            self.select_mode(self.profile)
+
+        def select_mode(self, key):
+            self.selected_mode = key
+            for name, choice in self.modes.items():
+                choice.set_name("chosen" if key == name else "option")
+            self.apply.set_sensitive(key != self.profile)
+            self.summary.set_text("Сейчас работает режим «" + PROFILES[self.profile][0] + "»"
+                                  if key == self.profile else "Панель перезапустится. Вход в HA сохранится.")
+
+        def apply_graphics(self):
+            new = dict(self.cfg, profile=self.selected_mode)
+            try:
+                write_json(files.settings, new)
+            except OSError:
+                self.summary.set_text("Не удалось сохранить режим")
+                return
+            self.restart = True
+            Gtk.main_quit()
+
         def measure_scroll(self):
             self.toggle_menu()
             if self.chrome and self.chrome.session:
@@ -1078,7 +1285,8 @@ def run(files):
             self.keyboard(False)
             self.dock_side()
             if not self.chrome:
-                self.chrome = Kiosk(files.data / "chromium", self.rect, GLib, self.event)
+                self.chrome = Kiosk(files.data / "chromium", self.rect, GLib, self.event,
+                                    graphics_flags(self.profile, previous_graphics(files)))
             elif self.chrome.session:
                 self.navigate()
 
@@ -1088,6 +1296,12 @@ def run(files):
             if self.cfg.get("home", True) and self.assets is None:
                 self.assets = self.load_assets()
             self.chrome.assets = self.assets if self.cfg.get("home", True) else {}
+            if self.chrome.intercept != bool(self.chrome.assets):
+                self.chrome.intercept = bool(self.chrome.assets)
+                if self.chrome.intercept:
+                    self.chrome.call("Fetch.enable", dict(patterns=[dict(urlPattern="*://*/boilernaya-android/*")]))
+                else:
+                    self.chrome.call("Fetch.disable")
             if self.chrome.assets:
                 parts = urlsplit(url)
                 url = parts.scheme + "://" + parts.netloc + PREFIX + "index.html"
