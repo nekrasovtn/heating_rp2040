@@ -3651,7 +3651,9 @@ def dom_status() -> dict:
     android = None
     if update_channel() == "developer" and os.path.isfile(ANDROID_APK):
         android = {"version": ANDROID_VERSION, "sha256": ANDROID_SHA256}
-    return {"android": android, "installed": all(os.path.isfile(os.path.join(folder, f)) for f in (*DOM_PUBLIC, "house.js")),
+    # Older installs predate the bundled notice. Keep their live dashboard linked.
+    required = (f for f in (*DOM_PUBLIC, "house.js") if f != "BOILERNAYA-NOTICE.txt")
+    return {"android": android, "installed": all(os.path.isfile(os.path.join(folder, f)) for f in required),
             "url": "/local/boilernaya/dom/index.html", "backups": list_backups("dom")}
 
 

@@ -120,6 +120,12 @@ class DomInstall(unittest.IsolatedAsyncioTestCase):
             for file in ("index.html", "worker.js"):
                 self.assertNotIn("__VERSION__", (app / file).read_text())
             self.assertNotIn("lovelace/config", (app / "house.js").read_text())
+            notice = app / "BOILERNAYA-NOTICE.txt"
+            self.assertIn("Required Notice:", notice.read_text())
+            notice.unlink()  # a pre-notice release is still installed
+            self.assertTrue(server.dom_status()["installed"])
+            server.deploy_dom()
+            self.assertTrue(notice.exists())
             saved = (await action("backup"))["backups"][0]["id"]
             db["boilernaya_dom"] = {"layout": {"title": "Квартира", "widgets": []}}
             (app / "house.js").unlink()
