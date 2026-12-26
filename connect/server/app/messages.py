@@ -205,6 +205,10 @@ async def index(request: Request, month: str = "", page_number: int = Query(1, g
     admin = await current_admin(request)
     if not admin:
         return redirect_admin("/login")
+    return await notices_page(request, admin, month, page_number)
+
+
+async def notices_page(request, admin, month="", page_number=1, compose=None):
     now = datetime.now(MOSCOW)
     try:
         start = datetime.strptime(month or now.strftime("%Y-%m"), "%Y-%m").replace(tzinfo=MOSCOW)
@@ -265,6 +269,7 @@ async def index(request: Request, month: str = "", page_number: int = Query(1, g
         stats=stats,
         history=history,
         requests_by_campaign=requests_by_campaign,
+        compose=compose or {},
         homes=homes,
         month=start.strftime("%Y-%m"),
         questions=questions,
@@ -309,6 +314,8 @@ async def configure(
             )
         await db.execute("UPDATE notice_settings SET promo_limit=$1,sender=$2", promo_limit, sender)
         await audit(db, "notice_settings", admin["id"])
+    if request.headers.get("accept") == "application/json":
+        return {"sender": sender, "promo_limit": promo_limit}
     return redirect_admin("/notices")
 
 
@@ -325,10 +332,18 @@ async def preview(
     title, body = clean(title, 80), clean(body, 800)
     if re.search(r"(?i)(?:https?://|boilernaya://|www\.|[<>\[\]{}`])", title + body):
         raise HTTPException(400, "Используйте обычный текст без ссылок и разметки.")
+    result = await prepare_preview(request, admin, kind, audience, title, body)
+    if result is None:
+        # Settings may have changed in another tab. Keep the text out of URLs and storage.
+        return await notices_page(request, admin, compose=dict(audience=audience, title=title, body=body))
+    return result
+
+
+async def prepare_preview(request, admin, kind, audience, title, body):
     async with request.app.state.pool.acquire() as db, db.transaction():
         cfg = await settings(db, True)
-        if kind == "promo" and not cfg["sender"]:
-            raise HTTPException(409, "Сначала укажите отправителя акций.")
+        if kind == "promo" and (not cfg["sender"] or not cfg["promo_limit"]):
+            return None
         targets, counts = await recipients(db, audience, kind, cfg)
         waiting = await invitations(db, audience, cfg) if kind == "promo" else []
         counts["prompts"] = len(waiting)

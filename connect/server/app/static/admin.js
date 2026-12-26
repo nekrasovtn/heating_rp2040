@@ -123,3 +123,93 @@ if (menu) {
   });
   matchMedia("(max-width: 930px)").addEventListener("change", () => drawer(false));
 }
+
+const composer = document.getElementById("composer");
+if (composer) {
+  const panel = document.getElementById("promo-settings");
+  const config = document.getElementById("promo-config");
+  const inline = document.getElementById("promo-inline");
+  const submit = composer.querySelector("button");
+  const sender = config.elements.sender, limit = config.elements.promo_limit;
+  const status = config.querySelector("[role=status]");
+  const summary = document.createElement("div");
+  summary.className = "promo-summary";
+  const caption = document.createElement("span"), edit = document.createElement("button");
+  edit.type = "button";
+  edit.textContent = "Изменить";
+  summary.append(caption, edit);
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Отменить изменения";
+  config.append(cancel);
+  let saving = false;
+  function refreshPromo() {
+    const promo = composer.elements.kind.value === "promo";
+    const ready = sender.defaultValue && Number(limit.defaultValue) > 0;
+    const dirty = sender.value.trim() !== sender.defaultValue || limit.value !== limit.defaultValue;
+    const editing = promo && (!ready || dirty || inline.contains(config));
+    if (editing && !inline.contains(config)) inline.replaceChildren(config);
+    if (!editing) {
+      if (!panel.contains(config)) panel.append(config);
+      if (promo) {
+        caption.textContent = sender.defaultValue + " · до " + limit.defaultValue + " в месяц";
+        inline.replaceChildren(summary);
+      } else inline.replaceChildren();
+    }
+    inline.hidden = !promo;
+    config.hidden = promo && !editing;
+    cancel.hidden = !editing || !ready;
+    sender.required = editing && !ready;
+    limit.min = editing && !ready ? "1" : "0";
+    submit.disabled = saving || (promo && (!ready || dirty));
+    if (!saving) status.textContent = editing && !ready ?
+      "Для акций сохраните отправителя и лимит от 1 до 10." : "";
+    config.querySelector("button").textContent = editing ? "Сохранить настройки акций" : "Сохранить";
+  }
+  cancel.onclick = () => {
+    config.reset();
+    panel.append(config);
+    refreshPromo();
+  };
+  edit.onclick = () => { inline.replaceChildren(config); refreshPromo(); sender.focus(); };
+  for (const radio of composer.elements.kind) radio.onchange = refreshPromo;
+  config.oninput = () => { sender.setCustomValidity(""); refreshPromo(); };
+  config.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (saving) return;
+    if (sender.required && !sender.value.trim()) {
+      sender.setCustomValidity("Укажите название рекламодателя.");
+      sender.reportValidity();
+      return;
+    }
+    if (sender.defaultValue && sender.defaultValue !== sender.value.trim() &&
+        !confirm("Смена отправителя отменит ожидающие акции и сбросит согласия всех домов. Продолжить?")) return;
+    if (Number(limit.defaultValue) && !Number(limit.value) &&
+        !confirm("Остановить акции и отменить ожидающие отправки?")) return;
+    const data = new FormData(config);
+    saving = true;
+    for (const field of config.elements) field.disabled = true;
+    status.textContent = "Сохраняем…";
+    refreshPromo();
+    let error = "";
+    try {
+      const response = await fetch(config.action, {method:"POST",body:data,headers:{Accept:"application/json"},redirect:"error"});
+      if (!response.ok) throw Error();
+      const saved = await response.json();
+      if (saved.sender !== sender.defaultValue) document.getElementById("promo-consent").textContent = "0";
+      sender.defaultValue = sender.value = saved.sender;
+      limit.defaultValue = limit.value = String(saved.promo_limit);
+      document.getElementById("promo-retry")?.remove();
+      panel.append(config);
+      notify("Настройки сохранены");
+    } catch {
+      error = "Не удалось сохранить настройки. Проверьте подключение и повторите.";
+    } finally {
+      saving = false;
+      for (const field of config.elements) field.disabled = false;
+      refreshPromo();
+      if (error) status.textContent = error;
+    }
+  });
+  refreshPromo();
+}

@@ -15,22 +15,26 @@
 <div class="overview-grid">
 <section class="panel">
 <div class="line"><h2>Новое сообщение</h2><i class="tile t0">{{ icon('notices') }}</i></div>
-<form method="post" action="/connect/admin/notices/preview">{{ token() }}
 <div class="message-types">
-<label><input required name="kind" type="radio" value="important"> Важное<small>Только о работе сервиса</small></label>
-<label><input required name="kind" type="radio" value="promo"> Промоакция<small>Скидки · по согласию</small></label></div>
-<label>Кому<select name="audience" required><option value="">Выберите аудиторию</option>{% for k,v in audiences.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+<label><input form="composer" required name="kind" type="radio" value="important"> Важное<small>Только о работе сервиса</small></label>
+<label><input form="composer" required name="kind" type="radio" value="promo" {% if compose %}checked{% endif %}> Промоакция<small>Скидки · по согласию</small></label></div>
+<div id="promo-inline" aria-live="polite"></div>
+<form id="composer" method="post" action="/connect/admin/notices/preview">{{ token() }}
+{% if compose %}<p id="promo-retry" class="form-error" role="alert">Укажите отправителя и лимит выше нуля в <a href="#promo-settings">настройках акций</a>. Текст сохранён в форме.</p>{% endif %}
+<label>Кому<select name="audience" required><option value="">Выберите аудиторию</option>{% for k,v in audiences.items() %}<option value="{{ k }}" {% if compose.audience==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
 <small>Все дома включают истёкшие подписки. Дома на паузе и с отозванным доступом исключены всегда.</small>
-<label>Заголовок<input name="title" placeholder="Например, Плановые работы" required maxlength="80"></label>
-<label>Текст<textarea name="body" placeholder="Что изменится и когда? Без личных данных и ссылок." required maxlength="800" rows="5"></textarea></label>
+<label>Заголовок<input name="title" value="{{ compose.title }}" placeholder="Например, Плановые работы" required maxlength="80"></label>
+<label>Текст<textarea name="body" placeholder="Что изменится и когда? Без личных данных и ссылок." required maxlength="800" rows="5">{{ compose.body }}</textarea></label>
 <button class="button-primary">Проверить аудиторию {{ icon('right') }}</button></form></section>
-<div class="stack"><section class="panel"><div class="line"><h2>Настройка акций</h2><i class="tile t2">{{ icon('gift') }}</i></div>
-<p>Скидки на свои товары включайте только как промоакцию. Заполните данные рекламодателя и задайте лимит. Владелец дома сам выбирает «Бойлерная → Подписка → Сообщения Connect → Включить акции».</p>
-<dl><div><dt>Согласились сейчас</dt><dd>{{ consent }}</dd></div><div><dt>Акции за месяц</dt><dd>{{ stats.promo }}</dd></div><div><dt>Важные за месяц</dt><dd>{{ stats.sent-stats.promo }}</dd></div></dl>
-<form method="post" action="/connect/admin/notices/settings" data-confirm="Сохранить параметры? Изменение отправителя потребует нового согласия.">{{ token() }}
-<label>Отправитель акций<input maxlength="100" name="sender" value="{{ config.sender }}" placeholder="Название организации"></label>
+<div class="stack"><section class="panel" id="promo-settings"><div class="line"><h2>Настройка акций</h2><i class="tile t2">{{ icon('gift') }}</i></div>
+<p>Перед первой акцией владелец увидит запрос согласия. Сама акция появится в ленте только после согласия.</p>
+<dl><div><dt>Согласились сейчас</dt><dd id="promo-consent">{{ consent }}</dd></div><div><dt>Акции за месяц</dt><dd>{{ stats.promo }}</dd></div><div><dt>Важные за месяц</dt><dd>{{ stats.sent-stats.promo }}</dd></div></dl>
+<form id="promo-config" method="post" action="/connect/admin/notices/settings">{{ token() }}
+<label>Отправитель акций<input maxlength="100" name="sender" value="{{ config.sender }}" placeholder="Название рекламодателя"></label>
+<small>Это название увидит владелец дома в запросе согласия.</small>
 <label>Лимит на дом в месяц<input type="number" min="0" max="10" name="promo_limit" value="{{ config.promo_limit }}" required></label>
-<p>0 останавливает акции. Смена отправителя сбросит согласия. Важные сообщения учитываются отдельно.</p><button>Сохранить</button></form></section>
+<small>0 приостанавливает акции. При смене отправителя прежние согласия сбрасываются.</small>
+<p role="status"></p><button>Сохранить</button></form></section>
 <a href="/connect/admin/support" class="panel linkbox"><div class="line"><h2>Входящие</h2>{{ icon('support') }}</div><p>Новые обращения · {{ questions }}</p></a></div></div>
 <div class="overview-grid">
 <section class="panel"><h2>История отправок</h2><p>Доставка подтверждается после создания уведомления в HA. Проверки с телефонов отдельно не считаются. Отправки учитываются сразу, даже пока дом не на связи.</p>

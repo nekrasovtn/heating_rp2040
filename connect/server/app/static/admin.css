@@ -291,3 +291,12 @@ textarea{display:block;width:100%;margin-top:7px;resize:vertical;border-radius:1
 .notice-scroll .note span{min-width:0}
 .notice-demo>div{min-width:0}
 @media(max-width:740px){.notice-month{max-width:100%}.notice-scroll{max-height:440px}}
+#promo-inline:not(:empty){background:var(--soft);border:1px solid #d5ccff;padding:14px;border-radius:14px;margin-top:12px}
+#promo-inline label:first-of-type{margin-top:0}
+#promo-config [role=status]:not(:empty){margin:12px 0;color:#51419a;font-weight:600}
+#promo-config button{margin-top:12px}
+#promo-inline form button{width:100%}
+#promo-inline form button:first-of-type{background:var(--accent);color:white}
+.promo-summary{display:flex;gap:8px;align-items:center;justify-content:space-between;overflow-wrap:anywhere}
+.promo-summary button{background:white}
+#composer button:disabled{cursor:not-allowed}

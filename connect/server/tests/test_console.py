@@ -403,3 +403,30 @@ async def test_invitation_scope_expiry_limit_and_sender(messaging):
             await post("notices/settings", sender="Другой", promo_limit=2)
         assert not (await api(0)).json()["prompt_id"]
         assert (await api(0, claim_prompt=key)).status_code == 409
+
+
+async def test_promo_setup_keeps_composer_and_service_available(messaging):
+    client, post, pool, homes, api, draft = messaging
+    for sender, limit in [("", 2), ("Тест", 0)]:
+        await post("notices/settings", sender=sender, promo_limit=limit)
+        html = await post(
+            "notices/preview",
+            kind="promo",
+            audience="year",
+            title='Акция "Зима"',
+            body="Предложение для дома",
+        )
+        assert html.status_code == 200
+        assert 'id="promo-retry"' in html.text and "Предложение для дома" in html.text
+        assert 'value="year" selected' in html.text and 'value="promo" checked' in html.text
+        assert 'value="Акция &#34;Зима&#34;"' in html.text
+        assert await pool.fetchval("SELECT count(*) FROM notices WHERE kind='promo'") == 0
+        assert await draft("important", "all", "Сервис")
+    await api(0)
+    response = await client.post(
+        "notices/settings",
+        headers={"accept": "application/json"},
+        data={"sender": "  Тест  ", "promo_limit": 2, "csrf": client.cookies["connect_csrf"]},
+    )
+    assert response.json() == {"sender": "Тест", "promo_limit": 2}
+    assert await draft(audience="year")
