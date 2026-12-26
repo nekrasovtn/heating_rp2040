@@ -164,7 +164,7 @@ class MesaTest(unittest.TestCase):
     @unittest.skipUnless((ROOT/'dist').is_dir(), 'Requires the two previous archives in the Git checkout')
     def test_native_migration(self):
         import tarfile
-        for release in ('surface','graphics'):
+        for release in ('native','surface','graphics'):
             with self.subTest(release=release), tempfile.TemporaryDirectory() as d:
                 shell=Path(d)/'Main.qml'
                 with tarfile.open(ROOT/'dist'/f'moy-dom-os-alpha3-{release}.tar.xz') as archive:
@@ -183,3 +183,18 @@ class MesaTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mesa['update_surface']()
             self.assertEqual(shell.read_bytes(),b'customized')
+
+    def test_chromium_report(self):
+        old = 'qml: MoyDom Chromium · Композиция CPU · Растр CPU'
+        new = 'qml: MoyDom Chromium · Композиция GPU · Растр CPU'
+        self.assertIsNone(mesa['chromium_status']([GPU, 'js: '+old]))
+        self.assertEqual(mesa['chromium_status']([GPU, old, new]), new)
+
+    def test_optional_chromium_report(self):
+        for report in ['', 'qml: MoyDom Chromium · Композиция GPU · Растр GPU']:
+            clock=Mock()
+            clock.monotonic.side_effect=[0,2,2,2,14,14]
+            with patch.dict(mesa, time=clock, invocation=lambda:'b'*32, active=lambda name: True,
+                            logs=lambda x: GPU+'\nUI ready\n'+report), patch('builtins.print') as output:
+                mesa['wait_ready']('a'*32)
+                self.assertIn(report or 'пока недоступен',output.call_args.args[0])

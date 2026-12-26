@@ -34,9 +34,10 @@ PANEL = Path('/etc/moy-dom-os')
 SOURCE = Path(__file__).resolve().parents[1]
 GRAPHICS_QML = 'e73aea257081791ba7653e277e2dbb869a1fcbce6dc3329c2cea1b4530449542'
 SURFACE_QML = 'c64d6226dc0890e2e489a68bb40bd218b117fb5d907c86303e64a3d1cc5e7126'
+NATIVE_QML = '1cf86f2de00e8a29cb9842ef25fbdbcace8cd2dfa1f26fdb20d203a0ffee19f4'
 ASSETS = {
     'bin/moy-dom': 'f625b263b9a1b6d532c645da4f570aab34314d695573685b46616b425dde8ffe',
-    'app/Main.qml': '1cf86f2de00e8a29cb9842ef25fbdbcace8cd2dfa1f26fdb20d203a0ffee19f4',
+    'app/Main.qml': '215736df3407d3cb38dd04b5030c18d8f766fcd1252db0081e844e32bcd5e882',
 }
 CACHE = ROOT / ('mesa-' + VERSION)
 LIB = 'usr/lib/aarch64-linux-gnu'
@@ -144,6 +145,10 @@ def logs(current):
                                    text=True, errors='replace', timeout=8)
 
 
+def chromium_status(lines):
+    return next((s for s in reversed(lines) if s.startswith(('qml: MoyDom Chromium · ', 'MoyDom Chromium · '))), None)
+
+
 def status():
     current = invocation()
     require(active(ORIGINAL) and re.fullmatch('[a-f0-9]{32}', current), 'Панель не запущена.')
@@ -152,6 +157,9 @@ def status():
     geometry = next((s for s in lines if 'MoyDom WebEngine ' in s), None)
     if geometry:
         print(geometry)
+    chromium = chromium_status(lines)
+    if chromium:
+        print(chromium)
     native = next((s for s in lines if s.startswith('MoyDom Qt renderer:')), None)
     if native:
         print(native)
@@ -165,14 +173,24 @@ def wait_ready(previous):
     current = invocation()
     require(re.fullmatch('[a-f0-9]{32}', current) and current != previous, 'Панель не перезапустилась.')
     deadline = time.monotonic() + 90
+    probe_deadline = None
     while time.monotonic() < deadline:
         time.sleep(2)
         require(active(ORIGINAL) and invocation() == current, 'Панель прервала запуск.')
         lines = logs(current)
         line = check_log(lines)
         if line:
+            # Missing GPU telemetry must not undo an otherwise healthy install.
+            if probe_deadline is None:
+                probe_deadline = min(time.monotonic() + 10, deadline - 3)
+            report = chromium_status(lines.splitlines())
+            if not report and time.monotonic() < probe_deadline:
+                continue
             print(line, flush=True)
+            print(report or 'Chromium · отчёт пока недоступен', flush=True)
             return
+    if probe_deadline is not None and active(ORIGINAL) and invocation() == current:
+        return
     raise ValueError('Не удалось подтвердить загрузку интерфейса за 90 секунд.')
 
 
@@ -253,7 +271,7 @@ def update_surface():
     if old == new:
         status()
         return
-    require(hashlib.sha256(old).hexdigest() in (GRAPHICS_QML, SURFACE_QML), 'Неизвестная версия оболочки.')
+    require(hashlib.sha256(old).hexdigest() in (GRAPHICS_QML, SURFACE_QML, NATIVE_QML), 'Неизвестная версия оболочки.')
     require(not active(TIMER + '.timer') and not TEMP.exists(), 'Уже идёт проверка Mesa.')
     previous = invocation()
     print('Обновляю отрисовку WebEngine. Сохраняю драйвер и настройки HDMI.', flush=True)
