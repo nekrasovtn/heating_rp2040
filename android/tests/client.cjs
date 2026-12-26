@@ -10,13 +10,13 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.23",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.24",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
       let logins=0, profile, account="tester",background=false, invitation=false, activationCount=0;
       const gateway="https://gateway.test", homeId="8f4f09da-7afe-42c1-a6d5-28f31960b548";
-      let prompt=false;
+      let prompt=false,subscribed=false;
       const code="q".repeat(43);
       const start=origin+"/boilernaya-android/index.html";
       if(origin.startsWith("https:")){
@@ -47,15 +47,6 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
             assert.equal(body.author_key,undefined);
             if(body.text)assert.equal(body.kind,"idea");
             return route.fulfill({json:{ok:true,data:{requests:body.text?[{id:7,kind:"idea",created_at:"2026-12-25",text_body:body.text,answer:"Спасибо за идею!"}]:[]}}});
-          }
-          if(body.action==="claim_promo"){
-            assert.equal(body.prompt_id,"first");
-            return route.fulfill({json:{ok:true,data:{notices:{enabled:true,version:1,limit:2,sender:"Тест",wording:"Согласен получать рекламу скидок на собственные товары указанного отправителя в общей ленте этого дома. Сообщения видны пользователям HA и «Моего дома». Согласие можно отозвать здесь в любой момент."}}}});
-          }
-          if(body.action==="messages" || body.action==="consent"){
-            if(body.action==="consent")assert.equal(body.sender,"Тест");
-            if(prompt && body.consent){assert.equal(body.accept_prompt,"first");prompt=false;}
-            return route.fulfill({json:{ok:true,data:{notices:{enabled:true,version:1,limit:2,sender:"Тест",wording:"Согласен",allowed:!!body.consent}}}});
           }
           if(body.action==="mobile"){
             assert.equal(body.installation,"1".repeat(32));
@@ -107,6 +98,22 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
           if(m.type==="auth"){
             assert.equal(m.access_token,"test-only");
             return send({type:"auth_ok",ha_version:"2026.12.0"});
+          }
+          if(m.type==="boilernaya/offers"){
+            assert.equal(m.profile,undefined);
+            if(m.op==="claim")assert.equal(m.prompt_id,"first");
+            if(m.op==="allow"){
+              assert.equal(m.terms,"demo");
+              if(prompt)assert.equal(m.prompt_id,"first");
+              subscribed=true;
+              prompt=false;
+            }
+            if(m.op==="revoke")subscribed=false;
+            return send({id:m.id,type:"result",success:true,result:{
+              version:2,enabled:true,sender:"Бойлерная",details:"ИП Пример Иван Иванович · ИНН 000000000000 · ОГРНИП 000000000000000",
+              limit:2,terms:"demo",allowed:subscribed,prompt_id:prompt?"first":null,
+              wording:"Я согласен получать рекламу скидок на собственные товары указанного рекламодателя в личном разделе «Скидки и акции» этого профиля. Согласие можно отозвать в этом же разделе. Мой выбор не влияет на сервисные сообщения.",
+              messages:subscribed?[{title:"Пример акции",body:"Предложение для подписчиков",erid:"testERID"}]:[] }});
           }
           if(m.type==="call_service")commands.push(m);
           if(m.type==="frontend/set_user_data")profile=m.value;
@@ -214,6 +221,9 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         });
         await verifySheet("promo");
         await tap("[data-ui=promo-accept]");
+        await page.locator(".private-offer code").waitFor();
+        await verifySheet("personal");
+        await tap(".promo-request [data-ui=close]");
         await checkMore();
         assert.equal(prompt,false);
         await tap("[data-ui=mail]");
@@ -226,6 +236,9 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         await verifySheet("mail");
         await tap('[data-option=background]');
         await page.locator('[data-option=background][aria-checked=true]').waitFor();
+        await tap('[data-consent=no]');
+        await page.locator(".discounts input").waitFor();
+        assert.equal(await page.locator(".private-offer").count(),0);
         assert.equal(await page.locator(".discounts input").isChecked(),false);
         await tap('[data-consent=yes]');
         await page.getByText("Подтвердите согласие",{exact:false}).waitFor();

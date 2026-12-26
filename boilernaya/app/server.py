@@ -1754,7 +1754,7 @@ async def api_connect(req):
         action = body.get("action")
         if action == "activate":
             result = await connect_manager.activate(str(body.get("activation", "")), str(body.get("server", "") or connect_client.DEFAULT_SERVER))
-        elif action in ("messages", "consent", "support", "mobile", "reply_signals", "claim_promo"):
+        elif action in ("messages", "offers", "support", "mobile", "reply_signals"):
             if req.content_type != "application/json":
                 return fail("Ожидается JSON", 400)
             uid = req.headers.get("X-Remote-User-Id", "") if req.remote == "172.30.32.2" else ""
@@ -1768,11 +1768,10 @@ async def api_connect(req):
                                        for row in history.get("requests", []) if row.get("answer")]})
             if action == "support":
                 result = await connect_manager.support(uid, body.get("kind"), body.get("text", ""))
-            elif action == "claim_promo":
-                result = await connect_manager.sync_notices(user_id=uid, claim=body.get("prompt_id") or "")
-            elif action == "consent":
-                result = await connect_manager.sync_notices(body["consent"], uid, body.get("sender", ""),
-                                                            accept=body.get("accept_prompt"))
+            elif action == "offers":
+                response=ok(await connect_manager.offers(uid,body))
+                response.headers["Cache-Control"]="private, no-store"
+                return response
             else:
                 result = await connect_manager.sync_notices()
         elif action == "refresh":
@@ -3627,8 +3626,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.6.23"
-ANDROID_SHA256 = "eed6ba31a08e81d4373f1d9b547bd2b50c063cae11099a7fb4983aa56ecd6e32"
+ANDROID_VERSION = "0.6.24"
+ANDROID_SHA256 = "00e8f16e0cde73ada1de7d21f33a492efc1ade1b1f37d48f03c1e3d3d5e0480b"
 
 
 @routes.get("/api/android/apk")
@@ -3877,9 +3876,30 @@ async def api_esptool(_req):
                         headers={"Cache-Control": "max-age=86400"})
 
 
+async def _profile_connection(reader, writer):
+    # This listener is a private Unix socket, never routed through HTTP ingress.
+    try:
+        data=json.loads(await asyncio.wait_for(reader.readline(),3))
+        result=await connect_manager.offers(data["uid"],data)
+        writer.write(json.dumps(result,ensure_ascii=False).encode()+b"\n")
+        await writer.drain()
+    except (ValueError, KeyError, TypeError, OSError, asyncio.TimeoutError):
+        pass
+    finally:
+        writer.close()
+
+
 async def on_startup(_app) -> None:
     await ha.start()
     await connect_manager.start()
+    try:
+        path="/homeassistant/.storage/.boilernaya-offers.sock"
+        listener=await asyncio.start_unix_server(_profile_connection,path,limit=2048,start_serving=False)
+        os.chmod(path,0o600)
+        await listener.start_serving()
+        _app["offers_listener"]=listener
+    except OSError:
+        LOG.warning("Личные предложения через компонент HA недоступны")
     asyncio.get_running_loop().create_task(esptool_js())      # заранее, пока есть интернет
     asyncio.get_running_loop().call_later(60, lambda: asyncio.ensure_future(sync_channel_to_integration()))
     asyncio.get_running_loop().create_task(notify_updates_loop())
@@ -3903,6 +3923,9 @@ async def on_startup(_app) -> None:
 
 
 async def on_cleanup(_app) -> None:
+    if listener:=_app.get("offers_listener"):
+        listener.close()
+        await listener.wait_closed()
     await connect_manager.stop()
     if ha.session:
         await ha.session.close()

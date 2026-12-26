@@ -833,6 +833,9 @@ class DomApplication extends HTMLElement {
     return sceneLibrary(this,ids);
   }
   loadInbox(user){
+    this.offerCount=0;
+    this.nextPromoCheck=0;
+    if(this.sheet?.open && ["promo","mail"].includes(this.modal))this.sheet.close();
     this.alertKey="boilernaya.alerts."+(user||"local");
     this.inbox=[];
     this.hasFeed=false;
@@ -954,6 +957,7 @@ class DomApplication extends HTMLElement {
       return `<div><small>${new Date(n.time).toLocaleString("ru",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}</small>
         <b>${esc(n.title)}</b>${esc(n.message)}${id?`<button data-ui="choose" data-entity="${esc(id)}">Открыть устройство</button>`:""}</div>`;
     });
+    if(this.offerCount)items.unshift(`<button data-ui="mail">Личные сообщения · ${this.offerCount} ›</button>`);
     patchHTML(root,items.join("")||"<small>Пока нет уведомлений</small>");
     if(this.inbox.some(n=>!n.read)){
       this.inbox.forEach(n=>{n.read=true;delete n.pending;});
@@ -998,7 +1002,7 @@ class DomApplication extends HTMLElement {
           <div><h2>${esc(name)}</h2><small>${this.offline?"Нет связи":connected?"Через Connect":"Дом на связи"}</small></div>
           <span class="more-state">${icon(connected?"lock":"network")}</span></div>
         <div class="more-tiles">
-          ${tile("mail","bell","Уведомления","События и ответы","#ed8851")}
+          ${tile("mail","bell","Уведомления",this.offerCount?"Новых личных сообщений · "+this.offerCount:"События и ответы","#ed8851")}
           ${tile("support","message","Задать вопрос","Мои обращения","#7184ed")}
           ${this.canEdit?tile("appearance","tune","Оформление","Фон и карточки","#af72dc"):""}
           ${user.is_admin?tile("service","service","Сервисные настройки","","#d46a8c"):tile("app-version","download","Обновления","Версия приложения","#d46a8c")}
@@ -1605,7 +1609,7 @@ class DomApplication extends HTMLElement {
   }
   showSheet(kind,title,html){
     this.stopPrinter?.();
-    const more=nativeHome && (this.view==="settings" || ["service","updates","support","mail","advanced","about","logout"].includes(kind));
+    const more=nativeHome && (this.view==="settings" || ["service","updates","support","mail","promo","advanced","about","logout"].includes(kind));
     const nested=more && this.sheet.open && this.modal!==kind;
     this.fromAdvanced=nested && this.modal==="advanced" && ["updates","about","logout"].includes(kind);
     this.sheet.toggleAttribute("data-more",more);
@@ -2028,6 +2032,31 @@ class DomApplication extends HTMLElement {
     }catch(error){status.textContent=error.message||"Нет связи с Connect";}
     finally{delete slot.dataset.busy;slot.querySelector("[data-ui=ask]").disabled=false;}
   }
+  async offers(op,extra={},slot){
+    const user=this.h.user.id;
+    const valid=()=>this.isConnected && this.h.user.id===user && (!slot || this.sheet.open && slot.isConnected);
+    if(!valid())throw Error("Окно закрыто");
+    let result;
+    try{
+      result=await this.h.callWS({type:"boilernaya/offers",op,...extra});
+    }catch(error){
+      if(!this.h.user.is_admin || !valid())throw Error("Проверьте компонент Бойлерная 0.13.28 и доступ к Connect.");
+      if(error?.code!=="unknown_command" && op!=="check" && op!=="inbox")throw Error("Проверьте статус подписки и повторите.");
+    }
+    if(!result?.version && this.h.user.is_admin && valid()){
+      result=await this.contact({action:"offers",op,...extra},slot);
+    }
+    if(!valid() || result?.version!==2)throw Error("Обновите Бойлерную и Connect.");
+    return result;
+  }
+  offerCards(m){
+    if(!m.allowed)return "";
+    return (m.messages||[]).map(n=>`<article class="private-offer">
+      <small>Реклама · ${esc(m.sender)}</small>
+      <strong>${esc(n.title)}</strong><p>${esc(n.body)}</p>
+      <small>${esc(m.details)}</small>${n.erid?`<code>erid: ${esc(n.erid)}</code>`:""}
+    </article>`).join("");
+  }
   async discountStatus(button){
     const block=button.closest(".discounts"),status=block.querySelector("[role=status]");
     const consent=button.dataset.consent;
@@ -2037,48 +2066,52 @@ class DomApplication extends HTMLElement {
     button.disabled=true;
     status.textContent="Проверяем…";
     try{
-      const data=await this.contact(consent?{action:"consent",consent:consent==="yes",sender:block.dataset.sender}:{action:"messages"},block);
-      const m=data.notices||{};
-      block.dataset.sender=m.sender||"";
-      const active=m.allowed && !data.withdraw_ads,available=m.enabled && m.limit>0 && m.sender && m.version===1;
-      block.innerHTML=`<div class="row spread"><strong>Скидки и акции</strong><small>${active?"Включены":"Выключены"}</small></div>
-        ${m.sender?`<small>${esc(m.sender)}${m.limit?" · до "+esc(m.limit)+" в месяц":""}</small>`:""}
-        ${active?`<button data-ui="discounts" data-consent="no">Отозвать согласие</button>`:
-        data.withdraw_ads?"<small>Согласие отозвано. Ожидаем подтверждения.</small>":
-        available?`<label><input type="checkbox"><span>${esc(m.wording)}</span></label>
+      const m=await this.offers(consent==="yes"?"allow":consent==="no"?"revoke":"inbox",
+        consent==="yes"?{terms:block.dataset.terms}:{},block);
+      block.dataset.terms=m.terms||"";
+      this.offerCount=0;
+      block.innerHTML=`<div class="row spread"><strong>Скидки и акции</strong><small>${m.allowed?"Включены":"Выключены"}</small></div>
+        <small>Только для моего профиля</small>
+        ${m.sender?`<strong>${esc(m.sender)} · до ${esc(m.limit)} в месяц</strong><small>${esc(m.details)}</small>`:""}
+        ${m.pending?"<small>Отключено на этом сервере. Отзыв отправим при восстановлении связи.</small>":
+        m.allowed?`<button data-ui="discounts" data-consent="no">Отозвать согласие</button>
+        ${this.offerCards(m)||"<small>Сейчас нет действующих акций.</small>"}`:
+        m.enabled?`<label><input type="checkbox"><span>${esc(m.wording)}</span></label>
         <button data-ui="discounts" data-consent="yes">Включить акции</button>`:
         '<small>Сейчас подписка на акции недоступна.</small>'}
-        <small role="status">${consent==="no"&&!data.withdraw_ads?"Согласие отозвано":""}</small>`;
+        <small role="status">${consent==="no"&&!m.pending?"Согласие отозвано":""}</small>`;
+      this.refresh();
     }catch(error){status.textContent=error.message||"Нет связи с Connect";button.disabled=false;}
   }
   async promoPrompt(){
     const idle=()=>this.isConnected && this.h?.user && !document.hidden && !this.sheet.open &&
       !this.drag && !this.draft && !this.shadowRoot?.querySelector("input:focus,textarea:focus");
-    if(!idle() || this.checkingPromo || this.promoShown || Date.now()<this.nextPromoCheck)return;
+    if(!idle() || this.checkingPromo || Date.now()<this.nextPromoCheck)return;
     this.checkingPromo=true;
     try{
-      const data=await this.contact({action:"status"});
-      const id=data.notices?.prompt_id;
-      if(!id || !idle() || data.withdraw_ads)return;
-      const {notices:m}=await this.contact({action:"claim_promo",prompt_id:id});
-      if(!idle() || m?.allowed || !m?.sender || !m.limit || !m.wording || m.version!==1)return;
-      this.promoShown=true;
+      const check=await this.offers("check");
+      if(this.offerCount!==check.unread){this.offerCount=check.unread||0;this.refresh();}
+      const id=check.prompt_id;
+      if(!id || !idle())return;
+      const m=await this.offers("claim",{prompt_id:id,terms:check.terms});
+      if(!idle() || m.allowed || !m.enabled || !m.sender || !m.wording || m.terms!==check.terms)return;
       this.showSheet("promo","Скидки и акции",`<div class="mail-box promo-request">
-        <strong>Подключить предложения для дома?</strong>
-        <small>Отправитель — ${esc(m.sender)} · до ${esc(m.limit)} в месяц</small>
-        <p>${esc(m.wording)}</p><small>Ваш выбор не влияет на важные сообщения.</small>
-        <button data-ui="promo-accept" data-id="${esc(id)}" data-sender="${esc(m.sender)}">Даю согласие</button>
+        <strong>Подключить предложения для моего профиля?</strong>
+        <b>${esc(m.sender)} · до ${esc(m.limit)} в месяц</b><small>${esc(m.details)}</small>
+        <p>${esc(m.wording)}</p><small>Отозвать согласие можно в «Ещё → Уведомления».</small>
+        <button data-ui="promo-accept" data-id="${esc(id)}" data-terms="${esc(m.terms)}">Даю согласие</button>
         <button data-ui="close">Нет, спасибо</button><small role="status"></small></div>`);
-    }catch{/* No access to ingress, not the owner, or already shown on another device. */}
+    }catch{/* No signed-in profile or Connect is unavailable. */}
     finally{this.nextPromoCheck=Date.now()+240000;this.checkingPromo=false;}
   }
   async acceptPromo(button){
     const slot=button.closest(".promo-request");
     button.disabled=true;
     try{
-      await this.contact({action:"consent",consent:true,sender:button.dataset.sender,accept_prompt:button.dataset.id},slot);
-      this.sheet.close();
-      this.note("Акции подключены к ленте дома");
+      const m=await this.offers("allow",{terms:button.dataset.terms,prompt_id:button.dataset.id},slot);
+      if(!m.allowed)throw Error();
+      slot.innerHTML=`<strong>Подписка включена для моего профиля</strong>${this.offerCards(m)}
+        <button data-ui="mail">Управление подпиской</button><button data-ui="close">Готово</button>`;
     }catch{
       slot.querySelector("[role=status]").textContent="Не удалось подтвердить. Проверьте подписку в уведомлениях.";
       button.disabled=false;

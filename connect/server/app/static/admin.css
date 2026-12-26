@@ -300,3 +300,11 @@ textarea{display:block;width:100%;margin-top:7px;resize:vertical;border-radius:1
 .promo-summary{display:flex;gap:8px;align-items:center;justify-content:space-between;overflow-wrap:anywhere}
 .promo-summary button{background:white}
 #composer button:disabled{cursor:not-allowed}
+
+.seller-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.seller-fields label{margin:0}.seller-fields .wide{grid-column:1/-1}
+#marking{min-width:0;margin:20px 0;padding:12px 14px;border:1px solid var(--line);border-radius:16px;background:#fafaff}
+#marking legend{padding:0 6px;font-weight:600;color:var(--accent)}
+#marking input[type=checkbox]{width:17px;height:17px;vertical-align:middle;accent-color:var(--accent)}
+#marking label{margin:6px 0 12px}.notice-demo{overflow-wrap:anywhere}
+@media(max-width:480px){.seller-fields{grid-template-columns:1fr}}

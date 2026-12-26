@@ -461,8 +461,7 @@ class ConnectManager:
         until = parse_time(state.get("subscription_until"))
         return {
             "enabled": enabled,
-            "notices": state.get("notices", {}) if enabled else {},
-            "withdraw_ads": bool(state.get("withdraw_ads")),
+            "notices": {"enabled": bool(enabled and state.get("notices", {}).get("enabled"))},
             "revocation_pending": bool(state.get("pending_revoke")),
             "lifetime": bool(enabled and state.get("lifetime")),
             "home_id": state.get("home_id") if enabled else None,
@@ -546,22 +545,19 @@ class ConnectManager:
         while self._state.get("enabled") and not self._stopping:
             try:
                 await self.sync_notices()
+                for key in list(self._state.get("promo_revocations", [])):
+                    async with self._notice_lock:
+                        if key in self._state.get("promo_revocations", []):
+                            await self._private_request(self._state, key, {"op":"revoke"})
             except Exception as exc:
                 # A failed notification must not interrupt tunnel or lease renewal.
                 LOG.debug("Проверка уведомлений Connect: %s", type(exc).__name__)
             await asyncio.sleep(random.randint(240, 300))
 
-    async def _check_author(self, user_id: str, owner: bool = False) -> str:
-        # Only the Supervisor's Ingress user header is trusted. Never accept an ID in form data.
+    async def _check_author(self, user_id: str) -> str:
+        # Trusted Supervisor ingress identity or authenticated HA WebSocket connection.
         if not user_id:
-            raise ConnectError("Откройте «Бойлерную» из бокового меню Home Assistant.", 403)
-        if owner:
-            try:
-                users = await self.ha.call({"type": "config/auth/list"}, timeout=10)
-            except Exception as exc:
-                raise ConnectError("Не удалось проверить владельца Home Assistant.", 503) from exc
-            if not any(u.get("id") == user_id and u.get("is_owner") and u.get("is_active") for u in users):
-                raise ConnectError("Настройку акций меняет владелец Home Assistant.", 403)
+            raise ConnectError("Войдите через Home Assistant.",403)
         return user_id
 
     async def _mail_account(self, user_id: str):
@@ -599,75 +595,69 @@ class ConnectManager:
             body.update(kind=kind, text=text.strip())
         return await self._request(state["origin"], "/connect/api/v1/homes/support", body, state["access_token"])
 
-    async def sync_notices(self, consent=None, user_id="", sender="", *, claim=None, accept=None) -> dict:
-        if claim is not None:
-            await self._check_author(user_id, owner=True)
-        if accept is not None and (not accept or consent is not True):
-            raise ConnectError("Проверьте выбор уведомлений.")
-        if consent is not None:
-            if type(consent) is not bool:
-                raise ConnectError("Проверьте выбор уведомлений.")
-            await self._check_author(user_id, owner=True)
+    async def offers(self, user_id: str, data: dict):
+        await self._check_author(user_id)
         async with self._notice_lock:
-            state = self._state
+            state=self._state
+            if not state.get("enabled"):
+                return {"enabled":False,"messages":[],"version":2}
+            key=hmac.new(state["access_token"].encode(),("offers:"+user_id).encode(),hashlib.sha256).hexdigest()
+            if data.get("op") not in ("check","claim","allow","revoke","inbox"):
+                raise ConnectError("Неизвестная операция")
+            return await self._private_request(state,key,data)
+
+    async def _private_request(self,state,key,data):
+        pending=state.setdefault("promo_revocations",[])
+        if data["op"]=="revoke" and key not in pending:
+            pending.append(key)
+            self._save()
+        payload={"profile":key, "op":"revoke" if key in pending else data["op"]}
+        if payload["op"] in ("claim","allow"):
+            payload.update(terms=data.get("terms"),prompt_id=data.get("prompt_id"))
+        try:
+            result=await self._request(state["origin"],"/connect/api/v1/homes/offers",payload,
+                                       state["access_token"],timeout=12)
+        except ConnectError:
+            if key not in pending:
+                raise
+            result={"version":2,"pending":True,"allowed":False,"messages":[]}
+        if state is not self._state:
+            raise ConnectError("Подключение Connect изменилось.")
+        if key in pending and not result.get("pending") and result.get("allowed") is False:
+            pending.remove(key)
+            self._save()
+        return result
+
+    async def sync_notices(self) -> dict:
+        async with self._notice_lock:
+            state=self._state
             if not state.get("enabled"):
                 raise ConnectError("Сначала подключите Connect.")
-            if consent is False:
-                # Block ads locally even before the server acknowledges the withdrawal.
-                state["withdraw_ads"] = True
-                self._save()
-            previous = state.get("notices", {})
-            if consent is True and (state.get("withdraw_ads") or not sender or sender != previous.get("sender")
-                                    or previous.get("version") != 1):
-                raise ConnectError("Обновите условия подписки на акции.")
-            ack = state.get("notice_ack", [])
-            payload = {"ack": ack}
-            if claim is not None:
-                if not claim or previous.get("prompt_id") != claim or state.get("withdraw_ads"):
-                    raise ConnectError("Запрос уже закрыт.", 409)
-                payload["claim_prompt"] = claim
-            if accept is not None:
-                payload["accept_prompt"] = accept
-            if state.get("withdraw_ads"):
-                payload["consent"] = False
-            elif consent is True:
-                payload.update(consent=True, sender=sender, version=1)
-            path = "/connect/api/v1/homes/notices"
-            data = await self._request(state["origin"], path, payload, state["access_token"], timeout=12)
+            path="/connect/api/v1/homes/notices"
+            ack=state.get("notice_ack",[])
+            data=await self._request(state["origin"],path,{"ack":ack},state["access_token"],timeout=12)
             if state is not self._state:
                 raise ConnectError("Подключение Connect изменилось.")
-            if not data.get("enabled"):
-                if previous:
-                    state.pop("notices", None)
-                    self._save()
-                if consent is not None:
-                    raise ConnectError("Сервер пока не подключил уведомления.", 409)
-                return self.status()
-            prefs = {k: data.get(k) for k in ("enabled", "allowed", "sender", "limit", "wording", "version", "prompt_id")}
-            dirty = previous != prefs or bool(ack) or bool(state.get("withdraw_ads"))
-            state["notices"] = prefs
-            if not prefs["allowed"]:
-                state.pop("withdraw_ads", None)
-            state["notice_ack"] = []
+            prefs={"enabled":bool(data.get("enabled"))}
+            dirty=bool(ack or state.get("notices")!=prefs)
+            state.pop("withdraw_ads",None)
+            state["notices"]=prefs
+            state["notice_ack"]=[]
             if dirty:
                 self._save()
+            if not prefs["enabled"]:
+                return self.status()
             for item in data.get("messages", [])[:10]:
                 if self._state is not state:
                     break
-                promo = item.get("kind") == "promo"
-                if promo and (not prefs["allowed"] or state.get("withdraw_ads") or item.get("sender") != prefs["sender"]):
-                    continue
-                if item.get("kind") not in ("important", "promo"):
+                if item.get("kind") != "important":
                     continue
                 message_id = str(uuid.UUID(item["id"]))
                 # HA renders Markdown. Disallow embedded markup, remote images and templates.
                 def plain(value):
                     return re.sub(r"[<>\[\]{}`\\]", "", str(value)).strip()
-                title = ("Реклама" if promo else "Connect") + " · " + plain(item["title"])[:80]
+                title = "Connect · " + plain(item["title"])[:80]
                 text = plain(item["body"])[:800]
-                if promo:
-                    text += "\n\nРекламодатель — " + plain(item["sender"])[:100]
-                    text += "\nОтписаться можно в «Бойлерная → Подписка»."
                 try:
                     await self.ha.call({"type": "call_service", "domain": "persistent_notification",
                         "service": "create", "service_data": {"notification_id": "boilernaya_connect_" + message_id,

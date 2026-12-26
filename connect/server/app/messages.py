@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
+from . import promotions
 from .admin import current_admin, page, redirect_admin, require_post_admin
 from .api import bearer
 from .console import LIMIT, pager
@@ -113,7 +114,6 @@ BASE = f"""
  )
 """
 STATES = {"open": "Новые", "review": "В работе", "answered": "С ответом", "closed": "Закрыты"}
-CONSENT = "Согласен получать рекламу скидок на собственные товары указанного отправителя в общей ленте этого дома. Сообщения видны пользователям HA и «Моего дома». Согласие можно отозвать здесь в любой момент."
 
 
 async def ready(db):
@@ -133,59 +133,40 @@ def clean(value, maximum):
     return value
 
 
-# Optional tables are provisioned under the settings lock, like mobile delivery.
-async def has_prompts(db):
-    return await db.fetchval("SELECT to_regclass('notice_prompts') IS NOT NULL")
-
-
-async def invitations(db, audience, cfg):
-    if not cfg["promo_limit"] or not cfg["sender"]:
-        return []
-    if not await has_prompts(db):
-        await db.execute("""CREATE TABLE notice_prompts(
-          home_id uuid NOT NULL REFERENCES homes,
-          notice_id uuid NOT NULL REFERENCES notices ON DELETE CASCADE,
-          claimed_at timestamptz, PRIMARY KEY(notice_id,home_id));
-          CREATE UNIQUE INDEX notice_prompt_once ON notice_prompts(home_id) WHERE claimed_at IS NOT NULL;
-          CREATE INDEX notice_prompt_home ON notice_prompts(home_id);
-          CREATE INDEX IF NOT EXISTS notice_consent_home ON notice_consent(home_id)""")
-    rows = await db.fetch(
-        BASE
-        + """SELECT id FROM people WHERE status='active' AND NOT allowed
-        AND last_sync IS NOT NULL AND promos<$1
-        AND NOT EXISTS (SELECT FROM notice_consent WHERE home_id=people.id)
-        AND NOT EXISTS (SELECT FROM notice_prompts WHERE home_id=people.id AND claimed_at IS NOT NULL)
-        AND ("""
-        + FILTERS[audience]
-        + ")",
-        cfg["promo_limit"],
-    )
-    return [r["id"] for r in rows]
-
-
 async def recipients(db, audience, kind, config):
     if kind not in ("important", "promo") or audience not in AUDIENCES:
         raise HTTPException(400)
-    # All predicates are constants. Suppressed homes never enter the send list.
-    rows = await db.fetch(
-        BASE + " SELECT * FROM people WHERE status='active' AND (" + FILTERS[audience] + ")"
+    source = (
+        "SELECT * FROM people"
+        if kind == "important"
+        else """
+      SELECT p.*, a.id AS account,a.allowed AS subscribed,a.asked FROM people p
+      JOIN promo_accounts a ON p.id=a.home_id"""
     )
-    targets = []
+    rows = await db.fetch(BASE + source + " WHERE status='active' AND (" + FILTERS[audience] + ")")
+    targets, waiting = [], []
     blocked = full = 0
     for row in rows:
-        if kind == "promo" and not row["allowed"]:
-            blocked += 1
-        elif kind == "promo" and row["promos"] >= config["promo_limit"]:
+        if kind == "promo" and row["promos"] >= config["promo_limit"]:
             full += 1
+        elif kind == "promo" and not row["subscribed"]:
+            blocked += 1
+            if not row["asked"]:
+                waiting.append(row)
         else:
             targets.append(row)
-    return targets, dict(
-        total=len(rows),
-        blocked=blocked,
-        full=full,
-        eligible=len(targets),
-        peak=max((r["promos"] + r["important"] for r in targets), default=0),
-        offline=sum(r["last_sync"] is None for r in targets),
+    return (
+        targets,
+        waiting,
+        dict(
+            total=len(rows),
+            blocked=blocked,
+            full=full,
+            prompts=len(waiting),
+            eligible=len(targets),
+            peak=max((r["promos"] + r["important"] for r in targets), default=0),
+            offline=sum(r["last_sync"] is None for r in targets) if kind == "important" else 0,
+        ),
     )
 
 
@@ -220,6 +201,7 @@ async def notices_page(request, admin, month="", page_number=1, compose=None):
     async with request.app.state.pool.acquire() as db:
         if not await ready(db):
             return page(request, "notices.html", admin, config=None)
+        await promotions.ensure(db)
         config = await settings(db)
         stats = await db.fetchrow(
             """SELECT count(DISTINCT n.id) AS campaigns,count(t.home_id) AS sent,
@@ -240,10 +222,12 @@ async def notices_page(request, admin, month="", page_number=1, compose=None):
             (page_number - 1) * LIMIT,
         )
         requests_by_campaign = {}
-        if history and await has_prompts(db):
+        if history:
             prompts = await db.fetch(
-                """SELECT notice_id,count(*) AS requested,count(claimed_at) AS issued
-                FROM notice_prompts WHERE notice_id=ANY($1::uuid[]) GROUP BY notice_id""",
+                """SELECT notice_id,count(*) FILTER(WHERE invitation) AS requested,
+              count(claimed_at) AS issued,count(delivered_at) AS received,
+              count(*) FILTER(WHERE NOT invitation OR accepted_at IS NOT NULL) AS assigned
+              FROM promo_mail WHERE notice_id=ANY($1::uuid[]) GROUP BY notice_id""",
                 [n["id"] for n in history],
             )
             requests_by_campaign = {r["notice_id"]: r for r in prompts}
@@ -259,13 +243,14 @@ async def notices_page(request, admin, month="", page_number=1, compose=None):
         )
         questions = await db.fetchval("SELECT count(*) FROM support_requests WHERE state='open'")
         consent = await db.fetchval(
-            "SELECT count(*) FROM notice_clients c JOIN homes h ON h.id=c.home_id WHERE c.allowed AND h.status='active'"
+            "SELECT count(*) FROM promo_accounts c JOIN homes h ON h.id=c.home_id WHERE c.allowed AND h.status='active'"
         )
     return page(
         request,
         "notices.html",
         admin,
         config=config,
+        seller=json.loads(config["seller"] or "{}"),
         stats=stats,
         history=history,
         requests_by_campaign=requests_by_campaign,
@@ -285,19 +270,25 @@ async def configure(
     csrf: str = Form(),
     promo_limit: int = Form(ge=0, le=10),
     sender: str = Form("", max_length=100),
+    seller_type: str = Form("ip"),
+    legal_name: str = Form("", max_length=200),
+    inn: str = Form("", max_length=12),
+    reg_number: str = Form("", max_length=15),
+    address: str = Form("", max_length=240),
 ):
     admin = await require_post_admin(request, csrf)
     sender = clean(sender, 100) if sender.strip() else ""
+    seller = promotions.seller_data(sender, seller_type, legal_name, inn, reg_number, address)
     async with request.app.state.pool.acquire() as db, db.transaction():
+        if not await ready(db):
+            raise HTTPException(409)
+        await promotions.ensure(db)
         old = await settings(db, True)
-        if sender != old["sender"]:
-            await db.execute("UPDATE notice_clients SET allowed=false WHERE allowed")
-        if sender != old["sender"] or not promo_limit:
-            if await has_prompts(db):
-                await db.execute("DELETE FROM notice_prompts WHERE claimed_at IS NULL")
-                await db.execute(
-                    "UPDATE notices SET stopped_at=now() WHERE kind='promo' AND sent_at IS NOT NULL AND stopped_at IS NULL AND expires_at>now()"
-                )
+        changed = seller != json.loads(old["seller"] or "null")
+        if changed:
+            await db.execute("UPDATE promo_accounts SET allowed=false,terms=gen_random_uuid()")
+        if changed or not promo_limit:
+            await db.execute("UPDATE notices SET stopped_at=now() WHERE kind='promo' AND stopped_at IS NULL")
             await db.execute("""UPDATE notice_targets t SET withdrawn=true FROM notices n
                 WHERE n.id=t.notice_id AND n.kind='promo' AND t.delivered_at IS NULL""")
         elif promo_limit < old["promo_limit"]:
@@ -312,10 +303,15 @@ async def configure(
                 AND r.position>$1 AND t.delivered_at IS NULL""",
                 promo_limit,
             )
-        await db.execute("UPDATE notice_settings SET promo_limit=$1,sender=$2", promo_limit, sender)
+        await db.execute(
+            "UPDATE notice_settings SET promo_limit=$1,sender=$2,seller=$3",
+            promo_limit,
+            sender,
+            json.dumps(seller) if seller else None,
+        )
         await audit(db, "notice_settings", admin["id"])
     if request.headers.get("accept") == "application/json":
-        return {"sender": sender, "promo_limit": promo_limit}
+        return {"sender": sender, "promo_limit": promo_limit, "seller": seller or {}, "changed": changed}
     return redirect_admin("/notices")
 
 
@@ -327,52 +323,81 @@ async def preview(
     audience: str = Form(),
     title: str = Form(max_length=80),
     body: str = Form(max_length=800),
+    erid: str = Form("", max_length=160),
+    distribution: str = Form("registered"),
+    exception_confirmed: bool = Form(False),
 ):
     admin = await require_post_admin(request, csrf)
     title, body = clean(title, 80), clean(body, 800)
     if re.search(r"(?i)(?:https?://|boilernaya://|www\.|[<>\[\]{}`])", title + body):
         raise HTTPException(400, "Используйте обычный текст без ссылок и разметки.")
-    result = await prepare_preview(request, admin, kind, audience, title, body)
+    erid = erid.strip()
+    if kind == "important" and erid:
+        raise HTTPException(400, "Идентификатор относится только к рекламе.")
+    result = await prepare_preview(
+        request, admin, kind, audience, title, body, erid, distribution, exception_confirmed
+    )
     if result is None:
         # Settings may have changed in another tab. Keep the text out of URLs and storage.
         return await notices_page(request, admin, compose=dict(audience=audience, title=title, body=body))
     return result
 
 
-async def prepare_preview(request, admin, kind, audience, title, body):
+async def prepare_preview(
+    request, admin, kind, audience, title, body, erid, distribution, exception_confirmed
+):
     async with request.app.state.pool.acquire() as db, db.transaction():
+        if not await ready(db):
+            raise HTTPException(409)
+        await promotions.ensure(db)
         cfg = await settings(db, True)
-        if kind == "promo" and (not cfg["sender"] or not cfg["promo_limit"]):
-            return None
-        targets, counts = await recipients(db, audience, kind, cfg)
-        waiting = await invitations(db, audience, cfg) if kind == "promo" else []
-        counts["prompts"] = len(waiting)
+        if kind == "promo":
+            if not cfg["seller"] or not cfg["promo_limit"]:
+                return None
+            if distribution == "registered":
+                if not re.fullmatch(r"[a-zA-Z0-9]+", erid):
+                    raise HTTPException(400, "Введите идентификатор от ОРД без префикса erid.")
+            elif distribution != "direct" or not exception_confirmed or erid:
+                raise HTTPException(400, "Проверьте основание для адресной рассылки без ERID.")
+        targets, waiting, counts = await recipients(db, audience, kind, cfg)
         await db.execute(
             "DELETE FROM notices WHERE sent_at IS NULL AND created_at<now()-interval '30 minutes'"
         )
         draft = await db.fetchrow(
-            """INSERT INTO notices(author,kind,audience,title,body,sender)
-            VALUES($1,$2,$3,$4,$5,$6) RETURNING *""",
+            """INSERT INTO notices(author,kind,audience,title,body,sender,seller,erid)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *""",
             admin["id"],
             kind,
             audience,
             title,
             body,
-            cfg["sender"],
+            cfg["sender"] if kind == "promo" else "",
+            cfg["seller"] if kind == "promo" else None,
+            erid or None,
         )
         await db.execute(
             "INSERT INTO notice_targets(notice_id,home_id) SELECT $1,id FROM unnest($2::uuid[]) AS id",
             draft["id"],
-            [r["id"] for r in targets],
+            list({r["id"] for r in targets}),
         )
-        if waiting:
-            await db.execute(
-                "INSERT INTO notice_prompts(notice_id,home_id) SELECT $1,id FROM unnest($2::uuid[]) AS id",
-                draft["id"],
-                waiting,
-            )
+        if kind == "promo":
+            for invited, rows in ((False, targets), (True, waiting)):
+                await db.execute(
+                    """INSERT INTO promo_mail(notice_id,account,invitation)
+                   SELECT $1,id,$3 FROM unnest($2::uuid[]) AS id""",
+                    draft["id"],
+                    [r["account"] for r in rows],
+                    invited,
+                )
     return page(
-        request, "notice_preview.html", admin, config=cfg, draft=draft, counts=counts, audiences=AUDIENCES
+        request,
+        "notice_preview.html",
+        admin,
+        config=cfg,
+        draft=draft,
+        counts=counts,
+        audiences=AUDIENCES,
+        details=promotions.details(json.loads(draft["seller"] or "null")),
     )
 
 
@@ -383,6 +408,7 @@ async def send(request: Request, notice_id: uuid.UUID, csrf: str = Form(), confi
         raise HTTPException(400, "Подтвердите тип и условия рассылки.")
     async with request.app.state.pool.acquire() as db, db.transaction():
         # Serialize sends and re-evaluate consent, membership and month limits inside the lock.
+        await promotions.ensure(db)
         cfg = await settings(db, True)
         n = await db.fetchrow(
             """SELECT * FROM notices WHERE id=$1 AND author=$2 AND sent_at IS NULL
@@ -390,23 +416,36 @@ async def send(request: Request, notice_id: uuid.UUID, csrf: str = Form(), confi
             notice_id,
             admin["id"],
         )
-        if not n or (n["kind"] == "promo" and n["sender"] != cfg["sender"]):
+        if (
+            not n
+            or n["stopped_at"]
+            or (n["kind"] == "promo" and (not cfg["seller"] or n["seller"] != cfg["seller"]))
+        ):
             raise HTTPException(409, "Рассылка уже запущена или предпросмотр устарел.")
-        targets, _ = await recipients(db, n["audience"], n["kind"], cfg)
-        await db.execute(
-            "DELETE FROM notice_targets WHERE notice_id=$1 AND (withdrawn OR NOT(home_id=ANY($2::uuid[])))",
-            notice_id,
-            [r["id"] for r in targets],
-        )
+        targets, waiting, _ = await recipients(db, n["audience"], n["kind"], cfg)
         pending = False
-        if n["kind"] == "promo" and await has_prompts(db):
-            waiting = await invitations(db, n["audience"], cfg)
+        if n["kind"] == "promo":
+            for invited, rows in ((False, targets), (True, waiting)):
+                await db.execute(
+                    """DELETE FROM promo_mail WHERE notice_id=$1 AND invitation=$2
+                      AND (withdrawn OR NOT(account=ANY($3::uuid[])))""",
+                    notice_id,
+                    invited,
+                    [r["account"] for r in rows],
+                )
+            pending = await db.fetchval("SELECT 1 FROM promo_mail WHERE notice_id=$1", notice_id)
             await db.execute(
-                "DELETE FROM notice_prompts WHERE notice_id=$1 AND NOT(home_id=ANY($2::uuid[]))",
+                """DELETE FROM notice_targets t WHERE t.notice_id=$1 AND NOT EXISTS
+              (SELECT FROM promo_mail m JOIN promo_accounts a ON a.id=m.account
+               WHERE m.notice_id=t.notice_id AND a.home_id=t.home_id AND NOT m.invitation)""",
                 notice_id,
-                waiting,
             )
-            pending = await db.fetchval("SELECT 1 FROM notice_prompts WHERE notice_id=$1", notice_id)
+        else:
+            await db.execute(
+                "DELETE FROM notice_targets WHERE notice_id=$1 AND (withdrawn OR NOT(home_id=ANY($2::uuid[])))",
+                notice_id,
+                [r["id"] for r in targets],
+            )
         if not pending and not await db.fetchval(
             "SELECT 1 FROM notice_targets WHERE notice_id=$1", notice_id
         ):
@@ -534,95 +573,27 @@ async def sync(
         uid = await authenticated(db, credentials, request)
         if not await ready(db):
             return {"enabled": False}
-        cfg = await db.fetchrow("SELECT * FROM notice_settings FOR SHARE")
-        client = await db.fetchrow(
+        if data.consent is True or data.claim_prompt or data.accept_prompt:
+            raise HTTPException(409, "personal_consent_required")
+        await db.execute(
             """INSERT INTO notice_clients(home_id) VALUES($1)
-             ON CONFLICT(home_id) DO UPDATE SET last_sync=now() RETURNING allowed""",
+             ON CONFLICT(home_id) DO UPDATE SET last_sync=now(),allowed=false""",
             uid,
         )
-        allowed = client["allowed"]
         if data.ack:
             await db.execute(
                 """UPDATE notice_targets SET delivered_at=now() WHERE home_id=$1
-                AND notice_id=ANY($2::uuid[]) AND offered_at IS NOT NULL AND delivered_at IS NULL""",
+                AND notice_id IN (SELECT id FROM notices WHERE kind='important') AND notice_id=ANY($2::uuid[]) AND offered_at IS NOT NULL AND delivered_at IS NULL""",
                 uid,
                 data.ack,
             )
-        # Only the owner-facing ingress claims the prompt. Background polls never consume it.
-        prompt_id = claimed = None
-        if not allowed and cfg["sender"] and cfg["promo_limit"] and await has_prompts(db):
-            pending = await db.fetchrow(
-                """SELECT n.id,n.audience,p.claimed_at FROM notice_prompts p
-              JOIN notices n ON n.id=p.notice_id
-              WHERE p.home_id=$1 AND n.kind='promo' AND n.sent_at IS NOT NULL AND n.sender=$2
-              AND n.stopped_at IS NULL AND n.expires_at>now()
-              AND NOT EXISTS (SELECT FROM notice_consent WHERE home_id=$1)
-              AND (p.claimed_at IS NOT NULL OR NOT EXISTS
-                  (SELECT FROM notice_prompts WHERE home_id=$1 AND claimed_at IS NOT NULL))
-              ORDER BY n.sent_at,n.id LIMIT 1""",
-                uid,
-                cfg["sender"],
-            )
-            if (
-                pending
-                and (not pending["claimed_at"] or data.accept_prompt)
-                and await db.fetchval(
-                    BASE
-                    + " SELECT 1 FROM people WHERE id=$1 AND promos<$2 AND ("
-                    + FILTERS[pending["audience"]]
-                    + ")",
-                    uid,
-                    cfg["promo_limit"],
-                )
-            ):
-                if pending["claimed_at"]:
-                    claimed = pending["id"]
-                else:
-                    prompt_id = pending["id"]
-        if data.claim_prompt:
-            if data.consent is not None or data.claim_prompt != prompt_id:
-                raise HTTPException(409, "prompt_unavailable")
-            await db.execute(
-                "UPDATE notice_prompts SET claimed_at=now() WHERE home_id=$1 AND notice_id=$2", uid, prompt_id
-            )
-            prompt_id = None
-        if data.accept_prompt and (not data.consent or claimed != data.accept_prompt):
-            raise HTTPException(409, "prompt_unavailable")
-        if data.consent is not None and data.consent != allowed:
-            if data.consent and (
-                not cfg["promo_limit"]
-                or not cfg["sender"]
-                or data.sender != cfg["sender"]
-                or data.version != 1
-            ):
-                raise HTTPException(409, "sender_changed")
-            allowed = data.consent
-            await db.execute("UPDATE notice_clients SET allowed=$2 WHERE home_id=$1", uid, allowed)
-            await db.execute(
-                "INSERT INTO notice_consent(home_id,granted,sender,wording) VALUES($1,$2,$3,$4)",
-                uid,
-                allowed,
-                cfg["sender"],
-                CONSENT,
-            )
-            prompt_id = None
-            if data.accept_prompt:
-                await db.execute("INSERT INTO notice_targets(home_id,notice_id) VALUES($1,$2)", uid, claimed)
-            if not allowed:
-                await db.execute(
-                    """UPDATE notice_targets t SET withdrawn=true FROM notices n
-                     WHERE t.home_id=$1 AND t.notice_id=n.id AND n.kind='promo' AND t.delivered_at IS NULL""",
-                    uid,
-                )
         rows = await db.fetch(
             """SELECT n.id,n.kind,n.title,n.body,n.sender,n.sent_at
               FROM notice_targets t JOIN notices n ON n.id=t.notice_id
               WHERE t.home_id=$1 AND NOT t.withdrawn AND t.delivered_at IS NULL AND n.sent_at IS NOT NULL
-              AND n.stopped_at IS NULL AND n.expires_at>now() AND (n.kind='important' OR ($2 AND n.sender=$3))
+              AND n.stopped_at IS NULL AND n.expires_at>now() AND n.kind='important'
               ORDER BY n.sent_at LIMIT 10""",
             uid,
-            allowed,
-            cfg["sender"],
         )
         if rows:
             await db.execute(
@@ -631,16 +602,22 @@ async def sync(
                 uid,
                 [r["id"] for r in rows],
             )
-        return dict(
-            enabled=True,
-            allowed=allowed,
-            sender=cfg["sender"],
-            limit=cfg["promo_limit"],
-            wording=CONSENT,
-            version=1,
-            prompt_id=prompt_id,
-            messages=[dict(row) for row in rows],
-        )
+        return dict(enabled=True, allowed=False, version=2, messages=[dict(row) for row in rows])
+
+
+@router.post(API + "/offers")
+async def personal_offers(
+    request: Request,
+    data: promotions.Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+):
+    async with request.app.state.pool.acquire() as db, db.transaction():
+        uid = await authenticated(db, credentials, request)
+        if not await ready(db):
+            return dict(enabled=False, allowed=False, messages=[], version=2)
+        await promotions.ensure(db)
+        cfg = await db.fetchrow("SELECT * FROM notice_settings FOR SHARE")
+        return await promotions.inbox(db, uid, data, cfg, BASE, FILTERS)
 
 
 class Ticket(BaseModel):

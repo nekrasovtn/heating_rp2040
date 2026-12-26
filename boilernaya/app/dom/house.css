@@ -1052,3 +1052,9 @@ dialog:has(.print-watch){width:min(980px,100vw)}
 .native .grid[data-browse]>article[data-widget]{content-visibility:auto}
 .native.in-scroll .inner :is(svg *, .machine *, .hero *){animation-play-state:paused!important}
 .native.in-scroll:not(.photo) .grid[data-browse]>article{backdrop-filter:none}
+
+.private-offer{display:grid;gap:9px;height:auto;min-width:0;padding:16px;overflow-wrap:anywhere;user-select:text;background:linear-gradient(130deg,color-mix(in srgb,var(--pop) 13%,var(--solid)),var(--solid));border:1px solid var(--line);border-radius:20px}
+.private-offer strong{font-size:19px;line-height:1.2}
+.private-offer p{white-space:pre-wrap;margin:0;line-height:1.45}
+.private-offer code{color:var(--ink);font-size:13px}
+.promo-request,.discounts{overflow-wrap:anywhere}

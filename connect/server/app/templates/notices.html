@@ -8,7 +8,7 @@
 <p>Перед подключением проверьте резервную копию. В базе появятся таблицы согласий, рассылок и обращений.</p>
 <form action="/connect/admin/notices/enable" method="post" data-confirm="Подключить уведомления и обращения?">{{ token() }}<button class="button-primary">Подключить уведомления</button></form></section>
 {% else %}
-<header class="page-header"><div><p class="overline">Общая лента дома</p><h1>Уведомления</h1><p>Один получатель — один дом. Месяц по Москве.</p></div>
+<header class="page-header"><div><p class="overline">Общая лента дома</p><h1>Уведомления</h1><p>Статистика по домам. Месяц по Москве.</p></div>
 <form class="toolbar notice-month"><input aria-label="Отчётный месяц" type="month" name="month" required value="{{ month }}"><button>Показать</button></form></header>
 <div class="kpis">{% for k,v,g in [('Рассылки',stats.campaigns,'notices'),('Отправлено',stats.sent,'right'),('Доставлено',stats.delivered,'check'),('Охват домов',stats.homes,'homes')] %}
 <div class="kpi t{{ loop.index0 }}"><i class="tile">{{ icon(g) }}</i><span>{{ k }}</span><strong>{{ v }}</strong></div>{% endfor %}</div>
@@ -17,7 +17,7 @@
 <div class="line"><h2>Новое сообщение</h2><i class="tile t0">{{ icon('notices') }}</i></div>
 <div class="message-types">
 <label><input form="composer" required name="kind" type="radio" value="important"> Важное<small>Только о работе сервиса</small></label>
-<label><input form="composer" required name="kind" type="radio" value="promo" {% if compose %}checked{% endif %}> Промоакция<small>Скидки · по согласию</small></label></div>
+<label><input form="composer" required name="kind" type="radio" value="promo" {% if compose %}checked{% endif %}> Промоакция<small>Лично · по согласию</small></label></div>
 <div id="promo-inline" aria-live="polite"></div>
 <form id="composer" method="post" action="/connect/admin/notices/preview">{{ token() }}
 {% if compose %}<p id="promo-retry" class="form-error" role="alert">Укажите отправителя и лимит выше нуля в <a href="#promo-settings">настройках акций</a>. Текст сохранён в форме.</p>{% endif %}
@@ -25,23 +25,40 @@
 <small>Все дома включают истёкшие подписки. Дома на паузе и с отозванным доступом исключены всегда.</small>
 <label>Заголовок<input name="title" value="{{ compose.title }}" placeholder="Например, Плановые работы" required maxlength="80"></label>
 <label>Текст<textarea name="body" placeholder="Что изменится и когда? Без личных данных и ссылок." required maxlength="800" rows="5">{{ compose.body }}</textarea></label>
+<fieldset id="marking" hidden disabled>
+<legend>Маркировка рекламы</legend>
+<label>Способ размещения<select name="distribution">
+<option value="registered">С идентификатором ОРД</option>
+<option value="direct">Адресная рассылка без ERID</option>
+</select></label>
+<label>ERID от оператора рекламных данных<input name="erid" value="{{ compose.erid }}" maxlength="160" placeholder="Только код, без erid:" pattern="[a-zA-Z0-9]+" required></label>
+<label hidden><input type="checkbox" name="exception_confirmed" required> Я проверил применимость исключения для электронных сообщений группе пользователей по подп. «а» п. 1 распоряжения № 1362-р. Размещаю сообщение только в личных входящих подписчиков.</label>
+<small>Собственный бренд не освобождает от маркировки. Connect не регистрирует рекламу в ОРД и не отправляет отчётность.</small>
+</fieldset>
 <button class="button-primary">Проверить аудиторию {{ icon('right') }}</button></form></section>
 <div class="stack"><section class="panel" id="promo-settings"><div class="line"><h2>Настройка акций</h2><i class="tile t2">{{ icon('gift') }}</i></div>
-<p>Перед первой акцией владелец увидит запрос согласия. Сама акция появится в ленте только после согласия.</p>
-<dl><div><dt>Согласились сейчас</dt><dd id="promo-consent">{{ consent }}</dd></div><div><dt>Акции за месяц</dt><dd>{{ stats.promo }}</dd></div><div><dt>Важные за месяц</dt><dd>{{ stats.sent-stats.promo }}</dd></div></dl>
+<p>Каждый профиль решает отдельно. Согласие владельца дома не распространяется на других жильцов.</p>
+<dl><div><dt>Подписано профилей</dt><dd id="promo-consent">{{ consent }}</dd></div><div><dt>Акции за месяц</dt><dd>{{ stats.promo }}</dd></div><div><dt>Важные за месяц</dt><dd>{{ stats.sent-stats.promo }}</dd></div></dl>
 <form id="promo-config" method="post" action="/connect/admin/notices/settings">{{ token() }}
-<label>Отправитель акций<input maxlength="100" name="sender" value="{{ config.sender }}" placeholder="Название рекламодателя"></label>
-<small>Это название увидит владелец дома в запросе согласия.</small>
+<div class="seller-fields">
+<label>Бренд<input maxlength="100" required name="sender" value="{{ config.sender }}" placeholder="Бойлерная"></label>
+<label>Статус продавца<select name="seller_type">{% for k,v in [('ip','ИП'),('company','ООО или другое юрлицо'),('npd','Самозанятый без ИП')] %}<option value="{{ k }}" {% if seller.kind==k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+<label class="wide"><span id="legal-title">ФИО или полное наименование</span><input name="legal_name" value="{{ seller.name }}" required maxlength="200"></label>
+<label>ИНН<input name="inn" value="{{ seller.inn }}" inputmode="numeric" required maxlength="12"></label>
+<label><span id="number-title">ОГРНИП</span><input name="reg_number" value="{{ seller.number }}" inputmode="numeric" maxlength="15"></label>
+<label class="wide">Место нахождения организации<input name="address" maxlength="240" value="{{ seller.address }}"></label>
+</div>
+<small>Реквизиты продавца будут видны в согласии и каждом рекламном сообщении.</small>
 <label>Лимит на дом в месяц<input type="number" min="0" max="10" name="promo_limit" value="{{ config.promo_limit }}" required></label>
 <small>0 приостанавливает акции. При смене отправителя прежние согласия сбрасываются.</small>
 <p role="status"></p><button>Сохранить</button></form></section>
 <a href="/connect/admin/support" class="panel linkbox"><div class="line"><h2>Входящие</h2>{{ icon('support') }}</div><p>Новые обращения · {{ questions }}</p></a></div></div>
 <div class="overview-grid">
-<section class="panel"><h2>История отправок</h2><p>Доставка подтверждается после создания уведомления в HA. Проверки с телефонов отдельно не считаются. Отправки учитываются сразу, даже пока дом не на связи.</p>
+<section class="panel"><h2>История отправок</h2><p>Для важных сообщений учитывается доставка в HA, для акций — выдача в личные входящие. Это не подтверждает прочтение.</p>
 <div class="notice-scroll" tabindex="0" aria-label="Отправки">{% for n in history %}<article class="note"><div class="line"><span class="pill {{ 'warm' if n.kind=='promo' else 'good' }}">{{ 'Акция' if n.kind=='promo' else 'Важное' }}</span><small>{{ n.sent_at|dt }}</small></div>
 <h3>{{ n.title }}</h3><div class="copytext">{{ n.body }}</div>
 <p>{{ audiences[n.audience] }}{% if n.sent %} · Доставлено {{ n.delivered }} из {{ n.sent }}{% else %} · Пока без отправок{% endif %}</p>
-{% set prompts=requests_by_campaign.get(n.id) %}{% if prompts %}<p>Выдано запросов согласия · {{ prompts.issued }} из {{ prompts.requested }}</p>{% endif %}
+{% set prompts=requests_by_campaign.get(n.id) %}{% if prompts %}<p>Личные входящие · {{ prompts.received }} из {{ prompts.assigned }}<br>Выдано запросов согласия · {{ prompts.issued }} из {{ prompts.requested }}</p>{% endif %}
 {% if n.stopped_at %}<small>Остановлено {{ n.stopped_at|dt }}</small>{% elif n.pending %}
 <form method="post" action="/connect/admin/notices/{{ n.id }}/stop" data-confirm="Остановить выдачу? Уже полученные сообщения останутся у адресатов.">{{ token() }}<button class="button-danger">Остановить доставку</button></form>{% elif n.delivered<n.sent %}<small>Завершено без подтверждения от части домов</small>{% endif %}</article>{% else %}<p>Нет отправок на этой странице.</p>{% endfor %}</div></section>
 <section class="panel"><h2>Частота по домам</h2><p>Сначала дома с наибольшим числом отправок за месяц.</p>

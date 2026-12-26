@@ -178,49 +178,49 @@ class NetworkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.ha = mock.AsyncMock()
         self.manager = connect.ConnectManager(self.ha, str(self.file))
 
-    async def test_owner_only_prompt(self):
+    async def test_profile_only_from_trusted_user(self):
         manager = self.manager
-        mid = str(uuid.uuid4())
-        manager._state.update(enabled=True, access_token="technical", notices={"prompt_id":mid})
-        info = dict(enabled=True, sender="Test", version=1, allowed=False, limit=2, messages=[])
-        manager._request = mock.AsyncMock(return_value=info)
-        self.ha.call.return_value = [{"id":"owner","is_active":True,"is_owner":True}]
+        manager._state.update(enabled=True,access_token="technical")
+        manager._request=mock.AsyncMock(return_value={"allowed":False,"messages":[],"version":2})
         with self.assertRaises(connect.ConnectError):
-            await manager.sync_notices(user_id="guest", claim=mid)
+            await manager.offers("", {"op":"allow","uid":"owner"})
         manager._request.assert_not_called()
-        await manager.sync_notices(user_id="owner", claim=mid)
-        self.assertEqual(manager._request.await_args.args[2], {"ack":[], "claim_prompt":mid})
-        with self.assertRaises(connect.ConnectError):
-            await manager.sync_notices(user_id="owner", claim=mid)
-        await manager.sync_notices(True, "owner", "Test", accept=mid)
-        self.assertEqual(manager._request.await_args.args[2]["accept_prompt"], mid)
-
-    async def test_notices_ha_ack_and_withdrawal(self):
-        manager = self.manager
-        mid = str(uuid.uuid4())
-        manager._state.update(enabled=True, access_token="technical", notices={"sender":"Test","version":1})
-        info = dict(enabled=True, sender="Test", version=1, allowed=True, limit=2,
-                    messages=[dict(id=mid, kind="promo", sender="Test", title="News", body="Update")])
-        manager._request = mock.AsyncMock(return_value=info)
-        self.ha.call.return_value = [{"id":"owner","is_active":True,"is_owner":True}]
-        with self.assertRaises(connect.ConnectError):
-            await manager.sync_notices(True, "other", "Test")
-        manager._request.assert_not_called()
-        await manager.sync_notices(True, "owner", "Test")
-        self.assertEqual(manager._request.await_args_list[0].args[2]["consent"], True)
-        self.assertEqual(manager._request.await_args_list[1].args[2]["ack"], [mid])
-        payload = self.ha.call.await_args.args[0]["service_data"]
-        self.assertEqual(payload["notification_id"], "boilernaya_connect_" + mid)
-        self.assertIn("Реклама", payload["title"])
-        manager._request.side_effect = connect.ConnectError("offline")
-        with self.assertRaises(connect.ConnectError):
-            await manager.sync_notices(False, "owner")
-        self.assertTrue(json.loads(self.file.read_text())["withdraw_ads"])
-        self.ha.call.reset_mock()
-        manager._request.side_effect = None
-        await manager.sync_notices()
-        self.assertIs(manager._request.await_args.args[2]["consent"],False)
+        for uid in ("guest","owner","guest"):
+            await manager.offers(uid,{"op":"check","profile":"fake","uid":"owner"})
+        profiles=[call.args[2]["profile"] for call in manager._request.await_args_list]
+        self.assertEqual(profiles[0],profiles[2])
+        self.assertNotEqual(profiles[0],profiles[1])
+        self.assertNotIn("guest",str(manager._request.await_args_list))
+        self.assertNotIn("fake",str(manager._request.await_args_list))
         self.ha.call.assert_not_called()
+
+    async def test_profile_withdrawal_offline(self):
+        manager=self.manager
+        manager._state.update(enabled=True,access_token="technical")
+        manager._request=mock.AsyncMock(side_effect=connect.ConnectError("offline"))
+        result=await manager.offers("guest",{"op":"revoke"})
+        self.assertTrue(result["pending"])
+        self.assertEqual(len(json.loads(self.file.read_text())["promo_revocations"]),1)
+        manager._request.side_effect=None
+        manager._request.return_value={"allowed":False,"messages":[]}
+        await manager.offers("owner",{"op":"inbox"})
+        self.assertEqual(manager._request.await_args.args[2]["op"],"inbox")
+        await manager.offers("guest",{"op":"inbox"})
+        self.assertEqual(manager._request.await_args.args[2]["op"],"revoke")
+        self.assertFalse(manager._state["promo_revocations"])
+
+    async def test_legacy_promos_never_reach_shared_inbox(self):
+        manager=self.manager
+        mid=str(uuid.uuid4())
+        manager._state.update(enabled=True,access_token="technical",notices={"allowed":True,"sender":"Test"})
+        manager._request=mock.AsyncMock(return_value=dict(enabled=True,allowed=True,sender="Test",messages=[
+            dict(id=str(uuid.uuid4()),kind="promo",sender="Test",title="Ad",body="private"),
+            dict(id=mid,kind="important",title="News",body="Update")]))
+        result=await manager.sync_notices()
+        self.assertEqual(manager._request.await_args_list[1].args[2]["ack"],[mid])
+        self.assertNotIn("private",str(self.ha.call.await_args_list))
+        self.assertEqual(result["notices"],{"enabled":True})
+        self.assertEqual(self.ha.call.await_count,1)
 
     async def test_failed_ha_does_not_confirm_delivery(self):
         manager = self.manager

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import logging
 import os
 import re
@@ -231,8 +232,36 @@ async def ws_ventilation_history(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], {"points": journal.points(msg["entity_id"], msg["hours"])})
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): "boilernaya/offers",
+    vol.Required("op"): vol.In(["check", "inbox", "claim", "allow", "revoke"]),
+    vol.Optional("terms"): vol.All(str, vol.Length(max=36)),
+    vol.Optional("prompt_id"): vol.All(str, vol.Length(max=36)),
+})
+@websocket_api.async_response
+async def ws_offers(hass: HomeAssistant, connection, msg) -> None:
+    """Pass the authenticated HA identity only over the local add-on socket."""
+    try:
+        async with asyncio.timeout(16):
+            reader, writer = await asyncio.open_unix_connection(
+                hass.config.path(".storage", ".boilernaya-offers.sock"), limit=262144)
+            try:
+                payload = {k: msg[k] for k in ("op", "terms", "prompt_id") if k in msg}
+                payload["uid"] = connection.user.id
+                writer.write(json.dumps(payload).encode() + b"\n")
+                await writer.drain()
+                result = json.loads(await reader.readline())
+            finally:
+                writer.close()
+    except (OSError, ValueError, TimeoutError):
+        connection.send_error(msg["id"], "offers_unavailable", "Проверьте доступ к Бойлерной и Connect")
+        return
+    connection.send_result(msg["id"], result)
+
+
 @callback
 def async_register_ws(hass: HomeAssistant) -> None:
+    websocket_api.async_register_command(hass, ws_offers)
     websocket_api.async_register_command(hass, ws_ui)
     websocket_api.async_register_command(hass, ws_ui_set)
     websocket_api.async_register_command(hass, ws_ventilation_history)

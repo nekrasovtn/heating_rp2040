@@ -142,11 +142,37 @@ if (composer) {
   cancel.type = "button";
   cancel.textContent = "Отменить изменения";
   config.append(cancel);
-  let saving = false;
+  const f=config.elements, c=composer.elements;
+  const fields=[sender,f.seller_type,f.legal_name,f.inn,f.reg_number,f.address];
+  const snapshot=()=>JSON.stringify(fields.map(el=>el.value.trim()));
+  const mark=document.getElementById("marking");
+  let savedFields=snapshot(), saving=false;
+  function showField(field,show) {
+    field.closest("label").hidden=!show;
+    field.disabled=!show;
+    field.required=show;
+  }
+  function refreshMarking(){
+    const direct=c.distribution.value==="direct";
+    showField(c.erid,!direct);
+    showField(c.exception_confirmed,direct);
+  }
+  c.distribution.onchange=refreshMarking;
   function refreshPromo() {
     const promo = composer.elements.kind.value === "promo";
-    const ready = sender.defaultValue && Number(limit.defaultValue) > 0;
-    const dirty = sender.value.trim() !== sender.defaultValue || limit.value !== limit.defaultValue;
+    mark.hidden=mark.disabled=!promo;
+    refreshMarking();
+    const company=f.seller_type.value==="company";
+    if(!saving){
+      showField(f.reg_number,f.seller_type.value!=="npd");
+      showField(f.address,company);
+    }
+    document.getElementById("legal-title").textContent=company?"Полное наименование с формой регистрации":"ФИО полностью";
+    document.getElementById("number-title").textContent=company?"ОГРН":"ОГРНИП";
+    f.inn.pattern=company?"[0-9]{10}":"[0-9]{12}";
+    f.reg_number.pattern=company?"[0-9]{13}":"[0-9]{15}";
+    const ready=sender.defaultValue && f.inn.defaultValue && Number(limit.defaultValue)>0;
+    const dirty = snapshot()!==savedFields || limit.value !== limit.defaultValue;
     const editing = promo && (!ready || dirty || inline.contains(config));
     if (editing && !inline.contains(config)) inline.replaceChildren(config);
     if (!editing) {
@@ -159,11 +185,11 @@ if (composer) {
     inline.hidden = !promo;
     config.hidden = promo && !editing;
     cancel.hidden = !editing || !ready;
-    sender.required = editing && !ready;
+    sender.required = true;
     limit.min = editing && !ready ? "1" : "0";
     submit.disabled = saving || (promo && (!ready || dirty));
     if (!saving) status.textContent = editing && !ready ?
-      "Для акций сохраните отправителя и лимит от 1 до 10." : "";
+      "Сохраните реквизиты и лимит от 1 до 10." : "";
     config.querySelector("button").textContent = editing ? "Сохранить настройки акций" : "Сохранить";
   }
   cancel.onclick = () => {
@@ -182,8 +208,8 @@ if (composer) {
       sender.reportValidity();
       return;
     }
-    if (sender.defaultValue && sender.defaultValue !== sender.value.trim() &&
-        !confirm("Смена отправителя отменит ожидающие акции и сбросит согласия всех домов. Продолжить?")) return;
+    if (f.inn.defaultValue && snapshot()!==savedFields &&
+        !confirm("Изменение реквизитов отменит ожидающие акции и сбросит согласия всех домов. Продолжить?")) return;
     if (Number(limit.defaultValue) && !Number(limit.value) &&
         !confirm("Остановить акции и отменить ожидающие отправки?")) return;
     const data = new FormData(config);
@@ -196,8 +222,13 @@ if (composer) {
       const response = await fetch(config.action, {method:"POST",body:data,headers:{Accept:"application/json"},redirect:"error"});
       if (!response.ok) throw Error();
       const saved = await response.json();
-      if (saved.sender !== sender.defaultValue) document.getElementById("promo-consent").textContent = "0";
+      if (saved.changed) document.getElementById("promo-consent").textContent = "0";
       sender.defaultValue = sender.value = saved.sender;
+      for(const [field,key] of [[f.legal_name,"name"],[f.inn,"inn"],[f.reg_number,"number"],[f.address,"address"]]){
+        field.defaultValue=field.value=saved.seller[key]||"";
+      }
+      for(const o of f.seller_type.options)o.defaultSelected=o.value===saved.seller.kind;
+      savedFields=snapshot();
       limit.defaultValue = limit.value = String(saved.promo_limit);
       document.getElementById("promo-retry")?.remove();
       panel.append(config);
