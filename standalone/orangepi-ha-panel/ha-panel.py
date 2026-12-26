@@ -1,6 +1,14 @@
 #!/usr/bin/python3
 """Touch kiosk for an X11 login that already runs Chromium via ~/.xsession."""
 import argparse
+import base64
+import io
+import shutil
+import signal
+import threading
+import time
+import urllib.request
+import zipfile
 import fcntl
 import hashlib
 import json
@@ -16,7 +24,7 @@ from urllib.parse import urlsplit
 
 APP = "opi-ha-panel"
 LAUNCH = '/usr/bin/python3 -I "$HOME/.local/lib/opi-ha-panel/ha-panel.py" run'
-VERSION = "1.0.1"
+VERSION = "2.0.0"
 
 
 def require(ok, message):
@@ -207,13 +215,8 @@ def gtk_modules():
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    try:
-        gi.require_version("WebKit2", "4.1")
-    except ValueError:
-        gi.require_version("WebKit2", "4.0")
-    from gi.repository import Gtk, Gdk, GLib, WebKit2
-    require(hasattr(WebKit2.WebView, "get_input_method_context"), "Требуется WebKitGTK 2.28 или новее")
-    return Gtk, Gdk, GLib, WebKit2
+    from gi.repository import Gtk, Gdk, GLib
+    return Gtk, Gdk, GLib
 
 
 def bullseye_apt(root):
@@ -241,14 +244,15 @@ def bullseye_apt(root):
 
 def dependencies():
     bullseye = Path("/etc/debian_version").read_text().strip().split(".")[0] == "11"
-    package = "gir1.2-webkit2-4.0" if bullseye else "gir1.2-webkit2-4.1"
-    packages = ["python3-gi", "gir1.2-gtk-3.0", package, "fonts-dejavu-core", "adwaita-icon-theme", "ca-certificates"]
+    packages = ["python3-gi", "gir1.2-gtk-3.0", "openssl", "openbox", "fonts-dejavu-core", "adwaita-icon-theme", "ca-certificates"]
+    if not (shutil.which("chromium") or shutil.which("chromium-browser")):
+        packages.append("chromium")
     missing = [item for item in packages if subprocess.run(
         ["/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}", item],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout != b"installed"]
     if not missing:
         return
-    print("Устанавливаю компоненты GTK и WebKit для панели…", flush=True)
+    print("Устанавливаю компоненты GTK и Chromium для панели…", flush=True)
     install = ["install", "-y", "--no-install-recommends", "--no-remove", *missing]
     if bullseye:
         print("Debian 11 · временные индексы Debian и архива безопасности", flush=True)
@@ -262,14 +266,16 @@ def dependencies():
 
 def cli():
     parser = argparse.ArgumentParser(description="Сенсорная панель Home Assistant")
-    parser.add_argument("command", choices=["check", "install", "restore", "run"])
+    parser.add_argument("command", choices=["check", "install", "restore", "run", "ui"])
     parser.add_argument("--user", default="kiosk")
     parser.add_argument("--url", help="Необязательно, полный URL с портом и путём")
     args = parser.parse_args()
     program = Path(__file__).read_bytes()
-    if args.command == "run":
+    if args.command in ("run", "ui"):
         require(os.getuid() != 0, "Не запускайте браузер от root")
-        return run(Files(Path.home()))
+        os.umask(0o077)
+        files = Files(Path.home())
+        return supervise(files) if args.command == "run" else run(files)
     try:
         user = pwd.getpwnam(args.user)
     except KeyError:
@@ -293,23 +299,31 @@ def cli():
         files.restore()
     else:
         gtk_modules()
+        resources(files.data)
         files.install(program, args.url)
 
 # Pages can only request a keyboard. No JS access to the URL editor, shell or settings.
 FOCUS = r"""
 (() => {
+  let last=0;
+  function active(){
+    if(Date.now()-last<10000)return;
+    last=Date.now();window.opiKeyboard("activity");
+  }
+  for(const name of ["pointerdown","touchstart","keydown","wheel","scroll"])
+    document.addEventListener(name,active,{capture:true,passive:true});
   function check(event) {
     const field = event.composedPath().find(node =>
       node instanceof HTMLInputElement || node instanceof HTMLTextArea || node.isContentEditable);
     const editable = field && !field.disabled && !field.readOnly &&
       !/^(button|checkbox|color|date|file|hidden|image|radio|range|reset|submit|time)$/.test(field.type);
     if (editable) {
-      window.webkit.messageHandlers.panelKeys.postMessage("open");
+      window.opiKeyboard("open");
       setTimeout(() => {
         if (field.isConnected && field.getBoundingClientRect().bottom > innerHeight)
           field.scrollIntoView({block:"center", inline:"nearest"});
       }, 180);
-    } else if (event.type === "click") window.webkit.messageHandlers.panelKeys.postMessage("close");
+    } else if (event.type === "click") window.opiKeyboard("close");
   }
   document.addEventListener("focusin",check,true);
   document.addEventListener("click",check,true);
@@ -337,9 +351,11 @@ button:disabled { color: #8d98ac; }
 button#save { color: #09252e; background: #71e2ce; border-color: #71e2ce; font-weight: bold; }
 button#save:active { background: #54b7af; }
 #dock { padding: 4px; border-radius: 16px; background: rgba(15,24,40,0.94);
-    border: 1px solid rgba(152,178,210,.48); margin: 6px; }
+    border: 1px solid rgba(152,178,210,.48); margin: 0; }
 #dock button { font-size: 24px; padding: 0; min-height: 43px; min-width: 43px;
     background: transparent; border: none; color: #d7efff; }
+#dock button#meter { font-size: 15px; min-width: 46px; }
+#dock button#handle { min-width: 29px; font-size: 19px; }
 #dock button:active, #dock button#lit { color: #71e2ce; background: #2a4357; }
 #keyboard { background: #101725; padding: 5px 6px 6px; }
 #keyboard button { border-radius: 8px; padding: 0; font-size: 18px; min-height: 0; }
@@ -356,17 +372,531 @@ LETTERS = [
 ]
 
 
+# The installed file stays as a local recovery copy. Releases never run as root.
+FEED = "https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/main/standalone/orangepi-ha-panel/"
+PUBLIC_KEY = b"""-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAxkBKHSvwOHUf4Na1k49l
+ulzWuG31Bsmqckakez4vpjEOdgRUBS9tWQg0rWs4lrRz/qcG2MLH6/paQA5HmTNn
+qpe/xf130ZhcELeJeT9aqAnvaaR7AXJUkkSgvLpir5Pw5z+kH6NzRwMn6W6Cr+dI
+YzmrZoBxhY247mrJlASMohIhGnJln1hiw1HGohvhur+SA9hgsjZiz44uOuZPCnTE
+CMxAzLV5ZkVQeiyQDkVvCAIGVw/MCav4qOPB+dopifm2fppLmelvoKp4QRAkEsW4
+SxKxUEmkMrnw4TO5t5OdXBkR/kPgDDLrVJ5PIHYgPfb06Ll4xUS0b+HQfL6ImWl/
+o0KmhMLJhG9L1wHAj8A84mspbHYjZ01kSB0Ck8PQ2W0J3g9XuC9mWC5djvANNXeX
+yPTCO2ymf714LFuUR/36MmJGV5soBuvQjxMpwCJq+ivNZWhtchElY4NijtCPPDmD
+UdSDdnkjgSbtMeyV8v3LZ2MRAYom9fB3KDXWwqpEX+xXAgMBAAE=
+-----END PUBLIC KEY-----
+"""
+
+
+def version(text):
+    require(isinstance(text, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", text),
+            "Неверная версия панели")
+    return tuple(int(part) for part in text.split("."))
+
+
+def verify(program, meta):
+    require(digest(program) == meta["sha256"], "Не совпала контрольная сумма")
+    match = re.search(rb'^VERSION = "([0-9.]+)"$', program, re.M)
+    require(match and version(match[1].decode()) == version(meta["version"]), "Версия не совпала")
+    with tempfile.TemporaryDirectory() as folder:
+        key, signature = Path(folder) / "key.pem", Path(folder) / "signature"
+        key.write_bytes(PUBLIC_KEY)
+        signature.write_bytes(base64.b64decode(meta["signature"], validate=True))
+        result = subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-verify", str(key),
+                                 "-signature", str(signature)], input=program, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=10)
+        require(result.returncode == 0, "Подпись не подтверждена")
+    compile(program, "ha-panel.py", "exec")
+
+
+def fetch(name, limit):
+    with urllib.request.urlopen(FEED + name, timeout=15) as response:
+        require(response.geturl().startswith(FEED), "Неожиданный адрес обновления")
+        body = response.read(limit + 1)
+        require(len(body) <= limit, "Файл слишком большой")
+        return body
+
+
+def stage_update(folder):
+    meta = json.loads(fetch("update.json", 4096))
+    if version(meta["version"]) <= version(VERSION):
+        return "Установлена последняя версия"
+    if (folder / "rejected").exists() and (folder / "rejected").read_text() == meta["sha256"]:
+        return "Этот выпуск ранее не запустился"
+    program = fetch("ha-panel.py", 512 * 1024)
+    verify(program, meta)
+    atomic(folder / "next.py", program)
+    write_json(folder / "next.json", meta)
+    return "Готова версия " + meta["version"]
+
+
+def release(folder, slot, minimum):
+    try:
+        meta = read_json(folder / (slot + ".json"))
+        if not meta or version(meta["version"]) <= version(minimum):
+            return None
+        program = (folder / (slot + ".py")).read_bytes()
+        verify(program, meta)
+        return program, meta
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, SyntaxError):
+        return None
+
+
+def supervise(files):
+    folder = files.data / "updates"
+    folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with (files.data / "running.lock").open("a") as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        return run_releases(folder)
+
+
+def run_releases(folder):
+    while True:
+        active = release(folder, "active", VERSION)
+        pending = release(folder, "next", active[1]["version"] if active else VERSION)
+        trial = pending or active
+        script = Path(__file__).resolve()
+        if trial:
+            script = folder / "running.py"
+            atomic(script, trial[0])
+        ready = folder / "ready"
+        ready.unlink(missing_ok=True)
+        child = subprocess.Popen([sys.executable, "-I", str(script), "ui"])
+        try:
+            if pending:
+                deadline = time.monotonic() + 90
+                while child.poll() is None and not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(.5)
+                if child.poll() is not None or not ready.exists():
+                    child.terminate()
+                    try:
+                        child.wait(10)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
+                    atomic(folder / "rejected", pending[1]["sha256"].encode())
+                    (folder / "next.json").unlink(missing_ok=True)
+                    continue
+                if active:
+                    atomic(folder / "previous.py", active[0])
+                    write_json(folder / "previous.json", active[1])
+                atomic(folder / "active.py", pending[0])
+                write_json(folder / "active.json", pending[1])
+                (folder / "next.json").unlink(missing_ok=True)
+            result = child.wait()
+        finally:
+            if child.poll() is None:
+                child.terminate()
+        if result != 42:
+            return result
+
+
+# Reuse the exact packaged web client. The Android runtime and DEX never run.
+APK = ("https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/"
+       "1d6d7c6296ecc626af13db74bfd0eb674b621d11/boilernaya/app/android/moy-dom.apk")
+APK_HASH = "d146e9325259d00d5ba0d14a790cbce2296e9edbb550fd230d1818755ec874fa"
+PREFIX = "/boilernaya-android/"
+MIME = {"html": "text/html", "js": "application/javascript", "woff2": "font/woff2",
+        "webmanifest": "application/manifest+json", "svg": "image/svg+xml",
+        "png": "image/png", "md": "text/plain", "txt": "text/plain"}
+
+PREFERENCES = r"""
+const opiData=document.documentElement.dataset;
+const opiScheme=matchMedia("(prefers-color-scheme: dark)");
+function opiTheme(mode){
+  opiData.display=mode;
+  opiData.dark=String(mode==="auto"?opiScheme.matches:mode==="dark");
+}
+opiTheme(localStorage.getItem("opi.theme")||"auto");
+opiData.household=localStorage.getItem("opi.family")||"3,1";
+opiScheme.addEventListener("change",()=>{
+  if(opiData.display==="auto"){
+    opiTheme("auto");
+    const app=document.querySelector("dom-application");
+    if(app.h?.states){app.appearance(app.getLayout());app.render();}
+  }
+});
+"""
+
+CONTROLS = r"""
+    if(ui==="display"){
+      const mode=button.dataset.mode;
+      opiTheme(mode);localStorage.setItem("opi.theme",mode);
+      this.appearance(this.getLayout());this.render();return;
+    }
+    if(ui==="family"){
+      const [total,kids]=opiData.household.split(",").map(Number);
+      const pick=(key,title,value)=>`<label>${title}<select id="${key}">${Array.from({length:13},(_,i)=>
+        `<option value="${i}" ${i===value?"selected":""}>${i}</option>`).join("")}</select></label>`;
+      return this.showSheet("family","Жильцы в доме",`<div class="form">${pick("people","Всего жильцов",total)}
+        ${pick("kids","Из них детей",kids)}</div><button class="primary" data-ui="opi-save">Сохранить</button>`);
+    }
+    if(ui==="opi-save"){
+      const n=+this.sheet.querySelector("#people").value;
+      opiData.household=n+","+Math.min(n,+this.sheet.querySelector("#kids").value);
+      localStorage.setItem("opi.family",opiData.household);this.sheet.close();return;
+    }
+    if(ui==="subscribe"){
+      this.showSheet("subscribe","Бойлерная Connect",'<div class="update-slot">Открываем подписку…</div>');
+      const slot=this.sheet.querySelector(".update-slot");
+      const active=()=>slot.isConnected && this.sheet.open;
+      try{
+        const base=await this.addonIngress(active);
+        if(!active())return;
+        const frame=document.createElement("iframe");
+        frame.title="Подписка";
+        frame.onload=()=>frame.contentDocument?.querySelector('[data-tab="connect"]')?.click();
+        frame.src=base;
+        slot.replaceChildren(frame);
+      }catch{if(active())slot.textContent="Для подписки нужен доступ к приложению Бойлерная через Supervisor.";}
+      return;
+    }
+    if(ui==="app-version")return this.showSheet("about","Обновления",
+      "<p>Orange Pi · __PANEL__</p><p>Интерфейс «Мой дом» · 0.6.28</p><small>Проверяем обновления каждые 6 часов. Готовый выпуск установится в перерыве между касаниями.</small>");
+    if(ui==="server")return location.assign("./settings");
+    if(ui==="mail")return this.showAlerts();
+"""
+
+
+def adapt(name, data):
+    if name not in ("house.js", "connect.js"):
+        return data
+    text = data.decode()
+    marker = r"/BoilernayaAndroid\//.test(navigator.userAgent)"
+    require(marker in text, "Неизвестный формат интерфейса")
+    text = text.replace(marker, "true")
+    if name == "house.js":
+        text = text.split("// APK only. The launcher gets formatted measurements")[0] + "})();"
+        text = text.replace("const nativeHome=", PREFERENCES + "\nconst nativeHome=")
+        start = text.index('    if(ui==="display" && nativeHome')
+        end = text.index('    if(ui==="licenses" && nativeHome)', start)
+        text = text[:start] + CONTROLS.replace("__PANEL__", VERSION) + text[end:]
+        text = text.replace('if(ui==="mail")return this.mailSheet();', '')
+        text = text.replace('Android ${esc(navigator.userAgent.split("BoilernayaAndroid/").pop())}',
+                            "Orange Pi " + VERSION)
+        text = text.replace("Android System WebView", "Chromium").replace("на этом телефоне", "на этой панели")
+        text = text.replace("Адреса дома и Wi-Fi", "Адрес и клавиатура")
+        text = text.replace("now-this.last>=(this.soft?31:15)", "now-this.last>=49")
+        text = text.replace("this.frame=requestAnimationFrame(this.tick);\n    };",
+                            "this.sleep=setTimeout(()=>{this.frame=requestAnimationFrame(this.tick);},34);\n    };")
+        text = text.replace('${STYLE}</style><div class="palette">',
+                            '${STYLE} *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}'
+                            'dialog::backdrop{backdrop-filter:none!important}'
+                            '.in-scroll *{animation-play-state:paused!important}'
+                            '.dock{will-change:transform}.page .summary{contain:paint}'
+                            '.native .grid[data-browse]>article{box-shadow:none}'
+                            '</style><div class="palette">')
+    elif name == "connect.js":
+        text = text.replace("forget.onclick=logout;", '''
+          forget.onclick=logout;
+          if(retry && !qrConnect)setTimeout(()=>{
+            if(!launch.hidden && !forget.hidden && !sessionStorage.getItem("dom.loggedOut"))location.replace(here);
+          },30000);''')
+    return text.encode()
+
+
+def resources(folder):
+    cache = folder / (APK_HASH + ".apk")
+    raw = cache.read_bytes() if cache.is_file() else b""
+    if digest(raw) != APK_HASH:
+        print("Получаю интерфейс «Мой дом»…", flush=True)
+        with urllib.request.urlopen(APK, timeout=30) as response:
+            raw = response.read(4000000)
+        require(digest(raw) == APK_HASH, "Повторите загрузку интерфейса, контрольная сумма не совпала")
+        atomic(cache, raw)
+    assets = {}
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        for path in archive.namelist():
+            if not re.fullmatch(r"assets/[\w.-]+", path):
+                continue
+            name = path.split("/")[1]
+            kind = name.rsplit(".", 1)[-1]
+            if kind in MIME and name not in ("welcome-art.js", "splash.html"):
+                assets[PREFIX + name] = (MIME[kind], adapt(name, archive.read(path)))
+    return assets
+
+
+def origin(url):
+    parts = urlsplit(url)
+    return (parts.scheme, parts.hostname.encode("idna"), parts.port or (443 if parts.scheme == "https" else 80))
+
+
+# Measure callbacks only while the user is moving content. No data leaves the tab.
+METER = r"""
+(() => {
+  if(document.getElementById("opi-meter"))return;
+  const tag=document.createElement("button");
+  tag.id="opi-meter";
+  tag.style.cssText="position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:auto;background:#111b2bee;color:white;font:600 14px sans-serif;border:0;border-radius:12px;padding:12px 16px;box-shadow:0 3px 14px #0003";
+  tag.textContent="Прокрутите экран в течение 12 секунд";
+  document.body.appendChild(tag);
+  let frame=0,last=null,moving=0,count=0,time=0,stalls=0;
+  function tick(now){
+    if(last!==null && now>last){
+      const dt=now-last;
+      time+=dt;count++;
+      if(dt>50)stalls++;
+    }
+    if(now-moving<90){
+      last=now;frame=requestAnimationFrame(tick);
+    }else{
+      last=null;frame=0;
+    }
+  }
+  function scroll(){
+    moving=performance.now();
+    if(!frame)frame=requestAnimationFrame(tick);
+  }
+  function finish(){
+    clearTimeout(timer);
+    document.removeEventListener("scroll",scroll,true);
+    cancelAnimationFrame(frame);
+  }
+  document.addEventListener("scroll",scroll,{capture:true,passive:true});
+  tag.onclick=()=>{finish();tag.remove()};
+  const timer=setTimeout(()=>{
+    finish();
+    tag.textContent=time<650?"Мало прокрутки, повторите замер":
+      Math.round(count*1000/time)+" FPS · пауз дольше 50 мс: "+stalls+" · "+(time/1000).toFixed(1)+" с";
+    setTimeout(()=>tag.remove(),15000);
+  },12000);
+})();
+"""
+
+
+class Kiosk:
+    """One local Chromium instance. No network debugging port, input only to our tab."""
+    def __init__(self, path, rect, glib, listener):
+        self.callback = listener
+        self.glib = glib
+        self.session = None
+        self.serial = 0
+        self.callbacks = {}
+        self.closed = False
+        self.buffer = bytearray()
+        self.writer = None
+        self.screen = rect
+        self.popup = False
+        self.queue = bytearray()
+        self.sending = None
+        self.assets = {}
+        self.home = None
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        executable = shutil.which("chromium") or shutil.which("chromium-browser")
+        require(executable, "Не найден Chromium")
+        prefs = path / "Default/Preferences"
+        if not prefs.exists():
+            write_json(prefs, {"translate": {"enabled": False}, "credentials_enable_service": False,
+                               "profile": {"password_manager_enabled": False}})
+        # FDs 3/4 are private pipes supported by Chromium on Linux. No shell is involved.
+        read, write = os.pipe()
+        replies, send = os.pipe()
+        try:
+            self.proc = subprocess.Popen([
+                sys.executable, "-I", "-c",
+                "import os,sys; a,b=map(int,sys.argv[1:3]); os.dup2(a,3,inheritable=True); "
+                "os.dup2(b,4,inheritable=True); os.execv(sys.argv[3],sys.argv[3:])",
+                str(read), str(send), executable, "--remote-debugging-pipe",
+                "--user-data-dir=" + str(path), "--ozone-platform=x11",
+                "--kiosk", "--noerrdialogs", "--no-first-run", "--no-default-browser-check",
+                "--disable-session-crashed-bubble", "--disable-background-networking",
+                "--window-position=%d,%d" % (rect.x, rect.y),
+                "--window-size=%d,%d" % (rect.width, rect.height), "--disable-features=Translate", "about:blank"],
+                pass_fds=(read, send), stdin=subprocess.DEVNULL)
+        except Exception:
+            os.close(write)
+            os.close(replies)
+            raise
+        finally:
+            os.close(read)
+            os.close(send)
+        self.writer = write
+        self.reader = replies
+        os.set_blocking(write, False)
+        os.set_blocking(replies, False)
+        self.source = glib.io_add_watch(replies, glib.PRIORITY_DEFAULT,
+                                        glib.IO_IN | glib.IO_HUP | glib.IO_ERR, self.receive)
+        self.call("Target.getTargets", {}, self.targets)
+        glib.timeout_add_seconds(25, self.check_session)
+
+    def check_session(self):
+        if not self.closed and not self.session:
+            self.lost()
+        return False
+
+    def call(self, method, params=None, done=None):
+        if self.closed:
+            return
+        self.serial += 1
+        msg = dict(id=self.serial, method=method, params=params or {})
+        if self.session and not method.startswith(("Target.", "Browser.")):
+            msg["sessionId"] = self.session
+        if done:
+            self.callbacks[self.serial] = done
+        self.queue.extend(json.dumps(msg, ensure_ascii=False).encode() + b"\x00")
+        if not self.sending and self.flush():
+            self.sending = self.glib.io_add_watch(self.writer, self.glib.PRIORITY_DEFAULT,
+                                                  self.glib.IO_OUT, self.flush)
+
+    def serve(self, request):
+        url = request["request"]["url"]
+        token = request["requestId"]
+        path = urlsplit(url).path
+        if not self.assets or origin(url) != self.home:
+            self.call("Fetch.continueRequest", dict(requestId=token))
+            return
+        found = self.assets.get(path)
+        status = 200 if found else 404
+        mime, body = found or ("text/plain", b"")
+        if path == PREFIX + "settings":
+            self.callback("edit")
+            status = 204
+        self.call("Fetch.fulfillRequest", dict(requestId=token, responseCode=status,
+                  responseHeaders=[dict(name="Content-Type", value=mime), dict(name="Cache-Control", value="no-store")],
+                  body=base64.b64encode(body).decode()))
+
+    def flush(self, *_):
+        try:
+            while self.queue:
+                count = os.write(self.writer, self.queue)
+                del self.queue[:count]
+        except BlockingIOError:
+            return True
+        except OSError:
+            self.glib.idle_add(self.lost)
+        self.sending = None
+        return False
+
+    def receive(self, fd, condition):
+        try:
+            chunk = os.read(fd, 65536)
+            if chunk:
+                self.buffer.extend(chunk)
+                if len(self.buffer) > 4000000:
+                    raise ValueError("Размер сообщения")
+                while b"\x00" in self.buffer:
+                    data, _, self.buffer = self.buffer.partition(b"\x00")
+                    self.handle(json.loads(data))
+                return not self.closed
+        except BlockingIOError:
+            return True
+        except (ValueError, OSError):
+            pass
+        self.source = None
+        self.lost()
+        return False
+
+    def handle(self, msg):
+        done = self.callbacks.pop(msg.get("id"), None)
+        if done:
+            done(msg.get("result", {}))
+        if msg.get("sessionId") != self.session:
+            return
+        method = msg.get("method")
+        args = msg.get("params", {})
+        if method == "Fetch.requestPaused":
+            self.serve(args)
+        elif method == "Runtime.bindingCalled" and args.get("name") == "opiKeyboard":
+            if args.get("payload") in ("open", "close", "activity"):
+                self.callback("keys", args["payload"])
+        elif method == "Page.frameNavigated" and "parentId" not in args["frame"]:
+            frame = args["frame"]
+            if frame.get("unreachableUrl"):
+                self.callback("failed")
+            elif frame["url"].startswith(("https://", "http://")):
+                self.call("Target.activateTarget", dict(targetId=self.target_id))
+                self.callback("loaded")
+        elif method == "Inspector.targetCrashed":
+            self.callback("failed")
+
+    def targets(self, info):
+        pages = [v for v in info.get("targetInfos", []) if v["type"] == "page"]
+        page = next((v for v in pages if v["url"] == "about:blank"), pages[0] if pages else None)
+        if page:
+            self.target_id = page["targetId"]
+            # The dedicated kiosk profile can restore a second blank tab after a power cut.
+            for other in info["targetInfos"]:
+                if other["type"] == "page" and other["targetId"] != self.target_id:
+                    self.call("Target.closeTarget", dict(targetId=other["targetId"]))
+            self.call("Target.attachToTarget", dict(targetId=page["targetId"], flatten=True), self.attached)
+        elif not self.closed:
+            self.glib.timeout_add(250, self.call, "Target.getTargets", {}, self.targets)
+
+    def attached(self, response):
+        self.session = response.get("sessionId")
+        if not self.session:
+            self.lost()
+            return
+        self.call("Browser.getWindowForTarget", dict(targetId=self.target_id), self.fullscreen)
+        self.call("Page.enable")
+        self.call("Runtime.enable")
+        self.call("Runtime.addBinding", dict(name="opiKeyboard", executionContextName="opi.touch"))
+        self.call("Fetch.enable", dict(patterns=[dict(urlPattern="*://*/boilernaya-android/*")]))
+        js = FOCUS
+        self.call("Page.addScriptToEvaluateOnNewDocument",
+                  dict(source=js, worldName="opi.touch"), lambda _: self.callback("ready"))
+
+    def fullscreen(self, info):
+        if "windowId" in info and info["bounds"]["windowState"] != "fullscreen":
+            self.call("Browser.setWindowBounds", dict(windowId=info["windowId"],
+                                                      bounds=dict(windowState="fullscreen")))
+
+    def navigate(self, url):
+        self.call("Target.activateTarget", dict(targetId=self.target_id))
+        self.call("Page.navigate", dict(url=url), lambda r:
+                  self.callback("failed") if r.get("errorText") not in (None, "net::ERR_ABORTED") else None)
+
+    def keyboard(self, shown, height):
+        if shown == self.popup or not self.session:
+            return
+        self.popup = shown
+        if shown:
+            self.call("Emulation.setDeviceMetricsOverride", dict(
+                width=self.screen.width, height=self.screen.height - height,
+                deviceScaleFactor=0, mobile=False, dontSetVisibleSize=False))
+        else:
+            self.call("Emulation.clearDeviceMetricsOverride")
+
+    def key(self, name):
+        key, code, number = {"BackSpace": ("Backspace", "Backspace", 8), "Return": ("Enter", "Enter", 13),
+                             "Left": ("ArrowLeft", "ArrowLeft", 37), "Right": ("ArrowRight", "ArrowRight", 39)}[name]
+        for down in (True, False):
+            params = dict(type="keyDown" if down else "keyUp", key=key, code=code, windowsVirtualKeyCode=number)
+            if down and name == "Return":
+                params["text"] = "\r"
+            self.call("Input.dispatchKeyEvent", params)
+
+    def lost(self):
+        if not self.closed:
+            self.close()
+            self.callback("lost")
+        return False
+
+    def close(self):
+        if self.closed:
+            return
+        if self.proc.poll() is None:
+            self.call("Browser.close")
+        self.closed = True
+        if self.source:
+            self.glib.source_remove(self.source)
+        if self.sending:
+            self.glib.source_remove(self.sending)
+        try:
+            self.proc.wait(4)
+        except subprocess.TimeoutExpired:
+            self.proc.terminate()
+        finally:
+            os.close(self.writer)
+            os.close(self.reader)
+
+
 def run(files):
     os.umask(0o077)
-    Gtk, Gdk, GLib, WebKit = gtk_modules()
-    # Do not let two processes compete for the same cookie database.
-    files.data.mkdir(parents=True, exist_ok=True)
-    guard = (files.data / "running.lock").open("a")
-    try:
-        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("Панель уже запущена")
-        return
+    Gtk, Gdk, GLib = gtk_modules()
 
     def box(vertical=False, spacing=6):
         return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
@@ -392,7 +922,7 @@ def run(files):
             self.symbols = self.shift = self.editing = False
             self.timer = 0
             self.failed = False
-            self.win = Gtk.Window(title="Дом · Панель")
+            self.win = Gtk.Window(type=Gtk.WindowType.POPUP)
             self.win.set_decorated(False)
             self.win.connect("destroy", Gtk.main_quit)
             self.win.connect("key-press-event", self.hardware)
@@ -401,12 +931,12 @@ def run(files):
             width, height = geometry.width, geometry.height
             self.win.set_default_size(width, height)
             self.win.move(geometry.x, geometry.y)
-            self.win.fullscreen()
+            self.rect = geometry
             style = Gtk.CssProvider()
             small = "* {font-size:12px;} #editor {padding:5px 8px;} button {padding:0 4px; min-height:29px;} #title {font-size:16px;} entry {min-height:32px; font-size:16px;} #keyboard button {font-size:15px;}" if width < 720 or height < 455 else ""
             style.load_from_data((CSS + small).encode())
             Gtk.StyleContext.add_provider_for_screen(self.win.get_screen(), style, 800)
-            root = box(True, 0)
+            self.root = root = box(True, 0)
             self.win.add(root)
             self.stack = Gtk.Stack()
             self.stack.set_homogeneous(False)
@@ -419,51 +949,211 @@ def run(files):
             self.setup_browser()
             self.setup_editor()
             self.draw_keys()
-            self.win.show_all()
-            self.keys.hide()
-            self.status.hide()
-            self.dock_side()
             if self.cfg.get("url"):
                 self.open_home()
             else:
                 self.edit()
+                GLib.timeout_add_seconds(10, self.ready)
+
+        def load_assets(self):
+            if not self.cfg.get("home", True):
+                return None
+            try:
+                return resources(files.data)
+            except (OSError, ValueError, zipfile.BadZipFile):
+                if (files.data / "updates/next.json").is_file():
+                    raise
+                self.status = "Нет файлов «Моего дома», открыт обычный HA"
+                return {}
 
         def setup_browser(self):
-            browser = box(True, 0)
-            self.stack.add_named(browser, "browser")
-            self.status = box()
-            self.status.set_name("status")
-            self.error = label("", "help")
-            self.error.set_line_wrap(True)
-            self.status.pack_start(self.error, True, True, 0)
-            self.status.add(button("Повторить", self.open_home))
-            self.status.add(button("Адрес", self.edit))
-            browser.pack_start(self.status, False, False, 0)
-            overlay = Gtk.Overlay()
-            browser.pack_start(overlay, True, True, 0)
-            manager = WebKit.UserContentManager()
-            manager.connect("script-message-received::panelKeys", self.keyboard_request)
-            manager.register_script_message_handler("panelKeys")
-            manager.add_script(WebKit.UserScript.new(FOCUS, WebKit.UserContentInjectedFrames.ALL_FRAMES,
-                                                      WebKit.UserScriptInjectionTime.START, None, None))
-            self.web = WebKit.WebView.new_with_user_content_manager(manager)
-            self.web.get_context().get_cookie_manager().set_persistent_storage(
-                str(files.data / "cookies.sqlite"), WebKit.CookiePersistentStorage.SQLITE)
-            self.web.get_settings().set_enable_html5_local_storage(True)
-            self.web.get_settings().set_hardware_acceleration_policy(WebKit.HardwareAccelerationPolicy.NEVER)
-            self.web.connect("load-changed", self.loaded)
-            self.web.connect("load-failed", self.load_failed)
-            self.web.connect("load-failed-with-tls-errors", self.tls_error)
-            self.web.connect("web-process-terminated", lambda *_: self.problem("Страница остановлена", True))
-            overlay.add(self.web)
-            self.dock = box(True, 1)
-            self.dock.set_name("dock")
-            self.dock.set_valign(Gtk.Align.CENTER)
-            self.key_toggle = button("⌨", lambda: self.keyboard(not self.keys.get_visible()))
-            self.dock.add(self.key_toggle)
-            self.dock.add(button("↻", self.open_home))
-            self.dock.add(button("⚙", self.edit))
-            overlay.add_overlay(self.dock)
+            self.chrome = None
+            self.restart = False
+            self.checking = False
+            self.status = "Автообновление включено"
+            self.last = time.monotonic()
+            self.assets = self.load_assets()
+            self.pad = Gtk.Window(type=Gtk.WindowType.POPUP)
+            self.pad.set_accept_focus(False)
+            self.dock = Gtk.Window(type=Gtk.WindowType.POPUP)
+            self.dock.set_accept_focus(False)
+            self.bar = box(False, 1)
+            self.bar.set_name("dock")
+            self.dock.add(self.bar)
+            self.menu = button("⋯", self.toggle_menu)
+            self.menu.set_name("handle")
+            self.tools = box(False, 1)
+            self.measure = button("FPS", self.measure_scroll, "meter")
+            self.tools.add(self.measure)
+            self.tools.add(button("⌨", lambda: self.keyboard(not self.pad.get_visible())))
+            self.tools.add(button("↻", self.open_home))
+            self.tools.add(button("⚙", self.edit))
+            self.bar.add(self.tools)
+            self.bar.add(self.menu)
+            self.bar.show_all()
+            self.tools.hide()
+            GLib.timeout_add_seconds(45, self.check_updates)
+            self.retry_interval = 21600
+
+        def check_updates(self):
+            if self.checking:
+                return False
+            self.checking = True
+
+            def check():
+                try:
+                    result = stage_update(files.data / "updates")
+                except Exception:
+                    result = "Обновление недоступно, повторим позже"
+                GLib.idle_add(self.checked, result)
+            threading.Thread(target=check, daemon=True).start()
+            return False
+
+        def checked(self, result):
+            self.checking = False
+            self.status = result
+            if result.startswith("Готова"):
+                self.last = time.monotonic()
+                GLib.timeout_add_seconds(30, self.idle_restart)
+            else:
+                wait = 1800 if result.startswith("Обновление недоступно") else self.retry_interval
+                GLib.timeout_add_seconds(wait, self.check_updates)
+
+        def idle_restart(self):
+            if self.editing or self.pad.get_visible() or time.monotonic() - self.last < 300:
+                return True
+            if self.chrome and self.chrome.session:
+                self.chrome.call("Runtime.evaluate", dict(expression=
+                    "typeof window.domCanSwitch!=='function'||!!window.domCanSwitch()", returnByValue=True),
+                    self.restart_if_idle)
+            return True
+
+        def restart_if_idle(self, response):
+            if (response.get("result", {}).get("value") is True and not self.editing
+                    and not self.pad.get_visible() and time.monotonic() - self.last >= 300):
+                self.restart = True
+                Gtk.main_quit()
+
+        def measure_scroll(self):
+            self.toggle_menu()
+            if self.chrome and self.chrome.session:
+                self.chrome.call("Runtime.evaluate", dict(expression=METER))
+
+        def toggle_menu(self):
+            self.last = time.monotonic()
+            self.measure.set_visible(bool(self.chrome and self.chrome.session))
+            self.tools.set_visible(not self.tools.get_visible())
+            self.dock_side()
+
+        def dock_side(self):
+            if self.editing:
+                return
+            rect = self.rect
+            size = self.bar.get_preferred_size()[1]
+            self.dock.resize(size.width, size.height)
+            self.dock.move(rect.x if self.cfg.get("left") else rect.x + rect.width-size.width,
+                           rect.y + (rect.height-size.height)//2)
+            self.dock.show()
+            self.dock.get_window().raise_()
+
+        def close_editor(self):
+            if not self.cfg.get("url"):
+                return
+            self.win.hide()
+            self.editing = False
+            self.keyboard(False)
+            self.dock_side()
+            if not self.chrome or self.failed:
+                self.open_home()
+
+        def stop_timer(self):
+            if self.timer:
+                GLib.source_remove(self.timer)
+                self.timer = 0
+
+        def open_home(self):
+            self.stop_timer()
+            self.win.hide()
+            self.editing = False
+            self.keyboard(False)
+            self.dock_side()
+            if not self.chrome:
+                self.chrome = Kiosk(files.data / "chromium", self.rect, GLib, self.event)
+            elif self.chrome.session:
+                self.navigate()
+
+        def navigate(self):
+            url = address(self.cfg["url"])
+            self.chrome.home = origin(url)
+            if self.cfg.get("home", True) and self.assets is None:
+                self.assets = self.load_assets()
+            self.chrome.assets = self.assets if self.cfg.get("home", True) else {}
+            if self.chrome.assets:
+                parts = urlsplit(url)
+                url = parts.scheme + "://" + parts.netloc + PREFIX + "index.html"
+            self.chrome.call("Network.setBypassServiceWorker", dict(bypass=bool(self.chrome.assets)))
+            self.chrome.navigate(url)
+
+        def ready(self):
+            if self.editing or (self.chrome and self.chrome.session and self.chrome.proc.poll() is None):
+                atomic(files.data / "updates/ready", b"ok")
+            return False
+
+        def event(self, event, value=None):
+            if event == "lost":
+                self.chrome = None
+            if event == "ready":
+                if not self.editing:
+                    self.navigate()
+                return
+            if self.editing:
+                return
+            if event == "edit":
+                self.edit()
+            elif event == "keys":
+                self.last = time.monotonic()
+                if value != "activity" and self.cfg.get("auto", True):
+                    if (value == "open") != self.pad.get_visible() or self.tools.get_visible():
+                        self.keyboard(value == "open")
+            elif event in ("loaded", "failed", "lost"):
+                self.stop_timer()
+                self.failed = event != "loaded"
+                self.keyboard(False)
+                self.dock_side()
+                if not self.failed:
+                    GLib.timeout_add_seconds(10, self.ready)
+                else:
+                    self.timer = GLib.timeout_add_seconds(20, self.retry)
+
+        def retry(self):
+            self.timer = 0
+            self.open_home()
+            return False
+
+        def keyboard(self, show):
+            self.last = time.monotonic()
+            self.tools.hide()
+            self.pad.hide()
+            parent = self.root if self.editing else self.pad
+            if self.keys.get_parent() != parent:
+                self.keys.get_parent().remove(self.keys)
+                if self.editing:
+                    self.root.pack_end(self.keys, False, False, 0)
+                else:
+                    self.pad.add(self.keys)
+            self.keys.set_visible(show)
+            if self.editing:
+                return
+            self.dock_side()
+            height = self.keys.get_preferred_size()[1].height if show else 0
+            if self.chrome:
+                self.chrome.keyboard(show, height)
+            if show:
+                rect = self.rect
+                self.pad.resize(rect.width, height)
+                self.pad.move(rect.x, rect.y + rect.height - height)
+                self.pad.show()
+                self.pad.get_window().raise_()
 
         def setup_editor(self):
             editor = box(True, 7)
@@ -493,9 +1183,10 @@ def run(files):
             row.pack_start(self.previous, True, True, 0)
             editor.pack_start(row, False, False, 0)
             options = box()
+            self.home = Gtk.CheckButton(label="Мой дом")
             self.auto = Gtk.CheckButton(label="Автоклавиатура")
             self.left = Gtk.CheckButton(label="Кнопки слева")
-            for toggle in (self.auto, self.left):
+            for toggle in (self.home, self.auto, self.left):
                 toggle.set_focus_on_click(False)
                 options.pack_start(toggle, True, True, 0)
             options.add(button("Очистить", lambda: self.entry.set_text("")))
@@ -506,7 +1197,12 @@ def run(files):
 
         def edit(self):
             self.stop_timer()
+            self.keyboard(False)
             self.editing = True
+            self.dock.hide()
+            self.win.show_all()
+            self.win.get_window().raise_()
+            self.home.set_active(self.cfg.get("home", True))
             self.stack.set_visible_child_name("settings")
             self.entry.set_text(self.cfg.get("url", ""))
             self.entry.grab_focus()
@@ -516,7 +1212,7 @@ def run(files):
             self.previous.set_sensitive(bool(self.cfg.get("previous")))
             self.cancel.set_sensitive(bool(self.cfg.get("url")))
             self.help.set_name("help")
-            self.help.set_text("Введите адрес с портом. Логин и пароль вводятся на странице HA.")
+            self.help.set_text("Без «Моего дома» откроется HA.  ·  " + self.status)
             self.language = 0
             self.shift = self.symbols = False
             self.draw_keys()
@@ -530,7 +1226,7 @@ def run(files):
         def save(self):
             try:
                 url = address(self.entry.get_text())
-                new = dict(self.cfg, url=url, auto=self.auto.get_active(), left=self.left.get_active())
+                new = dict(self.cfg, url=url, home=self.home.get_active(), auto=self.auto.get_active(), left=self.left.get_active())
                 if self.cfg.get("url") and url != self.cfg["url"]:
                     new["previous"] = self.cfg["url"]
                 write_json(files.settings, new)
@@ -539,82 +1235,7 @@ def run(files):
                 self.help.set_text(str(err) if isinstance(err, ValueError) else "Не удалось записать настройки")
                 return
             self.cfg = new
-            self.dock_side()
             self.open_home()
-
-        def dock_side(self):
-            self.dock.set_halign(Gtk.Align.START if self.cfg.get("left") else Gtk.Align.END)
-
-        def close_editor(self):
-            if not self.cfg.get("url"):
-                return
-            self.editing = False
-            self.stack.set_visible_child_name("browser")
-            self.keyboard(False)
-            self.web.grab_focus()
-            if self.failed:
-                self.open_home()
-
-        def stop_timer(self):
-            if self.timer:
-                GLib.source_remove(self.timer)
-                self.timer = 0
-
-        def open_home(self):
-            self.stop_timer()
-            self.editing = False
-            self.stack.set_visible_child_name("browser")
-            self.keyboard(False)
-            self.web.set_opacity(0)
-            self.web.set_sensitive(False)
-            self.status.hide()
-            self.failed = False
-            self.web.load_uri(self.cfg["url"])
-
-        def problem(self, text, retry=False):
-            self.stop_timer()
-            self.failed = True
-            self.web.set_opacity(0)
-            self.web.set_sensitive(False)
-            self.error.set_text(text)
-            self.status.show()
-            if retry and not self.editing:
-                def again():
-                    self.timer = 0
-                    self.open_home()
-                    return False
-                self.timer = GLib.timeout_add_seconds(20, again)
-
-        def tls_error(self, *_):
-            self.problem("Не удалось проверить сертификат. Проверьте адрес и время.")
-            return True
-
-        def load_failed(self, view, event, uri, error):
-            if error.matches(WebKit.network_error_quark(), WebKit.NetworkError.CANCELLED):
-                return False
-            self.problem("Нет связи с домом. Повтор через 20 секунд.", True)
-            return True
-
-        def loaded(self, view, event):
-            if event == WebKit.LoadEvent.COMMITTED:
-                self.stop_timer()
-                self.failed = False
-                self.status.hide()
-                self.web.set_opacity(1)
-                self.web.set_sensitive(True)
-                if not self.editing:
-                    self.web.grab_focus()
-
-        def keyboard_request(self, manager, result):
-            if self.editing or self.failed or not self.cfg.get("auto", True):
-                return
-            self.keyboard(result.get_js_value().to_string() == "open")
-
-        def keyboard(self, show):
-            if show and not self.editing and not self.web.get_sensitive():
-                return
-            self.keys.set_visible(show)
-            self.key_toggle.set_name("lit" if show else "plain")
 
         def hardware(self, win, event):
             if event.keyval == Gdk.KEY_Escape:
@@ -675,7 +1296,7 @@ def run(files):
                 self.entry.delete_selection()
                 self.entry.set_position(self.entry.insert_text(text, self.entry.get_position()))
             else:
-                self.web.get_input_method_context().emit("committed", text)
+                self.chrome.call("Input.insertText", dict(text=text))
             if self.shift and text.isalpha():
                 self.switch("shift")
 
@@ -695,26 +1316,33 @@ def run(files):
                 elif name == "Right":
                     self.entry.set_position(selection[-1] if selection else min(len(self.entry.get_text()), pos + 1))
                 return
-            # Dispatch only to this web view. The keyboard never types into other X11 clients.
-            code = Gdk.keyval_from_name(name)
-            mapping = Gdk.Keymap.get_for_display(self.win.get_display()).get_entries_for_keyval(code)
-            for kind in (Gdk.EventType.KEY_PRESS, Gdk.EventType.KEY_RELEASE):
-                event = Gdk.Event.new(kind)
-                event.window = self.web.get_window()
-                event.set_device(self.win.get_display().get_default_seat().get_keyboard())
-                event.time = Gtk.get_current_event_time()
-                event.keyval = code
-                if mapping[0]:
-                    event.hardware_keycode = mapping[1][0].keycode
-                self.web.event(event)
+            self.chrome.key(name)
 
+    # A bare startx session has no one to honour Chromium’s fullscreen request.
+    wm = None
+    screen = Gdk.Screen.get_default()
+    if screen.get_window_manager_name() == "unknown" and shutil.which("openbox"):
+        wm = subprocess.Popen(["openbox", "--sm-disable"])
+        for _ in range(40):
+            if wm.poll() is not None or screen.get_window_manager_name() != "unknown":
+                break
+            time.sleep(.05)
     panel = Panel()
-    Gtk.main()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, Gtk.main_quit)
+    try:
+        Gtk.main()
+    finally:
+        if panel.chrome:
+            panel.chrome.close()
+        if wm and wm.poll() is None:
+            wm.terminate()
+            wm.wait(timeout=5)
+    return 42 if panel.restart else 0
 
 
 if __name__ == "__main__":
     try:
-        cli()
+        sys.exit(cli())
     except subprocess.CalledProcessError:
         sys.exit("Ошибка APT. Автозапуск не изменён. Проверьте строки Err: и E: выше.")
     except (ValueError, KeyError, OSError, ImportError) as error:
