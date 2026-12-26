@@ -143,10 +143,15 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
   else                    effMode = reqMode;
   state.zoneEffectiveMode[zoneIdx] = effMode;
 
-    // v6.8: неактивная зона - клапан закрыт, в расчётах (тревоги, средние, ГВС) не участвует
-    if (state.zoneModeRequested[zoneIdx] & ZONE_INACTIVE_BIT) {
-      state.zoneFloorLimited[zoneIdx] = false;
-      state.zoneControlTemp[zoneIdx] = NAN;
+  // An unassigned slot may follow other zones. A failed floor limiter must
+  // block both PID and the physical thermostat, including in air mode.
+  const bool lostFloor = sensors.isAssigned(_cfg.floorSensorIdx) && !floorOk;
+  const bool lostAll = !floorOk && !airOk && sensors.isAssigned(_cfg.airSensorIdx);
+  state.zoneSensorBlocked[zoneIdx] = lostFloor || lostAll;
+  if ((state.zoneModeRequested[zoneIdx] & ZONE_INACTIVE_BIT) || state.zoneSensorBlocked[zoneIdx]) {
+    state.zoneFloorLimited[zoneIdx] = false;
+    state.zoneControlTemp[zoneIdx] = NAN;
+    _tRealFilt = NAN;
     state.zoneDutyRawPct[zoneIdx] = 0;
     state.zoneDutyPct[zoneIdx] = 0;
     state.zoneValveOn[zoneIdx] = false;
@@ -170,14 +175,13 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
 
   float setpoint = state.zoneEffectiveSetpoint[zoneIdx];
   float controlTemp;
-  bool floorLimitHit = false;
+  const bool floorLimitHit = floorOk && floor >= _cfg.floorSafetyMax;
   switch (effMode) {
     case ZONE_MODE_AIR:
       controlTemp = air;
       break;
     case ZONE_MODE_FLOOR:
       controlTemp = floor;
-      if (!isnan(floor) && floor >= _cfg.floorSafetyMax) floorLimitHit = true;
       break;
     case ZONE_MODE_COMBO:
     default:
@@ -188,7 +192,6 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
       } else {
         controlTemp = floor;
       }
-      if (!isnan(floor) && floor >= _cfg.floorSafetyMax) floorLimitHit = true;
       break;
   }
     state.zoneControlTemp[zoneIdx] = controlTemp;
@@ -314,9 +317,13 @@ void BoilerController::update(SystemState& state, const SensorHub& sensors, floa
   float t = sensors.getTemp(BOILER_SENSOR_IDX);
   state.boilerTemp = t;
 
-  if (isnan(t)) {
-    if (state.diagnosticsEnabled) state.faultBits |= FAULT_BIT_BOILER_SENSOR;
-    else                          state.faultBits &= ~FAULT_BIT_BOILER_SENSOR;
+  if (!isfinite(t)) {
+    if (sensors.isAssigned(BOILER_SENSOR_IDX)) state.faultBits |= FAULT_BIT_BOILER_SENSOR;
+    else state.faultBits &= ~FAULT_BIT_BOILER_SENSOR;
+    if (_heating) {
+      _lastOffMs = millis();
+      _everOff = true;
+    }
     _heating = false;
     state.boilerHeating = false;
     state.boilerPriority = false;
@@ -493,12 +500,18 @@ void applyHeatingOutputs(SystemState& state, IoBoard& io, OtLink* ot) {
   }
   ok &= io.setOutput(CH_PUMP_RECIRC, state.pumpRecircOn);
   io.pollOutputs();
-  if (ot && (flowReady || (ok && demandReady())))
-    ok &= ot->update(ok && demandReady(), millis());
+  // A poll can invalidate a pump or the demand relay after the initial check.
+  bool heatReady = ok && demandReady() && io.outputApplied(CH_BOILER_DEMAND, true);
+  if (ot && (flowReady || heatReady)) {
+    if (!ot->update(heatReady, millis())) {
+      ok = false;
+      heatReady = false;
+    }
+  }
+  if (!heatReady && !io.outputApplied(CH_BOILER_DEMAND, false))
+    ok &= io.setOutput(CH_BOILER_DEMAND, false);
 
-  // Факт применения запроса к выходам (насос подтверждён, команда ушла) -
-  // по нему считается энергия, блокировки не должны начислять кВт·ч.
-  state.boilerDemandApplied = ok && demandReady();
+  state.boilerDemandApplied = heatReady;
 
   if (!ok || !io.isLinkHealthy()) state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
   else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;
@@ -665,7 +678,8 @@ void BoilerDemandController::update(SystemState& state, bool anyTrustedZoneOpen,
   }
 
   if (want != _lastState) {
-    if (!_everChanged ||
+    // Do not hold a heat request after losing its path or sensor. Limit restarts.
+    if (!want || !_everChanged ||
         nowMs - _lastChangeMs >= (unsigned long)BOILER_DEMAND_MIN_CYCLE_SEC * 1000UL) {
       _lastState = want;
       _lastChangeMs = nowMs;

@@ -86,10 +86,7 @@ void OutMap::poll(HeatingBus& mb, uint8_t espAddr, IoBoard& io) {
       }
       else if (!mapChanged && mirrors == _mirrors) _result = OUT_RES_SAME;
       else {
-        // Всё, что было включено по старой карте, выключаем ПОДТВЕРЖДЁННО
-        // (запись + сверка, при отказе сверки - сырая доводка): потерянная запись
-        // шины не должна оставить старое реле включённым после перехода на новую
-        // карту. Новая карта не применяется только если шина совсем не отвечает.
+        // A raw write is not a substitute for a failed release check.
         bool released = true;
         for (uint8_t c = 14; c <= 16; ++c)
           if (mirrorInput(c) && (((mirrors ^ _mirrors) >> (2 * (c - 14))) & 3))
@@ -132,7 +129,7 @@ void applyZoneInputs(SystemState& st, IoBoard& io) {
       // Предел температуры пола (zoneFloorLimited - от ZoneController) важнее
       // запроса термостата: перегретый пол не открываем даже «по термостату».
       bool allowed = st.heatingEnabled && !st.floorHeatingBlocked &&
-                     !(st.zoneModeRequested[z] & ZONE_INACTIVE_BIT) && !st.zoneFloorLimited[z];
+                     !(st.zoneModeRequested[z] & ZONE_INACTIVE_BIT) && !st.zoneFloorLimited[z] && !st.zoneSensorBlocked[z];
     bool req = io.inputKnown(in) && io.input(in);
     bool on = allowed && req;
     st.zoneValveOn[z] = on;

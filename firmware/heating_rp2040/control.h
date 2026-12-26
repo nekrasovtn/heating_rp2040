@@ -81,6 +81,7 @@ struct SystemState {
   // Регулятор зоны закрыл клапан по пределу температуры пола (floorSafetyMax):
   // обработчик входов термостатов (applyZoneInputs) не должен его переоткрыть.
   bool     zoneFloorLimited[ZONE_COUNT] = {};
+  bool zoneSensorBlocked[ZONE_COUNT] = {};
   float    haOutdoorDelta   = NAN;     // v6.5: ожидаемое изменение уличной температуры через ~2-5 ч (из HA прогноза), °C
   // v6.5: параметры, регулируемые из HA (хранит ESP; пока не пришли - значения по умолчанию из config.h)
   float    fcWeight         = CLIMATE_FORECAST_WEIGHT;      // доля учитываемого изменения прогноза, 0..1

@@ -50,6 +50,9 @@ public:
 
     float getTemp(int8_t idx) const;   // NAN если idx<0 или датчик не отвечает
     bool  isSensorOk(int8_t idx) const;
+    bool isAssigned(int8_t idx) const {
+        return idx >= 0 && idx < SENSOR_COUNT && !isEmptyAddr(_addr[idx]);
+    }
 
     // ---- НОВОЕ: обнаружение и назначение ----
     // Один шаг неблокирующего поиска датчиков на шине (~15-25 мс, не

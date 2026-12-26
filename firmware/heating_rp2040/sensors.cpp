@@ -197,10 +197,9 @@ void SensorHub::readAll() {
         if (isEmptyAddr(_addr[i])) { _ok[i] = false; _cache[i] = NAN; continue; }
 
         float t = _sensors.getTempC(_addr[i]);
-        if (t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f) {
+        if (!isfinite(t) || t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f) {
             _ok[i] = false;
-            // не затираем последнее валидное значение сразу - пусть diagnostics
-            // само решает, сколько неудачных чтений подряд считать обрывом
+            // getTemp() выдаёт NAN до нового корректного измерения.
         } else {
             _cache[i] = t;
             _ok[i] = true;
@@ -213,14 +212,13 @@ void SensorHub::readAll() {
         float t = _sensors.getTempC(_new[j]);
         // 85.0 - значение регистра DS18B20 сразу после включения, до
         // первой конвертации: для списка "новых" показываем как "нет данных".
-        if (t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f || t == 85.0f) _newTemp[j] = NAN;
+        if (!isfinite(t) || t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f || t == 85.0f) _newTemp[j] = NAN;
         else _newTemp[j] = t;
     }
 }
 
 float SensorHub::getTemp(int8_t idx) const {
-    if (idx < 0 || idx >= SENSOR_COUNT) return NAN;
-    return _cache[idx];
+    return isSensorOk(idx) ? _cache[idx] : NAN;
 }
 
 bool SensorHub::isSensorOk(int8_t idx) const {

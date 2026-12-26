@@ -1,4 +1,5 @@
 #include <new>
+#include <atomic>
 // Тест модульной системы на компьютере: настоящий код модуля логики (SensorHub)
 // и настоящий код модулей (BnSlave + регистры модуля температур) обмениваются
 // пакетами Modbus RTU по имитации шины RS-485.
@@ -18,6 +19,8 @@
 #include "thermostats.h"
 #include "legacy_screen.h"
 #include "control.h"
+#include "sterilize.h"
+#include "climate.h"
 #include "../../firmware/modular/temps_rp2040/temps_regs.h"
 namespace newot {
 #include "../../firmware/modular/ot_rp2040/ot_regs.h"
@@ -181,14 +184,60 @@ int main() {
   for (int i = 0; i < 4; i++) { g_nowUs += 2000000; hub2.readAll(); hub2.discoveryStep(millis()); }
   hub2.readAll();
   CHECK(hub2.isSensorOk(9) && fabs(hub2.getTemp(9) - 46.0f) < 0.01, "после перезагрузки логики назначение сохранилось");
+  SystemState tank{};
+  tank.diagnosticsEnabled = true;
+  tank.boilerSetpoint = 55;
+  tank.boilerHysteresis = 3;
+  tank.valve3wPosition = 1;
+  BoilerController dhw;
+  BoilerDemandController demand;
+  dhw.begin();
+  demand.begin();
+  dhw.update(tank, hub2, 1);
+  demand.update(tank, false, millis());
+  CHECK(tank.boilerHeating && tank.boilerDemandOn, "cold tank requests heat before loss");
   // модуль пропал
   tempsOnline = false;
-  for (int i = 0; i < 4; i++) { g_nowUs += 2000000; hub2.readAll(); }
+  hub2.readAll();
+  CHECK(!hub2.isSensorOk(9) && hub2.moduleOk(0), "failed read invalidates sample before module timeout");
+  for (int i = 0; i < 3; i++) { g_nowUs += 2000000; hub2.readAll(); }
   CHECK(!hub2.moduleOk(0) && !hub2.isSensorOk(9), "модуль молчит - датчики «нет данных»");
+  dhw.update(tank, hub2, 1);
+  demand.update(tank, false, millis());
+  CHECK(isnan(hub2.getTemp(9)) && isnan(tank.boilerTemp) && !tank.boilerHeating &&
+        !tank.boilerPriority && !tank.boilerDemandOn && (tank.faultBits & FAULT_BIT_BOILER_SENSOR),
+        "lost tank blocks priority and demand immediately, despite 46 C cache");
+  tank.diagnosticsEnabled = false;
+  dhw.update(tank, hub2, 1);
+  CHECK(!tank.boilerHeating && (tank.faultBits & FAULT_BIT_BOILER_SENSOR),
+        "turning off diagnostics does not hide a missing configured DHW sensor");
+  for (int i = 0; i < 200; ++i) {
+    g_nowUs += 2000000;
+    hub2.readAll();
+    dhw.update(tank, hub2, 2);
+  }
+  CHECK(!tank.boilerHeating && !tank.boilerPriority, "400 s without sensors cannot restart DHW");
+  {
+    SystemState st{};
+    SterilizationController steril;
+    steril.begin(st, millis());
+    st.espSynced = st.sterCmdValid = true;
+    st.boilerTemp = 65;
+    steril.update(st, millis());
+    ++st.sterForceCtr;
+    steril.update(st, millis());
+    CHECK(st.sterilizationActive, "forced sterilization starts with valid temperature");
+    st.boilerTemp = NAN;
+    steril.update(st, millis() + 1000);
+    CHECK(!st.sterilizationActive && st.sterLastResult == STERIL_RES_FAILED,
+          "loss of tank sensor fails sanitation cycle");
+  }
   tempsOnline = true;
   for (int i = 0; i < 3; i++) { g_nowUs += 2000000; hub2.readAll(); hub2.discoveryStep(millis()); }
   hub2.readAll();
   CHECK(hub2.moduleOk(0) && hub2.isSensorOk(9), "модуль вернулся - данные снова есть");
+  dhw.update(tank, hub2, 1);
+  CHECK(tank.boilerHeating && !(tank.faultBits & FAULT_BIT_BOILER_SENSOR), "DHW recovers with a fresh sample after lockout");
 
   printf("3. Прошивка модуля по шине\n");
   std::vector<uint8_t> fw(30000); for (size_t i = 0; i < fw.size(); i++) fw[i] = (uint8_t)(i * 7 + 3);
@@ -336,7 +385,10 @@ int main() {
     st.zoneModeRequested[0] &= ~ZONE_INACTIVE_BIT;    // предел пола против запроса термостата
     st.zoneFloorLimited[0] = true; applyZoneInputs(st, io2);
     CHECK(!st.zoneValveOn[0] && st.zoneValveOn[5], "предел температуры пола важнее термостата: клапан закрыт, остальные зоны работают");
-    st.zoneFloorLimited[0] = false; applyZoneInputs(st, io2);
+    st.zoneFloorLimited[0] = false;
+    st.zoneSensorBlocked[0] = true; applyZoneInputs(st, io2);
+    CHECK(!st.zoneValveOn[0] && st.zoneValveOn[5], "thermostat cannot override a sensor fault");
+    st.zoneSensorBlocked[0] = false; applyZoneInputs(st, io2);
     CHECK(st.zoneValveOn[0], "пол остыл (предел снят) - термостат снова открывает клапан"); }
 
   printf("8. Экран схемы прежней прошивки (адрес 66)\n");
@@ -473,10 +525,43 @@ int main() {
     other.begin(otherPort, 9600, 56, &nr, BnModuleInfo{BN_TYPE_OPENTHERM, 100, 1});
     newot::g_water10 = 587; newot::g_set10 = 650; newot::g_flame = true; newot::g_link = true;
     OtLink ot(mb); SystemState st{}; st.boilerDemandOn = true; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis());
-    CHECK(newot::g_permit && ot.linkOk(), "запрос тепла -> разрешение (катушка 0), как с прежней прошивкой");
+    bool enabled = false;
+    CHECK(nr.readCoil(0, enabled) && enabled && ot.linkOk(), "запрос тепла -> разрешение (катушка 0), как с прежней прошивкой");
     CHECK(ot.flame() && fabs(ot.boilerTemp() - 58) < 0.1 && fabs(ot.boilerSetpoint() - 65) < 0.1, "пламя, вода 58° (целое, как в примере), уставка 65°");
     uint16_t p[8]; CHECK(mb.readInputRegisters(56, 0xFF00, p, 8) == 0 && p[1] == BN_TYPE_OPENTHERM, "есть паспорт - модуль обновляется по шине");
     uint16_t x[2]; CHECK(mb.readInputRegisters(56, 0x10, x, 2) == 0 && x[0] == 587 && x[1] == 650, "новые регистры: вода и уставка с десятыми"); }
+
+  {
+    bool enabled = false;
+    uint16_t water;
+    bool ok = true;
+    for (int i = 0; i < 7; ++i) {
+      g_nowUs += 5000000;
+      ok &= mb.readInputRegisters(56, 0, &water, 1) == 0;
+    }
+    CHECK(ok && mb.readCoils(56, 0, &enabled, 1) == 0 && !enabled, "OT: reads cannot renew the 30 s permit");
+    bool coils[2] = {true, false};
+    CHECK(mb.writeMultipleCoils(56, 0, coils, 2) != 0 &&
+          mb.readCoils(56, 0, &enabled, 1) == 0 && !enabled, "OT: rejected command cannot partially enable heat");
+    newot::OtRegs regs;
+    const auto saved = g_nowUs;
+    for (unsigned long start : {0UL, 0xfffff000UL, 0x100000000UL - 30000UL}) {
+      g_nowUs = start * 1000UL;
+      regs.writeCoil(0, true);
+      g_nowUs += 29999000;
+      CHECK(regs.readCoil(0, enabled) && enabled, "OT: valid before expiry including timer wrap");
+      g_nowUs += 1000;
+      CHECK(regs.readCoil(0, enabled) && !enabled, "OT: expired at deadline");
+      regs.writeCoil(0, true);
+      g_nowUs += 20000000;
+      regs.writeCoil(0, true);
+      g_nowUs += 20000000;
+      CHECK(regs.readCoil(0, enabled) && enabled, "OT: repeated enable renews permit");
+      regs.writeCoil(0, false);
+      CHECK(regs.readCoil(0, enabled) && !enabled, "OT: explicit off is immediate");
+    }
+    g_nowUs = saved;
+  }
 
   printf("15. Термостат комнаты (зона 1, адрес 80)\n");
   { Thermostats th(mb); OtLink ot(mb); SystemState st{}; st.zoneAirSensorOk[0] = true; st.zoneAirTemp[0] = 21.4f; st.zoneSetpoint[0] = 22.0f;
@@ -692,6 +777,17 @@ int main() {
     requested.boilerDemandOn = requested.pumpBoilerOn = true;
     applyHeatingOutputs(requested, io, &guardedOt);
     CHECK(!otRegs.permit, "OpenTherm stays off when pump readback disagrees");
+    bool blocked = true;
+    for (int i = 0; i < 24; ++i) {
+      g_nowUs += 250000;
+      applyHeatingOutputs(requested, io, &guardedOt);
+      blocked &= !otRegs.permit && !requested.boilerDemandApplied && relayRegs.c[7] && !relayRegs.c[8];
+    }
+    CHECK(blocked, "a stuck pump never degrades to write-only confirmation");
+    relayRegs.holdingReadSupported = false;
+    applyHeatingOutputs(requested, io, &guardedOt);
+    CHECK(!otRegs.permit, "loss of previous readback support cannot clear a mismatch");
+    relayRegs.holdingReadSupported = true;
     relayRegs.holdingOutputChanges = true;
     applyHeatingOutputs(requested, io, &guardedOt);
     CHECK(otRegs.permit && relayRegs.c[8] && !relayRegs.c[7], "OpenTherm enabled with confirmed DHW circulation");
@@ -704,8 +800,9 @@ int main() {
     CHECK(!otRegs.permit && !relayRegs.c[8], "OpenTherm off before circulation stops");
     CHECK(io.setOutput(CH_PUMP_FLOOR, false) && !relayRegs.c[7], "повторное выключение подтверждено чтением");
     relayRegs.holdingReadSupported = false;
-    CHECK(io.setOutput(CH_PUMP_FLOOR, true) && relayRegs.c[7], "плата с явным отказом чтения допускает подтверждение записи");
-    CHECK(io.setOutput(CH_PUMP_FLOOR, false) && !relayRegs.c[7], "выключение на плате без чтения подтверждено записью");
+    IoBoard legacy(mb);
+    CHECK(legacy.setOutput(CH_PUMP_FLOOR, true) && relayRegs.c[7], "плата с явным отказом чтения допускает подтверждение записи");
+    CHECK(legacy.setOutput(CH_PUMP_FLOOR, false) && !relayRegs.c[7], "выключение на плате без чтения подтверждено записью");
   }
 
   {
@@ -815,8 +912,7 @@ int main() {
   }
 
   {
-    // v7.3.6: плата принимает запись, но не подтверждает сверку - карта всё равно
-    // применяется и связь здорова (в 7.3.5 смена карты отклонялась навсегда)
+    // Не переносим активный выход, пока его выключение не подтверждено.
     espRegs.h[REG_OUTCMD_BASE + 14] = 128;                     // выключить зеркала (выход 14 свободен)
     ++espRegs.h[REG_OUTCMD_BASE];
     OUT.poll(mb, 16, io);
@@ -827,10 +923,13 @@ int main() {
     espRegs.h[REG_OUTCMD_BASE + 1] = 14;                       // зону 1 -> выход 14
     ++espRegs.h[REG_OUTCMD_BASE];
     OUT.poll(mb, 16, io);
-    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.ch(CH_ZONE_1) == 14,
-          "смена карты применяется, когда плата не подтверждает сверку");
-    CHECK(io.isLinkHealthy(), "связь здорова после смены карты без сверки");
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_INVALID && OUT.ch(CH_ZONE_1) == 1,
+          "remapping refused while old output remains active");
     relayRegs.holdingOutputChanges = true;
+    ++espRegs.h[REG_OUTCMD_BASE];
+    OUT.poll(mb, 16, io);
+    CHECK(espRegs.h[REG_OUTSTAT_BASE + 1] == OUT_RES_APPLIED && OUT.ch(CH_ZONE_1) == 14 && !relayRegs.c[0],
+          "remapping succeeds after verified release");
     espRegs.h[REG_OUTCMD_BASE + 1] = 1;                        // вернуть зону 1 на выход 1
     ++espRegs.h[REG_OUTCMD_BASE];
     OUT.poll(mb, 16, io);

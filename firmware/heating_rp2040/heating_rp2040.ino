@@ -263,6 +263,7 @@ void loop() {
   float dtSec = (now - lastControlMs) / 1000.0f;
   if (dtSec > 0) {
     sysModeCtrl.update(state, now);
+    state.boilerTemp = sensors.getTemp(BOILER_SENSOR_IDX);  // current sample before counting hot minutes
     sterilCtrl.update(state, now);     // v6.3: до климата и бойлера
     // v6: уличная температура, индекс солнца, теплопотери, сохранение обучения
     climate.update(state, sensors, now);

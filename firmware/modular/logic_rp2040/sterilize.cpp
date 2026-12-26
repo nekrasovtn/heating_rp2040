@@ -75,7 +75,7 @@ void SterilizationController::finish(SystemState& st, uint8_t result, unsigned l
   if (result == STERIL_RES_OK && st.dayNumber != 0xFFFF) st.sterLastDay = st.dayNumber;
   _dirty = true;
   Serial.println(result == STERIL_RES_OK ? F("[Steril] стерилизация завершена") :
-                 result == STERIL_RES_FAILED ? F("[Steril] стерилизация НЕ удалась (таймаут)") :
+                 result == STERIL_RES_FAILED ? F("[Steril] стерилизация НЕ удалась (датчик или таймаут)") :
                  F("[Steril] стерилизация отменена"));
   if (nowMs - _lastSaveMs >= CLIMATE_MIN_SAVE_GAP_MS || !_lastSaveMs) save(st, nowMs);
 }
@@ -119,8 +119,10 @@ void SterilizationController::update(SystemState& st, unsigned long nowMs) {
     if (timeOk && !doneToday && (dow == st.sterDow || overdue)) start(st, nowMs);
   }
 
-  // --- ход стерилизации ---
-  if (st.sterilizationActive) {
+  // Invalid water temperature cannot count towards sanitation, even on the last tick.
+  if (st.sterilizationActive && !isfinite(st.boilerTemp)) {
+    finish(st, STERIL_RES_FAILED, nowMs);
+  } else if (st.sterilizationActive) {
     float dtMin = (nowMs - _lastTickMs) / 60000.0f; _lastTickMs = nowMs;
     if (dtMin < 0 || dtMin > 5) dtMin = 0;
     float t = st.boilerTemp;

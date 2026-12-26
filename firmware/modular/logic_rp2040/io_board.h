@@ -30,8 +30,7 @@ public:
     // critical=false (зеркала 14-16): неудача не роняет здоровье связи - необязательная
     // функция не должна флагать «Связь с платой» и блокировать отопление.
     bool writeVerifiedChannel(uint8_t channel, bool on);
-    // v7.3.6: подтверждённая сдача выхода перед сменой карты. Верифицированная запись,
-    // при отказе сверки/ответа - сырая доводка; false только когда шина не отвечает.
+    // Смену карты разрешаем только после успешного выключения старого канала.
     bool releaseChannel(uint8_t channel);
     bool input(uint8_t ch) const { return ch >= 1 && ch <= 16 && (_inMask & (1u << (ch - 1))); }
     bool inputKnown(uint8_t ch) const { (void)ch; return _inOk; }
@@ -54,6 +53,7 @@ private:
     uint32_t _knownMask = 0;      // бит = 1, если выход включен (по нашим данным)
     uint32_t _knownValid = 0;
     uint32_t _withoutReadback = 0;
+    uint32_t _requireReadback = 0;  // never downgrade a verified or faulted channel
     unsigned long _lastOutputPollMs = 0;
     bool _haveResponse = false;
     uint8_t _polledOutput = 0;
@@ -68,7 +68,6 @@ private:
     uint8_t _pendingMirrors = 0;
     bool _lastMirrorTarget[3] = {};
     uint8_t  _mirrorFails[3] = {0, 0, 0};
-    uint8_t  _readFails[16] = {0};   // подряд неудач сверки при прошедшей записи (выходы 1..16)
     unsigned long _ioLastLogMs = 0;
     void ioLog(const char* msg, uint8_t channel = 0, uint8_t err = 0);   // редкий лог проблем io
 

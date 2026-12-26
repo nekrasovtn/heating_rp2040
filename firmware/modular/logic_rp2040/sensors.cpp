@@ -323,7 +323,7 @@ bool SensorHub::migrateLegacy(const Mod& m) {
 bool SensorHub::lookup(const uint8_t* a, float& t) const {
     for (uint8_t k = 0; k < _modCount; k++) {
         const Mod& m = _mod[k];
-        if (!m.ok || m.needRom) continue;
+        if (!m.ok || m.fails || m.needRom) continue;
         for (uint8_t i = 0; i < m.count; i++) {
             if (memcmp(m.rom[i], a, 8) != 0) continue;
             if (m.temp[i] == (int16_t)0x7FFF) return false;
@@ -344,7 +344,7 @@ void SensorHub::readAll() {
         if (isEmptyAddr(_addr[i])) { _ok[i] = false; _cache[i] = NAN; continue; }
         float t;
         if (lookup(_addr[i], t) && t >= -55.0f && t <= 125.0f) { _cache[i] = t; _ok[i] = true; }
-        else _ok[i] = false;          // последнее значение не затираем - решает diagnostics, как в классической
+        else _ok[i] = false;
     }
     for (uint8_t j = 0; j < _newCount; j++) {
         float t;
@@ -353,8 +353,7 @@ void SensorHub::readAll() {
 }
 
 float SensorHub::getTemp(int8_t idx) const {
-    if (idx < 0 || idx >= SENSOR_COUNT) return NAN;
-    return _cache[idx];
+    return isSensorOk(idx) ? _cache[idx] : NAN;
 }
 
 bool SensorHub::isSensorOk(int8_t idx) const {

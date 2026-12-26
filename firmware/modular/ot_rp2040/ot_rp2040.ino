@@ -33,11 +33,6 @@
 #define OT_RX_PIN         12
 #define OT_TX_PIN         13
 #define OT_PERIOD_MS      700
-// Команда «разрешить нагрев» (coil 0) живёт ограниченное время: мастер
-// повторяет её как минимум раз в 10 с (ot_link.cpp), при молчании мастера
-// дольше OT_PERMIT_TIMEOUT_MS модуль снимает разрешение сам - иначе
-// потеря мастера RS-485 оставляла бы котлу вечное PRIMARY_CH_ENABLE.
-#define OT_PERMIT_TIMEOUT_MS 30000
 #define LED_PIN           29
 #define TFT_CS            -1
 #define TFT_RST           1
@@ -122,7 +117,7 @@ static void drawDisplay() {
   }
   firstDraw = false;
   tft.fillRect(5, 140, 16, 16, ST77XX_BLACK);
-  tft.drawBitmap(5, 140, g_permit ? pump_frames[frame] : pump_off, 16, 16, ST77XX_WHITE);
+  tft.drawBitmap(5, 140, permitActive() ? pump_frames[frame] : pump_off, 16, 16, ST77XX_WHITE);
   tft.fillRect(80 - 16 - 5, 140, 16, 16, ST77XX_BLACK);
   tft.drawBitmap(80 - 16 - 5, 140, g_flame ? flame_frames[frame] : flame_off, 16, 16, ST77XX_WHITE);
   frame = (frame + 1) % 4;
@@ -146,6 +141,7 @@ void setup() {
 
 void loop() {
   bus.poll();
+  expirePermit();
   unsigned long now = millis();
   bus.svcStat[0] = cfg.addr;
   bus.svcStat[3] = cfg.setId;
@@ -153,10 +149,6 @@ void loop() {
   bus.svcStat[5] = g_link;
   static unsigned long lastDraw = 0;
   if (!bus.fwBusy() && now - lastDraw >= 300) { lastDraw = now; drawDisplay(); }
-  // Срок действия команды: мастер молчит дольше OT_PERMIT_TIMEOUT_MS -
-  // снимаем разрешение нагрева (после восстановления мастер перепишет coil).
-  if (g_permit && bus.lastRequestMs() && now - bus.lastRequestMs() >= OT_PERMIT_TIMEOUT_MS)
-    g_permit = false;
   bool talk = bus.lastRequestMs() && now - bus.lastRequestMs() < 3000;
   digitalWrite(LED_PIN, ((now / (talk ? 150 : 1000)) & 1));
   if (rebootAt && (long)(now - rebootAt) >= 0) rp2040.reboot();
@@ -182,7 +174,7 @@ void loop1() {
   unsigned long now = millis();
   if (now - last < OT_PERIOD_MS) { delay(2); return; }
   last = now;
-  uint8_t primary = g_permit ? uint8_t(OpenTherm::STATUS_FLAGS::PRIMARY_CH_ENABLE) : 0;   // ГВС котла не используется
+  uint8_t primary = permitActive() ? uint8_t(OpenTherm::STATUS_FLAGS::PRIMARY_CH_ENABLE) : 0;   // ГВС котла не используется
   uint8_t sec = 0;
   if (!ot->status(primary, sec)) { g_link = false; g_flame = false; g_errCnt = g_errCnt + 1; return; }
   g_link = true; g_okCnt = g_okCnt + 1;

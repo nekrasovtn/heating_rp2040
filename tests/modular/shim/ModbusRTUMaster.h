@@ -15,7 +15,14 @@ public:
   uint8_t readInputRegisters(uint8_t id, uint16_t a, uint16_t* b, uint16_t q) { return rdRegs(id, 4, a, b, q); }
   uint8_t writeSingleCoil(uint8_t id, uint16_t a, bool v) { uint8_t f[6] = {id, 5, (uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(v ? 0xFF : 0), 0}; return tx(f, 6, 6, nullptr); }
   uint8_t writeSingleHoldingRegister(uint8_t id, uint16_t a, uint16_t v) { uint8_t f[6] = {id, 6, (uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(v >> 8), (uint8_t)v}; return tx(f, 6, 6, nullptr); }
-  uint8_t writeMultipleCoils(uint8_t, uint16_t, bool*, uint16_t) { return 7; }
+  uint8_t writeMultipleCoils(uint8_t id, uint16_t a, bool* b, uint16_t q) {
+    if (!q || q > 1968) return 7;
+    const auto bytes = (uint8_t)((q + 7) / 8);
+    std::vector<uint8_t> f = {id, 15, (uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(q >> 8), (uint8_t)q, bytes};
+    f.resize(7 + bytes);
+    for (uint16_t i = 0; i < q; ++i) if (b[i]) f[7 + i / 8] |= 1U << (i % 8);
+    return tx(f.data(), f.size(), 6, nullptr);
+  }
   uint8_t writeMultipleHoldingRegisters(uint8_t id, uint16_t a, uint16_t* b, uint16_t q) {
     std::vector<uint8_t> f = {id, 16, (uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(q >> 8), (uint8_t)q, (uint8_t)(q * 2)};
     for (uint16_t i = 0; i < q; i++) { f.push_back(b[i] >> 8); f.push_back(b[i] & 0xFF); }
