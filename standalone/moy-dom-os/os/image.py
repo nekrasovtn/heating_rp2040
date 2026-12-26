@@ -62,7 +62,7 @@ def assemble(root, archive, binary, cache):
     for filename in ['resolv.conf','hosts','localtime','machine-id']:
         (root/'etc'/filename).touch()
     (root/'etc/nsswitch.conf').write_text('hosts: files dns\n')
-    (root/'etc/os-release').write_text('ID=moy-dom\nNAME="Мой дом OS"\nVERSION_ID=0.5.0-alpha1\n')
+    (root/'etc/os-release').write_text('ID=moy-dom\nNAME="Мой дом OS"\nVERSION_ID=0.5.0-alpha2\n')
     dest = root/'opt/moy-dom'
     if binary.read_bytes()[:6] != b'\x7fELF\x02\x01' or binary.read_bytes()[18:20]!=b'\xb7\x00':
         raise ValueError("Нужен исполняемый файл ARM64")
@@ -101,7 +101,7 @@ def main():
         assemble(root, archives, args.binary, args.cache)
         image=Path(tmp)/'moy-dom.squashfs'
         subprocess.run(['mksquashfs',root,image,'-all-root','-noappend','-comp','gzip','-processors','2',
-                        '-no-progress','-no-xattrs','-quiet'],check=True)
+                        '-no-progress','-no-xattrs','-mem','96M'],check=True)
         os.replace(image,out)
     print(sha(out),out)
 

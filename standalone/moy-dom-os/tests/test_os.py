@@ -24,6 +24,7 @@ class Fixtures(unittest.TestCase):
         (port/'modes').write_text('1920x1200\n1280x720\n')
         if edid:
             data=bytearray(128)
+            data[1:7]=bytes([255])*6
             data[57]=252
             data[59:64]=b'CX101'
             data[127]=-sum(data)%256
@@ -32,12 +33,35 @@ class Fixtures(unittest.TestCase):
     def test_tanix(self):
         self.port('card0-HDMI-A-1',False)
         self.port('card1-HDMI-A-1',True,edid=True)
-        s=panel['display'](self.d)
+        (self.d/'card1-HDMI-A-1/modes').write_text('1024x768\n1920x1200\n1024x768\n')
+        info={'active':'1920x1200','preferred':'1920x1200','hz':61.519}
+        with patch.dict(panel['display'].__globals__,drm_details=lambda *_: info):
+            s=panel['display'](self.d)
+        self.assertEqual(s['modes'],['1024x768','1920x1200'])
+        self.assertEqual(s['hz'],61.519)
+        self.assertEqual(panel['kms'](s,s)['outputs'],[{'name':'HDMI1','mode':'1920x1200'}])
+        self.assertNotIn('outputs',panel['kms'](dict(s,modes=['1024x768']),s))
         self.assertEqual((s['device'],s['monitor'],s['preferred']),('/dev/dri/card1','CX101','1920x1200'))
 
     def test_no_edid(self):
         self.port('card0-HDMI-A-1',False)
-        self.assertEqual(panel['display'](self.d)['device'],'/dev/dri/card0')
+        s=panel['display'](self.d)
+        self.assertEqual(s['device'],'/dev/dri/card0')
+        self.assertIsNone(s['preferred'])
+        self.assertIsNone(s['active'])
+        self.assertFalse(s['edid'])
+        self.assertNotIn('outputs',panel['kms'](s,s))
+
+    def test_driver_timings(self):
+        from types import SimpleNamespace
+        mode=SimpleNamespace(hdisplay=1920,vdisplay=1200,clock=168500,htotal=2200,
+                             vtotal=1245,vscan=1,flags=0)
+        self.assertEqual(panel['timing'](mode),('1920x1200',61.519))
+
+    def test_invalid_connector(self):
+        self.assertEqual(panel['drm_details']('/dev/null','0'),{})
+        self.assertEqual(panel['drm_details']('/dev/null','3'),{})
+
 
     def test_disconnected(self):
         self.port('card1-HDMI-A-1',True,False)

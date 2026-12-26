@@ -63,32 +63,119 @@ def put(path,data,mode=0o644,owner=None):
             Path(out.name).unlink(missing_ok=True)
 
 
+def timing(mode):
+    size=f'{mode.hdisplay}x{mode.vdisplay}'
+    pixels=mode.htotal*mode.vtotal
+    rate=mode.clock*1000/pixels if pixels else mode.vrefresh
+    if mode.flags & (1<<4):
+        rate*=2
+    if mode.flags & (1<<5):
+        rate/=2
+    return size,round(rate/max(mode.vscan,1),3)
+
+
+def drm_details(device,connector):
+    """Read the connector and its own CRTC. No probing, mode setting or master request."""
+    import ctypes as c
+    U=c.c_uint32
+
+    class Mode(c.Structure):
+        _fields_=[('clock',U)]+[(s,c.c_uint16) for s in (
+            'hdisplay hstart hend htotal skew vdisplay vstart vend vtotal vscan').split()]+[
+            ('vrefresh',U),('flags',U),('type',U),('name',c.c_char*32)]
+
+    class Connector(c.Structure):
+        _fields_=[(s,U) for s in 'id encoder kind index connected width height subpixel count'.split()]+[
+            ('modes',c.POINTER(Mode))]
+
+    class Encoder(c.Structure):
+        _fields_=[('id',U),('type',U),('crtc',U)]
+
+    class Crtc(c.Structure):
+        _fields_=[(s,U) for s in 'id buffer x y width height valid'.split()]+[('mode',Mode)]
+
+    info={}
+    if not connector.isdecimal():
+        return info
+    try:
+        lib=c.CDLL('libdrm.so.2')
+        with open(device,'rb',buffering=0) as card:
+            def get(name,kind,ident,inspect):
+                if not ident:
+                    return
+                func=getattr(lib,'drmModeGet'+name)
+                free=getattr(lib,'drmModeFree'+name.replace('Current',''))
+                func.argtypes=[c.c_int,U]
+                func.restype=c.POINTER(kind)
+                free.argtypes=[func.restype]
+                free.restype=None
+                obj=func(card.fileno(),ident)
+                if obj:
+                    try:
+                        inspect(obj.contents)
+                    finally:
+                        free(obj)
+
+            def crtc(out):
+                if out.valid:
+                    info['active'],info['hz']=timing(out.mode)
+
+            def port(item):
+                if item.modes and item.count<4096:
+                    for m in item.modes[:item.count]:
+                        if m.type & (1<<3):  # DRM_MODE_TYPE_PREFERRED
+                            info['preferred']=timing(m)[0]
+                            break
+                get('Encoder',Encoder,item.encoder,lambda enc:get('Crtc',Crtc,enc.crtc,crtc))
+
+            get('ConnectorCurrent',Connector,int(connector),port)
+    except (OSError,AttributeError,ImportError):
+        pass
+    return info
+
+
 def display(base=Path('/sys/class/drm')):
     choices=[]
     for port in base.glob('card*-HDMI-A-*'):
         if not re.fullmatch('card[0-9]+-HDMI-A-[0-9]+',port.name) or read(port/'status')!='connected':
             continue
-        modes=read(port/'modes').splitlines()
-        try:
-            edid=(port/'edid').read_bytes()[:128]
-        except OSError:
-            edid=b''
-        label=''
-        if len(edid)==128 and sum(edid)%256==0:
-            for i in range(54,126,18):
-                if edid[i:i+5]==bytes([0,0,0,252,0]):
-                    label=re.sub('[^A-Za-z0-9 ._-]','',edid[i+5:i+18].decode('ascii','ignore')).strip()
-        choices.append((read(port/'enabled')!='enabled',port.name,label,modes[0] if modes else 'auto'))
+        choices.append((read(port/'enabled')!='enabled',port))
     check(choices,'Нет подключённого HDMI. Проверьте DRM и кабель.')
-    _,port,label,preferred=sorted(choices)[0]
-    return dict(port=port,device='/dev/dri/'+port.split('-')[0],monitor=label,preferred=preferred)
+    _,port=min(choices)
+    modes=list(dict.fromkeys(v for v in read(port/'modes').splitlines() if re.fullmatch(r'\d+x\d+',v)))
+    try:
+        edid=(port/'edid').read_bytes()[:128]
+    except OSError:
+        edid=b''
+    label=''
+    valid=(len(edid)==128 and edid.startswith(bytes([0]+[255]*6+[0])) and sum(edid)%256==0)
+    if valid:
+        for i in range(54,126,18):
+            if edid[i:i+5]==bytes([0,0,0,252,0]):
+                label=re.sub('[^A-Za-z0-9 ._-]','',edid[i+5:i+18].decode('ascii','ignore')).strip()
+    device='/dev/dri/'+port.name.split('-')[0]
+    info=drm_details(device,read(port/'connector_id'))
+    return dict(port=port.name,device=device,monitor=label or '—',edid=valid,
+                active=info.get('active'),hz=info.get('hz'),preferred=info.get('preferred'),modes=modes)
+
+
+def kms(seen,previous):
+    result={'device':seen['device'],'hwcursor':False}
+    # Reuse an observed resolution only if this connector still advertises it.
+    # Do not impose the previous refresh rate or construct custom modelines.
+    if (previous.get('port','').partition('-')[2]==seen['port'].partition('-')[2]
+            and previous.get('monitor')==seen['monitor']
+            and previous.get('active') in seen['modes']):
+        name='HDMI'+seen['port'].rsplit('-',1)[1]
+        result['outputs']=[{'name':name,'mode':previous['active']}]
+    return result
 
 
 def generate():
     for _ in range(30):
         try:
             seen=display()
-            if Path(seen['device']).exists():
+            if Path(seen['device']).exists() and seen['modes']:
                 break
         except ValueError:
             pass
@@ -96,11 +183,12 @@ def generate():
     else:
         raise ValueError('HDMI не готов')
     RUNTIME.mkdir(exist_ok=True,mode=0o755)
-    put(RUNTIME/'kms.json',json.dumps({'device':seen['device'],'hwcursor':False}))
+    layout=kms(seen,json.loads(read(CONFIG/'display.json') or '{}'))
+    put(RUNTIME/'kms.json',json.dumps(layout))
     option='--demo' if (CONFIG/'demo').exists() else ''
     paint='QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu\n' if read(CONFIG/'renderer')=='cpu' else ''
     put(RUNTIME/'output',paint+f'MOY_OUTPUT="{seen["port"]} {seen["monitor"]}"\nMOY_MODE={option}\n')
-    print(seen)
+    print(seen,layout)
 
 
 def ctl(*args):
@@ -139,19 +227,27 @@ def inspect():
     model=read(Path('/proc/device-tree/model'))
     print('Плата',model or 'не определена','·',platform.machine(),'·',platform.release())
     print('Носитель корня',subprocess.check_output(['findmnt','-n','-o','SOURCE,FSTYPE','/'],text=True).strip())
-    print('Выход',display())
+    seen=display()
+    print('Выход',seen['port'],seen['monitor'],'· EDID', 'OK' if seen['edid'] else 'не прочитан')
+    print('Активный режим',seen['active'] or 'не определён',str(seen['hz'])+' Гц' if seen['hz'] else '')
+    print('Предпочтительный режим DRM',seen['preferred'] or 'не определён')
+    print('Доступные размеры',', '.join(seen['modes']) or 'нет')
+    for dev in Path('/sys/class/drm').glob('renderD*'):
+        driver=dev/'device/driver'
+        print('Драйвер',dev.name,driver.resolve().name if driver.is_symlink() else 'не определён')
     print('DRM',', '.join(p.name for p in Path('/dev/dri').glob('*') if p.is_char_device()))
     touch=[p.name for p in Path('/run/udev/data').glob('c13:*') if 'ID_INPUT_TOUCHSCREEN=1' in read(p)]
-    print('USB touch / udev',len(touch))
+    print('Записи сенсорного ввода udev',len(touch))
     print('Профиль замены',', '.join(old_display()))
     check(platform.machine() in ('aarch64','arm64') and Path('/run/systemd/system').exists(),'Нужен ARM64 и systemd')
-    check(Path('/dev/tty1').exists() and Path(display()['device']).is_char_device(),'Нет tty1 или DRM')
+    check(Path('/dev/tty1').exists() and Path(seen['device']).is_char_device(),'Нет tty1 или DRM')
     check(any(Path('/dev/dri').glob('renderD*')),'Не найден renderD*. Проверьте драйвер GPU.')
     check(touch,'Нет сенсора в udev. Проверьте USB и libinput.')
     for group in ('render','video','input'):
         grp.getgrnam(group)
     check(int(ctl('--version').split()[1])>=247,'Требуется systemd 247 или новее')
     check(not ACTIVE.exists(),'Панель уже активна. Сначала выполните restore.')
+    return seen
 
 
 def validate_url(value):
@@ -168,7 +264,7 @@ def validate_url(value):
 
 
 def install(image, demo, digest, channel, renderer):
-    inspect()
+    seen=inspect()
     old=old_display()
     check(Path('/usr/bin/apksigner').is_file(), 'Установите apksigner для проверки новых выпусков')
     if read(Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns'))=='1':
@@ -225,6 +321,7 @@ def install(image, demo, digest, channel, renderer):
     subprocess.run(['modprobe','squashfs'],check=True)
     put(APP/'panel.py',Path(__file__))
     put(APP/'interface.py',Path(__file__).with_name('interface.py'))
+    put(CONFIG/'display.json',json.dumps(seen))
     put(CONFIG/'renderer',renderer+'\n')
     put(CONFIG/'channel',channel+'\n')
     (DATA/'screen-ready').unlink(missing_ok=True)
