@@ -417,7 +417,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE 742     // Sample age, recovery and effective zone diagnostics
+#define FW_VERSION_CODE 743     // Continuous DHW hold, vacation and outdoor filter
 // v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
 #ifndef ZONE_NOSENSOR_FOLLOW
 #define ZONE_NOSENSOR_FOLLOW        1
