@@ -1,0 +1,16 @@
+[Unit]
+Description=Moy Dom HDMI trial check
+After=moy-panel.service
+ConditionPathExists=/etc/moy-dom-os/trial
+ConditionPathExists=/etc/moy-dom-os/active
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /opt/moy-dom-os/panel.py watch-hdmi
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

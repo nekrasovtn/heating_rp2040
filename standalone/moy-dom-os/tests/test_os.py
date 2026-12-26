@@ -52,6 +52,59 @@ class Fixtures(unittest.TestCase):
         self.assertFalse(s['edid'])
         self.assertNotIn('outputs',panel['kms'](s,s))
 
+    def test_connector_index(self):
+        import ctypes as c
+        from unittest.mock import Mock
+        lib=Mock()
+        ids=(c.c_uint32*3)(77,32,49)
+        def resources(fd):
+            p=lib.drmModeGetResources.restype._type_()
+            p.count_connectors=3
+            p.connectors=ids
+            return c.pointer(p)
+        lib.drmModeGetResources.side_effect=resources
+        order=panel['connector_order'](lib,6)
+        self.assertEqual(order,[77,32,49])
+        lib.drmModeFreeResources.assert_called_once()
+        for i in [0,1,2]:
+            self.assertEqual(panel['hdmi_index'](dict(order=order,index=i,connector=str(order[i]))),i)
+        with self.assertRaises(ValueError):
+            panel['hdmi_index'](dict(order=order,index=0,connector='32'))
+
+    def test_w2_no_edid(self):
+        seen=dict(device='/dev/null',port='card1-HDMI-A-1',monitor='—',edid=False,
+                  modes=['1024x768','800x600','848x480'],active='1024x768',
+                  order=[44,39],connector='39',index=1)
+        (self.d/'display.json').write_text(json.dumps(seen))
+        env=panel['generate'].__globals__
+        with patch.dict(env,CONFIG=self.d,RUNTIME=self.d,display=lambda:seen),patch('time.sleep') as wait:
+            panel['generate']()
+        self.assertEqual(wait.call_count,5)
+        self.assertIn('QT_QPA_EGLFS_KMS_CONNECTOR_INDEX=1', (self.d/'output').read_text().splitlines())
+        self.assertEqual(json.loads((self.d/'kms.json').read_text())['outputs'],
+                         [{'name':'HDMI1','mode':'current'}])
+
+    def test_early_return(self):
+        trial=self.d/'trial'
+        trial.touch()
+        calls=[]
+        env=panel['watch_hdmi'].__globals__
+        def control(*args):
+            if args[0]=='show':
+                return 'c'*32
+            calls.append(args)
+        with patch.dict(env,TRIAL=trial,ctl=control),patch('time.sleep'),patch('subprocess.check_output') as log:
+            log.return_value='Unable to detect GPU vendor.'
+            panel['watch_hdmi']()
+            self.assertFalse(calls)
+            log.return_value='No usable crtc/encoder pair for connector "HDMI1"'
+            panel['watch_hdmi']()
+            self.assertIn('_SYSTEMD_INVOCATION_ID='+'c'*32,log.call_args[0][0])
+            self.assertEqual(calls,[('--no-block','start','moy-restore.service')])
+            trial.unlink()
+            panel['watch_hdmi']()
+            self.assertEqual(len(calls),1)
+
     def test_driver_timings(self):
         from types import SimpleNamespace
         mode=SimpleNamespace(hdisplay=1920,vdisplay=1200,clock=168500,htotal=2200,

@@ -23,7 +23,7 @@ ACTIVE=CONFIG/'active'
 TRIAL=CONFIG/'trial'
 RUNTIME=Path('/run/moy-dom-screen')
 USER='moy-panel'
-SERVICES=['moy-interface.service','moy-interface.timer','moy-display.service','moy-panel.service','moy-restore.service','moy-restore.timer']
+SERVICES=['moy-hdmi.service','moy-interface.service','moy-interface.timer','moy-display.service','moy-panel.service','moy-restore.service','moy-restore.timer']
 BLOCK=b'[Unit]\nConditionPathExists=!/etc/moy-dom-os/active\n'
 GATES={'getty@tty1.service','display-manager.service','lightdm.service','gdm.service','gdm3.service','sddm.service','greetd.service','lxdm.service','nodm.service'}
 
@@ -71,6 +71,29 @@ def timing(mode):
     return size,round(rate/max(mode.vscan,1),3)
 
 
+def connector_order(lib,fd):
+    # The EGLFS connector index is the position in drmModeRes.connectors.
+    # Neither the HDMI suffix nor a sorted list of sysfs names is that index.
+    import ctypes as c
+    class Resources(c.Structure):
+        _fields_=[(key,kind) for name in ('fbs','crtcs','connectors','encoders')
+                  for key,kind in (('count_'+name,c.c_int),(name,c.POINTER(c.c_uint32)))]
+    lib.drmModeGetResources.argtypes=[c.c_int]
+    lib.drmModeGetResources.restype=c.POINTER(Resources)
+    lib.drmModeFreeResources.argtypes=[c.POINTER(Resources)]
+    lib.drmModeFreeResources.restype=None
+    ptr=lib.drmModeGetResources(fd)
+    if not ptr:
+        return []
+    try:
+        res=ptr.contents
+        if res.connectors and 0<res.count_connectors<=4096:
+            return res.connectors[:res.count_connectors]
+        return []
+    finally:
+        lib.drmModeFreeResources(ptr)
+
+
 def drm_details(device,connector):
     """Read the connector and its own CRTC. No probing, mode setting or master request."""
     import ctypes as c
@@ -86,7 +109,7 @@ def drm_details(device,connector):
             ('modes',c.POINTER(Mode))]
 
     class Encoder(c.Structure):
-        _fields_=[('id',U),('type',U),('crtc',U)]
+        _fields_=[('id',U),('type',U),('crtc',U),('possible',U)]
 
     class Crtc(c.Structure):
         _fields_=[(s,U) for s in 'id buffer x y width height valid'.split()]+[('mode',Mode)]
@@ -97,6 +120,11 @@ def drm_details(device,connector):
     try:
         lib=c.CDLL('libdrm.so.2')
         with open(device,'rb',buffering=0) as card:
+            order=connector_order(lib,card.fileno())
+            if int(connector) in order:
+                info['index']=order.index(int(connector))
+                info['order']=order
+
             def get(name,kind,ident,inspect):
                 if not ident:
                     return
@@ -123,7 +151,10 @@ def drm_details(device,connector):
                         if m.type & (1<<3):  # DRM_MODE_TYPE_PREFERRED
                             info['preferred']=timing(m)[0]
                             break
-                get('Encoder',Encoder,item.encoder,lambda enc:get('Crtc',Crtc,enc.crtc,crtc))
+                def encoder(enc):
+                    info.update(crtc=enc.crtc,possible=enc.possible)
+                    get('Crtc',Crtc,enc.crtc,crtc)
+                get('Encoder',Encoder,item.encoder,encoder)
 
             get('ConnectorCurrent',Connector,int(connector),port)
     except (OSError,AttributeError,ImportError):
@@ -151,28 +182,46 @@ def display(base=Path('/sys/class/drm')):
             if edid[i:i+5]==bytes([0,0,0,252,0]):
                 label=re.sub('[^A-Za-z0-9 ._-]','',edid[i+5:i+18].decode('ascii','ignore')).strip()
     device='/dev/dri/'+port.name.split('-')[0]
-    info=drm_details(device,read(port/'connector_id'))
+    connector=read(port/'connector_id')
+    info=drm_details(device,connector)
     return dict(port=port.name,device=device,monitor=label or '—',edid=valid,
+                connector=connector,index=info.get('index'),order=info.get('order',[]),
+                crtc=info.get('crtc'),possible=info.get('possible'),
                 active=info.get('active'),hz=info.get('hz'),preferred=info.get('preferred'),modes=modes)
 
 
 def kms(seen,previous):
     result={'device':seen['device'],'hwcursor':False}
+    name='HDMI'+seen['port'].rsplit('-',1)[1]
+    if not seen['edid']:
+        # With no EDID, different monitors all have the same empty label.
+        # Let Qt retain the full active timing, not just its rounded size.
+        if seen.get('active'):
+            result['outputs']=[{'name':name,'mode':'current'}]
+        return result
     # Reuse an observed resolution only if this connector still advertises it.
     # Do not impose the previous refresh rate or construct custom modelines.
-    if (previous.get('port','').partition('-')[2]==seen['port'].partition('-')[2]
+    if (previous.get('edid') and previous.get('port','').partition('-')[2]==seen['port'].partition('-')[2]
             and previous.get('monitor')==seen['monitor']
             and previous.get('active') in seen['modes']):
-        name='HDMI'+seen['port'].rsplit('-',1)[1]
         result['outputs']=[{'name':name,'mode':previous['active']}]
     return result
 
 
+def hdmi_index(seen):
+    index=seen.get('index')
+    order=seen.get('order',[])
+    check(type(index) is int and 0<=index<len(order) and str(order[index])==seen.get('connector'),
+          'Не удалось определить разъём HDMI в libdrm. Проверьте libdrm2 и connector_id.')
+    return index
+
+
 def generate():
-    for _ in range(30):
+    for attempt in range(30):
         try:
             seen=display()
-            if Path(seen['device']).exists() and seen['modes']:
+            hdmi_index(seen)
+            if Path(seen['device']).exists() and seen['modes'] and (seen['edid'] or attempt>=5):
                 break
         except ValueError:
             pass
@@ -184,6 +233,10 @@ def generate():
     put(RUNTIME/'kms.json',json.dumps(layout))
     option='--demo' if (CONFIG/'demo').exists() else ''
     paint='QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu\n' if read(CONFIG/'renderer')=='cpu' else ''
+    # Qt 6.8 considers other outputs before reading the requested HDMI mode.
+    paint+=f'QT_QPA_EGLFS_KMS_CONNECTOR_INDEX={hdmi_index(seen)}\n'
+    paint+='QT_LOGGING_RULES=qt.qpa.eglfs.kms.debug=true\n'
+    paint+='QSG_INFO=1\n'
     put(RUNTIME/'output',paint+f'MOY_OUTPUT="{seen["port"]} {seen["monitor"]}"\nMOY_MODE={option}\n')
     print(seen,layout)
 
@@ -228,6 +281,8 @@ def inspect():
     print('Выход',seen['port'],seen['monitor'],'· EDID', 'OK' if seen['edid'] else 'не прочитан')
     print('Активный режим',seen['active'] or 'не определён',str(seen['hz'])+' Гц' if seen['hz'] else '')
     print('Предпочтительный режим DRM',seen['preferred'] or 'не определён')
+    print('DRM HDMI: ID',seen['connector'],'· порядок',seen['order'],'· индекс Qt',hdmi_index(seen),
+          '· CRTC',seen['crtc'],'· маска',seen['possible'])
     print('Доступные размеры',', '.join(seen['modes']) or 'нет')
     for dev in Path('/sys/class/drm').glob('renderD*'):
         driver=dev/'device/driver'
@@ -247,6 +302,41 @@ def inspect():
     return seen
 
 
+def watch_hdmi():
+    # A running Qt process is not proof of HDMI output. Only act on a
+    # definite error from this invocation during a trial, never old logs.
+    invocation=ctl('show','moy-panel.service','-p','InvocationID','--value')
+    if not re.fullmatch('[a-f0-9]{32}',invocation) or not TRIAL.exists():
+        return
+    time.sleep(25)
+    if not TRIAL.exists() or ctl('show','moy-panel.service','-p','InvocationID','--value')!=invocation:
+        return
+    log=subprocess.check_output(['journalctl','-b','--no-pager','-o','cat','-n','500',
+            '_SYSTEMD_UNIT=moy-panel.service','_SYSTEMD_INVOCATION_ID='+invocation],
+            text=True,errors='replace')
+    if re.search(r'No usable crtc/encoder pair for connector "?HDMI[0-9]+',log) and TRIAL.exists():
+        print('Qt не получил HDMI. Возвращаем прежний экран.')
+        ctl('--no-block','start','moy-restore.service')
+
+
+def retry():
+    # Reuse only an already installed, root-controlled alpha3 image after restore.
+    image=APP/'panel.squashfs'
+    for f in (APP,image,APP/'panel.py'):
+        check(not f.is_symlink() and f.stat().st_uid==0 and not f.stat().st_mode & 0o022,
+              'Небезопасный путь '+str(f))
+    check(image.is_file() and (APP/'panel.py').is_file(),'Сначала установите образ')
+    old=(APP/'panel.py').read_bytes()
+    check(old==Path(__file__).read_bytes() or hashlib.sha256(old).hexdigest()==
+          '4193c76219b47afa7172dd7dd6035ac7a5188749ef278d291d1294525e0aa3be',
+          'Повторный запуск предназначен для Alpha 3')
+    check(not ACTIVE.exists() and not TRIAL.exists(),'Сначала выполните restore')
+    channel=read(CONFIG/'channel')
+    renderer=read(CONFIG/'renderer')
+    check(channel in ('main','beta','developer') and renderer in ('auto','cpu'),'Проверьте конфигурацию')
+    install(image,False,None,channel,renderer)
+
+
 def install(image, demo, digest, channel, renderer):
     seen=inspect()
     old=old_display()
@@ -255,7 +345,7 @@ def install(image, demo, digest, channel, renderer):
         print('AppArmor ограничивает user namespaces. При отказе WebEngine используйте автоматический возврат.')
 
     check(image.is_file() and image.stat().st_size>1000000,'Укажите образ SquashFS')
-    check(re.fullmatch('[a-f0-9]{64}',digest),'Укажите SHA-256 образа')
+    check((digest is None and image==APP/'panel.squashfs') or re.fullmatch('[a-f0-9]{64}',digest),'Укажите SHA-256 образа')
     check(not TRIAL.exists(),'Предыдущая проба не завершена. Выполните restore.')
     try:
         u=pwd.getpwnam(USER)
@@ -293,14 +383,16 @@ def install(image, demo, digest, channel, renderer):
         check(not path.is_symlink() and (not path.exists() or path.read_bytes() in (stock,live)),
               'Конфликт службы '+unit)
     staged=APP/'panel.squashfs'
-    put(staged,image)
+    if digest is not None:
+        put(staged,image)
     h=hashlib.sha256()
     with staged.open('rb') as f:
         check(f.read(4)==b'hsqs','Неизвестный образ')
-        f.seek(0)
-        for part in iter(lambda:f.read(1024*1024),b''):
-            h.update(part)
-    check(h.hexdigest()==digest,'Сумма образа не совпала')
+        if digest is not None:
+            f.seek(0)
+            for part in iter(lambda:f.read(1024*1024),b''):
+                h.update(part)
+            check(h.hexdigest()==digest,'Сумма образа не совпала')
     subprocess.run(['modprobe','loop'],check=True)
     subprocess.run(['modprobe','squashfs'],check=True)
     put(APP/'panel.py',Path(__file__))
@@ -322,7 +414,7 @@ def install(image, demo, digest, channel, renderer):
         path.parent.mkdir(exist_ok=True)
         put(path,BLOCK)
     ctl('daemon-reload')
-    ctl('enable','moy-panel.service','moy-restore.timer','moy-interface.timer')
+    ctl('enable','moy-hdmi.service','moy-panel.service','moy-restore.timer','moy-interface.timer')
     put(TRIAL,read(Path('/proc/sys/kernel/random/boot_id')))
     put(ACTIVE,'1')
     print(f'Проба готова. После перезагрузки есть {5 if demo else 15} минут на keep. Иначе вернётся прежний запуск.')
@@ -340,7 +432,7 @@ def restore():
         path=gate(unit)
         if path.is_file() and path.read_bytes()==BLOCK:
             path.unlink()
-    ctl('disable','moy-panel.service','moy-restore.timer','moy-interface.timer')
+    ctl('disable','moy-hdmi.service','moy-panel.service','moy-restore.timer','moy-interface.timer')
     ctl('--no-block','stop','moy-interface.timer')
     ctl('daemon-reload')
     if len(old)>1:
@@ -351,7 +443,7 @@ def restore():
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=['check','trial','keep','restore','display','status'])
+    parser.add_argument('action',choices=['check','retry','watch-hdmi','trial','keep','restore','display','status'])
     parser.add_argument('--image',type=Path,default=Path('moy-dom-arm64.squashfs'))
     parser.add_argument('--sha256',default='')
     parser.add_argument('--renderer',choices=['auto','cpu'],default='auto')
@@ -363,6 +455,10 @@ def main():
     os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin',LANG='C.UTF-8')
     if a.action=='check':
         inspect()
+    elif a.action=='retry':
+        retry()
+    elif a.action=='watch-hdmi':
+        watch_hdmi()
     elif a.action=='trial':
         install(a.image,a.demo,a.sha256,a.channel,a.renderer)
     elif a.action=='keep':

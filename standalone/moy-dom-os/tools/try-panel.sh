@@ -6,13 +6,15 @@ cd "$(dirname "$0")/.."
 case "${1:-demo}" in
     demo) set -- --demo ;;
     live) set -- ;;
-    *) echo "Укажите demo или live" >&2; exit 2 ;;
+    retry) set -- retry ;;
+    *) echo "Укажите live, retry или demo" >&2; exit 2 ;;
 esac
 if [ "$(id -u)" != 0 ]; then
     echo "Запустите sudo sh tools/try-panel.sh demo или от root" >&2
     exit 1
 fi
 sha256sum --quiet -c SHA256SUMS
+if [ "${1:-}" = retry ]; then exec /usr/bin/python3 -I os/panel.py retry; fi
 /usr/bin/python3 -I os/panel.py check
 if ! command -v mksquashfs >/dev/null || ! command -v apksigner >/dev/null ||
    ! command -v java >/dev/null || ! command -v modprobe >/dev/null ||
