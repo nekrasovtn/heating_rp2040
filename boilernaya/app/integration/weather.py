@@ -35,7 +35,8 @@ from .const import (
 from .hub import Hub
 from .logic import (
     PRESSURE_TO_HPA,
-    WIND_TO_MS,
+    temperature_c,
+    wind_ms,
     forecast_ahead,
     forecast_at,
     lux_index,
@@ -57,6 +58,7 @@ class WeatherFeeder:
         self.hass = hub.hass
         self.v: dict[str, Any] = {}          # последние значения для датчиков «Погода: …»
         self.listeners: list[Callable[[], None]] = []
+        self._fc_key = None
         self._fc: list[dict] = []            # почасовой прогноз
         self._fc_at = 0.0                    # когда запрашивали прогноз (time.monotonic)
 
@@ -80,27 +82,32 @@ class WeatherFeeder:
     def _num(self, eid: str | None) -> float | None:
         return self.hub.num(eid) if eid else None
 
-    async def _forecast(self, weather: str) -> None:
+    async def _forecast(self, weather: str, key: tuple) -> list[dict]:
         o = self.hub.opts
         every = max(10, int(o.get(CONF_WEATHER_INTERVAL) or 30)) * 60
-        if self._fc and self._fc_at and time.monotonic() - self._fc_at < every:
-            return
+        if key == self._fc_key and self._fc and self._fc_at and time.monotonic() - self._fc_at < every:
+            return self._fc
         try:
             resp = await self.hass.services.async_call(
                 "weather", "get_forecasts", {"type": "hourly"},
                 target={"entity_id": weather}, blocking=True, return_response=True)
-            self._fc = (resp or {}).get(weather, {}).get("forecast") or []
+            rows = (resp or {}).get(weather, {}).get("forecast")
+            self._fc = rows if isinstance(rows, list) else []
+            self._fc_key = key
             self._fc_at = time.monotonic()
+            return self._fc
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Прогноз недоступен: %s", err)
+            # Never refresh the controller's TTL with the previous provider's data.
+            return []
 
     def _wind_now(self, wst, unit: str) -> float | None:
         sensor = self.hub.opts.get(CONF_WIND_SENSOR)
         if sensor and (st := self.hub.state(sensor)) and self.hub.num(sensor) is not None:
             u = st.attributes.get("unit_of_measurement") or "m/s"
-            return round(self.hub.num(sensor) * WIND_TO_MS.get(u, 1.0), 1)
+            return wind_ms(self.hub.num(sensor), u)
         ws = wst.attributes.get("wind_speed") if wst else None
-        return round(float(ws) * WIND_TO_MS.get(unit, 1.0), 1) if isinstance(ws, (int, float)) else None
+        return wind_ms(ws, unit)
 
     def _solar(self, now, cloud_now: float | None, cloud_1h: float | None) -> tuple[float | None, float | None]:
         o = self.hub.opts
@@ -127,20 +134,27 @@ class WeatherFeeder:
         o = self.hub.opts
         weather = o.get(CONF_WEATHER)
         wst = self.hass.states.get(weather) if weather else None
-        now = dt_util.now()
-        if wst:
-            await self._forecast(weather)
+        if wst and wst.state in ("unknown", "unavailable"):
+            wst = None
         a = wst.attributes if wst else {}
         unit = a.get("wind_speed_unit", "km/h")
+        temp_unit = a.get("temperature_unit", "°C")
+        fc = await self._forecast(weather, (weather, unit, temp_unit)) if wst else []
+        if weather != self.hub.opts.get(CONF_WEATHER):
+            return  # the selection changed while the provider was responding
+        now = dt_util.now()
         cloud_now = a.get("cloud_coverage") if isinstance(a.get("cloud_coverage"), (int, float)) else \
-            forecast_at(self._fc, now, 0, "cloud_coverage")
-        cloud_1h = forecast_at(self._fc, now, 1, "cloud_coverage")
+            forecast_at(fc, now, 0, "cloud_coverage")
+        cloud_1h = forecast_at(fc, now, 1, "cloud_coverage")
         cloud_1h = cloud_now if cloud_1h is None else cloud_1h
         hours = max(1, min(6, int(o.get(CONF_FORECAST_HOURS) or 3)))
-        t_ahead, delta, wind_ahead = forecast_ahead(self._fc, now, hours, unit) if self._fc else (None, None, None)
+        t_ahead, delta, wind_ahead = forecast_ahead(fc, now, hours, unit, temp_unit) if fc else (None, None, None)
         outdoor_src = o.get(CONF_OUTDOOR_HA)
-        outdoor = self._num(outdoor_src) if outdoor_src else (
-            float(a["temperature"]) if isinstance(a.get("temperature"), (int, float)) else None)
+        if outdoor_src:
+            source = self.hub.state(outdoor_src)
+            outdoor = temperature_c(self._num(outdoor_src), source.attributes.get("unit_of_measurement")) if source else None
+        else:
+            outdoor = temperature_c(a.get("temperature"), temp_unit)
         p = a.get("pressure")
         solar, solar_1h = self._solar(now, cloud_now, cloud_1h)
         self.v = {

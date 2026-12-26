@@ -195,3 +195,27 @@ def test_forecast_ahead_fixed_hours():
     t, d, w = L.forecast_ahead(fc, now, 3, "km/h")
     assert t == -5 and d == -3 and w == 5.0
     assert L.forecast_ahead([], now, 3) == (None, None, None)
+
+
+def test_forecast_units_and_broken_rows():
+    now = datetime(2026, 12, 4, 10, tzinfo=timezone.utc)
+    fc = [None, {"datetime": "2026-12-04T10:00:00", "temperature": 100},
+          {"datetime": now.isoformat(), "temperature": float("nan")},
+          {"datetime": now.isoformat(), "temperature": 32},
+          {"datetime": (now + timedelta(hours=3)).isoformat(), "temperature": 50, "wind_speed": 18}]
+    assert L.forecast_ahead(fc, now, 3, "km/h", "°F") == (10, 10, 5)
+    assert L.forecast_ahead(fc, now, 3, "unknown", "unknown") == (None, None, None)
+    assert L.temperature_c(273.15, "K") == 0
+    assert L.temperature_c(-40, "°F") == -40
+    assert L.temperature_c(float("inf"), "°C") is None
+    assert L.wind_ms(-2, "m/s") is None
+    assert L.wind_ms(10, "mph") == 4.5
+
+
+def test_forecast_respects_timezone_and_elapsed_time():
+    from zoneinfo import ZoneInfo
+    now = datetime(2026, 10, 25, 1, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+    fc = [{"datetime": "2026-10-25T02:00:00+02:00", "temperature": 20},
+          {"datetime": "2026-10-25T02:00:00+01:00", "temperature": 19}]
+    assert L.forecast_at(fc, now, 1, "temperature") == 20
+    assert L.forecast_at(fc, now, 2, "temperature") == 19

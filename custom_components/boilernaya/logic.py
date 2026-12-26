@@ -106,32 +106,56 @@ def lux_index(lux: float, full: float) -> float:
     return round(max(0.0, min(100.0, 100 * float(lux) / max(1.0, float(full)))), 1)
 
 
+def temperature_c(value: Any, unit: str | None) -> float | None:
+    """HA weather and sensor states can use different units."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    scale = str(unit or "°C").strip().upper()
+    if scale in ("°C", "C", "℃"):
+        return float(value)
+    if scale in ("°F", "F", "℉"):
+        return (value - 32) / 1.8
+    if scale == "K":
+        return value - 273.15
+    return None
+
+
+def wind_ms(value: Any, unit: str) -> float | None:
+    factor = WIND_TO_MS.get(unit)
+    if (factor is None or isinstance(value, bool) or not isinstance(value, (float, int))
+            or not math.isfinite(value) or value < 0):
+        return None
+    return round(value * factor, 1)
+
+
 def forecast_at(forecast: list[dict[str, Any]], now: datetime, hours: float, field: str) -> float | None:
     """Значение поля прогноза на момент now+hours (ближайший час прогноза в пределах 1 ч)."""
     best, bd = None, 1.01
     for item in forecast:
         try:
             t = datetime.fromisoformat(str(item["datetime"]).replace("Z", "+00:00"))
-        except (KeyError, ValueError):
+            if t.tzinfo is None or now.tzinfo is None:
+                continue
+            dd = abs((t.timestamp() - now.timestamp()) / 3600 - hours)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
             continue
-        dd = abs((t - now).total_seconds() / 3600 - hours)
         v = item.get(field)
-        if dd < bd and isinstance(v, (int, float)):
+        if dd < bd and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
             best, bd = float(v), dd
     return best
 
 
-def forecast_ahead(forecast: list[dict[str, Any]], now: datetime, hours: float, wind_unit: str = "km/h"
+def forecast_ahead(forecast: list[dict[str, Any]], now: datetime, hours: float, wind_unit: str = "km/h",
+                   temperature_unit: str = "°C"
                    ) -> tuple[float | None, float | None, float | None]:
     """Прогноз ровно через hours часов: (температура, изменение относительно «сейчас», ветер в м/с).
     Изменение считается по самому прогнозу (прогноз «через N ч» минус прогноз «сейчас»),
     чтобы не зависеть от расхождения прогноза с уличным датчиком."""
-    k = WIND_TO_MS.get(wind_unit, 1.0)
-    t_now = forecast_at(forecast, now, 0, "temperature")
-    t_ahead = forecast_at(forecast, now, hours, "temperature")
+    t_now = temperature_c(forecast_at(forecast, now, 0, "temperature"), temperature_unit)
+    t_ahead = temperature_c(forecast_at(forecast, now, hours, "temperature"), temperature_unit)
     w = forecast_at(forecast, now, hours, "wind_speed")
     delta = round(t_ahead - t_now, 1) if t_now is not None and t_ahead is not None else None
-    return (None if t_ahead is None else round(t_ahead, 1), delta, None if w is None else round(w * k, 1))
+    return (None if t_ahead is None else round(t_ahead, 1), delta, wind_ms(w, wind_unit))
 
 
 def forecast_inputs(forecast: list[dict[str, Any]], now: datetime, wind_unit: str = "km/h"
