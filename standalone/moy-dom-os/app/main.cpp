@@ -1,5 +1,9 @@
 // Copyright (c) 2026 nekrasovtn. See LICENSE and NOTICE.
 #include <QGuiApplication>
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include "frame_time.h"
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -96,7 +100,47 @@ class Shell final: public QWebEngineUrlSchemeHandler {
         revision=id;
         assets=id.isEmpty()?dir()+"/assets":releaseDir()+"/"+QString::fromLatin1(id);
     }
+    FrameTime frames;
+    std::atomic<int> scrollY{0};
+    static FrameTime::Time micros(){
+        using namespace std::chrono;
+        return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+    }
 public:
+    void monitor(QQuickWindow *window) {
+        // These connections run on the render thread. Never access QML here.
+        struct Marks { FrameTime::Time sync=0,pass=0,rendered=0; int y=0; };
+        auto m=std::make_shared<Marks>();
+        connect(window,&QQuickWindow::beforeSynchronizing,window,[this,m]{
+            m->sync=micros();
+            m->pass=m->rendered=0;
+            m->y=scrollY.load(std::memory_order_relaxed);
+        },Qt::DirectConnection);
+        connect(window,&QQuickWindow::beforeRenderPassRecording,window,[m]{
+            m->pass=micros();
+        },Qt::DirectConnection);
+        connect(window,&QQuickWindow::afterRendering,window,[m]{
+            m->rendered=micros();
+        },Qt::DirectConnection);
+        connect(window,&QQuickWindow::frameSwapped,window,[this,m]{
+            frames.swap(m->sync,m->pass,m->rendered,micros(),m->y);
+        },Qt::DirectConnection);
+    }
+    Q_INVOKABLE void scrollPosition(double y){
+        scrollY.store(qRound(y*100),std::memory_order_relaxed);
+    }
+    Q_INVOKABLE void windowGesture(double ageMs, double durationMs){
+        if (!(ageMs>=0 && ageMs<5000 && durationMs>=180 && durationMs<=10000)) return;
+        const auto until=micros()-qRound64(ageMs*1000);
+        frames.windowGesture(until-qRound64(durationMs*1000),until);
+    }
+    Q_INVOKABLE QVariantList frameStats(){
+        const auto s=frames.read(micros());
+        auto ms=[](FrameTime::Time t){return int((t+500)/1000);};
+        QVariantList values{s.fps,ms(s.gap),s.scrollFps,ms(s.scrollGap),s.windowOnly};
+        if (s.complete) for (auto part:s.longest) values.append(ms(part));
+        return values;
+    }
     Shell(){
         QDir().mkpath(dataDir());
         // An interrupted trial must not loop on a crashing renderer.
@@ -198,6 +242,12 @@ int main(int argc,char **argv){
     scheme.setSyntax(QWebEngineUrlScheme::Syntax::Host);
     scheme.setFlags(QWebEngineUrlScheme::FetchApiAllowed|QWebEngineUrlScheme::CorsEnabled);
     QWebEngineUrlScheme::registerScheme(scheme);
+    // Our EGLFS shell only draws a flat opaque web texture and a 2D
+    // counter. This affects the Qt window, not Chromium's WebGL buffers.
+    if (qgetenv("QT_QPA_PLATFORM")=="eglfs" && !qEnvironmentVariableIsSet("MOY_KEEP_DEPTH")) {
+        qputenv("QSG_NO_DEPTH_BUFFER","1");
+        qputenv("QSG_NO_STENCIL_BUFFER","1");
+    }
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc,argv);
     app.setApplicationName("MoyDom");
@@ -218,6 +268,7 @@ int main(int argc,char **argv){
     if(engine.rootObjects().isEmpty())return 2;
     auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if(!window)return 3;
+    host.monitor(window);
     auto size=qEnvironmentVariable("MOY_SIZE").split('x');
     if(size.size()==2)window->resize(size[0].toInt(),size[1].toInt());
     else window->showFullScreen();
@@ -228,6 +279,8 @@ int main(int argc,char **argv){
         auto get=[context](GLenum name){
             return QString::fromLatin1(reinterpret_cast<const char*>(context->functions()->glGetString(name)));
         };
+        qInfo()<<"MoyDom Qt depth/stencil:"<<context->format().depthBufferSize()
+               <<context->format().stencilBufferSize();
         const auto renderer=get(GL_RENDERER);
         const auto version=get(GL_VERSION);
         if(renderer.isEmpty())return;

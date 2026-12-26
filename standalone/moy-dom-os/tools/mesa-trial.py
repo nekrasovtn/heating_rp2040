@@ -36,9 +36,11 @@ GRAPHICS_QML = 'e73aea257081791ba7653e277e2dbb869a1fcbce6dc3329c2cea1b4530449542
 SURFACE_QML = 'c64d6226dc0890e2e489a68bb40bd218b117fb5d907c86303e64a3d1cc5e7126'
 FPS_QML = '215736df3407d3cb38dd04b5030c18d8f766fcd1252db0081e844e32bcd5e882'
 NATIVE_QML = '1cf86f2de00e8a29cb9842ef25fbdbcace8cd2dfa1f26fdb20d203a0ffee19f4'
+PREVIOUS_BINARY = 'f625b263b9a1b6d532c645da4f570aab34314d695573685b46616b425dde8ffe'
+SCROLL_QML = '33fbaab96d05f3c367cfd61fc6da3af7800919510cc1bcafb0ad8969fd6a051d'
 ASSETS = {
-    'bin/moy-dom': 'f625b263b9a1b6d532c645da4f570aab34314d695573685b46616b425dde8ffe',
-    'app/Main.qml': '33fbaab96d05f3c367cfd61fc6da3af7800919510cc1bcafb0ad8969fd6a051d',
+    'bin/moy-dom': '2aed895aa2fe37595ee8dc91288fc7b6f286fe901b9c16f2b511c787e8b2e630',
+    'app/Main.qml': 'aff75824a2c3bd1b02946f451841251915213af0bf38f48ed7f0b1108ae4b30f',
 }
 CACHE = ROOT / ('mesa-' + VERSION)
 LIB = 'usr/lib/aarch64-linux-gnu'
@@ -260,34 +262,45 @@ def trusted_directory(folder):
 
 
 def update_surface():
-    # Reuse the installed graphics layer unchanged except for its bound QML file.
-    # An already running service retains its old inode until restart.
-    require(trusted_directory(CACHE),
-            'Проверьте права каталога Mesa.')
-    path = CACHE / 'Main.qml'
-    require(not path.is_symlink() and path.is_file(), 'Нет файла оболочки.')
-    old = path.read_bytes()
-    new = (SOURCE / 'app/Main.qml').read_bytes()
-    require(hashlib.sha256(new).hexdigest() == ASSETS['app/Main.qml'], 'Проверьте выпуск Main.qml')
-    if old == new:
+    # Stage both files before replacing either. Replace the executable first:
+    # it also runs the previous QML if power is lost between the two renames.
+    require(trusted_directory(CACHE), 'Проверьте права каталога Mesa.')
+    changes = []
+    for name in ('bin/moy-dom', 'app/Main.qml'):
+        path = CACHE / Path(name).name
+        require(not path.is_symlink() and path.is_file(), 'Нет файла оболочки ' + name)
+        new = (SOURCE / name).read_bytes()
+        require(hashlib.sha256(new).hexdigest() == ASSETS[name], 'Проверьте выпуск ' + name)
+        old = path.read_bytes()
+        if old == new:
+            continue
+        known = (PREVIOUS_BINARY,) if name == 'bin/moy-dom' else (
+            GRAPHICS_QML, SURFACE_QML, NATIVE_QML, FPS_QML, SCROLL_QML)
+        require(hashlib.sha256(old).hexdigest() in known, 'Неизвестная версия ' + name)
+        changes.append((path, new))
+    if not changes:
         status()
         return
-    require(hashlib.sha256(old).hexdigest() in (GRAPHICS_QML, SURFACE_QML, NATIVE_QML, FPS_QML), 'Неизвестная версия оболочки.')
     require(not active(TIMER + '.timer') and not TEMP.exists(), 'Уже идёт проверка Mesa.')
     previous = invocation()
-    print('Обновляю отрисовку WebEngine. Сохраняю драйвер и настройки HDMI.', flush=True)
+    print('Обновляю оболочку и счётчик кадров. Сохраняю драйвер и настройки HDMI.', flush=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as folder:
-        stage = Path(folder) / 'Main.qml'
-        backup = Path(folder) / 'original'
-        stage.write_bytes(new)
-        stage.chmod(0o644)
-        os.link(path, backup)
+        staged = []
+        for path, data in changes:
+            stage = Path(folder) / path.name
+            backup = Path(folder) / (path.name + '.old')
+            stage.write_bytes(data)
+            stage.chmod(0o755 if path.name == 'moy-dom' else 0o644)
+            os.link(path, backup)
+            staged.append((stage, path, backup))
         try:
-            stage.replace(path)
+            for stage, path, backup in staged:
+                stage.replace(path)
             restart()
             wait_ready(previous)
         except BaseException:
-            backup.replace(path)
+            for stage, path, backup in reversed(staged):
+                backup.replace(path)
             restart()
             raise
     status()

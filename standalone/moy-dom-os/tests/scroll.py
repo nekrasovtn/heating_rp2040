@@ -14,18 +14,16 @@ METER = """
             feature("disabled_software","Mali-G31")!=="CPU" ||
             feature("enabled","ANGLE (Google, SwiftShader)")!=="CPU" ||
             feature("enabled","")!=="?") Qt.exit(5)
-        for(let i=0;i<=30;i++) recordSwap(1000+Math.round(i*1000/30))
-        if (fps!==30 || gap!==34) Qt.exit(6)
-        for (let i=0;i<=8;i++) recordScroll(3000+i*50,Math.floor(i/2))
-        finishSwipe()
+        showSample([30,34,10,100,false,10,20,30,40])
+        if (fps!==30 || gap!==34 || !stages.includes("Подготовка 20")) Qt.exit(6)
         if (lastSwipe!=="Прокрутка 10 FPS  ·  макс. 100 мс") Qt.exit(7)
-        samples={start:0,last:0,count:0,peak:0}
-        swipe={y:null,first:0,last:0,count:0,peak:0}
+        stages=""
         fps=gap=0
         lastSwipe=""
         console.info("Meter checks OK")
     }
     Timer { interval: 8000; running: true; onTriggered: Qt.exit(0) }
+    onLastSwipeChanged: if(online && lastSwipe) console.info("Live swipe",lastSwipe)
     onFpsChanged: if(online && fps>0) console.info("Live sample",fps)
 """
 PROBE = r"""
@@ -86,6 +84,7 @@ window.addEventListener("probe-finished", async () => {
         document.dispatchEvent(new Event("scroll"));
         document.dispatchEvent(new Event("scrollend"));
     }
+    check(!host.hasAttribute("data-moy-pan"), "duplicate gesture styles");
     host.refresh();
     check(host.scrolling && host.pendingRefresh && clouds().every(s=>s==="paused"), "during gesture");
     await wait();
@@ -127,6 +126,7 @@ def run(binary, qml, check):
         print(qml.name, data, flush=True)
         assert data['dy']>0
         if check:
+            assert 'Live swipe' in result.stdout, result.stdout
             assert 'Gesture checks OK' in result.stdout, result.stdout
             assert 'Meter checks OK' in result.stdout and 'Live sample' in result.stdout, result.stdout
             assert 'MoyDom Chromium · Композиция CPU · Растр CPU' in result.stdout, result.stdout

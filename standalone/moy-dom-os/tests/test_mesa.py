@@ -141,10 +141,13 @@ class MesaTest(unittest.TestCase):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as d:
                 cache = Path(d)
                 shell = cache/'Main.qml'
+                binary = cache/'moy-dom'
+                binary.write_bytes(b'old')
                 shell.write_bytes(b'graphics')
                 restart = Mock()
                 wait = Mock(side_effect=ValueError('failed') if failure else None)
                 with patch.dict(mesa, CACHE=cache, trusted_directory=lambda folder:True,
+                                PREVIOUS_BINARY=hashlib.sha256(b'old').hexdigest(),
                                 GRAPHICS_QML=hashlib.sha256(b'graphics').hexdigest(),
                                 active=lambda name:False, invocation=lambda:'a'*32,
                                 restart=restart, wait_ready=wait, status=Mock(), TEMP=cache/'unit'):
@@ -152,10 +155,13 @@ class MesaTest(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             mesa['update_surface']()
                         self.assertEqual(shell.read_bytes(),b'graphics')
+                        self.assertEqual(binary.read_bytes(),b'old')
                         self.assertEqual(restart.call_count,2)
                     else:
                         mesa['update_surface']()
                         self.assertEqual(shell.read_bytes(),(ROOT/'app/Main.qml').read_bytes())
+                        self.assertEqual(binary.read_bytes(),(ROOT/'bin/moy-dom').read_bytes())
+                        self.assertEqual(binary.stat().st_mode & 0o777, 0o755)
                         self.assertEqual(shell.stat().st_mode & 0o777, 0o644)
                         mesa['update_surface']()
                         restart.assert_called_once()
@@ -164,10 +170,11 @@ class MesaTest(unittest.TestCase):
     @unittest.skipUnless((ROOT/'dist').is_dir(), 'Requires previous archives in the Git checkout')
     def test_native_migration(self):
         import tarfile
-        for release in ('fps','native','surface','graphics'):
+        for release in ('scroll','fps','native','surface','graphics'):
             with self.subTest(release=release), tempfile.TemporaryDirectory() as d:
                 shell=Path(d)/'Main.qml'
                 with tarfile.open(ROOT/'dist'/f'moy-dom-os-alpha3-{release}.tar.xz') as archive:
+                    (Path(d)/'moy-dom').write_bytes(archive.extractfile('moy-dom-os/bin/moy-dom').read())
                     shell.write_bytes(archive.extractfile('moy-dom-os/app/Main.qml').read())
                 with patch.dict(mesa, CACHE=Path(d), trusted_directory=lambda folder:True,
                                 active=lambda name:False, invocation=lambda:'a'*32, TEMP=Path(d)/'unit',
@@ -178,6 +185,7 @@ class MesaTest(unittest.TestCase):
     def test_surface_rejects_unknown_file(self):
         with tempfile.TemporaryDirectory() as d:
             shell = Path(d)/'Main.qml'
+            (Path(d)/'moy-dom').write_bytes((ROOT/'bin/moy-dom').read_bytes())
             shell.write_bytes(b'customized')
             with patch.dict(mesa,CACHE=Path(d),trusted_directory=lambda folder:True):
                 with self.assertRaises(ValueError):

@@ -19,6 +19,7 @@ Window {
         id: view
         anchors.fill: parent
         profile: osProfile
+        onScrollPositionChanged: osHost.scrollPosition(scrollPosition.y)
         visible: screen.ready
         focus: screen.ready
         backgroundColor: screen.color
@@ -53,8 +54,11 @@ Window {
                     if (!timer) host.toggleAttribute("data-moy-sky-hidden", outOfView);
                     if (hold && sky?.isConnected) {
                         // CSS animation-play-state does not cover Web Animations.
-                        for (const a of sky.getAnimations({subtree:true})) {
-                            if (a.playState!=="running" || a.animationName || a.transitionProperty) continue;
+                        // Use the animation handles directly. Enumerating all animations
+                        // in the SVG forces a synchronous style update on first touch.
+                        for (const node of sky.querySelectorAll(".drift,.sun-body")) {
+                            const a = node.flight || node.travel;
+                            if (a?.playState!=="running") continue;
                             a.pause();
                             paused.add(a);
                         }
@@ -87,7 +91,19 @@ Window {
                 }
                 if (host.main) new MutationObserver(bindSky).observe(host.main,{childList:true});
                 bindSky();
+                // Pass a single interval back with the existing health check.
+                // No per-event calls across the WebEngine process boundary.
+                let firstMove, lastMove, recent;
+                window.moyTakeGesture = () => {
+                    if (!recent) return [];
+                    const result = [performance.now()-recent.end,recent.duration];
+                    recent = null;
+                    return result;
+                };
                 function finish() {
+                    if (lastMove-firstMove>=180)
+                        recent = {end:lastMove,duration:Math.min(10000,lastMove-firstMove)};
+                    firstMove=lastMove=undefined;
                     clearTimeout(timer);
                     timer = 0;
                     host.removeAttribute("data-moy-pan");
@@ -98,12 +114,20 @@ Window {
                     }
                 }
                 function pan(event) {
+                    if (event.type==="scroll" && event.target===document) {
+                        lastMove=performance.now();
+                        firstMove ??= lastMove;
+                    }
                     const first = !timer;
                     clearTimeout(timer);
                     timer = setTimeout(finish, 280);
                     if (first) {
                         skyMotion();
-                        host.setAttribute("data-moy-pan","");
+                        // The native grid already uses in-scroll. Do not invalidate the
+                        // entire shadow tree a second time on the built-in background.
+                        const grid = dashboard && !host.sheet.open && !host.draft &&
+                            !host.page.classList.contains("photo") && host.main.querySelector(".grid[data-browse]");
+                        if (!grid) host.setAttribute("data-moy-pan","");
                     }
                     if (dashboard && !owned && event.type==="scroll" && event.target===document &&
                         !host.draft && !host.sheet?.open) {
@@ -159,7 +183,10 @@ Window {
     property bool geometryReported: false
     Timer {
         interval: screen.online ? 3000 : 750; repeat:true; running:screen.ready
-        onTriggered: view.runJavaScript("window.moyPanelCheck?.()||0", result => {
+        onTriggered: view.runJavaScript("[window.moyPanelCheck?.()||0,window.moyTakeGesture?.()||[]]", data => {
+            if (!data) return
+            screen.readGesture(data[1])
+            const result=data[0]
             if (result>0) {
                 if (!screen.geometryReported) {
                     screen.geometryReported=true
@@ -200,10 +227,14 @@ Window {
         checkedAt = Date.now()
         probe.active = false
     }
+    function readGesture(bounds) {
+        if (bounds && bounds.length===2) osHost.windowGesture(bounds[0],bounds[1])
+    }
     function showDetails() {
+        view.runJavaScript("window.moyTakeGesture?.()||[]", bounds=>screen.readGesture(bounds))
         details = true
         hide.restart()
-        if (!probe.active && (!checkedAt || Date.now()-checkedAt > 15000))
+        if (!probe.active && (!checkedAt || composition==="?" || raster==="?"))
             probe.active = true
     }
     onOnlineChanged: if (online) showDetails()
@@ -244,69 +275,22 @@ Window {
         }
     }
 
-    // Count swaps of the final window, not JS callbacks or the nominal HDMI rate.
-    // Only the once-per-second sample updates bindings, so the counter does not
-    // request a frame on every swap. No continuous animation for an idle page.
-    property var samples: ({start:0,last:0,count:0,peak:0})
+    // A compact snapshot. Keep the Qt/Chromium render path free of per-swap JS.
     property int fps: 0
     property int gap: 0
-    function recordSwap(now) {
-        const s = samples
-        if (!s.last || now < s.last || now-s.last > 1600) {
-            s.start = s.last = now
-            s.count = s.peak = 0
-            return
-        }
-        s.peak = Math.max(s.peak, now-s.last)
-        s.last = now
-        s.count++
-        const elapsed = now-s.start
-        if (elapsed < 1000) return
-        fps = Math.round(s.count * 1000 / elapsed)
-        gap = s.peak
-        s.start = now
-        s.count = s.peak = 0
-    }
-    // Sample main-document movement on submitted frames. A redraw of the
-    // counter itself cannot count as a scrolling frame at the same offset.
-    property var swipe: ({y:null,first:0,last:0,count:0,peak:0})
     property string lastSwipe: ""
-    function finishSwipe() {
-        const s = swipe
-        const elapsed = s.last-s.first
-        if (s.count>=2 && elapsed>=180) {
-            lastSwipe = "Прокрутка " + Math.round(1000*s.count/elapsed) +
-                        " FPS  ·  макс. " + s.peak + " мс"
-        }
-        s.first = s.last = s.count = s.peak = 0
-    }
-    function recordScroll(now, y) {
-        const s = swipe
-        if (s.y === null) { s.y=y; return }
-        if (s.y === y) return
-        s.y=y
-        if (now < s.last || now-s.last > 800) finishSwipe()
-        if (!s.last) s.first=now
-        else {
-            s.count++
-            s.peak=Math.max(s.peak,now-s.last)
-        }
-        s.last=now
-    }
-    onFrameSwapped: {
-        if (screen.online) {
-            const now=Date.now()
-            recordSwap(now)
-            recordScroll(now,view.scrollPosition.y)
-        }
+    property string stages: ""
+    function showSample(s) {
+        fps=s[0]
+        gap=s[1]
+        if (!s[2]) return
+        lastSwipe=(s[4] ? "Окно при прокрутке " : "Прокрутка ") + s[2] + " FPS  ·  макс. " + s[3] + " мс"
+        stages=s.length===9 ? "Самая долгая пауза, мс\nДо кадра " + s[5] +
+                "   ·   Подготовка " + s[6] + "   ·   Qt " + s[7] + "   ·   Вывод " + s[8] : ""
     }
     Timer {
-        interval: 450; repeat: true; running: screen.online
-        onTriggered: {
-            const now=Date.now()
-            if (screen.swipe.last && now-screen.swipe.last>800) screen.finishSwipe()
-            if (screen.fps && now-screen.samples.last>1600) screen.fps = screen.gap = 0
-        }
+        interval: 500; repeat: true; running: screen.online
+        onTriggered: screen.showSample(osHost.frameStats())
     }
     Rectangle {
         id: meter
@@ -417,6 +401,15 @@ Window {
                 text: screen.lastSwipe
                 color: "#ced9ee"
                 font.pixelSize: badge.unit*.84
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
+            Text {
+                width: parent.width
+                visible: screen.stages.length>0
+                text: screen.stages
+                color: "#ced9ee"
+                font.pixelSize: badge.unit*.8
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
             }
