@@ -60,7 +60,7 @@ jobs:
       - name: Run focused unit tests
         run: |
           python -m pip install --disable-pip-version-check pytest pyyaml
-          pytest -q tests/test_gas.py tests/test_logic.py tests/test_rpflash_guard.py tests/test_ventilation.py tests/test_water_alerts.py tests/test_update_press.py tests/test_integration_install.py tests/test_tpp06.py
+          pytest -q tests/test_license_delivery.py tests/test_gas.py tests/test_logic.py tests/test_rpflash_guard.py tests/test_ventilation.py tests/test_water_alerts.py tests/test_update_press.py tests/test_integration_install.py tests/test_tpp06.py
       - name: Run modular firmware simulator
         run: |
           g++ --version | head -1

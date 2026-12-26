@@ -2593,12 +2593,12 @@ class DomApplication extends HTMLElement {
     if(nativeHome && ["subscribe","app-version","family","server"].includes(ui))
       return location.assign(this.phoneSettingsPath({"app-version":"updates",server:"settings"}[ui]||ui));
     if(ui==="licenses" && nativeHome){
-      const files=["THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt","ZXING-LICENSE.txt"];
+      const files=["BOILERNAYA-NOTICE.txt","THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt","ZXING-LICENSE.txt"];
       this.showSheet("about","Мой дом",`<p>Бойлерная · Android ${esc(navigator.userAgent.split("BoilernayaAndroid/").pop())}</p>
         <small>Независимый клиент для Home Assistant. Интерфейс работает в Android System WebView.</small>
         <p>Подключение · ${esc(location.origin)}</p>
-        <h3>Сторонние компоненты</h3>
-        ${["Список библиотек","Home Assistant WebSocket","Шрифт Inter","Kotlin · Apache 2.0","Kotlin · авторы","ZXing Core 3.5.3 · Apache 2.0"].map((n,i)=>
+        <h3>Лицензии и авторские права</h3>
+        ${["Бойлерная · PolyForm Noncommercial 1.0.0","Список библиотек","Home Assistant WebSocket","Шрифт Inter","Kotlin · Apache 2.0","Kotlin · авторы","ZXing Core 3.5.3 · Apache 2.0"].map((n,i)=>
           `<details><summary>${n}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" data-license="${i}"></pre></details>`).join("")}`);
       for(const field of this.sheet.querySelectorAll("[data-license]")){
         fetch(files[field.dataset.license]).then(r=>r.text()).then(t=>field.textContent=t)

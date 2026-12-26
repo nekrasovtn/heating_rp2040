@@ -1251,6 +1251,7 @@ class HomeActivity : Activity() {
             "inter.woff2" to "font/woff2", "icon-192.png" to "image/png", "icon-512.png" to "image/png",
             "manifest.webmanifest" to "application/manifest+json", "splash.html" to "text/html", "THIRD-PARTY.txt" to "text/plain",
             "HAWS-LICENSE.md" to "text/plain", "INTER-LICENSE.txt" to "text/plain",
+            "BOILERNAYA-NOTICE.txt" to "text/plain",
             "ZXING-LICENSE.txt" to "text/plain", "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }

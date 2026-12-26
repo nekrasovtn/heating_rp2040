@@ -3,7 +3,7 @@ const path = require('path');
 const root = path.resolve(__dirname, '..', 'boilernaya', 'app');
 const out = path.resolve(process.argv[2]);
 fs.mkdirSync(out, {recursive:true});
-const pub = ['splash.html','haws.js','HAWS-LICENSE.md','inter.woff2','INTER-LICENSE.txt','THIRD-PARTY.txt','mark.svg','icon-192.png','icon-512.png','manifest.webmanifest','connect.js','worker.js','index.html'];
+const pub = ['BOILERNAYA-NOTICE.txt','splash.html','haws.js','HAWS-LICENSE.md','inter.woff2','INTER-LICENSE.txt','THIRD-PARTY.txt','mark.svg','icon-192.png','icon-512.png','manifest.webmanifest','connect.js','worker.js','index.html'];
 for (const n of pub) if (n !== 'worker.js') fs.copyFileSync(n === 'splash.html' ? path.join(__dirname,n) : path.join(root,'dom',n), path.join(out,n));
 const appearance=fs.readFileSync(path.join(root,'static','appearance.js'));
 let css=fs.readFileSync(path.join(root,'dom','house.css'));

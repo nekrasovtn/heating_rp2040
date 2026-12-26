@@ -3591,7 +3591,7 @@ async def _install_resource(url: str, prefix: str) -> None:
 
 DOM_DIR = os.path.join(HERE, "dom")
 DOM_KEY = "boilernaya_dom"
-DOM_PUBLIC = ("haws.js", "HAWS-LICENSE.md", "inter.woff2", "INTER-LICENSE.txt", "THIRD-PARTY.txt",
+DOM_PUBLIC = ("BOILERNAYA-NOTICE.txt", "haws.js", "HAWS-LICENSE.md", "inter.woff2", "INTER-LICENSE.txt", "THIRD-PARTY.txt",
               "mark.svg", "icon-192.png", "icon-512.png", "manifest.webmanifest", "connect.js",
               "worker.js", "index.html")
 
