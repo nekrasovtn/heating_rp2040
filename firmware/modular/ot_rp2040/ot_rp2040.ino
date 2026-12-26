@@ -25,7 +25,7 @@
 #include "ot_regs.h"
 #include "ot_bitmaps.h"
 
-#define FW_VERSION_CODE   101        // 1.0.1: разрешение нагрева снимается при молчании мастера
+#define FW_VERSION_CODE   102        // 1.0.2: expire on missing coil writes
 #define RS485_TX          8
 #define RS485_RX          9
 #define MODBUS_BAUD       9600

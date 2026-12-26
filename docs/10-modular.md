@@ -90,7 +90,7 @@ Input registers `0xFF00…0xFF07`: `0x424E` («BN»), тип модуля, ве�
 | — | модуль OpenTherm, ESP-шлюз, экран схемы, термостат | следующие этапы |
 
 Прошивки модулей для Arduino IDE: папку `firmware/modular/lib/BnModule` скопировать в
-`Документы/Arduino/libraries`, плата Raspberry Pi Pico, Flash Size «2MB (Sketch: 1.5MB, FS: 512KB)».
+`Документы/Arduino/libraries`. Для OTA логики 7.8 выбран профиль Waveshare RP2040 Zero, для модулей температур 1.1.1 и OpenTherm 1.0.2 — Raspberry Pi Pico. На всех трёх платах Flash Size «2MB (Sketch: 1.5MB, FS: 512KB)».
 
 ## Проверка без железа
 `sh tests/modular/run.sh` — настоящий код логики и модулей обменивается пакетами Modbus по имитации

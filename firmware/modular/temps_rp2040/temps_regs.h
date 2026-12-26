@@ -12,6 +12,26 @@ inline volatile uint8_t  g_count = 0;
 inline volatile uint16_t g_gen = 0;
 inline volatile bool     g_cfgChanged = false;
 
+// Идентичный проход не прерывает выдачу температур. При изменении таблицы
+// до окончания публикации старые индексы недоступны мастеру.
+inline void publishDevices(const uint8_t rom[][8], const uint8_t* line, uint8_t n, uint16_t generation) {
+  bool same = n == g_count;
+  for (uint8_t i = 0; same && i < n; ++i) {
+    same = line[i] == g_line[i];
+    for (uint8_t b = 0; same && b < 8; ++b) same = rom[i][b] == g_rom[i][b];
+  }
+  if (same) return;
+  g_count = 0;
+  for (uint8_t i = 0; i < n; ++i) {
+    for (uint8_t b = 0; b < 8; ++b) g_rom[i][b] = rom[i][b];
+    g_line[i] = line[i];
+    g_temp[i] = 0x7FFF;
+  }
+  if (generation == g_gen) ++generation;
+  g_gen = generation;
+  g_count = n;
+}
+
 // ---------------- Modbus ----------------
 class TempRegs : public BnRegs {
 public:

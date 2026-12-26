@@ -184,6 +184,22 @@ int main() {
   for (int i = 0; i < 4; i++) { g_nowUs += 2000000; hub2.readAll(); hub2.discoveryStep(millis()); }
   hub2.readAll();
   CHECK(hub2.isSensorOk(9) && fabs(hub2.getTemp(9) - 46.0f) < 0.01, "после перезагрузки логики назначение сохранилось");
+  {
+    uint8_t list[4][8], lines[4] = {};
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 8; ++j) list[i][j] = g_rom[i][j];
+    const uint16_t gen = g_gen;
+    publishDevices(list, lines, 4, gen + 1);
+    CHECK(g_gen == gen && g_temp[2] == 4600, "unchanged scan preserves current conversion");
+    g_gen = gen + 1;    // previous module firmware
+    hub2.readAll();
+    CHECK(hub2.getTemp(9) == 46, "same addresses with new generation stay available");
+    lines[2] = 1;
+    publishDevices(list, lines, 4, gen + 1);
+    hub2.readAll();
+    CHECK(g_gen != gen + 1 && g_temp[2] == 0x7FFF && isnan(hub2.getTemp(9)), "line change invalidates old reading");
+    setDevices({D, A, B, C}, {30.0f, 21.5f, 46.0f, -7.0f});
+    for (int i = 0; i < 3; ++i) { hub2.readAll(); hub2.discoveryStep(millis()); }
+  }
   SystemState tank{};
   tank.diagnosticsEnabled = true;
   tank.boilerSetpoint = 55;

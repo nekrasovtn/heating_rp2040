@@ -109,6 +109,7 @@ private:
     HeatingBus* _mb = nullptr;
     Mod     _mod[TEMPS_MODULES_MAX];
     uint8_t _modCount = 0;
+    uint8_t _romCursor = 0;
     unsigned long _lastRomCheckMs = 0;
     bool lookup(const uint8_t* a, float& t) const;   // температура датчика по адресу (со всех модулей)
     bool readModule(Mod& m);

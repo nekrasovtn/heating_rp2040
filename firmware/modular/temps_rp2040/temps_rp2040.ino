@@ -12,7 +12,7 @@
 //  Регистры (input):
 //    0x0000..0x001F  температура датчика i, °C x100 (0x7FFF = нет ответа)
 //    0x0040          сколько датчиков найдено
-//    0x0041          номер прохода поиска (растёт после каждого поиска)
+//    0x0041          версия таблицы ROM и линий (сравнивать на равенство)
 //    0x0080..0x009F  номер линии датчика i (0..3)
 //    0x0100..0x017F  адрес (ROM) датчика i: 4 регистра, старший байт первым
 //  Служебные настройки (holding 0xFD00): 0 счётчик, 1 адрес на шине,
@@ -30,7 +30,7 @@
 #include <Adafruit_SSD1306.h>
 #include "temps_regs.h"
 
-#define FW_VERSION_CODE   110        // 1.1.0: экран и светодиод как в прежнем модуле, проверка FS
+#define FW_VERSION_CODE   111        // 1.1.1: стабильная таблица при повторном поиске
 #define RS485_TX          8          // UART1 (Serial2) по умолчанию arduino-pico: TX GP8, RX GP9 - как в прежнем модуле
 #define RS485_RX          9
 #define RS485_DE          -1         // модуль RS-485 с автопереключением направления
@@ -185,29 +185,28 @@ static void scan() {
       memcpy(tmpRom[n], a, 8); tmpLine[n] = l; n++;
     }
   }
-  // Порядок не важен (логика ищет по адресу), но меняем список целиком, чтобы
-  // мастер не прочитал полуобновлённые адреса: номер прохода растёт ПОСЛЕ замены.
-  for (uint8_t i = 0; i < n; i++) { for (uint8_t b = 0; b < 8; b++) g_rom[i][b] = tmpRom[i][b]; g_line[i] = tmpLine[i]; g_temp[i] = 0x7FFF; }
-  g_count = n;
-  g_gen = g_gen + 1;
+  // После перезапуска другой набор датчиков тоже должен сменить версию.
+  uint16_t generation = OneWire::crc16(tmpLine, n);
+  for (uint8_t i = 0; i < n; ++i) generation = OneWire::crc16(tmpRom[i], 8, generation);
+  publishDevices(tmpRom, tmpLine, n, generation);
 }
 
 void loop1() {
   static unsigned long lastScan = 0, convAt = 0;
   static bool converting = false, first = true;
   unsigned long now = millis();
-  if (first || now - lastScan > 30000UL) {                    // новые/пропавшие датчики - раз в 30 с
+  if (!converting && (first || now - lastScan > 30000UL)) {                    // новые/пропавшие датчики - раз в 30 с
     first = false; lastScan = now; scan();
   }
   if (!converting) {
     for (uint8_t l = 0; l < MAX_LINES; l++) if (ds[l]) ds[l]->requestTemperatures();
-    converting = true; convAt = now;
+    converting = true; convAt = millis();
   } else if (now - convAt >= 800) {                           // 12 бит - 750 мс
     for (uint8_t i = 0; i < g_count; i++) {
       uint8_t a[8]; for (uint8_t b = 0; b < 8; b++) a[b] = g_rom[i][b];
       uint8_t l = g_line[i];
       float t = ds[l] ? ds[l]->getTempC(a) : DEVICE_DISCONNECTED_C;
-      g_temp[i] = (t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f || t == 85.0f) ? (int16_t)0x7FFF : (int16_t)lroundf(t * 100.0f);
+      g_temp[i] = (!isfinite(t) || t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f || t == 85.0f) ? (int16_t)0x7FFF : (int16_t)lroundf(t * 100.0f);
     }
     converting = false;
   }

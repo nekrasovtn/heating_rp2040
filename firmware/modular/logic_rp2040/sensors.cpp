@@ -266,10 +266,25 @@ bool SensorHub::readModule(Mod& m) {
     }
     if (e != 0) return false;
     uint8_t n = hdr[0] > TEMPS_MODULE_DEV_MAX ? TEMPS_MODULE_DEV_MAX : (uint8_t)hdr[0];
-    if (hdr[1] != m.gen || n != m.count) { m.needRom = true; return true; }   // список изменился - сначала адреса
+    if (m.needRom || n != m.count) { m.needRom = true; return true; }
+    // До 1.1.1 каждый обход менял номер таблицы. Проверяем адреса в том же
+    // цикле, в том числе при восстановлении связи после перезапуска модуля.
+    if (hdr[1] != m.gen || m.fails) {
+        Mod check{};
+        check.addr = m.addr;
+        if (!readRoms(check) || check.gen != hdr[1] || check.count != n) return false;
+        if (memcmp(m.rom, check.rom, n * 8) || memcmp(m.line, check.line, n)) {
+            m.needRom = true;
+            return true;
+        }
+        m.gen = check.gen;
+    }
     if (n == 0) return true;
     uint16_t t[TEMPS_MODULE_DEV_MAX];
     if (_mb->readInputRegisters(m.addr, TM_REG_TEMP, t, n) != 0) return false;
+    uint16_t after[2];
+    if (_mb->readInputRegisters(m.addr, TM_REG_COUNT, after, 2) != 0 ||
+        after[0] != hdr[0] || after[1] != hdr[1]) return false;
     for (uint8_t i = 0; i < n; i++) m.temp[i] = (int16_t)t[i];
     return true;
 }
@@ -291,7 +306,7 @@ bool SensorHub::readRoms(Mod& m) {
         for (uint8_t i = 0; i < cnt; i++) m.line[first + i] = (uint8_t)w[i];
     }
     uint16_t hdr2[2];                                                   // список не поменялся, пока читали?
-    if (_mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr2, 2) != 0 || hdr2[1] != hdr[1]) return false;
+    if (_mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr2, 2) != 0 || hdr2[0] != hdr[0] || hdr2[1] != hdr[1]) return false;
     m.count = n; m.gen = hdr[1]; m.needRom = false;
     for (uint8_t i = n; i < TEMPS_MODULE_DEV_MAX; i++) m.temp[i] = 0x7FFF;
     return true;
@@ -416,9 +431,17 @@ void SensorHub::rebuildFound() {
 // (не больше одного модуля за вызов - шина не занимается надолго).
 void SensorHub::discoveryStep(unsigned long nowMs) {
 #if SENSOR_DISCOVERY_ENABLED
-    if (nowMs - _lastRomCheckMs >= SENSOR_DISCOVERY_PERIOD_MS) {         // на всякий случай - перечитать всё
+    // Фоновая сверка по очереди. Не помечать соседние модули недоступными.
+    if (_modCount && nowMs - _lastRomCheckMs >= SENSOR_DISCOVERY_PERIOD_MS / _modCount) {
         _lastRomCheckMs = nowMs;
-        for (uint8_t k = 0; k < _modCount; k++) _mod[k].needRom = true;
+        Mod& next = _mod[_romCursor++ % _modCount];
+        if (next.ok && !next.legacy && !next.needRom) {
+            Mod check{};
+            check.addr = next.addr;
+            if (readRoms(check) && (check.count != next.count || check.gen != next.gen ||
+                memcmp(next.rom, check.rom, check.count * 8) || memcmp(next.line, check.line, check.count)))
+                next.needRom = true;
+        }
     }
     for (uint8_t k = 0; k < _modCount; k++) {
         Mod& m = _mod[k];
