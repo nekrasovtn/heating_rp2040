@@ -13,26 +13,32 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "boile
 
 
 class DomInstall(unittest.IsolatedAsyncioTestCase):
-    async def test_developer_android_build(self):
-        with patch.object(server, "update_channel", return_value="beta"):
+    async def test_android_build_in_new_home_and_all_channels(self):
+        for channel in (None, "stable", "beta", "developer"):
+            settings = {} if channel is None else {"channel": channel}
+            with self.subTest(channel=channel), patch.object(server, "load_settings", return_value=settings):
+                info = server.dom_status()["android"]
+                response = await server.android_download(None)
+                self.assertEqual(info["sha256"], hashlib.sha256(response.body).hexdigest())
+                self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+                self.assertIn(info["version"], response.headers["Content-Disposition"])
+                self.assertEqual(response.content_type, "application/vnd.android.package-archive")
+                self.assertTrue(response.body.startswith(b"PK"))
+        repo = Path(__file__).resolve().parents[1]
+        update = json.loads((repo / "boilernaya/app/android/update.json").read_text())
+        manifest = ET.parse(repo / "android/AndroidManifest.xml").getroot()
+        self.assertEqual(update["versionCode"], int(manifest.attrib["{http://schemas.android.com/apk/res/android}versionCode"]))
+        self.assertEqual(update["version"], info["version"])
+        self.assertEqual(update["sha256"], hashlib.sha256(response.body).hexdigest())
+        with patch.object(server, "ANDROID_SHA256", "invalid"):
+            with self.assertRaises(server.web.HTTPServiceUnavailable):
+                await server.android_download(None)
+
+    async def test_missing_android_build(self):
+        with patch.object(server, "ANDROID_APK", "/missing/boilernaya/moy-dom.apk"):
             self.assertIsNone(server.dom_status()["android"])
             with self.assertRaises(server.web.HTTPNotFound):
                 await server.android_download(None)
-        with patch.object(server, "update_channel", return_value="developer"):
-            info = server.dom_status()["android"]
-            response = await server.android_download(None)
-            self.assertIn(info["version"], response.headers["Content-Disposition"])
-            self.assertEqual(response.content_type, "application/vnd.android.package-archive")
-            self.assertTrue(response.body.startswith(b"PK"))
-            repo = Path(__file__).resolve().parents[1]
-            update = json.loads((repo / "boilernaya/app/android/update.json").read_text())
-            manifest = ET.parse(repo / "android/AndroidManifest.xml").getroot()
-            self.assertEqual(update["versionCode"], int(manifest.attrib["{http://schemas.android.com/apk/res/android}versionCode"]))
-            self.assertEqual(update["version"], info["version"])
-            self.assertEqual(update["sha256"], hashlib.sha256(response.body).hexdigest())
-            with patch.object(server, "ANDROID_SHA256", "invalid"):
-                with self.assertRaises(server.web.HTTPServiceUnavailable):
-                    await server.android_download(None)
 
     async def test_home_only_without_integration(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

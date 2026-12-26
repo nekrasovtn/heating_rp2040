@@ -3632,8 +3632,8 @@ ANDROID_SHA256 = "7d0cd3ec81751ca18bb98eb6bde4809290155550d4827a38be04a8042c079c
 
 @routes.get("/api/android/apk")
 async def android_download(_req):
-    """Offer the signed build only through the developer add-on's HA ingress."""
-    if update_channel() != "developer" or not os.path.isfile(ANDROID_APK):
+    """Serve the bundled, verified APK through HA ingress even before Connect setup."""
+    if not os.path.isfile(ANDROID_APK):
         raise web.HTTPNotFound()
     with open(ANDROID_APK, "rb") as stream:
         package = stream.read()
@@ -3649,7 +3649,7 @@ async def android_download(_req):
 def dom_status() -> dict:
     folder = os.path.join(CARDS_DIR, "dom")
     android = None
-    if update_channel() == "developer" and os.path.isfile(ANDROID_APK):
+    if os.path.isfile(ANDROID_APK):
         android = {"version": ANDROID_VERSION, "sha256": ANDROID_SHA256}
     # Older installs predate the bundled notice. Keep their live dashboard linked.
     required = (f for f in (*DOM_PUBLIC, "house.js") if f != "BOILERNAYA-NOTICE.txt")

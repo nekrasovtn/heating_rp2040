@@ -32,7 +32,7 @@
 #include <Adafruit_SSD1306.h>
 #include "temps_regs.h"
 
-#define FW_VERSION_CODE   111        // 1.1.1: стабильная таблица при повторном поиске
+#define FW_VERSION_CODE   112        // 1.1.2: номер и возраст измерений
 #define RS485_TX          8          // UART1 (Serial2) по умолчанию arduino-pico: TX GP8, RX GP9 - как в прежнем модуле
 #define RS485_RX          9
 #define RS485_DE          -1         // модуль RS-485 с автопереключением направления
