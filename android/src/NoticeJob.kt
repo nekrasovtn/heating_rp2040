@@ -17,7 +17,11 @@ class NoticeJob : JobService() {
         var visible=false
         private fun target(context: Context):String? {
             val p=context.getSharedPreferences("home",MODE_PRIVATE)
-            if(!p.getBoolean("notifications",false) || !p.getBoolean("background",false))return null
+            if(!ConnectJob.fallback(context) && (!p.getBoolean("notifications",true) || !p.getBoolean("background",true)))return null
+            return https(context)
+        }
+        fun https(context:Context):String? {
+            val p=context.getSharedPreferences("home",MODE_PRIVATE)
             val home=Server.origin(p.getString("origin","").orEmpty())?:return null
             // No access to location or Wi-Fi names in the background.
             val remote=Server.origin(p.getString("external","").orEmpty())
@@ -62,7 +66,9 @@ class NoticeJob : JobService() {
             userAgentString+=" BoilernayaAndroid/background"
         }
         val prefs=getSharedPreferences("home",MODE_PRIVATE)
-        val session=SessionVault(this,origin,prefs.getString("connectHome","").orEmpty())
+        val routed=if(origin==prefs.getString("external",""))prefs.getString("connectHome","").orEmpty() else ""
+        val mode=ConnectJob.fallback(this)
+        val session=SessionVault(this,origin,routed)
         vault=session
         val html="""<html data-vault><meta charset="utf-8"><script src="session.js"></script><script src="haws.js"></script><script src="house.js"></script><script src="notices.js"></script>"""
         web.webViewClient=object:WebViewClient(){
@@ -77,6 +83,8 @@ class NoticeJob : JobService() {
                     url==origin+Server.START -> WebResourceResponse("text/html","UTF-8",ByteArrayInputStream(html.toByteArray()))
                     name in listOf("session.js","haws.js","house.js","notices.js") -> WebResourceResponse("text/javascript","UTF-8",assets.open(name))
                     url==origin+"/auth/token" || url==origin+"/.well-known/oauth-authorization-server" -> null
+                    ConnectJob.fallback(this@NoticeJob) && req.method=="POST" && url.startsWith(origin+"/") &&
+                        url.removePrefix(origin).matches(Regex("/api/hassio_ingress/[a-zA-Z0-9_-]+=*/api/connect")) -> null
                     else -> WebResourceResponse("text/plain","UTF-8",null)
                 }
             }
@@ -95,7 +103,7 @@ class NoticeJob : JobService() {
                     if(web!==browser)return@evaluateJavascript
                     if(result?.startsWith("[")!=true)handler.postDelayed(this,600)
                     else {
-                        if(target(this@NoticeJob)==origin)runCatching{
+                        if(target(this@NoticeJob)==origin && mode==ConnectJob.fallback(this@NoticeJob))runCatching{
                             val batch=JSONArray(result)
                             for(i in 0 until batch.length())notifyHome(batch.getString(i))
                         }

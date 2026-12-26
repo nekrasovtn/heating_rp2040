@@ -165,6 +165,11 @@
       };
       const snapshot={connection,callWS,fetchWithAuth,user,callService:(...args)=>HAWS.callService(connection,...args),logout};
       const queued=[];
+      let noticesStarted=false;
+      const startNotices=()=>{
+        if(!androidClient || !app.h?.user || document.hidden || !vault?.mail)return;
+        app.setupNotices().catch(()=>{}).finally(()=>app.promoPrompt());
+      };
       const sync=()=>{
         if(!snapshot.states)return;
         clearTimeout(timeout);
@@ -172,6 +177,14 @@
         app.hidden=false;
         if(snapshot.themes?.darkMode!==scheme.matches)snapshot.themes={darkMode:scheme.matches};
         app.model={...snapshot};
+        if(androidClient && !noticesStarted){
+          noticesStarted=true;
+          setTimeout(startNotices,1800);
+          window.addEventListener("boilernaya-foreground",()=>{
+            if(app.modal==="mail" && app.sheet?.open)app.mailSheet();
+            else startNotices();
+          });
+        }
         if(androidClient && window.domOpenSupport)window.domShowSupport?.();
         if(queued.length){for(const args of queued.splice(0))app.persistentBatch(...args);app.refresh();}
       };

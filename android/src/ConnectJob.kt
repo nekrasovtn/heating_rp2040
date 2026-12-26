@@ -18,6 +18,8 @@ class ConnectJob : JobService() {
         private fun vault(c:Context)=SessionVault(c,"","")
         private fun current(c:Context)=runCatching { JSONObject(vault(c).read(SLOT)) }.getOrNull()
         fun enabled(c:Context)=prefs(c).getLong("mailUntil",0)>System.currentTimeMillis()/1000
+        fun wanted(c:Context)=prefs(c).getBoolean("mailWanted",true)
+        fun fallback(c:Context)=wanted(c) && !enabled(c) && prefs(c).getLong("mailFallback",0)>0
         fun status(c:Context):JSONObject {
             val p=prefs(c)
             val id=p.getString("mailInstall",null)?:UUID.randomUUID().toString().replace("-","").also {
@@ -25,6 +27,9 @@ class ConnectJob : JobService() {
             }
             return JSONObject().put("installation",id).put("enabled",enabled(c))
                 .put("until",p.getLong("mailUntil",0)).put("checked",p.getLong("mailChecked",0))
+                .put("wanted",wanted(c)).put("fallback",fallback(c)).put("https",NoticeJob.https(c)!=null)
+                .put("ha",p.getBoolean("notifications",true)).put("background",p.getBoolean("background",true))
+                .put("asked",p.getBoolean("askedNotices",false))
                 .put("permission",c.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
         }
         fun bind(c:Context,data:JSONObject){
@@ -35,12 +40,13 @@ class ConnectJob : JobService() {
             require(until>System.currentTimeMillis()/1000)
             val scheduler=c.getSystemService(JobScheduler::class.java)
             vault(c).save(data.toString(),SLOT)
-            prefs(c).edit().putLong("mailUntil",until).remove("mailChecked").remove("mailSeen").apply()
+            prefs(c).edit().putBoolean("mailWanted",true).remove("mailFallback").putLong("mailUntil",until).remove("mailChecked").remove("mailSeen").apply()
             val info=JobInfo.Builder(JOB,ComponentName(c,ConnectJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(900000L).setPersisted(true).build()
             if(scheduler.schedule(info)!=JobScheduler.RESULT_SUCCESS){clear(c);error("schedule")}
         }
         fun clear(c:Context){
+            prefs(c).edit().remove("mailFallback").apply()
             if(!prefs(c).contains(SLOT))return
             val old=current(c)
             prefs(c).edit().remove(SLOT).remove("mailUntil").remove("mailChecked").remove("mailSeen").apply()

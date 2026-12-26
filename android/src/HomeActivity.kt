@@ -44,7 +44,6 @@ class HomeActivity : Activity() {
     private var vault:SessionVault?=null
     private var currentServer=""
     private var files: ValueCallback<Array<Uri>>?=null
-    private var notificationOption:CompoundButton?=null
     private var onWifiPermission: (() -> Unit)?=null
     private var foreground=false
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java)!! }
@@ -134,7 +133,7 @@ class HomeActivity : Activity() {
                     if(it=="true" && browser===web)lastNetwork=network
                 }
             }
-            if(prefs.getBoolean("notifications",false) && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))){
+            if((prefs.getBoolean("notifications",true) || ConnectJob.fallback(this@HomeActivity)) && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))){
                 web.evaluateJavascript("window.domTakeAlerts?.()"){
                     if(browser===web && it.startsWith("["))runCatching{
                         val batch=JSONArray(it)
@@ -642,7 +641,6 @@ class HomeActivity : Activity() {
                     discovery?.stop()
                     discovery=null
                     refreshSettings=null
-                    notificationOption=null
                     onWifiPermission=null
                 }
                 behind?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -813,7 +811,7 @@ class HomeActivity : Activity() {
         }
         if(mode=="updates"){
             if(!overlay)label("Обновление приложения",28,ink,8,true)
-            label("Мой дом · 0.6.22 · developer",15,muted,8)
+            label("Мой дом · 0.6.23 · developer",15,muted,8)
             section("УСТАНОВКА")
             updateOptions(column)
             button("Готово",true){back()}
@@ -886,20 +884,7 @@ class HomeActivity : Activity() {
         label("На мобильном интернете используем внешний адрес. Без имени сети на любом Wi-Fi выбираем домашний адрес. Укажите домашнюю сеть, чтобы на чужом Wi-Fi использовать HTTPS. Android требует точную геолокацию для чтения имени сети.",13,muted,9)
         fun check(text:String,key:String)=switchRow(text,key).also {row(it,8)}
         val away=check("Всегда через внешний адрес","away")
-        section("УВЕДОМЛЕНИЯ")
-        val notices=check("Когда приложение открыто","notifications")
-        notificationOption=notices
-        if(Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))notices.isChecked=false
-        val background=check("Проверять события в фоне","background")
-        background.isEnabled=notices.isChecked
-        label("Фоновая проверка по HTTPS выполняется примерно каждые 15 минут. Android может задержать доставку.",13,muted,6)
         if(mode!="network")for(i in advancedStart until column.childCount)column.getChildAt(i).visibility=View.GONE
-        notices.setOnCheckedChangeListener { _,yes->
-            background.isEnabled=yes
-            if(!yes)background.isChecked=false
-            if(yes && Build.VERSION.SDK_INT>=33 && !granted(permission.POST_NOTIFICATIONS))
-                requestPermissions(arrayOf(permission.POST_NOTIFICATIONS),32)
-        }
         val warning=label("",14,accent,10)
         warning.visibility=View.GONE
         fun connect() {
@@ -924,11 +909,6 @@ class HomeActivity : Activity() {
                 warning.visibility=View.VISIBLE
                 return
             }
-            if(background.isChecked && outside==null && !server.startsWith("https://")){
-                warning.text="Для фоновой проверки нужен адрес HTTPS. Можно отключить проверку в фоне."
-                warning.visibility=View.VISIBLE
-                return
-            }
             fun saveAndOpen() {
                 if(!away.isChecked && ssid.isNotBlank() && !granted(permission.ACCESS_FINE_LOCATION)){
                     askWifi{
@@ -947,9 +927,7 @@ class HomeActivity : Activity() {
                 if(primary!=prefs.getString("origin","") || outside.orEmpty()!=prefs.getString("external",""))ConnectJob.clear(this)
                 edit.putString("origin",primary).putString("external",outside.orEmpty())
                     .putString("ssid",ssid).putBoolean("away",away.isChecked)
-                    .putBoolean("background",background.isChecked)
-                    .putBoolean("onboardingDone",true)
-                    .putBoolean("notifications",notices.isChecked && (Build.VERSION.SDK_INT<33 || granted(permission.POST_NOTIFICATIONS))).apply()
+                    .putBoolean("onboardingDone",true).apply()
                 NoticeJob.sync(this)
                 fallbackNetwork=null
                 if(remoteOnly && !invited)manualServer=server
@@ -1022,7 +1000,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.22",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.23",11,muted,26,true).letterSpacing=.10f
     }
 
     private var onMailPermission:((Boolean)->Unit)?=null
@@ -1048,10 +1026,7 @@ class HomeActivity : Activity() {
             }
         }
         if(code==31){ val done=onWifiPermission;onWifiPermission=null;done?.invoke() }
-        if(code==32 && !granted(permission.POST_NOTIFICATIONS)){
-            notificationOption?.isChecked=false
-            Toast.makeText(this,"Уведомления Android отключены",Toast.LENGTH_SHORT).show()
-        }
+
     }
     @Deprecated("Activity file picker")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
@@ -1068,7 +1043,6 @@ class HomeActivity : Activity() {
     }
     private val webError="Не удалось открыть интерфейс. Обновите Android System WebView и повторите подключение."
     private fun openHome(server: String) {
-        notificationOption=null
         currentServer=server
         lastNetwork=connectivity.activeNetwork
         clearPage()
@@ -1127,7 +1101,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.22"
+            userAgentString += " BoilernayaAndroid/0.6.23"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){

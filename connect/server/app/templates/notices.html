@@ -36,7 +36,8 @@
 <section class="panel"><h2>История отправок</h2><p>Доставка подтверждается после создания уведомления в HA. Проверки с телефонов отдельно не считаются. Отправки учитываются сразу, даже пока дом не на связи.</p>
 <div class="notice-scroll" tabindex="0" aria-label="Отправки">{% for n in history %}<article class="note"><div class="line"><span class="pill {{ 'warm' if n.kind=='promo' else 'good' }}">{{ 'Акция' if n.kind=='promo' else 'Важное' }}</span><small>{{ n.sent_at|dt }}</small></div>
 <h3>{{ n.title }}</h3><div class="copytext">{{ n.body }}</div>
-<p>{{ audiences[n.audience] }} · Доставлено {{ n.delivered }} из {{ n.sent }}</p>
+<p>{{ audiences[n.audience] }}{% if n.sent %} · Доставлено {{ n.delivered }} из {{ n.sent }}{% else %} · Пока без отправок{% endif %}</p>
+{% set prompts=requests_by_campaign.get(n.id) %}{% if prompts %}<p>Выдано запросов согласия · {{ prompts.issued }} из {{ prompts.requested }}</p>{% endif %}
 {% if n.stopped_at %}<small>Остановлено {{ n.stopped_at|dt }}</small>{% elif n.pending %}
 <form method="post" action="/connect/admin/notices/{{ n.id }}/stop" data-confirm="Остановить выдачу? Уже полученные сообщения останутся у адресатов.">{{ token() }}<button class="button-danger">Остановить доставку</button></form>{% elif n.delivered<n.sent %}<small>Завершено без подтверждения от части домов</small>{% endif %}</article>{% else %}<p>Нет отправок на этой странице.</p>{% endfor %}</div></section>
 <section class="panel"><h2>Частота по домам</h2><p>Сначала дома с наибольшим числом отправок за месяц.</p>

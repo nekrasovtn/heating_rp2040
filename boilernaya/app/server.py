@@ -1754,7 +1754,7 @@ async def api_connect(req):
         action = body.get("action")
         if action == "activate":
             result = await connect_manager.activate(str(body.get("activation", "")), str(body.get("server", "") or connect_client.DEFAULT_SERVER))
-        elif action in ("messages", "consent", "support", "mobile"):
+        elif action in ("messages", "consent", "support", "mobile", "reply_signals", "claim_promo"):
             if req.content_type != "application/json":
                 return fail("Ожидается JSON", 400)
             uid = req.headers.get("X-Remote-User-Id", "") if req.remote == "172.30.32.2" else ""
@@ -1762,10 +1762,17 @@ async def api_connect(req):
                 response = ok(await connect_manager.register_phone(uid, body.get("installation")))
                 response.headers["Cache-Control"] = "no-store"
                 return response
+            if action == "reply_signals":
+                history = await connect_manager.support(uid)
+                return ok({"answers": [{"id": row["id"], "updated_at": row["updated_at"]}
+                                       for row in history.get("requests", []) if row.get("answer")]})
             if action == "support":
                 result = await connect_manager.support(uid, body.get("kind"), body.get("text", ""))
+            elif action == "claim_promo":
+                result = await connect_manager.sync_notices(user_id=uid, claim=body.get("prompt_id") or "")
             elif action == "consent":
-                result = await connect_manager.sync_notices(body["consent"], uid, body.get("sender", ""))
+                result = await connect_manager.sync_notices(body["consent"], uid, body.get("sender", ""),
+                                                            accept=body.get("accept_prompt"))
             else:
                 result = await connect_manager.sync_notices()
         elif action == "refresh":
@@ -3620,8 +3627,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.6.22"
-ANDROID_SHA256 = "d422201cf2663498ee20b577da543e41f358c371505f7d8c3341bbba8fcef979"
+ANDROID_VERSION = "0.6.23"
+ANDROID_SHA256 = "eed6ba31a08e81d4373f1d9b547bd2b50c063cae11099a7fb4983aa56ecd6e32"
 
 
 @routes.get("/api/android/apk")

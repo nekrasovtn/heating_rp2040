@@ -2,7 +2,7 @@
 // navigation and search. Index only sections the signed-in administrator can see.
 function styleComponent(page,doc){
   const root=doc.documentElement, theme=getComputedStyle(page);
-  for(const name of ["ink","muted","solid","line","chip","radius","pop","paper","surface"]){
+  for(const name of ["ink","muted","solid","line","chip","radius","pop","paper","surface","surface-blur"]){
     root.style.setProperty("--home-"+name,theme.getPropertyValue("--"+name));
   }
   if(doc.getElementById("home-style"))return;
@@ -31,7 +31,7 @@ function styleComponent(page,doc){
     .service-view #sec .stepper input{background:none;border:none}
     .service-view #sec :is(.pill,.radio).on{background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--ink);border-color:var(--accent)}
     .service-view #sec :is(input,select,button){font-family:inherit}
-    .service-view #sec .footer{background:var(--home-surface);backdrop-filter:blur(20px)}
+    .service-view #sec .footer{background:var(--home-surface);backdrop-filter:blur(var(--home-surface-blur))}
     body[data-home-group] #sec .secthead,body[data-home-group] #sec .ccard>h4,
     body[data-home-group] #sec>:not(.cgrid),body[data-home-group] #sec>.cgrid>:not([data-home-active]){display:none!important}
   `;

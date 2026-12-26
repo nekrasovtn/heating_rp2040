@@ -395,12 +395,39 @@ class DomApplication extends HTMLElement {
     };
     document.addEventListener("visibilitychange",this.familyForeground);
     window.addEventListener("boilernaya-foreground",this.familyForeground);
+    if(nativeHome){
+      this.scrollIdle=()=>{
+        clearTimeout(this.idleTimer);
+        if(!this.scrolling)return;
+        this.scrolling=false;
+        this.page.classList.remove("in-scroll");
+        this.family?.schedule();
+        if(this.pendingRefresh){this.pendingRefresh=false;this.refresh();}
+      };
+      this.scrollTick=()=>{
+        if(this.draft || this.sheet.open)return;
+        if(!this.scrolling){
+          this.scrolling=true;
+          this.page.classList.add("in-scroll");
+          this.family?.schedule();
+        }
+        clearTimeout(this.idleTimer);
+        this.idleTimer=setTimeout(this.scrollIdle,150);
+      };
+      window.addEventListener("scroll",this.scrollTick,{passive:true});
+      document.addEventListener("scrollend",this.scrollIdle);
+    }
     this.resizeObserver.observe(this.main);
     this.render();
     clearInterval(this.timer);
-    this.timer=setInterval(()=>{if(!document.hidden)this.refresh();},60000);
+    this.timer=setInterval(()=>{if(!document.hidden){this.refresh();if(nativeHome)void this.promoPrompt();}},60000);
   }
   disconnectedCallback(){
+    if(nativeHome){
+      window.removeEventListener("scroll",this.scrollTick);
+      document.removeEventListener("scrollend",this.scrollIdle);
+      this.scrollIdle();
+    }
     this.stopPrinter?.();
     document.removeEventListener("visibilitychange",this.familyForeground);
     window.removeEventListener("boilernaya-foreground",this.familyForeground);
@@ -461,9 +488,11 @@ class DomApplication extends HTMLElement {
       Object.keys(h.states).some(id=>!prev.states[id] && /^(light|weather|script|scene|camera|image)\./.test(id)))this.refresh();
   }
   refresh(){
+    if(this.scrolling){this.pendingRefresh=true;return;}
     if(!this.isConnected || this.frame || this.draft || this.drag)return;
     this.frame=requestAnimationFrame(()=>{
       this.frame=0;
+      if(this.scrolling){this.pendingRefresh=true;return;}
       if(!this.draft && !this.drag && !this.main.querySelector("input:active,select:focus"))this.render();
     });
   }
@@ -554,6 +583,10 @@ class DomApplication extends HTMLElement {
     const ui={theme:"auto",bg:"aurora",accent:"theme",palette:"theme",glass:26,blur:14,...this.shared};
     const skins={sand:{theme:"warm",bg:"hills",accent:"terracotta",blur:0},night:{theme:"graphite",bg:"aurora",accent:"ocean",glass:14},folio:{theme:"warm",bg:"grain",accent:"terracotta"},wave:{theme:"nord",bg:"ribbons",accent:"ocean"},console:{theme:"graphite",bg:"contour",accent:"ocean"}};
     Object.assign(ui,skins[skin]||{},layout.look);
+    for(const group of ["menu","sheet"]){
+      ui[group+"Glass"]??=ui.glass;
+      ui[group+"Blur"]??=ui.blur;
+    }
     // Display mode is a phone preference. It takes precedence over HA and skin defaults.
     if(nativeHome){
       const phone=document.documentElement.dataset;
@@ -569,10 +602,16 @@ class DomApplication extends HTMLElement {
     this.page.classList.add("home-client");
     this.page.style.setProperty("--surface-opacity",100-clamp(ui.glass,0,90)*.55+"%");
     this.page.style.setProperty("--surface-blur",clamp(ui.blur,0,36)+"px");
+    for(const group of ["menu","sheet"]){
+      const opacity=100-clamp(ui[group+"Glass"],0,90)*.55;
+      this.page.style.setProperty("--"+group+"-bg",`color-mix(in srgb,var(--solid) ${opacity}%,transparent)`);
+      this.page.style.setProperty("--"+group+"-blur",clamp(ui[group+"Blur"],0,36)+"px");
+    }
+    this.page.style.setProperty("--blur",clamp(ui.blur,0,36)+"px");
     this.page.style.setProperty("--paper",`color-mix(in srgb,var(--solid) ${100-clamp(ui.glass,0,90)}%,transparent)`);
     this.page.style.setProperty("--wall-dim",clamp(ui.dim??18,0,90)+"%");
     this.page.style.setProperty("--wall-fit",ui.fit==="cover"?"cover":"contain");
-    const photo=ui.bg==="image" && /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(ui.bg_image||"")?ui.bg_image:"";
+    const photo=ui.bg==="image" && (!!this.photo && ui.bg_image===this.photo || /^data:image\/(jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(ui.bg_image||""))?ui.bg_image:"";
     this.page.classList.toggle("photo",!!photo);
     if(photo!==this.photo){
       this.photo=photo;
@@ -583,12 +622,11 @@ class DomApplication extends HTMLElement {
     if(this.css!==css){this.page.parentElement.style.cssText=css;this.css=css;}
     this.page.style.colorScheme=theme.dark?"dark":"light";
     const frame=this.sheet.querySelector("iframe[data-updates]");
-    if(frame?.contentDocument?.getElementById("home-style"))styleComponent(this.page,frame.contentDocument);
+    if(frame?.contentDocument?.getElementById("home-style"))styleComponent(this.sheet,frame.contentDocument);
     if(frame && frame.style.colorScheme!==this.page.style.colorScheme){
       frame.style.colorScheme=this.page.style.colorScheme;
       frame.contentWindow?.postMessage({type:"dom-display",dark:theme.dark},location.origin);
     }
-    this.page.style.removeProperty("--alpha");
     if(ui.glass!=null)this.page.style.setProperty("--alpha",(100-clamp(ui.glass,0,90))+"%");
     this.ui=ui;
   }
@@ -727,7 +765,7 @@ class DomApplication extends HTMLElement {
     else body=`${edit?`<div class="tools"><button data-ui="add">${icon("add")} Карточка</button><button data-ui="look">${icon("tune")} Вид</button>
         <button data-ui="cancel">Отмена</button><button class="primary" data-ui="save" ${this.saving?"disabled":""}>Сохранить</button></div>`:
         this.view==="rooms"?"":`${l.hero===false?"":this.hero()}<nav>${roomTab(ALL,"Весь дом")}${widgets.some(w=>w.favorite)?`<button data-icon-only data-ui="favorites" aria-label="Избранное" aria-pressed="${!!this.favorites}">${icon("heart")}</button>`:""}${rooms.map(r=>roomTab(r,this.roomName(r))).join("")}</nav>`}
-      <div class="grid" style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
+      <div class="grid" ${edit?"":"data-browse"} style="--cols:${this.cols}">${list.map((w,i)=>this.tile(w,false,i)).join("")}</div>
       ${list.length?"":`<div class="blank"><h2>Пока нет устройств</h2><p>Выберите устройства, которые хотите видеть на экране.</p>${admin?'<button data-ui="edit">Настроить обзор</button>':""}</div>`}`;
     const key=[this.view,this.room,this.favorites,edit].join("/");
     const offer=!androidWebView && !iosCompanion && this.cfg.standalone && this.installPrompt && !this.installDismissed && !this.installed && this.view==="home" && !edit?
@@ -834,7 +872,8 @@ class DomApplication extends HTMLElement {
     this.alert(id,n.title||"Home Assistant",String(n.message||"").slice(0,1600),live);
   }
   takeAlerts(){
-    const items=this.inbox?.filter(n=>n.pending && !n.read && Date.now()-n.time<86400000) || [];
+    const items=this.inbox?.filter(n=>n.pending && !n.read && Date.now()-n.time<86400000 &&
+      (n.id.startsWith("ha-boilernaya_connect_")?!window.domDirectMail && !n.title.startsWith("Реклама"):!window.domOnlyConnect)) || [];
     if(!items.length)return [];
     for(const item of items)delete item.pending;
     this.storeInbox();
@@ -933,8 +972,8 @@ class DomApplication extends HTMLElement {
   phoneSettingsPath(path){
     // Share visual preferences only. SSID, invitations and credentials stay in Android.
     const theme=getComputedStyle(this.page);
-    const params=new URLSearchParams({glass:Math.round(clamp(this.ui.glass,0,90)),
-      blur:Math.round(clamp(this.ui.blur,0,36)),motion:this.hasMotion?"on":"off"});
+    const params=new URLSearchParams({glass:Math.round(clamp(this.ui.sheetGlass,0,90)),
+      blur:Math.round(clamp(this.ui.sheetBlur,0,36)),motion:this.hasMotion?"on":"off"});
     for(const name of ["solid","ink"]){
       const value=theme.getPropertyValue("--"+name).trim();
       if(/^#[a-f0-9]{6}$/i.test(value))params.set(name,value.slice(1).toLowerCase());
@@ -1623,8 +1662,9 @@ class DomApplication extends HTMLElement {
       <small class="image-feedback">${l.look?.bg_image?"Фото сохранится в вашем профиле HA.":"После сохранения фото будет доступно вашему профилю HA."}</small>
       ${l.look?.bg_image?'<button data-ui="clear-photo">Удалить фото из профиля</button>':""}
       ${range("dim","Затемнение фото, %",90,u.dim??18)}
-      ${range("glass","Прозрачность карточек, %",90,u.glass)}
-      ${range("blur","Размытие, пикс.",36,u.blur)}
+      ${[["Карточки","glass","blur"],["Меню и навигация","menuGlass","menuBlur"],["Выезжающие панели","sheetGlass","sheetBlur"]].map(([label,g,b])=>
+        `<fieldset class="glass-options"><legend>${label}</legend>
+        ${range(g,"Прозрачность, %",90,u[g])}${range(b,"Размытие, пикс.",36,u[b])}</fieldset>`).join("")}
       <h3>Детали</h3><div class="form">${nativeHome?"":pick("theme","Палитра",AP.THEME_LIST)}
       ${pick("accent","Акцент",AP.ACCENTS)}
       ${pick("palette","Графики",AP.PALETTES)}${pick("anim","Анимации",AP.ANIMS)}</div>
@@ -1863,6 +1903,10 @@ class DomApplication extends HTMLElement {
         if(event.type==="change"){el.value=this.ui.bg;this.sheet.querySelector("[data-photo]").click();}
         return;
       }
+      if(look && /^(glass|blur|(sheet|menu)(Glass|Blur))$/.test(look)){
+        const saved=this.draft.look??={};
+        for(const key of ["glass","blur","menuGlass","menuBlur","sheetGlass","sheetBlur"])saved[key]??=this.ui[key];
+      }
       if(home)this.draft[home]=val;
       else (this.draft.look??={})[look]=el.type==="range"?Number(val):val;
       if(home==="theme"){
@@ -1937,7 +1981,7 @@ class DomApplication extends HTMLElement {
   }
   async contact(body,slot){
     const user=this.h.user.id;
-    const active=()=>this.sheet.open && slot.isConnected && this.h.user.id===user;
+    const active=()=>this.h.user.id===user && (!slot || this.sheet.open && slot.isConnected);
     let base;
     try{base=await this.addonIngress(active);}
     catch{throw new Error("Проверьте, что «Бойлерная» запущена и вашему профилю HA разрешён доступ к дополнению.");}
@@ -1956,7 +2000,7 @@ class DomApplication extends HTMLElement {
       <div class="mail-choices">${[["question","Вопрос"],["idea","Предложить идею"]].map(([key,title])=>
         `<button data-ui="kind" data-kind="${key}" aria-pressed="${key==="question"}">${title}</button>`).join("")}</div>
       <textarea maxlength="1200" aria-label="Обращение" placeholder="Что вы хотите уточнить?" rows="4"></textarea>
-      <small>Администратор Connect увидит текст и дом. Не указывайте пароли, адрес, телефоны или ссылки.</small>
+      <small>Не указывайте пароли, адрес, телефоны или ссылки.</small>
       <button class="primary" data-ui="ask">Отправить</button>
       <div role="status"></div>
       <div class="row spread"><h3>Мои обращения</h3>${btn("refresh-requests","cycle","Обновить")}</div>
@@ -1985,7 +2029,7 @@ class DomApplication extends HTMLElement {
     finally{delete slot.dataset.busy;slot.querySelector("[data-ui=ask]").disabled=false;}
   }
   async discountStatus(button){
-    const block=button.closest(".discounts"), status=block.querySelector("[role=status]");
+    const block=button.closest(".discounts"),status=block.querySelector("[role=status]");
     const consent=button.dataset.consent;
     if(consent==="yes" && !block.querySelector("input")?.checked){
       status.textContent="Подтвердите согласие, чтобы включить скидки.";return;
@@ -1996,53 +2040,136 @@ class DomApplication extends HTMLElement {
       const data=await this.contact(consent?{action:"consent",consent:consent==="yes",sender:block.dataset.sender}:{action:"messages"},block);
       const m=data.notices||{};
       block.dataset.sender=m.sender||"";
-      const active=m.allowed && !data.withdraw_ads;
-      const available=m.enabled && m.limit>0 && m.sender && m.version===1 && !data.withdraw_ads;
-      block.innerHTML=`<strong>${active?"Включены для дома":"Выключены"}</strong>
-        <small>${m.sender?esc(m.sender)+" · до "+esc(m.limit)+" в месяц":"Отправитель ещё не настроен"}</small>
-        ${active?`<button data-ui="discounts" data-consent="no">Отключить акции</button>`:
+      const active=m.allowed && !data.withdraw_ads,available=m.enabled && m.limit>0 && m.sender && m.version===1;
+      block.innerHTML=`<div class="row spread"><strong>Скидки и акции</strong><small>${active?"Включены":"Выключены"}</small></div>
+        ${m.sender?`<small>${esc(m.sender)}${m.limit?" · до "+esc(m.limit)+" в месяц":""}</small>`:""}
+        ${active?`<button data-ui="discounts" data-consent="no">Отозвать согласие</button>`:
+        data.withdraw_ads?"<small>Согласие отозвано. Ожидаем подтверждения.</small>":
         available?`<label><input type="checkbox"><span>${esc(m.wording)}</span></label>
         <button data-ui="discounts" data-consent="yes">Включить акции</button>`:
-        '<small>Администратору Connect нужно подключить уведомления, указать отправителя и задать лимит больше нуля.</small>'}
-        <small role="status"></small>`;
+        '<small>Сейчас подписка на акции недоступна.</small>'}
+        <small role="status">${consent==="no"&&!data.withdraw_ads?"Согласие отозвано":""}</small>`;
     }catch(error){status.textContent=error.message||"Нет связи с Connect";button.disabled=false;}
   }
-  async mailSheet(action="status"){
+  async promoPrompt(){
+    const idle=()=>this.isConnected && this.h?.user && !document.hidden && !this.sheet.open &&
+      !this.drag && !this.draft && !this.shadowRoot?.querySelector("input:focus,textarea:focus");
+    if(!idle() || this.checkingPromo || this.promoShown || Date.now()<this.nextPromoCheck)return;
+    this.checkingPromo=true;
+    try{
+      const data=await this.contact({action:"status"});
+      const id=data.notices?.prompt_id;
+      if(!id || !idle() || data.withdraw_ads)return;
+      const {notices:m}=await this.contact({action:"claim_promo",prompt_id:id});
+      if(!idle() || m?.allowed || !m?.sender || !m.limit || !m.wording || m.version!==1)return;
+      this.promoShown=true;
+      this.showSheet("promo","Скидки и акции",`<div class="mail-box promo-request">
+        <strong>Подключить предложения для дома?</strong>
+        <small>Отправитель — ${esc(m.sender)} · до ${esc(m.limit)} в месяц</small>
+        <p>${esc(m.wording)}</p><small>Ваш выбор не влияет на важные сообщения.</small>
+        <button data-ui="promo-accept" data-id="${esc(id)}" data-sender="${esc(m.sender)}">Даю согласие</button>
+        <button data-ui="close">Нет, спасибо</button><small role="status"></small></div>`);
+    }catch{/* No access to ingress, not the owner, or already shown on another device. */}
+    finally{this.nextPromoCheck=Date.now()+240000;this.checkingPromo=false;}
+  }
+  async acceptPromo(button){
+    const slot=button.closest(".promo-request");
+    button.disabled=true;
+    try{
+      await this.contact({action:"consent",consent:true,sender:button.dataset.sender,accept_prompt:button.dataset.id},slot);
+      this.sheet.close();
+      this.note("Акции подключены к ленте дома");
+    }catch{
+      slot.querySelector("[role=status]").textContent="Не удалось подтвердить. Проверьте подписку в уведомлениях.";
+      button.disabled=false;
+    }
+  }
+  async setupNotices(manual=false){
+    if(this.bindingMail)return this.bindingMail;
+    const bind=async()=>{
+      const bridge=await window.domSession;
+      if(!bridge?.mail)return;
+      let info=await bridge.mail("status");
+      const user=this.h.user.id;
+      if(!info.permission && (manual || !info.asked))info=await bridge.mail("permission");
+      if(!info.permission || info.enabled || (!manual && !info.wanted))return info;
+      if(!manual && !document.documentElement.dataset.connectHome){
+        const config=await this.contact({action:"status"});
+        if(!config.enabled)return info;
+      }
+      const result=await this.contact({action:"mobile",installation:info.installation});
+      if(!this.isConnected || this.h.user.id!==user)return;
+      info=await bridge.mail(result.via==="ha"?"fallback":"enable",result);
+      if(!info.ok)throw new Error("Не удалось подключить телефон.");
+      window.domDirectMail=info.enabled;
+      return info;
+    };
+    this.bindingMail=bind().finally(()=>{this.bindingMail=null;});
+    return this.bindingMail;
+  }
+  async mailSheet(action="status",button){
     if(action==="status")this.showSheet("mail","Уведомления",`<div class="mail-box">
       <button class="mail-inbox" data-ui="alerts">${icon("bell")} События дома <b>›</b></button>
-      <h3>Connect на телефоне</h3>
-      <small>Важные сообщения и уведомления об ответах, даже когда «Мой дом» закрыт. Проверка примерно раз в 15 минут. Android может её отложить.</small>
-      <div role="status">Проверяем настройки…</div>
-      <button data-ui="direct" class="primary" disabled>Включить</button>
-      <button data-ui="server">Уведомления Home Assistant</button>
-      <h3>Скидки и акции</h3><small>По умолчанию выключены. Владелец может подписать общую ленту в «Бойлерная → Подписка → Сообщения Connect». Рекламных уведомлений Android нет.</small>
-      <div class="discounts"><button data-ui="discounts">Настроить акции для дома</button><small role="status"></small></div></div>`);
-    const slot=this.sheet.querySelector(".mail-box"),toggle=slot.querySelector("[data-ui=direct]"),status=slot.querySelector("[role=status]");
-    toggle.disabled=true;
-    const live=()=>slot.isConnected && this.sheet.open;
+      <div class="mail-options"><div class="row spread"><strong>Бойлерная Connect</strong>
+        <button data-ui="direct" role="switch" aria-label="Уведомления Connect" disabled></button></div>
+        <small>Важные сообщения и ответы поддержки</small><small data-info></small></div>
+      <div class="mail-options"><strong>Home Assistant</strong>
+        ${[["ha","В открытом приложении"],["background","В фоновом режиме"]].map(([key,title])=>
+          `<div class="row spread"><span>${title}</span><button data-ui="home-alert" data-option="${key}" role="switch" aria-label="${title}" disabled></button></div>`).join("")}
+        <small data-ha-info></small></div>
+      <div role="status"></div>
+      <button data-ui="permissions" hidden>Разрешить в Android</button>
+      <div class="discounts mail-options"><button data-ui="discounts">Скидки и акции</button><small role="status"></small></div>
+      <small>Фоновая проверка выполняется примерно раз в 15 минут. Android может её отложить.</small></div>`);
+    const slot=this.sheet.querySelector(".mail-box");
+    if(!slot || slot.dataset.busy)return;
+    const status=slot.querySelector("[role=status]"),direct=slot.querySelector("[data-ui=direct]");
+    slot.dataset.busy="1";
+    status.textContent="";
+    if(action==="status")void this.discountStatus(slot.querySelector("[data-ui=discounts]"));
+    const show=info=>{
+      window.domDirectMail=info.enabled || !info.wanted;
+      window.domOnlyConnect=!info.ha;
+      const connected=info.enabled || info.fallback;
+      direct.setAttribute("aria-checked",String(!!(info.permission && connected)));
+      direct.dataset.next=connected?"disable":"enable";
+      slot.querySelector("[data-info]").textContent=info.enabled?
+        "Напрямую · "+(info.checked?"проверено "+new Date(info.checked).toLocaleString("ru-RU"):"ожидаем проверку"):
+        info.fallback?(info.https?"Через Home Assistant":"Для фоновой проверки нужен адрес HTTPS"):
+        info.wanted?"Ожидает подключения":"Отключено на этом телефоне";
+      for(const field of slot.querySelectorAll("[data-option]")){
+        const bg=field.dataset.option==="background";
+        field.disabled=bg && (!info.ha || !info.https);
+        field.setAttribute("aria-checked",String(!!(info.permission && info.ha && (!bg || info.https && info.background))));
+      }
+      slot.querySelector("[data-ha-info]").textContent=info.https?"":"Для работы в фоне укажите адрес HTTPS в разделе «Сеть».";
+      slot.querySelector("[data-ui=permissions]").hidden=!!info.permission;
+      if(!info.permission)status.textContent="Уведомления запрещены в Android.";
+      direct.disabled=false;
+    };
     try{
       const bridge=await window.domSession;
       if(!bridge?.mail)throw new Error("Обновите «Мой дом» для Android.");
+      if(this.bindingMail)await this.bindingMail.catch(()=>{});
       let info=await bridge.mail("status");
-      if(action==="enable"){
+      if(!slot.isConnected)return;
+      show(info);
+      if(action==="disable")info=await bridge.mail("disable");
+      else if(action==="enable" || (action==="status" && info.wanted && !info.enabled && info.permission)){
+        status.textContent="Подключаем телефон…";
+        info=await this.setupNotices(true);
+        status.textContent="";
+      }else if(action==="home"){
         if(!info.permission)info=await bridge.mail("permission");
-        if(!info.permission)throw new Error("Разрешите уведомления «Моего дома» в настройках Android.");
-        if(!live())return;
-        if(!info.enabled){
-          status.textContent="Подключаем телефон…";
-          const binding=await this.contact({action:"mobile",installation:info.installation},slot);
-          info=await bridge.mail("enable",binding);
+        if(info.permission){
+          const values={ha:info.ha,background:info.background};
+          values[button.dataset.option]=button.getAttribute("aria-checked")!=="true";
+          info=await bridge.mail("home",values);
         }
-      }else if(action==="disable")info=await bridge.mail("disable");
-      if(!info.ok)throw new Error("Не удалось сохранить настройки телефона.");
-      window.domDirectMail=info.enabled;
-      toggle.dataset.next=info.enabled?"disable":"enable";
-      toggle.textContent=info.enabled?"Отключить на телефоне":"Включить на телефоне";
-      status.textContent=info.enabled?(info.permission?"Включено до "+new Date(info.until*1000).toLocaleDateString("ru-RU")+
-        (info.checked?" · Проверено "+new Date(info.checked).toLocaleString("ru-RU"):" · Ожидаем первую проверку"):"Разрешите уведомления в настройках Android."):
-        info.until?"Срок подключения истёк. Подключите телефон заново.":"Выключено · подключение на 90 дней";
-    }catch(e){status.textContent=e.message||"Не удалось связаться с Connect.";}
-    finally{toggle.disabled=false;}
+      }
+      if(info && slot.isConnected)show(info);
+    }catch(e){status.textContent=e.message||"Нет связи с Connect.";}
+    finally{delete slot.dataset.busy;}
   }
   async componentPage(view){
     if(!this.h.user?.is_admin)return;
@@ -2069,7 +2196,7 @@ class DomApplication extends HTMLElement {
           slot.textContent="Для сервисных настроек обновите «Бойлерную» до версии 0.29.51 или новее.";
           return;
         }
-        styleComponent(this.page,doc);
+        styleComponent(this.sheet,doc);
         if(view==="service"){
           this.serviceDesk?.dispose();
           this.serviceDesk=serviceDesk(this,frame,active);
@@ -2411,8 +2538,11 @@ class DomApplication extends HTMLElement {
         return;
       }
       if(ui==="ask" || ui==="refresh-requests")return this.getRequests(ui==="ask");
+      if(ui==="promo-accept")return this.acceptPromo(button);
       if(ui==="discounts")return this.discountStatus(button);
       if(ui==="mail")return this.mailSheet();
+      if(ui==="home-alert")return this.mailSheet("home",button);
+      if(ui==="permissions")return (await window.domSession).mail("permissions");
       if(ui==="direct")return this.mailSheet(button.dataset.next||"enable");
     }
     if(ui==="display" && nativeHome && ["dark","light","auto"].includes(button.dataset.mode))

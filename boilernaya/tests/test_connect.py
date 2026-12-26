@@ -178,6 +178,23 @@ class NetworkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.ha = mock.AsyncMock()
         self.manager = connect.ConnectManager(self.ha, str(self.file))
 
+    async def test_owner_only_prompt(self):
+        manager = self.manager
+        mid = str(uuid.uuid4())
+        manager._state.update(enabled=True, access_token="technical", notices={"prompt_id":mid})
+        info = dict(enabled=True, sender="Test", version=1, allowed=False, limit=2, messages=[])
+        manager._request = mock.AsyncMock(return_value=info)
+        self.ha.call.return_value = [{"id":"owner","is_active":True,"is_owner":True}]
+        with self.assertRaises(connect.ConnectError):
+            await manager.sync_notices(user_id="guest", claim=mid)
+        manager._request.assert_not_called()
+        await manager.sync_notices(user_id="owner", claim=mid)
+        self.assertEqual(manager._request.await_args.args[2], {"ack":[], "claim_prompt":mid})
+        with self.assertRaises(connect.ConnectError):
+            await manager.sync_notices(user_id="owner", claim=mid)
+        await manager.sync_notices(True, "owner", "Test", accept=mid)
+        self.assertEqual(manager._request.await_args.args[2]["accept_prompt"], mid)
+
     async def test_notices_ha_ack_and_withdrawal(self):
         manager = self.manager
         mid = str(uuid.uuid4())
@@ -249,6 +266,16 @@ class NetworkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("alice", str(phone.args[2]))
         self.assertNotIn("technical", str(result))
         self.assertEqual(result["token"], "phone")
+
+    async def test_phone_fallback_only_for_legacy_server(self):
+        manager = self.manager
+        manager._state.update(enabled=True, access_token="technical")
+        manager._request = mock.AsyncMock(side_effect=connect.ConnectError("old", 404))
+        manager.sync_notices = mock.AsyncMock(return_value={"notices":{"enabled":True}})
+        self.assertEqual(await manager.register_phone("alice", "1"*32), {"via":"ha"})
+        manager._request.side_effect = connect.ConnectError("invalid", 403)
+        with self.assertRaises(connect.ConnectError):
+            await manager.register_phone("alice", "1"*32)
 
     async def test_response_may_be_fragmented(self):
         async def chunks(size):

@@ -297,6 +297,8 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 .ct-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin-top:8px}.ct-reply{background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:14px;margin-top:12px;padding:14px}
 .ct-check{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.5;margin:12px 0}.ct-check input{flex-shrink:0;width:18px;height:18px;accent-color:var(--accent)}
 .ct-mail .item-row{grid-template-columns:minmax(0,1fr) auto;overflow-wrap:anywhere}.ct-mail .row{flex-wrap:wrap;gap:10px}.ct-mail textarea{font-size:16px}
+.promo-dialog::backdrop{background:#0b152967;backdrop-filter:blur(5px)}
+.promo-dialog p{line-height:1.55}.promo-dialog button{flex:1}
 </style>
 <script src="static/appearance.js"></script>
 </head>
@@ -3779,19 +3781,53 @@ function qrSvg(value) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" role="img" aria-label="QR-код для приложения Android"><rect width="${total}" height="${total}" fill="#fff"/><path d="${path.join("")}" fill="#000"/></svg>`;
 }
 
+let promoBusy=false, promoAttempt="";
+async function askPromo(){
+  const id=S?.connect?.notices?.prompt_id;
+  if(phonePage || !id || promoBusy || id===promoAttempt || S.connect.withdraw_ads || document.hidden || busy ||
+     document.querySelector("dialog[open],.modal") || document.activeElement?.matches("input,textarea,select"))return;
+  promoBusy=true;
+  promoAttempt=id;
+  try{
+    const current=await api("api/connect",{action:"claim_promo",prompt_id:id});
+    const m=current.notices;
+    if(!m?.sender || !m.limit || m.allowed || !m.wording || m.version!==1)return;
+    S.connect=current;
+    const prompt=document.createElement("dialog");
+    prompt.className="card promo-dialog";
+    prompt.style.cssText="width:min(410px,90vw);margin:auto;color:var(--ink);background:var(--solid)";
+    prompt.setAttribute("aria-label","Скидки и акции");
+    prompt.innerHTML=`<h2>Подключить скидки и акции?</h2>
+      <p>Отправитель — ${esc(m.sender)} · до ${esc(m.limit)} в месяц</p>
+      <p>${esc(m.wording)}</p><p class="hint">Ваш выбор не влияет на важные сообщения.</p>
+      <div class="row"><button>Даю согласие</button><button class="secondary" autofocus>Нет, спасибо</button></div><p role="status"></p>`;
+    document.body.append(prompt);
+    prompt.onclose=()=>prompt.remove();
+    prompt.querySelector(".secondary").onclick=()=>prompt.close();
+    prompt.querySelector("button").onclick=async e=>{
+      const button=e.currentTarget;
+      button.disabled=true;
+      try{
+        S.connect=await api("api/connect",{action:"consent",consent:true,sender:m.sender,accept_prompt:id});
+        prompt.close();render();toast("Акции подключены к ленте дома");
+      }catch{button.disabled=false;prompt.querySelector("[role=status]").textContent="Проверьте состояние подписки в разделе «Подписка».";}
+    };
+    prompt.showModal();
+  }catch{/* Only the owner may claim a prompt. */}
+  finally{promoBusy=false;}
+}
 function connectMessages(c) {
   const m=c.notices||{}, active=m.allowed&&!c.withdraw_ads;
   return `<section class="card ct-mail"><div class="secthead"><div class="ico">✉</div><div><h2>Сообщения Connect</h2>
     <div class="hint">Важные сообщения приходят в ленту дома. Для телефона откройте «Мой дом → Ещё → Уведомления».</div></div></div>
-    ${m.enabled?`<div class="item-row"><div class="lbl">Скидки на товары отправителя<small>${m.sender?esc(m.sender)+" · до "+esc(m.limit)+" в месяц":"Отправитель ещё не настроен"}</small></div>
+    <div class="item-row"><div class="lbl">Скидки и акции<small>${m.sender?esc(m.sender)+(m.limit?" · до "+esc(m.limit)+" в месяц":""):"Общая лента дома"}</small></div>
       <span class="chip">${active?"Включены":"Выключены"}</span></div>
-      ${c.withdraw_ads?'<p class="hint">Акции отключены на этом устройстве. После восстановления связи передадим отказ серверу.</p>':
-      active?'<button id="ct-off" class="secondary">Отписаться от акций</button>':
-      m.sender&&m.limit&&m.version===1?`<form id="ct-opt"><label class="ct-check"><input type="checkbox" required><span>${esc(m.wording)}</span></label>
-      <button>Включить акции</button></form>`:'<p class="hint">Подписка на скидки пока недоступна. Администратору Connect нужно указать отправителя и ненулевой лимит в разделе «Уведомления».</p>'}`:'<p class="hint">Акции выключены по умолчанию. Нажмите «Проверить сообщения». Для получения рассылок и обращений администратор должен подключить их в Connect.</p>'}
-      <p class="hint">По умолчанию скидки выключены. Подписку на общую ленту меняет владелец Home Assistant. Персональных рекламных уведомлений на телефон нет. Отказ не влияет на доступ и сервисные сообщения.</p>
+    ${c.withdraw_ads?'<p class="hint">Согласие отозвано. После восстановления связи передадим отказ серверу.</p>':
+      active?'<button id="ct-off" class="secondary">Отозвать согласие</button>':
+      m.enabled&&m.sender&&m.limit&&m.version===1?`<form id="ct-opt"><label class="ct-check"><input type="checkbox" required><span>${esc(m.wording)}</span></label>
+      <button>Включить акции</button></form>`:'<p class="hint">Сейчас подписка на акции недоступна.</p>'}
       <button id="ct-sync" class="secondary">Проверить сообщения</button></section>
-    <section class="card ct-mail"><div class="secthead"><div class="ico">?</div><div><h2>Задать вопрос</h2><div class="hint">Обращение получит администратор Connect. Ответ появится в «Моих обращениях».</div></div></div>
+    <section class="card ct-mail"><div class="secthead"><div class="ico">?</div><div><h2>Задать вопрос</h2><div class="hint">Ответ поддержки появится в «Моих обращениях».</div></div></div>
     <form id="ct-ask">
     <label class="field"><span>Тема</span><select name="kind"><option value="question">Задать вопрос</option><option value="idea">Предложить функцию</option></select></label>
     <label class="field"><span>Текст обращения</span><textarea name="text" rows="4" maxlength="1200" placeholder="Напишите, с чем помочь или что улучшить" required></textarea></label>
@@ -3902,6 +3938,7 @@ function serviceTiles(tabs){
       <strong>${label}</strong><small>${info}</small></button>`).join("")}</div>`;
 }
 function render() {
+  void askPromo();
   const app = $("#app"), ha = S.ha, f = S.files;
   $("#sub").textContent = `версия ${(S.app?.running_beta ? S.app.beta_version : S.app?.version) || f.bundled || "?"} · отопление и водоочистка`;
   let h = "";

@@ -110,7 +110,7 @@ class GardenFamily {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.sleep);
     this.sleep=this.frame=this.last=0;
-    if(!this.visible || document.hidden || !this.canvas.isConnected || !this.activity)return;
+    if(!this.visible || this.canvas.closest(".in-scroll") || document.hidden || !this.canvas.isConnected || !this.activity)return;
     if(this.still || this.motion.matches || !this.count || this.activity==="rest")this.draw(0,0,true);
     else{
       if(this.run.start==null)this.begin();

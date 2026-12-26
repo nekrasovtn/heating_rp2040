@@ -28,6 +28,21 @@
       read("config/device_registry/list").catch(()=>null),persistent]);
     if(readSaved()!==active || !user?.id)return [];
     const app=document.createElement("dom-application");
-    return app.backgroundAlerts(user,Object.fromEntries(list.map(s=>[s.entity_id,s])),config,devices,notices);
+    const batch=app.backgroundAlerts(user,Object.fromEntries(list.map(s=>[s.entity_id,s])),config,devices,notices);
+    // Older Connect versions expose answers through the authenticated HA add-on only.
+    if(window.domFallbackSince){
+      app.h.callWS=msg=>connection.sendMessagePromise(msg);
+      try{
+        const {answers}=await app.contact({action:"reply_signals"});
+        const key=app.alertKey+".answers";
+        const seen=new Set(JSON.parse(localStorage.getItem(key)||"[]"));
+        for(const row of answers){
+          if(Date.parse(row.updated_at)>window.domFallbackSince && !seen.has(row.id))
+            batch.push("Получен ответ на обращение №"+row.id);
+        }
+        localStorage.setItem(key,JSON.stringify(answers.map(row=>row.id)));
+      }catch{ /* HA events still work when support is unavailable. */ }
+    }
+    return batch;
   }finally{connection?.close();}
 })().then(items=>window.noticeResult=items,()=>window.noticeResult=[]);

@@ -10,12 +10,13 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.22",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.23",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
       let logins=0, profile, account="tester",background=false, invitation=false, activationCount=0;
       const gateway="https://gateway.test", homeId="8f4f09da-7afe-42c1-a6d5-28f31960b548";
+      let prompt=false;
       const code="q".repeat(43);
       const start=origin+"/boilernaya-android/index.html";
       if(origin.startsWith("https:")){
@@ -24,13 +25,14 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
           window.addEventListener("load",()=>{
             if(!document.documentElement.hasAttribute("data-vault"))return;
             const channel=new MessageChannel();
-            let enabled=false;
+            let enabled=false,ha=true,background=true;
             channel.port1.onmessage=e=>{
               if(!e.data.startsWith("dom-mail:"))return sessionStorage.setItem("mock-vault",e.data);
               const {action,id,data}=JSON.parse(e.data.slice(9));
               if(action==="enable" && data.token==="read-only")enabled=true;
               if(action==="disable")enabled=false;
-              channel.port1.postMessage(JSON.stringify({ok:true,id,enabled,permission:true,installation:"1".repeat(32),until:enabled?1800000000:0}));
+              if(action==="home")({ha,background}=data);
+              channel.port1.postMessage(JSON.stringify({ok:true,id,enabled,wanted:enabled,ha,background,https:true,permission:true,installation:"1".repeat(32),until:enabled?1800000000:0}));
             };
             window.postMessage("dom-session:"+(sessionStorage.getItem("mock-vault")||""),location.origin,[channel.port2]);
           });
@@ -46,15 +48,20 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
             if(body.text)assert.equal(body.kind,"idea");
             return route.fulfill({json:{ok:true,data:{requests:body.text?[{id:7,kind:"idea",created_at:"2026-12-25",text_body:body.text,answer:"Спасибо за идею!"}]:[]}}});
           }
+          if(body.action==="claim_promo"){
+            assert.equal(body.prompt_id,"first");
+            return route.fulfill({json:{ok:true,data:{notices:{enabled:true,version:1,limit:2,sender:"Тест",wording:"Согласен получать рекламу скидок на собственные товары указанного отправителя в общей ленте этого дома. Сообщения видны пользователям HA и «Моего дома». Согласие можно отозвать здесь в любой момент."}}}});
+          }
           if(body.action==="messages" || body.action==="consent"){
             if(body.action==="consent")assert.equal(body.sender,"Тест");
+            if(prompt && body.consent){assert.equal(body.accept_prompt,"first");prompt=false;}
             return route.fulfill({json:{ok:true,data:{notices:{enabled:true,version:1,limit:2,sender:"Тест",wording:"Согласен",allowed:!!body.consent}}}});
           }
           if(body.action==="mobile"){
             assert.equal(body.installation,"1".repeat(32));
             return route.fulfill({json:{ok:true,data:{token:"read-only",server:gateway,until:1800000000}}});
           }
-          if(body.action==="status")return route.fulfill({json:{ok:true,data:{enabled:false}}});
+          if(body.action==="status")return route.fulfill({json:{ok:true,data:prompt?{enabled:true,notices:{prompt_id:"first"}}:{enabled:false}}});
           assert.deepEqual(body,{action:"activate",activation:code,server:gateway});
           activationCount++;
           return route.fulfill({json:{ok:true,data:{enabled:true,server:gateway,home_id:homeId,
@@ -199,12 +206,26 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       if(process.env.OUTPUT)await page.screenshot({path:process.env.OUTPUT+"/support.png"});
       await back();await checkMore();
       if(origin.startsWith("https:")){
+        prompt=true;
+        await page.evaluate(async()=>{
+          const app=document.querySelector("dom-application");
+          app.nextPromoCheck=0;
+          await app.promoPrompt();
+        });
+        await verifySheet("promo");
+        await tap("[data-ui=promo-accept]");
+        await checkMore();
+        assert.equal(prompt,false);
         await tap("[data-ui=mail]");
         await tap("[data-ui=direct]");
         await page.locator('[data-next=disable]').waitFor();
         await tap("[data-ui=direct]");
         await page.locator('[data-next=enable]').waitFor();
-        await tap('[data-ui=discounts]');
+        await tap('[data-option=background]');
+        await page.locator('[data-option=background][aria-checked=false]').waitFor();
+        await verifySheet("mail");
+        await tap('[data-option=background]');
+        await page.locator('[data-option=background][aria-checked=true]').waitFor();
         assert.equal(await page.locator(".discounts input").isChecked(),false);
         await tap('[data-consent=yes]');
         await page.getByText("Подтвердите согласие",{exact:false}).waitFor();
@@ -223,6 +244,13 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         el.dispatchEvent(new Event("change",{bubbles:true}));
       });
       assert.equal(await page.locator(".page").evaluate(el=>el.style.getPropertyValue("--surface-opacity")),"59.3%");
+      for(const [key,value] of Object.entries({blur:5,menuGlass:25,menuBlur:8,sheetGlass:53,sheetBlur:11})){
+        await page.locator("[data-look="+key+"]").evaluate((el,n)=>{
+          el.value=String(n);el.dispatchEvent(new Event("input",{bubbles:true}));
+        },value);
+      }
+      assert.equal(await page.locator("dialog").evaluate(el=>getComputedStyle(el).getPropertyValue("--surface-blur")),"11px");
+      assert.equal(await page.locator(".dock").evaluate(el=>getComputedStyle(el).getPropertyValue("--surface-blur")),"8px");
       await tap("[data-ui=save-look]");
       await checkMore();
       assert.equal(profile.layout.look.glass,74);
@@ -230,7 +258,17 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         const app=document.querySelector("dom-application");
         return Object.fromEntries(new URL(app.phoneSettingsPath("settings"),location.href).searchParams);
       });
-      assert.equal(opts.glass,"74");
+      assert.equal(opts.glass,"53");
+      assert.equal(opts.blur,"11");
+      assert.equal(profile.layout.look.menuGlass,25);
+      assert.equal(await page.evaluate(()=>{
+        const app=document.querySelector("dom-application");
+        window.dispatchEvent(new Event("scroll"));
+        app.refresh();
+        const deferred=app.pendingRefresh && app.scrolling;
+        document.dispatchEvent(new Event("scrollend"));
+        return deferred && !app.scrolling && !app.pendingRefresh;
+      }),true);
       assert.match(opts.solid,/^[0-9a-f]{6}$/);
       assert.match(opts.ink,/^[0-9a-f]{6}$/);
       assert.equal(await page.locator(".more-page [data-ui=family]").count(),0);

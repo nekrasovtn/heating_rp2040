@@ -230,7 +230,7 @@ async def test_consent_cap_month_and_ack(messaging):
     client, post, pool, homes, api, draft = messaging
     assert (await api(3)).status_code == 403
     assert (await api(0)).json()["allowed"] is False
-    assert await draft() is None
+    assert await draft() is not None
     assert (await api(0, consent=True, sender="Не тот")).status_code == 409
     for i in [0, 1]:
         assert (await api(i, consent=True, sender="Тест")).json()["allowed"]
@@ -262,7 +262,7 @@ async def test_consent_cap_month_and_ack(messaging):
         "UPDATE notices SET sent_at=now()-interval '32 days',expires_at=now()-interval '25 days'"
     )
     assert await draft(audience="year")
-    assert await draft(audience="expired") is None
+    assert await draft(audience="expired") is not None  # invitation only
 
 
 async def test_withdrawal_and_recheck(messaging):
@@ -354,3 +354,52 @@ async def test_mobile_delivery_is_private_and_service_only(messaging):
     assert (await read(rotated)).status_code == 401
     await pool.execute("UPDATE notice_phones SET expires_at=now()")
     assert (await read(two)).status_code == 401
+
+
+async def test_first_offer_is_private_and_prompt_is_once(messaging):
+    client, post, pool, homes, api, draft = messaging
+    for i in range(2):
+        await api(i)
+    campaign = await draft()
+    assert (await api(0)).json()["prompt_id"] is None
+    assert (await post(campaign + "/send", confirmed="on")).status_code == 303
+    prompt = (await api(0)).json()
+    key = prompt["prompt_id"]
+    assert key and not prompt["messages"] and "Только тест" not in str(prompt)
+    assert await pool.fetchval("SELECT count(*) FROM notice_targets") == 0
+    assert (await api(0, consent=True, sender="Тест", accept_prompt=key)).status_code == 409
+    for i in range(2):
+        raced = await asyncio.gather(api(i, claim_prompt=key), api(i, claim_prompt=key))
+        assert sorted(r.status_code for r in raced) == [200, 409]
+        assert not (await api(i)).json()["prompt_id"]
+    assert "Выдано запросов согласия · 2 из 2" in (await client.get("notices")).text
+    result = (await api(0, consent=True, sender="Тест", accept_prompt=key)).json()
+    assert [m["id"] for m in result["messages"]] == [key]
+    assert (await api(1)).json()["messages"] == []
+    await api(0, consent=False)
+    assert await draft() is None
+    assert (await api(0, consent=True, sender="Тест", accept_prompt=key)).status_code == 409
+    await post(campaign + "/stop")
+    assert (await api(1, consent=True, sender="Тест", accept_prompt=key)).status_code == 409
+    assert not (await api(1)).json()["allowed"]
+
+
+async def test_invitation_scope_expiry_limit_and_sender(messaging):
+    client, post, pool, homes, api, draft = messaging
+    for i in range(2):
+        await api(i)
+    for reason in ("expiry", "limit", "sender"):
+        campaign = await draft(audience="year")
+        assert (await post(campaign + "/send", confirmed="on")).status_code == 303
+        assert not (await api(1)).json()["prompt_id"]
+        key = (await api(0)).json()["prompt_id"]
+        assert key
+        if reason == "expiry":
+            await pool.execute("UPDATE notices SET expires_at=now()-interval '1 minute'")
+        elif reason == "limit":
+            await post("notices/settings", sender="Тест", promo_limit=0)
+            await post("notices/settings", sender="Тест", promo_limit=2)
+        else:
+            await post("notices/settings", sender="Другой", promo_limit=2)
+        assert not (await api(0)).json()["prompt_id"]
+        assert (await api(0, claim_prompt=key)).status_code == 409

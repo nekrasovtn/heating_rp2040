@@ -858,7 +858,7 @@ article.full[data-kind=climate] .zone-graph .small{display:none}
 .native:not([data-base=graphite]) .more-page small{color:color-mix(in srgb,var(--ink) 70%,var(--muted))}
 .native:not([data-base=graphite]) .more-page .display-options button[aria-pressed=true]{color:color-mix(in srgb,var(--pop) 66%,var(--ink))}
 
-/* Surfaces share one blur radius and an opacity floor to keep controls legible. */
+/* Keep controls legible on light photographs. */
 .home-client{--surface:color-mix(in srgb,var(--solid) var(--surface-opacity),transparent)}
 .home-client dialog,.home-client.native dialog:not(:has(.update-slot)){
   background:linear-gradient(145deg,color-mix(in srgb,var(--pop) 6%,transparent),transparent 200px),var(--surface);
@@ -1025,3 +1025,30 @@ dialog:has(.print-watch){width:min(980px,100vw)}
 .native dialog[data-more]>section:has(>.more-scroll){max-height:calc(90dvh - 22px);grid-template-rows:auto minmax(0,1fr)}
 .native dialog[data-more] .more-scroll{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;overflow:auto;overscroll-behavior:contain;padding:2px 3px calc(22px + var(--bottom));margin-inline:-3px}
 .native dialog[data-more] .service-desk label input[type=search]{border:0;background:transparent}
+
+.mail-options{display:grid;gap:8px;padding:15px 16px;border:1px solid var(--line);border-radius:21px;background:var(--chip)}
+.mail-options .row{min-height:44px;gap:12px}
+.mail-options strong{font-size:16px;letter-spacing:-.02em}
+.mail-options button[role=switch]{background:none;position:relative;min-width:50px;width:50px;height:44px;flex-shrink:0;padding:0}
+.mail-options button[role=switch]::before,.mail-options button[role=switch]::after{position:absolute;content:"";border-radius:18px}
+.mail-options button[role=switch]::before{inset:7px 0;background:color-mix(in srgb,var(--ink) 18%,transparent)}
+.mail-options button[role=switch]::after{left:4px;top:11px;width:22px;height:22px;background:var(--solid);box-shadow:0 2px 6px #0002;transition:transform .18s ease}
+.mail-options button[role=switch][aria-checked=true]::before{background:var(--pop)}
+.mail-options button[role=switch][aria-checked=true]::after{transform:translateX(20px)}
+.mail-options small:empty{display:none}
+
+.home-client :is(.mobile-more,.more-page,.dock,.tools,.settings){
+  --surface:var(--menu-bg);--paper:var(--menu-bg);--surface-blur:var(--menu-blur);--blur:var(--menu-blur)}
+.home-client dialog,.home-client dialog .more-page{
+  --surface:var(--sheet-bg);--surface-blur:var(--sheet-blur)}
+.home-client dialog::backdrop{backdrop-filter:blur(calc(var(--sheet-blur) * .5))}
+.glass-options{min-width:0;margin:0;padding:12px 14px;display:grid;gap:12px;border:1px solid var(--line);border-radius:18px}
+.glass-options legend{font-weight:650;padding:0 6px}
+.glass-options label{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px}
+.glass-options output{color:var(--pop);font-variant-numeric:tabular-nums}
+.glass-options input{grid-column:1/-1}
+.promo-request p{margin:0;line-height:1.55}
+.promo-request [data-ui=promo-accept]{background:var(--pop);color:var(--solid)}
+.native .grid[data-browse]>article[data-widget]{content-visibility:auto}
+.native.in-scroll .inner :is(svg *, .machine *, .hero *){animation-play-state:paused!important}
+.native.in-scroll:not(.photo) .grid[data-browse]>article{backdrop-filter:none}

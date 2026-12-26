@@ -576,8 +576,16 @@ class ConnectManager:
         state, key = await self._mail_account(user_id)
         if not isinstance(installation, str) or not re.fullmatch("[0-9a-f]{32}", installation):
             raise ConnectError("Неверный идентификатор приложения.")
-        result = await self._request(state["origin"], "/connect/api/v1/homes/mobile",
-                                     {"author_key": key, "installation": installation}, state["access_token"])
+        try:
+            result = await self._request(state["origin"], "/connect/api/v1/homes/mobile",
+                                         {"author_key": key, "installation": installation}, state["access_token"])
+        except ConnectError as exc:
+            if exc.status != 404 or self._state is not state or not state.get("enabled"):
+                raise
+            # 0.4.0 supports the HA inbox but lacks the two device routes.
+            if not (await self.sync_notices()).get("notices", {}).get("enabled"):
+                raise ConnectError("Уведомления Connect пока недоступны.", 409) from exc
+            return {"via": "ha"}
         if self._state is not state or not state.get("enabled") or not result.get("token"):
             raise ConnectError("Обновите Connect и повторите подключение.")
         return {"server": state["origin"], "token": result["token"], "until": result["until"]}
@@ -591,7 +599,11 @@ class ConnectManager:
             body.update(kind=kind, text=text.strip())
         return await self._request(state["origin"], "/connect/api/v1/homes/support", body, state["access_token"])
 
-    async def sync_notices(self, consent=None, user_id="", sender="") -> dict:
+    async def sync_notices(self, consent=None, user_id="", sender="", *, claim=None, accept=None) -> dict:
+        if claim is not None:
+            await self._check_author(user_id, owner=True)
+        if accept is not None and (not accept or consent is not True):
+            raise ConnectError("Проверьте выбор уведомлений.")
         if consent is not None:
             if type(consent) is not bool:
                 raise ConnectError("Проверьте выбор уведомлений.")
@@ -610,6 +622,12 @@ class ConnectManager:
                 raise ConnectError("Обновите условия подписки на акции.")
             ack = state.get("notice_ack", [])
             payload = {"ack": ack}
+            if claim is not None:
+                if not claim or previous.get("prompt_id") != claim or state.get("withdraw_ads"):
+                    raise ConnectError("Запрос уже закрыт.", 409)
+                payload["claim_prompt"] = claim
+            if accept is not None:
+                payload["accept_prompt"] = accept
             if state.get("withdraw_ads"):
                 payload["consent"] = False
             elif consent is True:
@@ -625,7 +643,7 @@ class ConnectManager:
                 if consent is not None:
                     raise ConnectError("Сервер пока не подключил уведомления.", 409)
                 return self.status()
-            prefs = {k: data.get(k) for k in ("enabled", "allowed", "sender", "limit", "wording", "version")}
+            prefs = {k: data.get(k) for k in ("enabled", "allowed", "sender", "limit", "wording", "version", "prompt_id")}
             dirty = previous != prefs or bool(ack) or bool(state.get("withdraw_ads"))
             state["notices"] = prefs
             if not prefs["allowed"]:

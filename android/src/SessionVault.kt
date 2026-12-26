@@ -69,24 +69,45 @@ class SessionVault(private val context:Context, private val origin:String, homeI
                             .put("ok",ok).put("id",req.optInt("id")).toString()))
                     }
                     if(req.optString("action")=="permission"){
-                        host.mailPermission { respond(it) }
+                        prefs.edit().putBoolean("askedNotices",true).apply()
+                        host.mailPermission { NoticeJob.sync(host);respond(it) }
                         return
                     }
                     respond(runCatching {
                         when(req.getString("action")){
                             "enable" -> ConnectJob.bind(host,req.getJSONObject("data"))
-                            "disable" -> ConnectJob.clear(host)
+                            "disable" -> {
+                                prefs.edit().putBoolean("mailWanted",false).apply()
+                                ConnectJob.clear(host)
+                            }
+                            "fallback" -> {
+                                if(!ConnectJob.enabled(host))prefs.edit().putBoolean("mailWanted",true)
+                                    .putLong("mailFallback",prefs.getLong("mailFallback",System.currentTimeMillis())).apply()
+                            }
+                            "home" -> {
+                                val data=req.getJSONObject("data")
+                                prefs.edit().putBoolean("notifications",data.getBoolean("ha"))
+                                    .putBoolean("background",data.getBoolean("background")).apply()
+                            }
+                            "permissions" -> host.startActivity(android.content.Intent(
+                                android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,host.packageName))
                             "status" -> Unit
                             else -> error("action")
                         }
+                        NoticeJob.sync(host)
                     }.isSuccess)
                     return
                 }
-                if(raw.isEmpty())ConnectJob.clear(context)
+                if(raw.isEmpty()){ConnectJob.clear(context);NoticeJob.sync(context)}
                 if(runCatching{save(raw)}.isSuccess)current=prefs.getString(slot,null)
             }
         })
-        if(ConnectJob.enabled(context))web.evaluateJavascript("window.domDirectMail=true",null)
+        val onlyMail=!prefs.getBoolean("notifications",true) ||
+            (context is NoticeJob && !prefs.getBoolean("background",true))
+        val fallback=if(ConnectJob.fallback(context))prefs.getLong("mailFallback",0) else 0
+        web.evaluateJavascript("window.domDirectMail=${ConnectJob.enabled(context) || !ConnectJob.wanted(context)};"+
+            "window.domOnlyConnect=$onlyMail;window.domFallbackSince=$fallback",null)
         if(context is HomeActivity && context.intent?.action==ConnectJob.OPEN){
             web.evaluateJavascript("window.domOpenSupport=true",null)
             context.intent.action=null
