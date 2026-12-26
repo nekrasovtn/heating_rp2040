@@ -159,7 +159,7 @@ static const ZoneConfig ZONES[ZONE_COUNT] = {
 
 // Еженедельная стерилизация (защита от легионеллы)
 #define BOILER_WEEKLY_STERILIZE_INTERVAL_MS  (7UL * 24UL * 3600UL * 1000UL)
-#define BOILER_STERILIZE_HOLD_MIN            60     // сколько минут (суммарно) держать >= BOILER_STERILIZE_MIN_HOLD_C
+#define BOILER_STERILIZE_HOLD_MIN            60     // сколько минут подряд держать >= BOILER_STERILIZE_MIN_HOLD_C
 #define BOILER_STERILIZE_MIN_HOLD_C          60.0f  // температура, при которой идёт отсчёт выдержки
 #define STERIL_START_WINDOW_MIN              180    // v6.8.1: автозапуск только в течение 3 ч после заданного времени
 #define STERIL_BOOT_GRACE_MS                 600000UL // v6.8.1: и не раньше 10 мин после включения RP

@@ -20,6 +20,7 @@
 #include "legacy_screen.h"
 #include "control.h"
 #include "diagnostic_window.h"
+#include "heating_modes.h"
 #include "sterilize.h"
 #include "climate.h"
 #include "../../firmware/modular/temps_rp2040/temps_regs.h"
@@ -114,10 +115,10 @@ struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
 struct EspRegs : BnRegs { std::map<uint16_t, uint16_t> h;
   bool readHolding(uint16_t a, uint16_t& v) override { v = h.count(a) ? h[a] : 0; return true; }
   bool writeHolding(uint16_t a, uint16_t v) override { h[a] = v; return true; } };
-struct OtRegs : BnRegs { bool permit = false, flame = true; uint16_t temp = 61, set = 65;
+struct OtRegs : BnRegs { bool permit = false, flame = true, flameReadable = true; uint16_t temp = 61, set = 65;
   bool readCoil(uint16_t a, bool& v) override { if (a) return false; v = permit; return true; }
   bool writeCoil(uint16_t a, bool v) override { if (a) return false; permit = v; return true; }
-  bool readDiscrete(uint16_t a, bool& v) override { if (a) return false; v = flame; return true; }
+  bool readDiscrete(uint16_t a, bool& v) override { if (a || !flameReadable) return false; v = flame; return true; }
   bool readInput(uint16_t a, uint16_t& v) override { if (a) return false; v = temp; return true; }
   bool readHolding(uint16_t a, uint16_t& v) override { if (a) return false; v = set; return true; } };
 static OtRegs otRegs;
@@ -261,6 +262,7 @@ int main() {
     freezeTemps = false;
   }
   checkDiagnosticWindow();
+  checkHeatingModes();
   SystemState tank{};
   tank.diagnosticsEnabled = true;
   tank.boilerSetpoint = 55;
@@ -501,11 +503,31 @@ int main() {
     otRegs.flame = false; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis());
     CHECK(b.update(st, ot, 3.0f, millis()) == 0.0f && !b.heating(), "запрос есть, но пламени нет (котёл добрал до уставки) - газ не идёт");
     otRegs.flame = true; st.valve3wPosition = 1; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis()); b.update(st, ot, 3, millis());
-    g_nowUs += 30000000; b.update(st, ot, 3, millis());
+    for (int i = 0; i < 5; ++i) {
+      g_nowUs += 6000000;
+      ot.update(st.boilerDemandOn, millis());
+      b.update(st, ot, 3, millis());
+    }
     b.poll(mb, 16, ot);
     uint32_t dhw = espRegs.h[0x0618 + 17] | (uint32_t)espRegs.h[0x0618 + 18] << 16;
     CHECK(espRegs.h[0x0618] == BOIL_MAGIC && espRegs.h[0x0618 + 9] == 1 && espRegs.h[0x0618 + 10] == 1, "в шлюзе: связь с OpenTherm, пламя");
     CHECK(dhw >= 29 && dhw <= 31, "наработка горелки на ГВС (по НАШЕМУ 3-ходовому клапану) - 30 с");
+    const auto starts = espRegs.h[0x0618 + 19];
+    CHECK(starts == 1, "only an observed flame transition counts as ignition");
+    st.boilerDemandApplied = true;
+    otRegs.flameReadable = false;
+    g_nowUs += 6000000;
+    ot.update(true, millis());
+    CHECK(ot.linkOk() && !ot.flame() && b.update(st, ot, 3, millis()) == 0,
+          "missing flame reply stops OT accounting even if command succeeded");
+    otRegs.flameReadable = true;
+    g_nowUs += 6000000;
+    ot.update(true, millis());
+    b.update(st, ot, 3, millis());
+    b.poll(mb, 16, ot);
+    CHECK(ot.flame() && espRegs.h[0x0618 + 19] == starts, "return of flame data is not another ignition");
+    ot.disable();
+    CHECK(b.update(st, ot, 3, millis()) == 0, "missing OT cannot silently switch to estimated consumption");
     // приложение: без модуля OpenTherm, косвенный учёт, поправка 1,2
     uint16_t c[8] = {0, 1, 0, 0, 68, 200, 50, 1200};
     for (int i = 0; i < 8; i++) espRegs.h[0x0610 + i] = c[i];
@@ -517,6 +539,14 @@ int main() {
     CHECK(fabs(kw - 20.0f * 0.5f * 1.2f) < 0.01 && b.heating(), "косвенно: запрос тепла × 20 кВт × 50 % × 1,2 = 12 кВт");
     b.poll(mb, 16, ot);
     CHECK(espRegs.h[0x0618 + 9] == 2, "в шлюзе: модуль OpenTherm не используется");
+    st.boilerDemandApplied = false;
+    b.update(st, ot, 3, millis());
+    b.poll(mb, 16, ot);
+    auto runBefore = espRegs.h[0x0618 + 15];
+    g_nowUs += 6000000;
+    b.update(st, ot, 3, millis());
+    b.poll(mb, 16, ot);
+    CHECK(espRegs.h[0x0618 + 15] == runBefore, "blocked relay does not add boiler runtime");
     espRegs.h[0x0610] = 2; espRegs.h[0x0616] = 0; b.poll(mb, 16, ot);
     CHECK(espRegs.h[0x0619] == BOIL_RES_INVALID && b.s().load == 50, "загрузка 0 % - отклонено, настройки прежние");
     BoilerCfg b2; b2.begin();
@@ -671,10 +701,13 @@ int main() {
     st.zoneAirSensorOk[0] = true; st.zoneAirTemp[0] = 21.0f; st.zoneSetpoint[0] = 22.0f; st.zoneDutyPct[0] = 37.4f;
     st.supplyTemp = 38.2f; st.boilerTemp = 51.0f; st.haOutdoorDelta = -2.5f; st.pumpFloorOn = true; st.boilerDemandOn = true; st.totalDutyPct = 30;
     otRegs.flame = true; otRegs.temp = 61; g_nowUs += 6000000; ot.update(st.boilerDemandOn, millis());
-    for (int i = 0; i < 40; i++) { g_nowUs += 400000; th.update(st, ot, millis()); }
+    for (int i = 0; i < 40; i++) { g_nowUs += 400000; ot.update(st.boilerDemandOn, millis()); th.update(st, ot, millis()); }
     CHECK(th.present(0) && (thermoRegs.hr[24] & 1) && (thermoRegs.hr[24] & 2) && (thermoRegs.hr[24] & 4), "флаги: пламя, запрос тепла, насос пола");
     CHECK(thermoRegs.hr[25] == 382 && thermoRegs.hr[26] == 510 && thermoRegs.hr[27] == (uint16_t)lroundf(ot.boilerTemp() * 10) && thermoRegs.hr[28] == 37 && (int16_t)thermoRegs.hr[29] == -25 && thermoRegs.hr[31] == 30,
           "подача 38,2°, бойлер 51°, вода котла (с OpenTherm), мощность зоны 37 %, прогноз −2,5°, дом 30 %");
+    for (int i = 0; i < 40; ++i) { g_nowUs += 400000; th.update(st, ot, millis()); }
+    CHECK(!(thermoRegs.hr[24] & 1) && (thermoRegs.hr[24] & 2),
+          "no more OT polls: thermostat shows request but clears stale flame");
     thermoRegs.n = 24; }
 
   printf("18. Экран «Бойлерной» 1.1: расширенный блок и уставки всех зон с экрана\n");

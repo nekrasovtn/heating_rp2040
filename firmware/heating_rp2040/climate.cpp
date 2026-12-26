@@ -491,20 +491,34 @@ void ClimateManager::begin(SystemState& st, unsigned long nowMs) {
 }
 
 void ClimateManager::updateOutdoor(SystemState& st, const SensorHub& sensors, unsigned long nowMs) {
-  float raw = sensors.isSensorOk(OUTDOOR_SENSOR_IDX) ? sensors.getTemp(OUTDOOR_SENSOR_IDX) : NAN;
-  float dt = _outLastMs ? (nowMs - _outLastMs) / 1000.0f : 0;
-  _outLastMs = nowMs;
-  if (!isnan(raw)) {
-    bool take = true;
-    if (_outHave && fabsf(raw - _outF) > OUTDOOR_JUMP_REJECT_C && _outOutliers < 5) { _outOutliers++; take = false; }
+  const float raw = sensors.getTemp(OUTDOOR_SENSOR_IDX);
+  const uint32_t token = sensors.outdoorSampleToken();
+  const uint32_t elapsed = uint32_t(nowMs - _outLastGoodMs);
+  if (_outHave && elapsed > OUTDOOR_SENSOR_LOST_MS) _outHave = false;
+  if (!isfinite(raw)) {
+    _outOutliers = 0;
+  } else if (!_outHave || token != _outToken) {
+    _outToken = token;
+    // Повторные вызовы регулятора не подтверждают скачок. Сравнение с
+    // последним принятым измерением не зависит от инерции фильтра.
+    bool take = !_outHave || fabsf(raw - _outAccepted) <= OUTDOOR_JUMP_REJECT_C;
+    if (!take) {
+      if (!_outOutliers || fabsf(raw - _outCandidate) > OUTDOOR_JUMP_REJECT_C) {
+        _outCandidate = raw;
+        _outOutliers = 0;
+      }
+      take = ++_outOutliers > 5;
+    }
     if (take) {
       _outOutliers = 0;
-      if (!_outHave || (nowMs - _outLastGoodMs) > OUTDOOR_SENSOR_LOST_MS) _outF = raw;
-      else _outF += (1.0f - expf(-dt / OUTDOOR_FILTER_TAU_SEC)) * (raw - _outF);
-      _outHave = true; _outLastGoodMs = nowMs;
+      _outAccepted = raw;
+      if (!_outHave) _outF = raw;
+      else _outF += (1.0f - expf(-float(elapsed) / (1000.0f * OUTDOOR_FILTER_TAU_SEC))) * (raw - _outF);
+      _outHave = true;
+      _outLastGoodMs = nowMs;
     }
   }
-  bool sensorFresh = _outHave && (nowMs - _outLastGoodMs) <= OUTDOOR_SENSOR_LOST_MS;
+  const bool sensorFresh = _outHave;
   if (sensorFresh) { st.outdoorTemp = _outF; st.outdoorSource = 1; }
   else if (!isnan(st.haOutdoorTemp)) { st.outdoorTemp = st.haOutdoorTemp; st.outdoorSource = 2; }
   else { st.outdoorTemp = NAN; st.outdoorSource = 0; }
@@ -572,7 +586,7 @@ void ClimateManager::updateDhwAvail(SystemState& st, unsigned long nowMs) {
 // вода не остынет до минимума, выключат ограничение/начнётся стерилизация).
 void ClimateManager::updateDhwLimit(SystemState& st, unsigned long nowMs) {
   const unsigned long MIN = 60000UL;
-  bool active = st.dhwLimitEnabled && !st.sterilizationActive && st.boilerMode != BOILER_MODE_STERILIZE &&
+  bool active = st.dhwLimitEnabled && st.effectiveBoilerMode() != BOILER_MODE_STERILIZE &&
                 !isnan(st.boilerTemp);
 
   float worst = -99.0f, worstSlope = NAN;
@@ -714,8 +728,8 @@ void ClimateManager::update(SystemState& st, const SensorHub& sensors, unsigned 
   updateDhwAvail(st, nowMs);
   updateDhwLimit(st, nowMs);
   updateAlerts(st, nowMs);
-  updateForecast(st, nowMs);
   updateOutdoor(st, sensors, nowMs);
+  updateForecast(st, nowMs);
   _solar.update(st, nowMs);
   _house.update(st, nowMs);
   float prog = 0; uint8_t np = 0;

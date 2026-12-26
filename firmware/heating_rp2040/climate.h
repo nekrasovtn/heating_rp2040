@@ -143,7 +143,8 @@ private:
   HouseLoss   _house;
   // уличный фильтр
   float _outF = NAN; bool _outHave = false; unsigned long _outLastGoodMs = 0; uint8_t _outOutliers = 0;
-  unsigned long _outLastMs = 0;
+  uint32_t _outToken = 0;
+  float _outAccepted = NAN, _outCandidate = NAN;
   unsigned long _dhwLastMs = 0;
   // ограничитель ГВС
   unsigned long _starveSince = 0, _dhwSince = 0, _yieldSince = 0;

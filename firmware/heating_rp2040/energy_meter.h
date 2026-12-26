@@ -22,7 +22,7 @@
 //   }
 //   void loop() {
 //     ...
-//     energyMeter.update(state.boilerDemandOn, state.valve3wPosition,
+//     energyMeter.update(state.boilerDemandApplied, state.valve3wPosition,
 //                         BOILER_POWER_LEVELS_KW[state.boilerPowerLevel], now);
 //     energyMeter.handleResetRequest(state.energyResetCounterEcho, now);
 //     state.energyHeatingKwh = energyMeter.heatingKwh();
@@ -35,10 +35,10 @@ public:
   // остаётся 0, это нормально для первой прошивки).
   void begin();
 
-  // Вызывать на каждой итерации главного цикла. boilerDemandOn и
+  // Вызывать на каждой итерации главного цикла. Подтверждённый нагрев и
   // valve3wPosition - текущие значения из SystemState, powerKw - уже
   // выбранная по boilerPowerLevel мощность (см. BOILER_POWER_LEVELS_KW).
-  void update(bool boilerDemandOn, uint8_t valve3wPosition, float powerKw, unsigned long nowMs);
+  void update(bool heating, uint8_t valve3wPosition, float powerKw, unsigned long nowMs);
 
   // Сброс счётчиков по запросу из HA. requestCounter - "сырое" значение
   // счётчика нажатий кнопки с ESP (state.energyResetCounterEcho); функция

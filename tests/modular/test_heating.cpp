@@ -4,6 +4,7 @@
 #include "LittleFS.h"
 #include "control.h"
 #include "diagnostic_window.h"
+#include "heating_modes.h"
 #include "climate.h"
 #include "hw_config.h"
 #include "sterilize.h"
@@ -28,6 +29,7 @@ int main() {
   wrap.accept(20, 3, 6000, 6000);
   assert(wrap.temperature(6000) == 20);
   checkDiagnosticWindow();
+  checkHeatingModes();
   HW.begin();
   SensorHub hub;
   hub.begin();
@@ -124,5 +126,30 @@ int main() {
   zone.begin(cfg);
   update();
   assert(!st.zoneSensorBlocked[0] && st.zoneDutyPct[0] == 100);
+  ClimateManager weather;
+  weather.begin(st, millis());
+  auto outdoor = [&](float t) {
+    put(OUTDOOR_SENSOR_IDX, t);
+    measure();
+    weather.update(st, hub, millis());
+  };
+  outdoor(5);
+  outdoor(5);
+  assert(st.outdoorSource == 1 && st.outdoorTemp == 5);
+  outdoor(20);
+  for (int i = 0; i < 100; ++i) {
+    g_nowUs += 1000;
+    weather.update(st, hub, millis());
+  }
+  assert(st.outdoorTemp == 5);
+  for (int i = 0; i < 4; ++i) outdoor(20);
+  assert(st.outdoorTemp == 5);
+  outdoor(20);
+  assert(st.outdoorTemp > 5 && st.outdoorTemp < 20);
+  st.haOutdoorTemp = -3;
+  g_nowUs += (OUTDOOR_SENSOR_LOST_MS + 1) * 1000UL;
+  weather.update(st, hub, millis());
+  assert(st.outdoorSource == 2 && st.outdoorTemp == -3);
+  puts("Weather: distinct measurements, jump filter and HA fallback passed");
   puts("Monoblock: tank cutoff, restart delay, floor limits and unassigned slots passed");
 }

@@ -21,6 +21,16 @@ struct SystemState {
   uint8_t  systemMode                 = SYS_MODE_HOME;
   bool     diagnosticsEnabled         = true;
   uint8_t  boilerMode                 = BOILER_MODE_NORMAL;
+
+  // The HA echo and settings store must keep the user's choices.
+  uint8_t effectiveBoilerMode() const {
+    if (sterilizationActive) return BOILER_MODE_STERILIZE;
+    if (systemMode == SYS_MODE_VACATION ||
+        (systemMode == SYS_MODE_AWAY && boilerMode != BOILER_MODE_STERILIZE))
+      return BOILER_MODE_ECO;
+    return boilerMode;
+  }
+
   unsigned long lastSterilizationMs   = 0;
   bool     sterilizationActive        = false;
   unsigned long sterilizationStartMs  = 0;

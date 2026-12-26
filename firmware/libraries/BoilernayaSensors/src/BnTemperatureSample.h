@@ -33,6 +33,8 @@ public:
             ? SampleState::Recovering : SampleState::Valid;
     }
 
+    uint32_t token() const { return _token; }
+
     float temperature(uint32_t now) const {
         return state(now) == SampleState::Valid ? _value : NAN;
     }

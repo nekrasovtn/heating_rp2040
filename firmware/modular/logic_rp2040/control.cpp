@@ -281,18 +281,10 @@ void SystemModeController::update(SystemState& state, unsigned long nowMs) {
 
     case SYS_MODE_AWAY:
       setback = AWAY_SETBACK_C;
-      if (state.boilerMode != BOILER_MODE_STERILIZE) {
-        state.boilerMode = BOILER_MODE_ECO;
-      }
       break;
 
     case SYS_MODE_VACATION:
       setback = VACATION_SETBACK_C;
-      state.recircMode = RECIRC_MODE_OFF;
-
-      // v6.3: стерилизация теперь ведётся SterilizationController по расписанию
-      // в ЛЮБОМ режиме (раньше она была только здесь и не работала в режиме "Дом").
-      state.boilerMode = BOILER_MODE_ECO;
       break;
 
     case SYS_MODE_SUMMER:
@@ -332,7 +324,7 @@ void BoilerController::update(SystemState& state, const SensorHub& sensors, floa
 
   float sp, hyst;
   // v6.3: идущая по расписанию/кнопке стерилизация важнее выбранного режима
-  const uint8_t effMode = state.sterilizationActive ? BOILER_MODE_STERILIZE : state.boilerMode;
+  const uint8_t effMode = state.effectiveBoilerMode();
   switch (effMode) {
     case BOILER_MODE_STERILIZE:
       sp   = BOILER_STERILIZE_TEMP_C;
@@ -596,7 +588,7 @@ void PumpController::update(SystemState& state, bool anyTrustedZoneOpen, unsigne
 void RecircScheduler::begin() { _cycleStartMs = millis(); }
 
 void RecircScheduler::update(SystemState& state, int currentMinuteOfDay, unsigned long nowMs) {
-  if (state.recircMode == RECIRC_MODE_OFF) {
+  if (state.systemMode == SYS_MODE_VACATION || state.recircMode == RECIRC_MODE_OFF) {
     state.pumpRecircOn = false;
     return;
   }

@@ -22,13 +22,14 @@ public:
   bool update(bool permitHeat, unsigned long nowMs);
   bool offConfirmed() const { return _sent && !_sentVal; }
   bool  linkOk() const { return _ok; }
-  void  disable() { _ok = false; _sent = false; _flame = false; _temp = _set = NAN; }   // v7.2: котёл без модуля OpenTherm
-  bool  flame() const { return _flame; }
+  void  disable() { _ok = false; _sent = false; _flame = _flameValid = false; _temp = _set = NAN; }   // v7.2: котёл без модуля OpenTherm
+  bool  flameKnown() const { return _ok && _flameValid && uint32_t(millis() - _lastReadMs) < 10000UL; }
+  bool  flame() const { return flameKnown() && _flame; }
   float boilerTemp() const { return _temp; }
   float boilerSetpoint() const { return _set; }
 private:
   HeatingBus& _mb;
-  bool _sent = false, _sentVal = false, _ok = false, _flame = false;
+  bool _sent = false, _sentVal = false, _ok = false, _flame = false, _flameValid = false;
   uint8_t _fails = 0;
   float _temp = NAN, _set = NAN;
   unsigned long _lastSendMs = 0, _lastReadMs = 0;

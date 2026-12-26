@@ -85,7 +85,7 @@ void EnergyMeter::begin() {
   _haveResetBaseline = false;
 }
 
-void EnergyMeter::update(bool boilerDemandOn, uint8_t valve3wPosition, float powerKw, unsigned long nowMs) {
+void EnergyMeter::update(bool heating, uint8_t valve3wPosition, float powerKw, unsigned long nowMs) {
   if (!_haveLastUpdate) {
     // Первый вызов после старта - только фиксируем точку отсчёта, ещё
     // не с чем считать dt (иначе получим огромный ложный интервал от 0).
@@ -94,10 +94,11 @@ void EnergyMeter::update(bool boilerDemandOn, uint8_t valve3wPosition, float pow
     return;
   }
 
-  unsigned long dtMs = nowMs - _lastUpdateMs;
+  uint32_t dtMs = uint32_t(nowMs - _lastUpdateMs);
   _lastUpdateMs = nowMs;
 
-  if (boilerDemandOn && dtMs > 0) {
+  // Длительный разрыв наблюдения нельзя целиком приписать последнему состоянию.
+  if (heating && dtMs > 0 && dtMs < 60000UL && isfinite(powerKw) && powerKw > 0) {
     double dtHours = dtMs / 3600000.0;
     double addKwh  = (double)powerKw * dtHours;
     if (valve3wPosition == 0) {

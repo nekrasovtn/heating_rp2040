@@ -62,7 +62,7 @@ void SterilizationController::start(SystemState& st, unsigned long nowMs) {
   st.sterilizationActive = true;
   st.sterilizationStartMs = nowMs;
   st.sterPhase = STERIL_HEATING;
-  _phaseStartMs = nowMs; _holdMin = 0; _lastTickMs = nowMs;
+  _phaseStartMs = nowMs; _holdStartMs = nowMs; _lastTickMs = nowMs;
   st.sterHoldMin = 0;
   if (st.dayNumber != 0xFFFF) _attemptDay = st.dayNumber;
   Serial.println(F("[Steril] старт стерилизации"));
@@ -81,6 +81,7 @@ void SterilizationController::finish(SystemState& st, uint8_t result, unsigned l
 }
 
 void SterilizationController::update(SystemState& st, unsigned long nowMs) {
+  bool cancelled = false;
   // --- кнопки: счётчики нажатий, первое значение после синхронизации - точка отсчёта ---
   if (!(st.espSynced && st.sterCmdValid)) _haveBase = false;      // ESP перезагрузился - счётчики начнутся заново
   else {
@@ -90,18 +91,19 @@ void SterilizationController::update(SystemState& st, unsigned long nowMs) {
       uint16_t dc = (uint16_t)(st.sterCancelCtr - _cancelBase);
       if (dc != 0) {
         _cancelBase = st.sterCancelCtr;
-        if (dc < 100 && st.sterilizationActive) finish(st, STERIL_RES_CANCELLED, nowMs);
+        cancelled = dc < 100;
+        if (cancelled && st.sterilizationActive) finish(st, STERIL_RES_CANCELLED, nowMs);
       }
       uint16_t df = (uint16_t)(st.sterForceCtr - _forceBase);
       if (df != 0) {
         _forceBase = st.sterForceCtr;
-        if (df < 100 && !st.sterilizationActive) start(st, nowMs);
+        if (!cancelled && df < 100 && !st.sterilizationActive) start(st, nowMs);
       }
     }
   }
 
   // --- автозапуск по расписанию (проверяем раз в 20 с) ---
-  if (!st.sterilizationActive && st.sterEnabled && st.dayNumber != 0xFFFF && st.currentMinuteOfDay >= 0 &&
+  if (!cancelled && !st.sterilizationActive && st.sterEnabled && st.dayNumber != 0xFFFF && st.currentMinuteOfDay >= 0 &&
       nowMs - _lastDueCheckMs >= 20000UL) {
     _lastDueCheckMs = nowMs;
     uint16_t today = st.dayNumber;
@@ -119,21 +121,24 @@ void SterilizationController::update(SystemState& st, unsigned long nowMs) {
     if (timeOk && !doneToday && (dow == st.sterDow || overdue)) start(st, nowMs);
   }
 
-  // Invalid water temperature cannot count towards sanitation, even on the last tick.
-  if (st.sterilizationActive && !isfinite(st.boilerTemp)) {
-    finish(st, STERIL_RES_FAILED, nowMs);
-  } else if (st.sterilizationActive) {
-    float dtMin = (nowMs - _lastTickMs) / 60000.0f; _lastTickMs = nowMs;
-    if (dtMin < 0 || dtMin > 5) dtMin = 0;
-    float t = st.boilerTemp;
-    bool hot = !isnan(t) && t >= BOILER_STERILIZE_MIN_HOLD_C;
-    if (hot) {
-      if (st.sterPhase == STERIL_HEATING) st.sterPhase = STERIL_HOLDING;
-      _holdMin += dtMin;
+  // Только непрерывная выдержка. Первый горячий замер открывает интервал,
+  // время до него не засчитывается. Пауза длиннее срока выборки рвёт интервал.
+  if (st.sterilizationActive) {
+    const uint32_t elapsed = uint32_t(nowMs - _phaseStartMs);
+    const bool gap = uint32_t(nowMs - _lastTickMs) >= BnTemperatureSample::maxAgeMs;
+    _lastTickMs = nowMs;
+    if (!isfinite(st.boilerTemp) || elapsed >= BOILER_STERILIZE_TIMEOUT_MIN * 60000UL) {
+      st.sterHoldMin = 0;
+      finish(st, STERIL_RES_FAILED, nowMs);
+    } else if (st.boilerTemp < BOILER_STERILIZE_MIN_HOLD_C) {
+      st.sterPhase = STERIL_HEATING;
+      st.sterHoldMin = 0;
+    } else {
+      if (st.sterPhase != STERIL_HOLDING || gap) _holdStartMs = nowMs;
+      st.sterPhase = STERIL_HOLDING;
+      st.sterHoldMin = uint32_t(nowMs - _holdStartMs) / 60000UL;
+      if (st.sterHoldMin >= BOILER_STERILIZE_HOLD_MIN) finish(st, STERIL_RES_OK, nowMs);
     }
-    st.sterHoldMin = (uint16_t)constrain(lround(_holdMin), 0L, 65535L);
-    if (_holdMin >= BOILER_STERILIZE_HOLD_MIN) finish(st, STERIL_RES_OK, nowMs);
-    else if (nowMs - _phaseStartMs >= (unsigned long)BOILER_STERILIZE_TIMEOUT_MIN * 60000UL) finish(st, STERIL_RES_FAILED, nowMs);
   }
 
   // --- сохранение: настройки после "тишины", итог - сразу (см. finish) ---

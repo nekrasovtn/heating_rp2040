@@ -65,7 +65,7 @@ float BoilerCfg::update(const SystemState& st, const OtLink& ot, float electricK
     // удержала реле выключенным, энергия не начисляется.
     _on = st.boilerDemandApplied;
     _kw = _on ? electricKw : 0.0f;
-  } else if (_s.method == 1 && otData) {           // газ по OpenTherm: только пока горит пламя
+  } else if (_s.method == 1 && _s.ctrl == 1) {           // газ по OpenTherm: только пока горит пламя
     _on = flame;
     if (flame) {
       float t = ot.boilerTemp(), sp = ot.boilerSetpoint();
@@ -74,19 +74,23 @@ float BoilerCfg::update(const SystemState& st, const OtLink& ot, float electricK
            : fminf(1.0f, fmaxf(0.0f, (sp - t) / BOIL_MOD_BAND_K));
       _kw = (pmin + (pmax - pmin) * _mod) * k;
     } else _kw = 0.0f;
-  } else {                                         // газ косвенно (или нет связи с OpenTherm)
+  } else {                                         // косвенный профиль, только подтверждённый выход
     _on = st.boilerDemandApplied;
     _kw = _on ? pmax * (_s.load / 100.0f) * k : 0.0f;
   }
 
   // наработка горелки (по пламени OpenTherm, без модуля - по запросу тепла)
   // интервал с прошлого шага относим к тому, что было на прошлом шаге (горелка, клапан)
-  bool burning = otData ? flame : st.boilerDemandOn;
-  if (_lastMs && _prevFlame) {
-    double dt = (nowMs - _lastMs) / 1000.0;
+  // При потере OT не выдавать логический запрос за работающую горелку.
+  const bool known = !otEnabled() || ot.flameKnown();
+  const bool burning = otEnabled() ? flame : st.boilerDemandApplied;
+  if (_prevKnown && _prevFlame) {
+    double dt = uint32_t(nowMs - _lastMs) / 1000.0;
     if (dt > 0 && dt < 60) { if (_prevValve == 1) _secDhw += dt; else if (_prevValve == 0) _secHeat += dt; }
   }
-  if (burning && !_prevFlame) _starts++;
+  // Возврат телеметрии сам по себе не подтверждает новый розжиг.
+  if (known && _prevKnown && burning && !_prevFlame) _starts++;
+  _prevKnown = known;
   _prevFlame = burning;
   _prevValve = st.valve3wPosition;
   _lastMs = nowMs;

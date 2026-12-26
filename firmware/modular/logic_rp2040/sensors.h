@@ -66,6 +66,7 @@ public:
     float getTemp(int8_t idx) const;   // NAN если idx<0 или датчик не отвечает
     bool  isSensorOk(int8_t idx) const;
     SampleState sampleState(int8_t idx) const;
+    uint32_t outdoorSampleToken() const { return _samples[OUTDOOR_SENSOR_IDX].token(); }
     bool isAssigned(int8_t idx) const {
         return idx >= 0 && idx < SENSOR_COUNT && !isEmptyAddr(_addr[idx]);
     }
