@@ -13,6 +13,8 @@
 //    0x0000..0x001F  температура датчика i, °C x100 (0x7FFF = нет ответа)
 //    0x0040          сколько датчиков найдено
 //    0x0041          версия таблицы ROM и линий (сравнивать на равенство)
+//    0x0042          номер выборки (нечётный = запись не завершена)
+//    0x0043          возраст от запроса, мс (0xFFFF = нет свежих данных)
 //    0x0080..0x009F  номер линии датчика i (0..3)
 //    0x0100..0x017F  адрес (ROM) датчика i: 4 регистра, старший байт первым
 //  Служебные настройки (holding 0xFD00): 0 счётчик, 1 адрес на шине,
@@ -202,12 +204,14 @@ void loop1() {
     for (uint8_t l = 0; l < MAX_LINES; l++) if (ds[l]) ds[l]->requestTemperatures();
     converting = true; convAt = millis();
   } else if (now - convAt >= 800) {                           // 12 бит - 750 мс
+    int16_t values[MAX_DEV];
     for (uint8_t i = 0; i < g_count; i++) {
       uint8_t a[8]; for (uint8_t b = 0; b < 8; b++) a[b] = g_rom[i][b];
       uint8_t l = g_line[i];
       float t = ds[l] ? ds[l]->getTempC(a) : DEVICE_DISCONNECTED_C;
-      g_temp[i] = (!isfinite(t) || t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f || t == 85.0f) ? (int16_t)0x7FFF : (int16_t)lroundf(t * 100.0f);
+      values[i] = (!isfinite(t) || t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f || t == 85.0f) ? (int16_t)0x7FFF : (int16_t)lroundf(t * 100.0f);
     }
+    publishConversion(values, convAt);
     converting = false;
   }
   static unsigned long lastOled = 0;

@@ -19,6 +19,7 @@
 #include "thermostats.h"
 #include "legacy_screen.h"
 #include "control.h"
+#include "diagnostic_window.h"
 #include "sterilize.h"
 #include "climate.h"
 #include "../../firmware/modular/temps_rp2040/temps_regs.h"
@@ -47,7 +48,27 @@ static int fails = 0;
 static HardwareSerial masterPort, tempsPort, otherPort;
 static BnSlave temps, other;
 static BnSlave* tempsActive = &temps;
-static TempRegs tempRegs;
+static bool freezeTemps = false, oldProtocol = false;
+static void completeConversion() {
+  int16_t readings[MAX_DEV];
+  for (int i = 0; i < g_count; ++i) readings[i] = g_temp[i].load();
+  publishConversion(readings, millis() - 800);
+}
+struct SimTempRegs : TempRegs {
+  bool changeDuringRead = false;
+  bool readInput(uint16_t a, uint16_t& v) override {
+    if (oldProtocol && (a == 0x42 || a == 0x43)) return false;
+    if (!freezeTemps && a == 0x40 && uint32_t(millis() - g_sampleAt.load()) >= 1800)
+      completeConversion();
+    if (changeDuringRead && a == 3) {
+      changeDuringRead = false;
+      g_temp[2] = 4700;
+      completeConversion();
+    }
+    return TempRegs::readInput(a, v);
+  }
+};
+static SimTempRegs tempRegs;
 static bool tempsOnline = true;
 // плата реле с катушками (адрес 1) и ESP-шлюз (адрес 16) с регистрами-«почтовым ящиком»
 struct RelayRegs : BnRegs { bool c[16] = {}; bool di[16] = {}; int writes = 0;
@@ -127,7 +148,7 @@ void g_pumpSlaves() { if (tempsOnline) tempsActive->poll(); else tempsPort.rx.cl
 
 static void setDevices(std::vector<std::vector<uint8_t>> roms, std::vector<float> t) {
   for (size_t i = 0; i < roms.size(); i++) { for (int b = 0; b < 8; b++) g_rom[i][b] = roms[i][b]; g_temp[i] = (int16_t)lroundf(t[i] * 100); g_line[i] = 0; }
-  g_count = roms.size(); g_gen = g_gen + 1;
+  g_count = roms.size(); g_gen = g_gen + 1; completeConversion();
 }
 static std::vector<uint8_t> rom(uint8_t a, uint8_t b) {   // DS18B20 с правильной CRC
   uint8_t r[8] = {0x28, a, b, 0x11, 0x22, 0x33, 0x44, 0};
@@ -198,8 +219,48 @@ int main() {
     hub2.readAll();
     CHECK(g_gen != gen + 1 && g_temp[2] == 0x7FFF && isnan(hub2.getTemp(9)), "line change invalidates old reading");
     setDevices({D, A, B, C}, {30.0f, 21.5f, 46.0f, -7.0f});
-    for (int i = 0; i < 3; ++i) { hub2.readAll(); hub2.discoveryStep(millis()); }
+    for (int i = 0; i < 3; ++i) { g_nowUs += 2000000; hub2.readAll(); hub2.discoveryStep(millis()); }
   }
+  {
+    oldProtocol = true;
+    SensorHub older; older.attach(&mb); older.begin();
+    for (int i = 0; i < 4; ++i) { g_nowUs += 2000000; older.readAll(); older.discoveryStep(millis()); }
+    CHECK(older.getTemp(9) == 46, "previous ROM module without sample clock still works");
+    oldProtocol = false;
+    hub2.readAll();
+    CHECK(hub2.sampleState(9) == SampleState::Recovering, "long local pause needs a second sample");
+    g_nowUs += 1000000;
+    completeConversion();
+    freezeTemps = true;
+    hub2.readAll();
+    g_nowUs += 2000000;
+    hub2.readAll();
+    CHECK(hub2.getTemp(9) == 46, "unchanged fresh sample remains usable");
+    g_nowUs += 4000000;
+    CHECK(hub2.sampleState(9) == SampleState::Expired, "local expiry without any poll");
+    hub2.readAll();
+    CHECK(hub2.moduleOk(0) && hub2.sampleState(9) == SampleState::Expired &&
+          isnan(hub2.getTemp(9)), "responding module cannot renew frozen conversion");
+    uint16_t stale = 0;
+    CHECK(mb.readInputRegisters(144, 2, &stale, 1) == 0 && stale == 0x7FFF,
+          "old masters also receive invalid value on stalled conversion");
+    completeConversion();
+    hub2.readAll();
+    hub2.readAll();
+    CHECK(hub2.sampleState(9) == SampleState::Recovering, "duplicate response cannot confirm recovery");
+    g_nowUs += 1000000;
+    completeConversion();
+    hub2.readAll();
+    CHECK(hub2.getTemp(9) == 46, "two different conversions at the same temperature restore the slot");
+    tempRegs.changeDuringRead = true;
+    hub2.readAll();
+    CHECK(hub2.getTemp(9) == 47, "conversion changed mid-frame, master read the whole batch again");
+    g_temp[2] = 4600;
+    completeConversion();
+    hub2.readAll();
+    freezeTemps = false;
+  }
+  checkDiagnosticWindow();
   SystemState tank{};
   tank.diagnosticsEnabled = true;
   tank.boilerSetpoint = 55;

@@ -92,6 +92,11 @@ Input registers `0xFF00…0xFF07`: `0x424E` («BN»), тип модуля, ве�
 Прошивки модулей для Arduino IDE: папку `firmware/modular/lib/BnModule` скопировать в
 `Документы/Arduino/libraries`. Для OTA логики 7.8 выбран профиль Waveshare RP2040 Zero, для модулей температур 1.1.1 и OpenTherm 1.0.2 — Raspberry Pi Pico. На всех трёх платах Flash Size «2MB (Sketch: 1.5MB, FS: 512KB)».
 
+Для сборки текущих исходников developer добавьте каталог `firmware/libraries` через
+`arduino-cli compile --libraries firmware/libraries` либо установите обе библиотеки
+`BoilernayaRs485` и `BoilernayaSensors` в Arduino IDE. Для модульной системы также
+нужен каталог `firmware/modular/lib` с библиотекой `BnModule`.
+
 ## Проверка без железа
 `sh tests/modular/run.sh` — настоящий код логики и модулей обменивается пакетами Modbus по имитации
 шины: паспорт, датчики, назначение, пропадание модуля, прошивка по шине (целая, битая, отмена).

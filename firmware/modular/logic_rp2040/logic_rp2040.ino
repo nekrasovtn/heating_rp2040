@@ -282,8 +282,6 @@ void loop() {
   }
   if (sensorsPending && sensors.conversionReady()) {
     sensors.readAll();
-    state.supplyTemp = sensors.getTemp(SUPPLY_SENSOR_IDX);
-    state.returnTemp  = sensors.getTemp(RETURN_SENSOR_IDX);
     sensorsPending = false;
     // НОВОЕ: один неблокирующий шаг поиска новых датчиков на шине (между
     // чтением и следующим запросом конвертации, чтобы не мешать ей).
@@ -319,6 +317,8 @@ void loop() {
   float dtSec = (now - lastControlMs) / 1000.0f;
   if (dtSec > 0) {
     sysModeCtrl.update(state, now);
+    state.supplyTemp = sensors.getTemp(SUPPLY_SENSOR_IDX);
+    state.returnTemp  = sensors.getTemp(RETURN_SENSOR_IDX);
     state.boilerTemp = sensors.getTemp(BOILER_SENSOR_IDX);  // current sample before counting hot minutes
     sterilCtrl.update(state, now);     // v6.3: до климата и бойлера
     // v6: уличная температура, индекс солнца, теплопотери, сохранение обучения

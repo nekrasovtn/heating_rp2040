@@ -3,6 +3,7 @@
 #include "Arduino.h"
 #include "LittleFS.h"
 #include "control.h"
+#include "diagnostic_window.h"
 #include "climate.h"
 #include "hw_config.h"
 #include "sterilize.h"
@@ -15,6 +16,18 @@ LittleFSClass LittleFS;
 void g_pumpSlaves() {}
 
 int main() {
+  BnTemperatureSample wrap;
+  wrap.accept(20, 1, UINT32_MAX-900, UINT32_MAX-100);
+  assert(wrap.temperature(10) == 20);
+  wrap.accept(20, 1, 2000, 2000);
+  assert(wrap.state(5100) == SampleState::Expired);
+  wrap.accept(20, 2, 5100, 5100);
+  assert(wrap.state(5100) == SampleState::Recovering);
+  wrap.accept(20, 2, 5200, 5200);
+  assert(isnan(wrap.temperature(5200)));
+  wrap.accept(20, 3, 6000, 6000);
+  assert(wrap.temperature(6000) == 20);
+  checkDiagnosticWindow();
   HW.begin();
   SensorHub hub;
   hub.begin();
@@ -31,8 +44,13 @@ int main() {
   BoilerDemandController demand;
   tank.begin();
   demand.begin();
-  auto tick = [&]() {
+  auto measure = [&]() {
+    hub.requestConversion();
+    g_nowUs += 800000;
     hub.readAll();
+  };
+  auto tick = [&]() {
+    measure();
     tank.update(st, hub, 0.1f);
     demand.update(st, false, millis());
   };
@@ -48,6 +66,10 @@ int main() {
   tick();
   assert(!st.boilerHeating);  // respect minimum off time after a fault
   g_nowUs += 181000000;
+  tick();
+  assert(!st.boilerHeating && hub.sampleState(BOILER_SENSOR_IDX) == SampleState::Recovering);
+  hub.readAll();  // second read of the same conversion
+  assert(!hub.isSensorOk(BOILER_SENSOR_IDX));
   tick();
   assert(st.boilerHeating && st.boilerDemandOn);
   assert(!(st.faultBits & FAULT_BIT_BOILER_SENSOR));
@@ -67,11 +89,12 @@ int main() {
   st.zoneEffectiveSetpoint[0] = 23;
   st.zoneFollowDutyPct = 100;
   auto update = [&]() {
-    hub.readAll();
+    measure();
     zone.update(st, hub, 0, 1.0f, climate);
   };
   put(0, 15);
   put(8, 34);
+  update();
   update();
   assert(st.zoneFloorLimited[0] && !st.zoneValveOn[0]);
   put(8, DEVICE_DISCONNECTED_C);
@@ -83,7 +106,19 @@ int main() {
   put(0, 19);
   put(8, 26);
   update();
+  assert(st.zoneSensorBlocked[0]);
+  update();
   assert(!st.zoneSensorBlocked[0] && !st.zoneFloorLimited[0] && st.zoneControlTemp[0] == 19);
+  st.heatingEnabled = false;
+  put(0, 20);
+  update();
+  assert(st.zoneControlTemp[0] == 20 && !st.zoneValveOn[0]);
+  st.heatingEnabled = true;
+  hub.requestConversion();
+  g_nowUs += 6000000;
+  hub.readAll();
+  assert(hub.sampleState(0) == SampleState::Expired && isnan(hub.getTemp(0)));
+  assert(hub.sampleState(-1) == SampleState::Unassigned);
   cfg.airSensorIdx = 2;
   cfg.floorSensorIdx = 1;
   zone.begin(cfg);

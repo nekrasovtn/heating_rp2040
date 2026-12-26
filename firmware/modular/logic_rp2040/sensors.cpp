@@ -107,8 +107,7 @@ void SensorHub::printAddr(const uint8_t* a) {
 }
 
 void SensorHub::resetSlotCache(uint8_t slot) {
-    _cache[slot] = NAN;
-    _ok[slot] = false;
+    _samples[slot] = {};
 }
 
 // ---------------------------------------------------------------------
@@ -197,8 +196,7 @@ void SensorHub::setModules(const uint8_t* addrs, uint8_t n) {
 
 void SensorHub::begin() {
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        _cache[i] = NAN;
-        _ok[i] = false;
+        resetSlotCache(i);
         memcpy(_addr[i], SENSOR_ADDRESSES[i], 8);    // заводское зерно
     }
     for (int j = 0; j < SENSOR_MAX_NEW; j++) _newTemp[j] = NAN;
@@ -247,13 +245,28 @@ static int16_t legacyDecode(uint16_t v) {
 
 bool SensorHub::readModule(Mod& m) {
     if (!_mb || !m.addr) return false;
-    uint16_t hdr[2];
-    uint8_t e = _mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr, 2);
+    uint16_t hdr[4] = {};
+    const uint32_t started = millis();
+    const bool probe = !m.probed || uint32_t(started - m.probeAt) >= 60000;
+    uint8_t words = (m.timed || probe) ? 4 : 2;
+    uint8_t e = _mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr, words);
+    // Только явный ответ 02 при пробе означает старую карту. Не понижать
+    // профиль на тайм-ауте или после подтверждения расширенного протокола.
+    if (words == 4 && !m.timed && e == 9 && _mb->getExceptionResponse() == 2) {
+        words = 2;
+        e = _mb->readInputRegisters(m.addr, TM_REG_COUNT, hdr, words);
+    }
+    if (probe && (!e || (e == 9 && _mb->getExceptionResponse() == 2))) {
+        m.probed = true;
+        m.probeAt = started;
+    }
+    if (e == 0 && words == 4) m.timed = true;
+    if (m.timed && e) return false;
     if (e == 0 && m.legacy) {                                       // v7.3: модуль перепрошили новой прошивкой
         m.legacy = false; m.needRom = true; m.gen = 0xFFFF; m.count = 0;
         Serial.printf("[SENS] модуль %u: новая прошивка - читаю адреса датчиков\n", m.addr);
     }
-    if (e == 9 || (m.legacy && e != 0)) {                           // нет регистра 0x40 - прежняя прошивка
+    if (e == 9 && _mb->getExceptionResponse() == 2) {                           // нет регистра 0x40 - прежняя прошивка
         uint16_t t[LEGACY_TEMPS_CHANNELS];
         if (_mb->readInputRegisters(m.addr, 0, t, LEGACY_TEMPS_CHANNELS) != 0) return false;
         if (!m.legacy || m.count != LEGACY_TEMPS_CHANNELS) {
@@ -261,6 +274,9 @@ bool SensorHub::readModule(Mod& m) {
             for (uint8_t i = 0; i < LEGACY_TEMPS_CHANNELS; i++) legacyRom(m.addr, i, m.rom[i]);
             rebuildFound();
         }
+        m.sampledAt = started;
+        m.token = started;
+        m.expired = false;
         for (uint8_t i = 0; i < LEGACY_TEMPS_CHANNELS; i++) m.temp[i] = legacyDecode(t[i]);
         return true;
     }
@@ -281,12 +297,24 @@ bool SensorHub::readModule(Mod& m) {
     }
     if (n == 0) return true;
     uint16_t t[TEMPS_MODULE_DEV_MAX];
-    if (_mb->readInputRegisters(m.addr, TM_REG_TEMP, t, n) != 0) return false;
-    uint16_t after[2];
-    if (_mb->readInputRegisters(m.addr, TM_REG_COUNT, after, 2) != 0 ||
-        after[0] != hdr[0] || after[1] != hdr[1]) return false;
-    for (uint8_t i = 0; i < n; i++) m.temp[i] = (int16_t)t[i];
-    return true;
+    for (uint8_t attempt = 0; attempt < 2; ++attempt) {
+        if (_mb->readInputRegisters(m.addr, TM_REG_TEMP, t, n) != 0) return false;
+        uint16_t after[4] = {};
+        const uint32_t checkAt = millis();
+        if (_mb->readInputRegisters(m.addr, TM_REG_COUNT, after, words) != 0 ||
+            after[0] != hdr[0] || after[1] != hdr[1]) return false;
+        // При смене выборки посреди кадра один раз перечитываем её целиком.
+        if (m.timed && hdr[2] != after[2]) {
+            hdr[2] = after[2];
+            continue;
+        }
+        m.expired = m.timed && ((after[2] & 1U) || after[3] >= BnTemperatureSample::maxAgeMs);
+        m.sampledAt = m.timed ? checkAt - after[3] : started;
+        m.token = m.timed ? (uint32_t(m.addr) << 16) | after[2] : started;
+        for (uint8_t i = 0; i < n; i++) m.temp[i] = m.expired ? 0x7FFF : (int16_t)t[i];
+        return true;
+    }
+    return false;
 }
 
 bool SensorHub::readRoms(Mod& m) {
@@ -335,12 +363,13 @@ bool SensorHub::migrateLegacy(const Mod& m) {
     return changed;
 }
 
-bool SensorHub::lookup(const uint8_t* a, float& t) const {
+bool SensorHub::lookup(const uint8_t* a, float& t, const Mod** source) const {
     for (uint8_t k = 0; k < _modCount; k++) {
         const Mod& m = _mod[k];
         if (!m.ok || m.fails || m.needRom) continue;
         for (uint8_t i = 0; i < m.count; i++) {
             if (memcmp(m.rom[i], a, 8) != 0) continue;
+            if (source) *source = &m;
             if (m.temp[i] == (int16_t)0x7FFF) return false;
             t = m.temp[i] / 100.0f;
             return true;
@@ -356,10 +385,13 @@ void SensorHub::readAll() {
         else if (++m.fails >= 3) { m.ok = false; m.fails = 3; }      // 3 промаха подряд (~6 с) - модуль молчит
     }
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        if (isEmptyAddr(_addr[i])) { _ok[i] = false; _cache[i] = NAN; continue; }
+        if (isEmptyAddr(_addr[i])) { resetSlotCache(i); continue; }
         float t;
-        if (lookup(_addr[i], t) && t >= -55.0f && t <= 125.0f) { _cache[i] = t; _ok[i] = true; }
-        else _ok[i] = false;
+        const Mod* src = nullptr;
+        if (lookup(_addr[i], t, &src) && t >= -55.0f && t <= 125.0f)
+            _samples[i].accept(t, src->token, src->sampledAt, millis());
+        else
+            _samples[i].reject(src && src->expired ? SampleState::Expired : SampleState::Invalid);
     }
     for (uint8_t j = 0; j < _newCount; j++) {
         float t;
@@ -368,12 +400,15 @@ void SensorHub::readAll() {
 }
 
 float SensorHub::getTemp(int8_t idx) const {
-    return isSensorOk(idx) ? _cache[idx] : NAN;
+    return isAssigned(idx) ? _samples[idx].temperature(millis()) : NAN;
+}
+
+SampleState SensorHub::sampleState(int8_t idx) const {
+    return isAssigned(idx) ? _samples[idx].state(millis()) : SampleState::Unassigned;
 }
 
 bool SensorHub::isSensorOk(int8_t idx) const {
-    if (idx < 0 || idx >= SENSOR_COUNT) return false;
-    return _ok[idx];
+    return sampleState(idx) == SampleState::Valid;
 }
 
 // ---------------------------------------------------------------------

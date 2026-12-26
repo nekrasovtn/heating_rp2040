@@ -161,19 +161,6 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
     return;
   }
 
-    if (!state.heatingEnabled || state.floorHeatingBlocked) {
-      state.zoneFloorLimited[zoneIdx] = false;
-      state.zoneDutyPct[zoneIdx] = 0;
-    state.zoneValveOn[zoneIdx] = false;
-    _valve = false; _tFilt = NAN;
-    state.zoneNextOnSec[zoneIdx] = 65535;
-    // v6: ВАЖНО - зона не греет, но наблюдать (наклон, обучение) продолжаем,
-    // с пометкой "нагрева нет". Управляющую температуру считаем так же.
-    zc.idle(state, zoneIdx);
-    return;
-  }
-
-  float setpoint = state.zoneEffectiveSetpoint[zoneIdx];
   float controlTemp;
   const bool floorLimitHit = floorOk && floor >= _cfg.floorSafetyMax;
   switch (effMode) {
@@ -194,10 +181,22 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
       }
       break;
   }
-    state.zoneControlTemp[zoneIdx] = controlTemp;
-    // Публикуем срабатывание предела пола: applyZoneInputs (термостаты на
-    // входах платы) не должен переоткрыть закрытый по limit клапан.
-    state.zoneFloorLimited[zoneIdx] = floorLimitHit;
+  state.zoneControlTemp[zoneIdx] = controlTemp;
+
+  // При паузе в нагреве продолжаем обновлять измерение для диагностики и обучения.
+  if (!state.heatingEnabled || state.floorHeatingBlocked) {
+    state.zoneFloorLimited[zoneIdx] = false;
+    state.zoneDutyPct[zoneIdx] = 0;
+    state.zoneValveOn[zoneIdx] = false;
+    _valve = false; _tFilt = NAN;
+    state.zoneNextOnSec[zoneIdx] = 65535;
+    zc.idle(state, zoneIdx);
+    return;
+  }
+
+  float setpoint = state.zoneEffectiveSetpoint[zoneIdx];
+  // Термостат на входе платы не должен переоткрыть клапан при перегреве пола.
+  state.zoneFloorLimited[zoneIdx] = floorLimitHit;
 
   // v6: упреждение. predTemp - температура, "какой она станет через
   // lookahead минут" (по измеренной скорости роста и по обученной модели
@@ -707,8 +706,8 @@ void Diagnostics::update(SystemState& state, unsigned long nowMs) {
   }
 
   for (uint8_t i = 0; i < ZONE_COUNT; i++) {
-    float ctrlTemp = (ZONES[i].mode == ZONE_MODE_FLOOR)
-                     ? state.zoneFloorTemp[i] : state.zoneAirTemp[i];
+    // Сравниваем ту же температуру, что и регулятор, включая смешанный режим.
+    const float ctrlTemp = state.zoneControlTemp[i];
     uint32_t bit = FAULT_BIT_ZONE_BASE << i;
 
     if (!state.zoneValveOn[i] || isnan(ctrlTemp)) {
@@ -716,7 +715,9 @@ void Diagnostics::update(SystemState& state, unsigned long nowMs) {
       if (!state.zoneValveOn[i]) state.faultBits &= ~bit;
       continue;
     }
-    if (!_zoneTrack[i].tracking) {
+    if (!_zoneTrack[i].tracking || _zoneTrack[i].mode != state.zoneEffectiveMode[i]) {
+      _zoneTrack[i].mode = state.zoneEffectiveMode[i];
+      state.faultBits &= ~bit;
       _zoneTrack[i].tracking = true;
       _zoneTrack[i].startMs  = nowMs;
       _zoneTrack[i].startTemp = ctrlTemp;

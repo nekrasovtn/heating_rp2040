@@ -76,8 +76,7 @@ void SensorHub::printAddr(const uint8_t* a) {
 }
 
 void SensorHub::resetSlotCache(uint8_t slot) {
-    _cache[slot] = NAN;
-    _ok[slot] = false;
+    _samples[slot] = {};
 }
 
 // ---------------------------------------------------------------------
@@ -153,8 +152,7 @@ void SensorHub::begin() {
     _sensors.begin();
     _sensors.setWaitForConversion(false);   // неблокирующий режим - критично для RP2040 real-time цикла
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        _cache[i] = NAN;
-        _ok[i] = false;
+        resetSlotCache(i);
         memcpy(_addr[i], SENSOR_ADDRESSES[i], 8);    // заводское зерно
     }
     for (int j = 0; j < SENSOR_MAX_NEW; j++) _newTemp[j] = NAN;
@@ -184,25 +182,28 @@ void SensorHub::begin() {
 void SensorHub::requestConversion() {
     _sensors.requestTemperatures();
     _requestedAt = millis();
+    _pending = true;
 }
 
 bool SensorHub::conversionReady() {
     // 12-bit разрешение DS18B20 требует ~750мс, берём с запасом
-    return millis() - _requestedAt >= 800;
+    return _pending && uint32_t(millis() - _requestedAt) >= 800;
 }
 
 void SensorHub::readAll() {
+    if (!conversionReady()) return;
+    _pending = false;
+    const uint32_t at = _requestedAt;
     for (int i = 0; i < SENSOR_COUNT; i++) {
         // "пустой" адрес (все нули) = датчик не настроен - пропускаем молча
-        if (isEmptyAddr(_addr[i])) { _ok[i] = false; _cache[i] = NAN; continue; }
+        if (isEmptyAddr(_addr[i])) { resetSlotCache(i); continue; }
 
         float t = _sensors.getTempC(_addr[i]);
         if (!isfinite(t) || t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f) {
-            _ok[i] = false;
+            _samples[i].reject();
             // getTemp() выдаёт NAN до нового корректного измерения.
         } else {
-            _cache[i] = t;
-            _ok[i] = true;
+            _samples[i].accept(t, at, at, millis());
         }
     }
 
@@ -218,12 +219,15 @@ void SensorHub::readAll() {
 }
 
 float SensorHub::getTemp(int8_t idx) const {
-    return isSensorOk(idx) ? _cache[idx] : NAN;
+    return isAssigned(idx) ? _samples[idx].temperature(millis()) : NAN;
+}
+
+SampleState SensorHub::sampleState(int8_t idx) const {
+    return isAssigned(idx) ? _samples[idx].state(millis()) : SampleState::Unassigned;
 }
 
 bool SensorHub::isSensorOk(int8_t idx) const {
-    if (idx < 0 || idx >= SENSOR_COUNT) return false;
-    return _ok[idx];
+    return sampleState(idx) == SampleState::Valid;
 }
 
 // ---------------------------------------------------------------------

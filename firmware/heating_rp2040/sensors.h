@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <BnTemperatureSample.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include "config.h"
@@ -50,6 +51,7 @@ public:
 
     float getTemp(int8_t idx) const;   // NAN если idx<0 или датчик не отвечает
     bool  isSensorOk(int8_t idx) const;
+    SampleState sampleState(int8_t idx) const;
     bool isAssigned(int8_t idx) const {
         return idx >= 0 && idx < SENSOR_COUNT && !isEmptyAddr(_addr[idx]);
     }
@@ -82,9 +84,9 @@ private:
 
     OneWire _oneWire;   // v6.9: вывод задаётся в begin() (HW.v().owPin, меняется из HA)
     DallasTemperature _sensors{&_oneWire};
-    float _cache[SENSOR_COUNT];
-    bool  _ok[SENSOR_COUNT];
+    BnTemperatureSample _samples[SENSOR_COUNT];
     unsigned long _requestedAt = 0;
+    bool _pending = false;
 
     // --- поиск ---
     bool          _scanActive = false;

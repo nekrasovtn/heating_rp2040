@@ -311,6 +311,7 @@ public:
   void update(SystemState& state, unsigned long nowMs);
 private:
   struct ZoneTrack {
+    uint8_t mode = 0;
     bool tracking = false;
     unsigned long startMs = 0;
     float startTemp = NAN;
