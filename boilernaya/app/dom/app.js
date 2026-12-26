@@ -922,9 +922,31 @@ class DomApplication extends HTMLElement {
       this.refresh();
     }
   }
+  extraSettings(){
+    const item=this.settingsRow;
+    this.showSheet("advanced","Дополнительно",`<div class="more-page more-extra"><section><div>
+      ${item("family","people","Жильцы дома","Персонажи главного экрана")}
+      ${this.h.user.is_admin?item("updates","cycle","Обновление компонентов")+item("app-version","download","Обновление приложения"):""}
+      ${item("licenses","info","О приложении")}${item("logout","back","Выйти из аккаунта")}
+    </div></section></div>`);
+  }
+  phoneSettingsPath(path){
+    // Share visual preferences only. SSID, invitations and credentials stay in Android.
+    const theme=getComputedStyle(this.page);
+    const params=new URLSearchParams({glass:Math.round(clamp(this.ui.glass,0,90)),
+      blur:Math.round(clamp(this.ui.blur,0,36)),motion:this.hasMotion?"on":"off"});
+    for(const name of ["solid","ink"]){
+      const value=theme.getPropertyValue("--"+name).trim();
+      if(/^#[a-f0-9]{6}$/i.test(value))params.set(name,value.slice(1).toLowerCase());
+    }
+    return "./"+path+"?"+params;
+  }
+  settingsRow(id,symbol,title,hint=""){
+    return `<button data-ui="${id}"><i>${icon(symbol)}</i><span>${title}${hint?`<small>${hint}</small>`:""}</span><b aria-hidden="true">›</b></button>`;
+  }
   settings(){
     const user=this.h.user||{}, name=user.name||"Пользователь";
-    const item=(id,symbol,title,hint="")=>`<button data-ui="${id}"><i>${icon(symbol)}</i><span>${title}${hint?`<small>${hint}</small>`:""}</span><b aria-hidden="true">›</b></button>`;
+    const item=this.settingsRow;
     const block=(title,rows)=>`<section><h3>${title}</h3><div>${rows}</div></section>`;
     const connected=!!document.documentElement.dataset.connectHome;
     const mode=document.documentElement.dataset.display||"auto";
@@ -947,10 +969,7 @@ class DomApplication extends HTMLElement {
         <section><h3>Тема приложения</h3><div class="display-options" role="group" aria-label="Цветовая тема">
           ${modes.map(([key,symbol,title])=>`<button data-ui="display" data-mode="${key}" aria-pressed="${mode===key}">${icon(symbol)}${title}</button>`).join("")}</div></section>
         <section class="more-extra"><div>
-          <button data-ui="advanced" aria-expanded="${!!this.moreAdvanced}"><i>${icon("service")}</i><span>Дополнительно<small>Жильцы, приложение и выход</small></span><b>›</b></button>
-          ${this.moreAdvanced?item("family","people","Жильцы дома","Персонажи главного экрана")+
-          (user.is_admin?item("updates","cycle","Обновление компонентов")+item("app-version","download","Обновление приложения"):"")+
-          item("licenses","info","О приложении")+item("logout","back","Выйти из аккаунта"):""}
+          <button data-ui="advanced" aria-haspopup="dialog"><i>${icon("service")}</i><span>Дополнительно<small>Жильцы, приложение и выход</small></span><b>›</b></button>
         </div></section>
       </div>`;
     }
@@ -1499,7 +1518,7 @@ class DomApplication extends HTMLElement {
   get hasMotion(){
     return this.ui.anim!=="off" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
-  dismiss(){
+  dismiss(exit=false){
     if(this.modal==="compose" && this.composer?.busy)return;
     if(this.saving)return;
     if(this.quickLook && this.modal==="facts")return this.appearanceSheet();
@@ -1518,11 +1537,12 @@ class DomApplication extends HTMLElement {
       return this.showSummary();
     }
     const frame=this.sheet.querySelector("iframe[data-updates]");
-    if(this.modal==="service" && this.serviceDesk?.back())return;
+    if(!exit && this.modal==="service" && this.serviceDesk?.back())return;
     const back=frame?.contentDocument?.querySelector("[data-service-back]");
-    if(back){back.click();return;}
+    if(back && !exit){back.click();return;}
     if(frame?.contentDocument?.body?.dataset.updating==="true" &&
        !confirm("Идёт обновление. Если закрыть окно, оставшиеся компоненты не установятся. Закрыть?"))return;
+    if(!exit && this.fromAdvanced)return this.extraSettings();
     // The dialog close event is queued. A second Android Back must never see
     // the temporary appearance draft as an active layout edit.
     const close=()=>{
@@ -1546,9 +1566,18 @@ class DomApplication extends HTMLElement {
   }
   showSheet(kind,title,html){
     this.stopPrinter?.();
+    const more=nativeHome && (this.view==="settings" || ["service","updates","support","mail","advanced","about","logout"].includes(kind));
+    const nested=more && this.sheet.open && this.modal!==kind;
+    this.fromAdvanced=nested && this.modal==="advanced" && ["updates","about","logout"].includes(kind);
+    this.sheet.toggleAttribute("data-more",more);
     this.modal=kind;
-    this.sheet.innerHTML=`<section><div class="row spread"><h2>${esc(title)}</h2>${btn("close","close","Закрыть")}</div>${html}</section>`;
+    const up=this.fromAdvanced?btn("close","back","Назад"):"";
+    const close=btn(this.fromAdvanced || (more && kind==="service")?"exit-sheet":"close","close","Закрыть");
+    const content=more && !["service","updates"].includes(kind)?`<div class="more-scroll">${html}</div>`:html;
+    this.sheet.innerHTML=`<section><div class="row spread">${up}<h2>${esc(title)}</h2>${close}</div>${content}</section>`;
     if(!this.sheet.open)this.sheet.showModal();
+    else if(nested && this.hasMotion)this.sheet.animate([{transform:"translateY(45px)",opacity:.2},
+      {transform:"translateY(0)",opacity:1}],{duration:290,easing:"cubic-bezier(.17,.8,.28,1)"});
     this.sheet.scrollTop=0;
   }
   async photoUpload(file){
@@ -2019,7 +2048,10 @@ class DomApplication extends HTMLElement {
     if(!this.h.user?.is_admin)return;
     const title=view==="service"?"Сервисные настройки":"Обновление компонентов";
     this.showSheet(view,title,'<div class="update-slot" role="status">Подключаемся к Бойлерной…</div>');
-    this.sheet.querySelector(".spread").innerHTML=btn("close","back","Назад")+`<h2>${title}</h2>`;
+    const heading=this.sheet.querySelector(".spread");
+    if(nativeHome){
+      if(view==="service")heading.insertAdjacentHTML("afterbegin",btn("close","back","Назад","hidden"));
+    }else heading.innerHTML=btn("close","back","Назад")+`<h2>${title}</h2>`;
     const slot=this.sheet.querySelector(".update-slot"),h=this.h;
     const active=()=>slot.isConnected && this.sheet.open && this.h.user?.is_admin && this.h.user.id===h.user.id;
     try{
@@ -2371,7 +2403,7 @@ class DomApplication extends HTMLElement {
     if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
     if(nativeHome){
-      if(ui==="advanced"){this.moreAdvanced=!this.moreAdvanced;return this.render();}
+      if(ui==="advanced")return this.extraSettings();
       if(ui==="support")return this.supportSheet();
       if(ui==="kind"){
         for(const el of this.sheet.querySelectorAll("[data-kind]"))el.setAttribute("aria-pressed",String(el===button));
@@ -2385,10 +2417,8 @@ class DomApplication extends HTMLElement {
     }
     if(ui==="display" && nativeHome && ["dark","light","auto"].includes(button.dataset.mode))
       return location.assign("./display?mode="+button.dataset.mode);
-    if(ui==="subscribe" && nativeHome)return location.assign("./subscribe?glass="+Math.round(clamp(this.ui.glass,0,90)));
-    if(ui==="app-version" && nativeHome)return location.assign("./updates?glass="+Math.round(clamp(this.ui.glass,0,90)));
-    if(ui==="family" && nativeHome)return location.assign("./family?glass="+Math.round(clamp(this.ui.glass,0,90)));
-    if(ui==="server" && nativeHome)return location.assign("./settings?glass="+Math.round(clamp(this.ui.glass,0,90)));
+    if(nativeHome && ["subscribe","app-version","family","server"].includes(ui))
+      return location.assign(this.phoneSettingsPath({"app-version":"updates",server:"settings"}[ui]||ui));
     if(ui==="licenses" && nativeHome){
       const files=["THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt","ZXING-LICENSE.txt"];
       this.showSheet("about","Мой дом",`<p>Бойлерная · Android ${esc(navigator.userAgent.split("BoilernayaAndroid/").pop())}</p>
@@ -2403,7 +2433,9 @@ class DomApplication extends HTMLElement {
       }
       return;
     }
-    if(ui==="logout")return this.h.logout();
+    if(ui==="logout" && nativeHome)return this.showSheet("logout","Выйти из аккаунта?",
+      '<small>Чтобы снова открыть дом на этом телефоне, потребуется вход в Home Assistant.</small><button data-ui="confirm-logout" class="primary">Выйти</button>');
+    if(ui==="logout" || ui==="confirm-logout")return this.h.logout();
     if(ui==="find")return this.picker(false);
     if(ui==="choose" && !this.draft)return this.inspect(entity);
     if(ui==="more")return this.search(this.limit+60);
@@ -2456,6 +2488,7 @@ class DomApplication extends HTMLElement {
     }
     if(button.dataset.move)return moveRobot(this,button.dataset.move,button.dataset.direction);
     if(service)return this.command(entity,service,JSON.parse(args||"{}"),button.hasAttribute("data-speed"));
+    if(ui==="exit-sheet")return this.dismiss(true);
     if(ui==="close")return this.dismiss();
     if(ui==="retry"){this.enrich();return this.render();}
     if(ui==="alerts")return this.showAlerts();

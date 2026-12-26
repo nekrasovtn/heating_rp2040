@@ -113,7 +113,7 @@ class HomeActivity : Activity() {
         override fun run(){
             if(!foreground)return
             root.postDelayed(this,4500)
-            if(settingsOverlay!=null)return
+            if(sheets.isNotEmpty())return
             val web=browser?:return
             if(manualServer==currentServer && lastNetwork==connectivity.activeNetwork)return
             if(prefs.getString("inviteTarget",null)==currentServer && prefs.getLong("inviteUntil",0)>System.currentTimeMillis())return
@@ -177,6 +177,7 @@ class HomeActivity : Activity() {
         super.onConfigurationChanged(config)
         if(modeName=="auto" && root.tag!=dark) {
             syncDisplay()
+            sheetSolid=null;sheetInk=null
             refreshSettings?.invoke()
         }
     }
@@ -255,12 +256,10 @@ class HomeActivity : Activity() {
     private fun chooseFamily(first:Boolean=false) {
         var total=prefs.getInt("residents",0)
         var kids=prefs.getInt("kids",0)
-        val dialog=android.app.Dialog(this)
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        lateinit var dialog:SettingsSheet
         val form=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            background=rounded(surface(bg,.45),26)
-            setPadding(dp(20),dp(22),dp(20),dp(14))
+            setPadding(dp(18),0,dp(18),dp(22))
         }
         fun add(view:View,gap:Int) {
             form.addView(view,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply{topMargin=dp(gap)})
@@ -271,8 +270,6 @@ class HomeActivity : Activity() {
             setTextColor(color)
             setLineSpacing(dp(2).toFloat(),1f)
         }
-        add(caption("МОЙ ДОМ   ·   СЕМЬЯ",12,accent),0)
-        add(caption("Жильцы дома",25,ink),12)
         add(caption("Укажите состав семьи для анимации на главном экране. Эти данные остаются на телефоне.",15,muted),8)
         val note=caption("",14,muted)
         val updates=mutableListOf<()->Unit>()
@@ -281,7 +278,7 @@ class HomeActivity : Activity() {
             note.text=when {
                 total==0 -> "Дом будет без персонажей."
                 total>6 -> "Чтобы всем хватило места, жильцы будут выходить по очереди."
-                else -> "Изменить выбор можно в «Ещё → Жильцы дома»."
+                else -> "Изменить выбор можно в «Ещё → Дополнительно → Жильцы дома»."
             }
         }
         fun counter(title:String,read:()->Int,limit:()->Int,change:(Int)->Unit): LinearLayout {
@@ -329,6 +326,7 @@ class HomeActivity : Activity() {
         }
         add(hasKids,8)
         childCounter.visibility=if(kids>0) View.VISIBLE else View.GONE
+        add(note,12)
         redraw()
         add(Button(this).apply {
             text=if(first)"Продолжить" else "Сохранить"
@@ -350,11 +348,7 @@ class HomeActivity : Activity() {
             background=rounded(bg,16)
             setOnClickListener { dialog.dismiss() }
         },4)
-        dialog.setContentView(ScrollView(this).apply{addView(form)})
-        dialog.window?.setBackgroundDrawable(rounded(surface(bg,.45),26))
-        dialog.setCanceledOnTouchOutside(!first)
-        dialog.show()
-        dialog.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(24),dp(416)),WRAP_CONTENT)
+        dialog=presentSheet("Жильцы дома",ScrollView(this).apply{addView(form)},outside=!first)
     }
 
     override fun onCreate(state: Bundle?) {
@@ -426,11 +420,10 @@ class HomeActivity : Activity() {
     }
 
     private fun addSubscription() {
-        val dialog=android.app.Dialog(this)
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        lateinit var dialog:SettingsSheet
         val box=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setPadding(dp(22),dp(22),dp(22),dp(22))
+            setPadding(dp(18),dp(6),dp(18),dp(22))
         }
         fun line(text:String,size:Float,color:Int) {
             box.addView(TextView(this).apply {
@@ -438,8 +431,6 @@ class HomeActivity : Activity() {
                 setPadding(0,0,0,dp(9))
             })
         }
-        line("БОЙЛЕРНАЯ  ·  CONNECT",12f,accent)
-        line("Добавить подписку",24f,ink)
         line("Подойдёт приглашение или ссылка дома из «Бойлерной».",15f,muted)
         val input=EditText(this).apply {
             hint="Вставить ссылку"
@@ -453,7 +444,7 @@ class HomeActivity : Activity() {
             box.addView(Button(this).apply {
                 text=title; isAllCaps=false; textSize=16f
                 setTextColor(if(primary)bg else accent)
-                background=rounded(if(primary)accent else bg,16)
+                background=rounded(if(primary)accent else surface(panel,.72),16)
                 setOnClickListener{click()}
             },LinearLayout.LayoutParams(MATCH_PARENT,dp(54)).apply { topMargin=dp(7) })
         }
@@ -468,10 +459,7 @@ class HomeActivity : Activity() {
             if(Connect.existingHome(value)==null && Connect.invitation(value)==null)input.error="Проверьте ссылку Connect"
             else {dialog.dismiss();acceptLink(value)}
         }
-        dialog.setContentView(ScrollView(this).apply{addView(box)})
-        dialog.window?.setBackgroundDrawable(rounded(surface(bg,.45),26))
-        dialog.show()
-        dialog.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(24),dp(416)),WRAP_CONTENT)
+        dialog=presentSheet("Добавить подписку",ScrollView(this).apply{addView(box)})
     }
 
     private fun launchScanner() {
@@ -611,23 +599,63 @@ class HomeActivity : Activity() {
         }.start()
     }
 
-    // Keep the live house, scroll position and Back stack under a native settings page.
+    // Android retains control of network details, invitations and system permissions.
+    private val sheets=mutableListOf<SettingsSheet>()
     private var settingsOverlay:ScrollView?=null
     private var glass=26
+    private var blur=14
+    private var motion=true
+    private var sheetSolid:Int?=null
+    private var sheetInk:Int?=null
+    private fun sheetAppearance(uri:Uri){
+        glass=uri.getQueryParameter("glass")?.toIntOrNull()?.coerceIn(0,90)?:26
+        blur=uri.getQueryParameter("blur")?.toIntOrNull()?.coerceIn(0,36)?:14
+        motion=uri.getQueryParameter("motion")!="off"
+        fun tone(name:String)=uri.getQueryParameter(name)?.takeIf{it.matches(Regex("[0-9a-f]{6}"))}
+            ?.let{Color.parseColor("#$it")}
+        sheetSolid=tone("solid")
+        sheetInk=tone("ink")
+    }
     private fun surface(color:Int,scale:Double=1.0)=Color.argb(
         255-(glass.coerceIn(0,90)*scale).toInt(),Color.red(color),Color.green(color),Color.blue(color))
+    private fun blurBehind(view:View?,enabled:Boolean){
+        if(view==null)return
+        if(Build.VERSION.SDK_INT>=31){
+            val radius=dp(blur).toFloat()
+            view.setRenderEffect(if(enabled && radius>0)android.graphics.RenderEffect.createBlurEffect(
+                radius,radius,android.graphics.Shader.TileMode.CLAMP) else null)
+        }else if(view is WebView && view.url?.substringBefore('?')?.substringBefore('#')==currentServer+Server.START){
+            val filter=if(enabled && blur>0)"blur(${blur}px)" else ""
+            view.evaluateJavascript("document.documentElement.style.filter='$filter'",null)
+        }
+    }
+    private fun presentSheet(title:String,scroll:ScrollView,outside:Boolean=true):SettingsSheet {
+        val behind=sheets.lastOrNull()?:root.getChildAt(root.childCount-1)
+        behind?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        blurBehind(behind,true)
+        lateinit var layer:SettingsSheet
+        layer=SettingsSheet(this,title,scroll,sheetSolid?:bg,sheetInk?:ink,glass,motion,outside){
+            if(sheets.remove(layer)){
+                root.removeView(layer)
+                if(scroll===settingsOverlay){
+                    settingsOverlay=null
+                    discovery?.stop()
+                    discovery=null
+                    refreshSettings=null
+                    notificationOption=null
+                    onWifiPermission=null
+                }
+                behind?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                blurBehind(behind,false)
+                if(sheets.isEmpty())browser?.requestFocus()
+            }
+        }
+        sheets.add(layer)
+        root.addView(layer,FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+        return layer
+    }
     private fun closeSettings(){
-        val overlay=settingsOverlay?:return
-        settingsOverlay=null
-        discovery?.stop()
-        discovery=null
-        refreshSettings=null
-        notificationOption=null
-        onWifiPermission=null
-        root.removeView(overlay)
-        browser?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-        if(Build.VERSION.SDK_INT>=31)browser?.setRenderEffect(null)
-        browser?.requestFocus()
+        while(sheets.isNotEmpty())sheets.last().onClose()
     }
 
     private fun clearPage() {
@@ -692,20 +720,15 @@ class HomeActivity : Activity() {
         val remoteOnly=mode=="remote"
         if(overlay)closeSettings() else clearPage()
         val scroll = ScrollView(this).apply { isFillViewport = true }
-        if(overlay){
-            settingsOverlay=scroll
-            browser?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            if(Build.VERSION.SDK_INT>=31)browser?.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
-                dp(14).toFloat(),dp(14).toFloat(),android.graphics.Shader.TileMode.CLAMP))
-            scroll.setBackgroundColor(surface(bg,if(Build.VERSION.SDK_INT>=31) .82 else .24))
-            scroll.isClickable=true
-        }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = if(firstRun) Gravity.CENTER_VERTICAL else Gravity.TOP
-            setPadding(dp(20),dp(12),dp(20),dp(26))
+            setPadding(dp(18),if(overlay) 0 else dp(12),dp(18),dp(24))
         }
-        root.addView(scroll, FrameLayout.LayoutParams(
+        if(overlay){
+            settingsOverlay=scroll
+            presentSheet(if(mode=="updates")"Обновление приложения" else "Подключение",scroll)
+        }else root.addView(scroll, FrameLayout.LayoutParams(
             minOf(resources.displayMetrics.widthPixels,dp(520)), MATCH_PARENT, Gravity.CENTER))
         scroll.addView(column, FrameLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
         fun row(view: View, top: Int, w: Int=MATCH_PARENT, h: Int=WRAP_CONTENT) {
@@ -735,7 +758,7 @@ class HomeActivity : Activity() {
                 when(it){is EditText->it.text.toString();is CompoundButton->it.isChecked;else->null}
             }
             setup(previous,error,mode,overlay)
-            val next=(root.getChildAt(root.childCount-1) as? ScrollView)
+            val next=settingsOverlay?:(root.getChildAt(root.childCount-1) as? ScrollView)
             val fields=next?.getChildAt(0) as? LinearLayout
             if(fields!=null){
                 values.forEachIndexed{i,v->
@@ -746,13 +769,15 @@ class HomeActivity : Activity() {
                 next.post{next.scrollTo(0,scroll.scrollY)}
             }
         }
-        scroll.alpha=0f
-        scroll.translationY=dp(16).toFloat()
-        scroll.animate().alpha(1f).translationY(0f).setDuration(320).start()
+        if(!overlay){
+            scroll.alpha=0f
+            scroll.translationY=dp(16).toFloat()
+            scroll.animate().alpha(1f).translationY(0f).setDuration(320).start()
+        }
         if(mode=="welcome"){
             row(ImageView(this).apply { setImageResource(applicationInfo.icon) },8,dp(64),dp(64))
             label("МОЙ ДОМ",12,accent,16,true)
-        } else {
+        } else if(!overlay) {
             label("‹   Назад",17,accent,0,true).apply {
                 gravity=Gravity.CENTER_VERTICAL; minHeight=dp(48); setOnClickListener{back()}
             }
@@ -787,14 +812,14 @@ class HomeActivity : Activity() {
             return
         }
         if(mode=="updates"){
-            label("Обновление приложения",28,ink,8,true)
-            label("Мой дом · 0.6.21 · developer",15,muted,8)
+            if(!overlay)label("Обновление приложения",28,ink,8,true)
+            label("Мой дом · 0.6.22 · developer",15,muted,8)
             section("УСТАНОВКА")
             updateOptions(column)
             button("Готово",true){back()}
             return
         }
-        label(when(mode){"remote"->"Вход из другой сети"; "address"->"Ваш Home Assistant"; else->"Подключение"},28,ink,8,true)
+        if(!overlay)label(when(mode){"remote"->"Вход из другой сети"; "address"->"Ваш Home Assistant"; else->"Подключение"},28,ink,8,true)
         if(!error.isNullOrBlank())label(error,15,accent,10)
         if(invited){
             label("Приглашение Connect сохранено",15,accent,14,true)
@@ -997,7 +1022,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.21",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.22",11,muted,26,true).letterSpacing=.10f
     }
 
     private var onMailPermission:((Boolean)->Unit)?=null
@@ -1102,7 +1127,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.21"
+            userAgentString += " BoilernayaAndroid/0.6.22"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
@@ -1152,7 +1177,7 @@ class HomeActivity : Activity() {
                     view.post {
                         if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START){
                             if(req.url.path==Server.PATH+"subscribe"){
-                                glass=req.url.getQueryParameter("glass")?.toIntOrNull()?.coerceIn(0,90)?:26
+                                sheetAppearance(req.url)
                                 addSubscription()
                             }
                             else req.url.getQueryParameter("mode")?.takeIf{it in listOf("light","dark","auto")}?.let {
@@ -1166,7 +1191,7 @@ class HomeActivity : Activity() {
                 if(req.isForMainFrame && req.url.path==Server.PATH+"family"){
                     view.post {
                         if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START){
-                            glass=req.url.getQueryParameter("glass")?.toIntOrNull()?.coerceIn(0,90)?:26
+                            sheetAppearance(req.url)
                             chooseFamily()
                         }
                     }
@@ -1175,7 +1200,7 @@ class HomeActivity : Activity() {
                 if(req.isForMainFrame && req.url.path in listOf(Server.PATH+"settings",Server.PATH+"updates")){
                     view.post {
                         if(browser===view && view.url?.substringBefore('?')?.substringBefore('#')==server+Server.START){
-                            glass=req.url.getQueryParameter("glass")?.toIntOrNull()?.coerceIn(0,90)?:26
+                            sheetAppearance(req.url)
                             setup(prefs.getString("origin",server).orEmpty(),null,
                                 if(req.url.path==Server.PATH+"updates")"updates" else "network",true)
                         }
@@ -1226,7 +1251,7 @@ class HomeActivity : Activity() {
     }
 
     private fun back() {
-        if(settingsOverlay!=null)return closeSettings()
+        if(sheets.isNotEmpty())return sheets.last().dismiss()
         val web=browser ?: run {
             val previous=prefs.getString("origin","").orEmpty()
             if(setupStep=="address" || setupStep=="remote")return setup(previous)

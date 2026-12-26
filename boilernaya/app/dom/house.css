@@ -981,7 +981,6 @@ dialog:has(.print-watch){width:min(980px,100vw)}
 .mobile-more .more-tiles i{background:color-mix(in srgb,var(--tile) 15%,transparent);color:color-mix(in srgb,var(--tile) 78%,var(--ink));display:grid;place-items:center;width:37px;height:37px;border-radius:14px;margin-bottom:9px}
 .mobile-more .more-tiles strong{font-size:clamp(13px,3.8vw,16px);letter-spacing:-.02em;font-weight:650;line-height:1.25}
 .mobile-more .more-tiles small{font-size:12px;line-height:1.32}
-.mobile-more .more-extra [aria-expanded=true] b{transform:rotate(90deg)}
 .home-client .mobile-more .display-options button{min-height:60px}
 .mail-box,.threads{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
 .mail-box h3,.mail-box p{margin:0}
@@ -1004,3 +1003,25 @@ dialog:has(.print-watch){width:min(980px,100vw)}
 .discounts input[type=checkbox]{flex:none;width:21px;height:21px;accent-color:var(--pop)}
 .mobile-more .more-tiles [data-ui=service] strong{max-width:9em}
 .mobile-more .more-tiles small:empty{display:none}
+
+/* Android settings use the appearance sheet on phones and larger screens alike. */
+.native dialog[data-more]{
+  margin:auto auto 0;width:min(520px,100%);max-width:100%;max-height:90dvh;
+  border:1px solid var(--line);border-radius:29px 29px 0 0;
+  padding:20px 18px calc(22px + var(--bottom));overscroll-behavior:contain
+}
+.native dialog[data-more] section>.spread:first-child{padding:0;gap:10px;justify-content:space-between}
+.native dialog[data-more] section>.spread:first-child h2{flex:1;margin:0;font:600 22px/1.2 Dom,Inter,system-ui,sans-serif;letter-spacing:-.035em}
+.native dialog[data-more] section>.spread:first-child button{flex:none;width:46px;height:46px;min-width:0;background:var(--chip);border-radius:15px}
+.native dialog[data-more]:has(.update-slot){height:90dvh;overflow:hidden;padding:20px 0 var(--bottom)}
+.native dialog[data-more]:has(.update-slot) section>.spread:first-child{padding:0 18px 12px;background:none}
+.native dialog[data-more] .update-slot{min-height:0;overflow:auto}
+.native dialog[data-more] .service-desk,.native dialog[data-more] .update-slot iframe{min-height:0}
+.native dialog[data-more] .more-extra{width:100%;gap:0;margin:0}
+.native dialog[data-more] .more-extra section>div{background:var(--chip);box-shadow:none}
+.native dialog[data-more] .more-extra [data-ui=logout]{color:var(--pop)}
+
+.native dialog[data-more]:has(.more-scroll){padding-bottom:0;overflow:hidden}
+.native dialog[data-more]>section:has(>.more-scroll){max-height:calc(90dvh - 22px);grid-template-rows:auto minmax(0,1fr)}
+.native dialog[data-more] .more-scroll{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;overflow:auto;overscroll-behavior:contain;padding:2px 3px calc(22px + var(--bottom));margin-inline:-3px}
+.native dialog[data-more] .service-desk label input[type=search]{border:0;background:transparent}

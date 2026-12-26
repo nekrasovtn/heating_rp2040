@@ -81,6 +81,8 @@ function serviceDesk(app,frame,active){
     if(directory){section=group="";full=false;}
     if(current)doc.body.dataset.homeGroup="";else delete doc.body.dataset.homeGroup;
     list.forEach((card,i)=>card.toggleAttribute("data-home-active",i===current?.i));
+    const up=title.parentElement.querySelector("[data-ui=close]");
+    if(up && nativeHome)up.hidden=directory;
     title.textContent=current?.name||doc.body.dataset.componentTitle||"Сервисные настройки";
     frame.hidden=!!(directory||choose);desk.hidden=!frame.hidden;
     if(directory){

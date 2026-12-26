@@ -10,7 +10,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.21",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.22",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -172,12 +172,26 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await page.reload();
       await page.locator(".photo[data-theme=folio]").waitFor();
       await tap("[data-page=settings]");
+      const verifySheet=async name=>{
+        await page.locator("dialog[data-more][open]").waitFor();
+        await page.waitForTimeout(330);
+        const box=await page.locator("dialog").evaluate(el=>{
+          const r=el.getBoundingClientRect(),css=getComputedStyle(el);
+          return [Math.abs(innerHeight-r.bottom)<1,r.height<=innerHeight*.9+1,
+            css.borderTopLeftRadius==="29px",css.borderBottomLeftRadius==="0px",
+            el.scrollWidth<=el.clientWidth+1,css.backdropFilter!=="none",css.backgroundColor];
+        });
+        assert.deepEqual(box.slice(0,6),Array(6).fill(true),name+" "+JSON.stringify(box));
+        if(process.env.OUTPUT && origin.startsWith("https:"))await page.screenshot({path:process.env.OUTPUT+"/"+name+".png"});
+        return box.at(-1);
+      };
       const back=()=>page.evaluate(()=>window.domBack());
       const checkMore=async()=>{
         await page.locator("dialog").waitFor({state:"hidden"});
         assert.deepEqual(await page.evaluate(()=>{const app=document.querySelector("dom-application");return [app.view,!!app.draft]}),["settings",false]);
       };
       await tap("[data-ui=support]");
+      await verifySheet("ask");
       await tap('[data-kind=idea]');
       await page.locator(".mail-box textarea").fill("Добавьте недельную сводку по отоплению");
       await tap("[data-ui=ask]");
@@ -212,18 +226,34 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       await tap("[data-ui=save-look]");
       await checkMore();
       assert.equal(profile.layout.look.glass,74);
+      const opts=await page.evaluate(()=>{
+        const app=document.querySelector("dom-application");
+        return Object.fromEntries(new URL(app.phoneSettingsPath("settings"),location.href).searchParams);
+      });
+      assert.equal(opts.glass,"74");
+      assert.match(opts.solid,/^[0-9a-f]{6}$/);
+      assert.match(opts.ink,/^[0-9a-f]{6}$/);
       assert.equal(await page.locator(".more-page [data-ui=family]").count(),0);
       await tap(".more-page [data-ui=advanced]");
       await page.locator(".more-extra [data-ui=family]").waitFor();
-      await tap(".more-page [data-ui=advanced]");
+      const sheetColor=await verifySheet("extra");
+      await tap("dialog [data-ui=updates]");
+      await page.frameLocator("iframe[data-updates]").locator("#app").waitFor();
+      assert.equal(await verifySheet("updates"),sheetColor);
+      await back();await page.locator("dialog [data-ui=family]").waitFor();
+      await back();await checkMore();
       await tap(".more-tiles [data-ui=service]");
+      await page.locator(".desk-grid button").waitFor();
+      assert.equal(await verifySheet("service"),sheetColor);
       await tap(".desk-grid button");
       await page.locator(".service-desk input").fill("мощность");
       await tap(".desk-list button");
       await page.frameLocator("iframe[data-updates]").locator(".crow input").waitFor();
       await back();await page.locator(".desk-list").waitFor();
       await back();await page.locator(".desk-grid").waitFor();
-      await back();await checkMore();
+      await tap(".desk-grid button");
+      await page.locator(".desk-list").waitFor();
+      await tap("dialog [data-ui=exit-sheet]");await checkMore();
       account="family";
       await page.reload();
       await page.locator('[data-widget="light.lamp"]').waitFor();
@@ -263,10 +293,14 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       }
       assert.equal(await page.locator('[data-ui="install"]').count(),0);
       await page.locator('[data-ui="licenses"]').tap();
+      await verifySheet("about");
+      await page.setViewportSize({width:384,height:406});
+      await verifySheet("small");
+      await page.setViewportSize({width:384,height:812});
       await page.locator("dialog").waitFor();
       await page.evaluate(()=>window.domBack());
-      await page.locator("dialog").waitFor({state:"hidden"});
-      await page.locator('[data-ui="logout"]').tap();
+      await page.locator('dialog [data-ui="logout"]').tap();
+      await tap('[data-ui=confirm-logout]');
       await page.locator("#enter").waitFor();
       assert.equal(await page.evaluate(()=>localStorage.getItem("boilernaya.dom.session")),null);
       if(origin.startsWith("https:")){
