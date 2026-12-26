@@ -45,6 +45,47 @@ using Json=QJsonObject;
 
 #include "session.h"
 
+// Install the first direct slot before QML constructs the WebEngine child.
+// Qt 6.8.2 calls waitForTexture() inside its own beforeRendering slot.
+// The second marker is connected only after the dashboard reports ready.
+// This measures the whole chain of intervening slots, not a GPU timestamp.
+class PanelWindow : public QQuickWindow {
+    Q_OBJECT
+    bool armed=false;
+public:
+    static FrameTime::Time micros(){
+        using namespace std::chrono;
+        return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+    }
+    struct Bracket { FrameTime::Time enter=0,leave=0; };
+    const std::shared_ptr<Bracket> bracket=std::make_shared<Bracket>();
+    PanelWindow(){
+        connect(this,&QQuickWindow::beforeRendering,this,[b=bracket]{
+            b->enter=micros();
+            b->leave=0;
+        },Qt::DirectConnection);
+    }
+    Q_INVOKABLE void armIntervals(){
+        if (armed) return;
+        armed=true;
+        connect(this,&QQuickWindow::beforeRendering,this,[b=bracket]{
+            b->leave=micros();
+        },Qt::DirectConnection);
+    }
+};
+
+// A single-use request, consumed before Chromium starts. Do not copy arguments
+// from the writable data directory. A failed trial restarts in the normal mode.
+static QString rasterFile(){return dataDir()+"/raster-once";}
+static bool rasterTest=false;
+static void takeRasterRequest(){
+    if (readFile(rasterFile())!="cpu" || !QFile::remove(rasterFile())) return;
+    auto flags=qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
+    if (flags.contains("--disable-gpu") || flags.contains("--enable-gpu-rasterization")) return;
+    if (!flags.isEmpty()) flags+=" ";
+    rasterTest=qputenv("QTWEBENGINE_CHROMIUM_FLAGS", flags+"--disable-gpu-rasterization");
+}
+
 class Shell final: public QWebEngineUrlSchemeHandler {
     Q_OBJECT
     QNetworkAccessManager network;
@@ -102,28 +143,27 @@ class Shell final: public QWebEngineUrlSchemeHandler {
     }
     FrameTime frames;
     std::atomic<int> scrollY{0};
-    static FrameTime::Time micros(){
-        using namespace std::chrono;
-        return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
-    }
 public:
     void monitor(QQuickWindow *window) {
         // These connections run on the render thread. Never access QML here.
         struct Marks { FrameTime::Time sync=0,pass=0,rendered=0; int y=0; };
         auto m=std::make_shared<Marks>();
+        // Previous releases use a plain Window during an interrupted update.
+        auto panel=qobject_cast<PanelWindow*>(window);
+        auto b=panel ? panel->bracket : std::make_shared<PanelWindow::Bracket>();
         connect(window,&QQuickWindow::beforeSynchronizing,window,[this,m]{
-            m->sync=micros();
+            m->sync=PanelWindow::micros();
             m->pass=m->rendered=0;
             m->y=scrollY.load(std::memory_order_relaxed);
         },Qt::DirectConnection);
         connect(window,&QQuickWindow::beforeRenderPassRecording,window,[m]{
-            m->pass=micros();
+            m->pass=PanelWindow::micros();
         },Qt::DirectConnection);
         connect(window,&QQuickWindow::afterRendering,window,[m]{
-            m->rendered=micros();
+            m->rendered=PanelWindow::micros();
         },Qt::DirectConnection);
-        connect(window,&QQuickWindow::frameSwapped,window,[this,m]{
-            frames.swap(m->sync,m->pass,m->rendered,micros(),m->y);
+        connect(window,&QQuickWindow::frameSwapped,window,[this,m,b]{
+            frames.swap(m->sync,b->enter,b->leave,m->pass,m->rendered,PanelWindow::micros(),m->y);
         },Qt::DirectConnection);
     }
     Q_INVOKABLE void scrollPosition(double y){
@@ -131,15 +171,29 @@ public:
     }
     Q_INVOKABLE void windowGesture(double ageMs, double durationMs){
         if (!(ageMs>=0 && ageMs<5000 && durationMs>=180 && durationMs<=10000)) return;
-        const auto until=micros()-qRound64(ageMs*1000);
+        const auto until=PanelWindow::micros()-qRound64(ageMs*1000);
         frames.windowGesture(until-qRound64(durationMs*1000),until);
     }
     Q_INVOKABLE QVariantList frameStats(){
-        const auto s=frames.read(micros());
+        const auto s=frames.read(PanelWindow::micros());
         auto ms=[](FrameTime::Time t){return int((t+500)/1000);};
         QVariantList values{s.fps,ms(s.gap),s.scrollFps,ms(s.scrollGap),s.windowOnly};
-        if (s.complete) for (auto part:s.longest) values.append(ms(part));
+        if (s.complete) {
+            for (auto part:s.longest) values.append(ms(part));
+            if (s.averaged) {
+                for (auto part:s.mean) values.append(ms(part));
+                values.append(s.intervals);
+            }
+        }
         return values;
+    }
+    Q_INVOKABLE bool switchRaster(){
+        if (!loaded || trial || newer() || (!demo && qgetenv("QT_QPA_PLATFORM")!="eglfs"))
+            return false;
+        if (!rasterTest && !writeFile(rasterFile(),"cpu")) return false;
+        // The panel unit has Restart=always. No system configuration changes.
+        QTimer::singleShot(0,qApp,[]{ QCoreApplication::quit(); });
+        return true;
     }
     Shell(){
         QDir().mkpath(dataDir());
@@ -248,9 +302,11 @@ int main(int argc,char **argv){
         qputenv("QSG_NO_DEPTH_BUFFER","1");
         qputenv("QSG_NO_STENCIL_BUFFER","1");
     }
+    takeRasterRequest();
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc,argv);
     app.setApplicationName("MoyDom");
+    qmlRegisterType<PanelWindow>("Moy.Panel",1,0,"PanelWindow");
     Shell host;
     QQuickWebEngineProfile profile;
     profile.setStorageName("house");
@@ -263,12 +319,19 @@ int main(int argc,char **argv){
     QQmlApplicationEngine engine;
     auto *ctx=engine.rootContext();
     ctx->setContextProperty("osHost",&host);
+    ctx->setContextProperty("cpuRasterTrial",rasterTest);
     ctx->setContextProperty("osProfile",&profile);
     engine.load(QUrl::fromLocalFile(dir()+"/Main.qml"));
     if(engine.rootObjects().isEmpty())return 2;
     auto *window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if(!window)return 3;
     host.monitor(window);
+    if (rasterTest) {
+        qInfo()<<"MoyDom trial: CPU raster requested for one launch";
+        QTimer::singleShot(90000,window,[window]{
+            if (!window->property("online").toBool()) QCoreApplication::quit();
+        });
+    }
     auto size=qEnvironmentVariable("MOY_SIZE").split('x');
     if(size.size()==2)window->resize(size[0].toInt(),size[1].toInt());
     else window->showFullScreen();

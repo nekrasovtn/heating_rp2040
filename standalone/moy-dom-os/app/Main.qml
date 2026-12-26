@@ -1,8 +1,9 @@
 import QtQuick
 import QtQuick.Window
 import QtWebEngine
+import Moy.Panel 1.0
 
-Window {
+PanelWindow {
     id: screen
     visible: true
     width: 1152
@@ -237,7 +238,10 @@ Window {
         if (!probe.active && (!checkedAt || composition==="?" || raster==="?"))
             probe.active = true
     }
-    onOnlineChanged: if (online) showDetails()
+    onOnlineChanged: if (online) {
+        armIntervals()
+        showDetails()
+    }
     Loader {
         id: probe
         active: false
@@ -279,14 +283,14 @@ Window {
     property int fps: 0
     property int gap: 0
     property string lastSwipe: ""
-    property string stages: ""
+    property var stages: []
     function showSample(s) {
         fps=s[0]
         gap=s[1]
         if (!s[2]) return
         lastSwipe=(s[4] ? "Окно при прокрутке " : "Прокрутка ") + s[2] + " FPS  ·  макс. " + s[3] + " мс"
-        stages=s.length===9 ? "Самая долгая пауза, мс\nДо кадра " + s[5] +
-                "   ·   Подготовка " + s[6] + "   ·   Qt " + s[7] + "   ·   Вывод " + s[8] : ""
+        const next=s.slice(5)
+        if (next.length!==stages.length || next.some((v,i)=>v!==stages[i])) stages=next
     }
     Timer {
         interval: 500; repeat: true; running: screen.online
@@ -344,12 +348,15 @@ Window {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: unit*1.25
-        width: Math.min(screen.width-24, unit*32)
+        width: Math.min(screen.width-24, unit*36)
         height: labels.height+unit*1.5
         radius: unit
         color: "#f51a202c"
         border.color: cpu ? "#f8aa66" : "#7f96b5"
+        property bool confirm: false
+        property bool denied: false
         visible: screen.details
+        onVisibleChanged: { confirm=false; denied=false }
         Column {
             id: labels
             anchors.centerIn: parent
@@ -404,14 +411,60 @@ Window {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
             }
-            Text {
+            Grid {
                 width: parent.width
-                visible: screen.stages.length>0
-                text: screen.stages
-                color: "#ced9ee"
-                font.pixelSize: badge.unit*.8
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
+                visible: screen.stages.length>=6
+                columns: 7
+                rowSpacing: badge.unit*.18
+                Repeater {
+                    model: screen.stages.length===13 ? 21 : 14
+                    Text {
+                        required property int index
+                        readonly property int col: index%7
+                        readonly property int row: Math.floor(index/7)
+                        width: labels.width/7
+                        font.pixelSize: badge.unit*(row && col ? .87 : .70)
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 8
+                        font.bold: row>0 && col>0
+                        color: row===0 || col===0 ? "#a4b7cf" :
+                               Number(text)>33 ? "#ffac80" : "#f2f7ff"
+                        horizontalAlignment: Text.AlignHCenter
+                        text: {
+                            if (!row) return ["мс","До кадра","Сцена","WebEngine","Сборка","Qt","Вывод"][col]
+                            if (!col) return row===1 ? "Пауза" : "Среднее"
+                            return String(screen.stages[(row-1)*6+col-1] ?? "—")
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                width: parent.width
+                height: badge.unit*2.35
+                radius: badge.unit*.63
+                visible: cpuRasterTrial || (screen.composition==="GPU" && screen.raster==="GPU" && screen.lastSwipe.length>0)
+                color: badge.confirm ? "#714b3a" : "#30445e"
+                Text {
+                    anchors.centerIn: parent
+                    width: parent.width-badge.unit
+                    horizontalAlignment: Text.AlignHCenter
+                    font.pixelSize: badge.unit*.82
+                    fontSizeMode: Text.HorizontalFit
+                    color: "#f4f8ff"
+                    text: badge.denied ? "Сейчас переключение недоступно" :
+                          badge.confirm ? "Перезапустить панель? Нажмите ещё раз" :
+                          cpuRasterTrial ? "Завершить пробу и вернуть обычный режим" :
+                          "Проверить растр на CPU на один запуск"
+                }
+                TapHandler {
+                    onTapped: {
+                        hide.restart()
+                        if (badge.confirm) {
+                            badge.confirm=false
+                            badge.denied=!osHost.switchRaster()
+                        } else badge.confirm=true
+                    }
+                }
             }
         }
         Timer { id: hide; interval: 12000; onTriggered: screen.details=false }

@@ -38,9 +38,11 @@ FPS_QML = '215736df3407d3cb38dd04b5030c18d8f766fcd1252db0081e844e32bcd5e882'
 NATIVE_QML = '1cf86f2de00e8a29cb9842ef25fbdbcace8cd2dfa1f26fdb20d203a0ffee19f4'
 PREVIOUS_BINARY = 'f625b263b9a1b6d532c645da4f570aab34314d695573685b46616b425dde8ffe'
 SCROLL_QML = '33fbaab96d05f3c367cfd61fc6da3af7800919510cc1bcafb0ad8969fd6a051d'
+FRAMES_BINARY = '2aed895aa2fe37595ee8dc91288fc7b6f286fe901b9c16f2b511c787e8b2e630'
+FRAMES_QML = 'aff75824a2c3bd1b02946f451841251915213af0bf38f48ed7f0b1108ae4b30f'
 ASSETS = {
-    'bin/moy-dom': '2aed895aa2fe37595ee8dc91288fc7b6f286fe901b9c16f2b511c787e8b2e630',
-    'app/Main.qml': 'aff75824a2c3bd1b02946f451841251915213af0bf38f48ed7f0b1108ae4b30f',
+    'bin/moy-dom': '0f5c4e41837fbb70b4368db728aa8c32bef48b72c386e22eaaafad57ad1533b5',
+    'app/Main.qml': '49c24a93b2738563ea3c6390042a54e56c43fb8f47536355f22f11654229cd1b',
 }
 CACHE = ROOT / ('mesa-' + VERSION)
 LIB = 'usr/lib/aarch64-linux-gnu'
@@ -274,8 +276,8 @@ def update_surface():
         old = path.read_bytes()
         if old == new:
             continue
-        known = (PREVIOUS_BINARY,) if name == 'bin/moy-dom' else (
-            GRAPHICS_QML, SURFACE_QML, NATIVE_QML, FPS_QML, SCROLL_QML)
+        known = (PREVIOUS_BINARY, FRAMES_BINARY) if name == 'bin/moy-dom' else (
+            GRAPHICS_QML, SURFACE_QML, NATIVE_QML, FPS_QML, SCROLL_QML, FRAMES_QML)
         require(hashlib.sha256(old).hexdigest() in known, 'Неизвестная версия ' + name)
         changes.append((path, new))
     if not changes:
