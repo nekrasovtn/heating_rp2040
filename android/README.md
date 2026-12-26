@@ -134,8 +134,8 @@ adb install -r android/build/moy-dom.apk
 версию в HomeActivity.kt, пересоберите APK. После проверки подписи скопируйте
 его в boilernaya/app/android/moy-dom.apk, обновите ANDROID_VERSION и ANDROID_SHA256
 в boilernaya/app/server.py. Запустите pytest -q tests/test_dom_install.py.
-Дополнение проверяет SHA-256 перед выдачей файла по своему Ingress только на
-канале developer. APK в публичном репозитории доступен отдельно.
+Дополнение проверяет SHA-256 перед выдачей файла через Ingress. Скачать APK можно
+в разделе «Подписка» при любом выбранном канале. APK в публичном репозитории доступен отдельно.
 
 ### Встроенное обновление с версии 0.4.0
 

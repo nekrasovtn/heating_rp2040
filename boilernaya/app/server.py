@@ -3632,8 +3632,8 @@ ANDROID_SHA256 = "cefe8fe3be51adb0b6bdd8534cf8b67089adc6d132c4856b958420ff014f60
 
 @routes.get("/api/android/apk")
 async def android_download(_req):
-    """Offer the signed build only through the developer add-on's HA ingress."""
-    if update_channel() != "developer" or not os.path.isfile(ANDROID_APK):
+    """Serve the bundled, verified APK through HA ingress even before Connect setup."""
+    if not os.path.isfile(ANDROID_APK):
         raise web.HTTPNotFound()
     with open(ANDROID_APK, "rb") as stream:
         package = stream.read()
@@ -3649,7 +3649,7 @@ async def android_download(_req):
 def dom_status() -> dict:
     folder = os.path.join(CARDS_DIR, "dom")
     android = None
-    if update_channel() == "developer" and os.path.isfile(ANDROID_APK):
+    if os.path.isfile(ANDROID_APK):
         android = {"version": ANDROID_VERSION, "sha256": ANDROID_SHA256}
     return {"android": android, "installed": all(os.path.isfile(os.path.join(folder, f)) for f in (*DOM_PUBLIC, "house.js")),
             "url": "/local/boilernaya/dom/index.html", "backups": list_backups("dom")}
