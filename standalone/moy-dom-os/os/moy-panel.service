@@ -1,0 +1,48 @@
+[Unit]
+Description=Moy Dom OS ARM64
+Requires=moy-display.service
+After=moy-display.service
+ConditionPathExists=/etc/moy-dom-os/active
+StartLimitIntervalSec=80
+StartLimitBurst=4
+OnFailure=moy-restore.service
+
+[Service]
+User=moy-panel
+Group=moy-panel
+SupplementaryGroups=video render input
+RootImage=/opt/moy-dom-os/panel.squashfs
+MountAPIVFS=yes
+BindReadOnlyPaths=/var/lib/moy-dom-releases /run/udev /run/moy-dom-screen /etc/ssl/certs /etc/resolv.conf /etc/hosts -/etc/localtime
+StateDirectory=moy-dom-os
+StateDirectoryMode=0700
+RuntimeDirectory=moy-qt
+RuntimeDirectoryMode=0700
+TemporaryFileSystem=/tmp:mode=1777,size=64M
+Environment=HOME=/var/lib/moy-dom-os MOY_DATA=/var/lib/moy-dom-os XDG_RUNTIME_DIR=/run/moy-qt
+Environment=QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_INTEGRATION=eglfs_kms QT_QPA_EGLFS_HIDECURSOR=1
+Environment=QT_QPA_EGLFS_KMS_CONFIG=/run/moy-dom-screen/kms.json QT_QPA_EGLFS_ALWAYS_SET_MODE=1
+Environment=LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/libproxy SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+Environment=QT_ENABLE_HIGHDPI_SCALING=0 LANG=C.UTF-8
+EnvironmentFile=/run/moy-dom-screen/output
+ExecStart=/opt/moy-dom/moy-dom $MOY_MODE
+Restart=always
+RestartSec=5
+StandardInput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

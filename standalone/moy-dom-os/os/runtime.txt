@@ -1,0 +1,4 @@
+qt6-qpa-plugins libqt6websockets6 libqt6quick6 qml6-module-qtquick qml6-module-qtqml-workerscript fonts-dejavu-core libgl1-mesa-dri libegl-mesa0 libinput10 ca-certificates openssl libqt6network6
+libgles2 libqt6qmlworkerscript6 libqt6opengl6
+qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtquick-window
+libqt6webenginequick6 qml6-module-qtwebengine libqt6webenginecore6-bin libqt6webengine6-data libqt6webchannel6 qml6-module-qtwebchannel libqt6webenginecore6

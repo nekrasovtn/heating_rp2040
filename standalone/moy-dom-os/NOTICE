@@ -1,0 +1,14 @@
+Required Notice: Copyright (c) 2026 nekrasovtn.
+
+The project is available under PolyForm Noncommercial License 1.0.0.
+Commercial use requires separate written permission from the copyright holder.
+Third-party components retain their original licenses and notices.
+
+Moy Dom OS uses dynamically linked Qt 6 (including Qt Quick and Qt WebEngine).
+Qt is copyright The Qt Company Ltd and other contributors. Qt and the
+Chromium components retain their own licenses. For LGPL portions, users
+may replace the libraries and reverse engineer for debugging modifications
+as specified in the LGPL. See docs/LICENSING.md and os/packages.json.
+https://www.qt.io/licensing/open-source-lgpl-obligations
+https://www.gnu.org/licenses/lgpl-3.0.html
+https://www.gnu.org/licenses/gpl-3.0.html

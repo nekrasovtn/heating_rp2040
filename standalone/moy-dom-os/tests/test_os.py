@@ -1,0 +1,89 @@
+import os
+from pathlib import Path
+import tempfile
+import runpy
+import unittest
+from unittest.mock import patch
+import json
+
+root = Path(__file__).resolve().parents[1]
+panel = runpy.run_path(str(root/'os/panel.py'))
+
+
+class Fixtures(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.d = Path(directory.name)
+
+    def port(self,name,enabled,connected=True,edid=False):
+        port=self.d/name
+        port.mkdir()
+        (port/'status').write_text('connected' if connected else 'disconnected')
+        (port/'enabled').write_text('enabled' if enabled else 'disabled')
+        (port/'modes').write_text('1920x1200\n1280x720\n')
+        if edid:
+            data=bytearray(128)
+            data[57]=252
+            data[59:64]=b'CX101'
+            data[127]=-sum(data)%256
+            (port/'edid').write_bytes(data)
+
+    def test_tanix(self):
+        self.port('card0-HDMI-A-1',False)
+        self.port('card1-HDMI-A-1',True,edid=True)
+        s=panel['display'](self.d)
+        self.assertEqual((s['device'],s['monitor'],s['preferred']),('/dev/dri/card1','CX101','1920x1200'))
+
+    def test_no_edid(self):
+        self.port('card0-HDMI-A-1',False)
+        self.assertEqual(panel['display'](self.d)['device'],'/dev/dri/card0')
+
+    def test_disconnected(self):
+        self.port('card1-HDMI-A-1',True,False)
+        with self.assertRaises(ValueError):
+            panel['display'](self.d)
+
+    def test_gates(self):
+        with patch.dict(panel['gate'].__globals__,UNITS=self.d):
+            for name in ['ssh.service','kiosk/../ssh.service','networking.service']:
+                with self.assertRaises(ValueError):
+                    panel['gate'](name)
+            self.assertIn('getty',str(panel['gate']('getty@tty1.service')))
+
+    def test_restore(self):
+        commands=[]
+        unit='getty@tty1.service'
+        env=panel['restore'].__globals__
+        with patch.dict(env,CONFIG=self.d,UNITS=self.d,ACTIVE=self.d/'active',TRIAL=self.d/'trial',
+                        ctl=lambda *args:commands.append(args)):
+            path=panel['gate'](unit)
+            path.parent.mkdir()
+            path.write_bytes(panel['BLOCK'])
+            legacy=path.with_name('override.conf')
+            legacy.write_bytes(b'old')
+            (self.d/'previous').write_text(json.dumps([unit]))
+            for file in ('active','trial'):
+                (self.d/file).touch()
+            panel['restore']()
+            self.assertEqual(legacy.read_bytes(),b'old')
+            self.assertFalse(any(f.exists() for f in (path,env['ACTIVE'],env['TRIAL'])))
+            self.assertEqual(commands[-1],('--no-block','start',unit))
+
+    def test_url(self):
+        for url in ('http://8.8.8.8:8123','https://foo:pass@home','file:///etc','https://host/#x'):
+            with self.assertRaises(ValueError):
+                panel['validate_url'](url)
+        for url in ('https://home.example','http://192.168.10.2:8123'):
+            self.assertEqual(panel['validate_url'](url),url)
+
+    def test_debian_lock(self):
+        data=json.loads((root/'os/packages.json').read_text())
+        self.assertEqual(len(data),len(set(p['name'] for p in data)))
+        for p in data:
+            self.assertRegex(p['sha256'],r'^[a-f0-9]{64}$')
+            self.assertRegex(p['path'],r'^pool/main/[^ ]+_(arm64|all)\.deb$')
+
+
+if __name__=='__main__':
+    unittest.main()

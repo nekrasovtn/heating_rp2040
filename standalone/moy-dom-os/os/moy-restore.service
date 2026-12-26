@@ -1,0 +1,8 @@
+[Unit]
+Description=Moy Dom trial rollback
+ConditionPathExists=/etc/moy-dom-os/trial
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/moy-dom-os/panel.py restore

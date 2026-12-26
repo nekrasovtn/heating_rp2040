@@ -1,0 +1,15 @@
+[
+ {"entity_id":"weather.home","state":"partlycloudy","attributes":{"temperature":7.5,"humidity":61,"wind_speed":3}},
+ {"entity_id":"light.lounge","state":"on","attributes":{"friendly_name":"Гостиная","brightness":184}},
+ {"entity_id":"light.terrace","state":"off","attributes":{"friendly_name":"Терраса","brightness":0}},
+ {"entity_id":"climate.bedroom","state":"heat","attributes":{"friendly_name":"Спальня","temperature":22,"current_temperature":21.4,"hvac_action":"heating","target_temp_step":0.5}},
+ {"entity_id":"climate.lounge","state":"heat","attributes":{"friendly_name":"Тёплый пол","temperature":24,"current_temperature":23.7}},
+ {"entity_id":"vacuum.dreame","state":"docked","attributes":{"friendly_name":"Робот-пылесос","battery_level":89}},
+ {"entity_id":"water_heater.boiler","state":"eco","attributes":{"friendly_name":"Бойлер","temperature":52,"current_temperature":51.1}},
+ {"entity_id":"sensor.hum","state":"45","attributes":{"friendly_name":"Влажность","device_class":"humidity","unit_of_measurement":"%"}},
+ {"entity_id":"sensor.power","state":"1.4","attributes":{"friendly_name":"Энергия","device_class":"power","unit_of_measurement":"кВт"}},
+ {"entity_id":"fan.purifier","state":"on","attributes":{"friendly_name":"Очиститель","percentage":38}},
+ {"entity_id":"cover.large","state":"open","attributes":{"friendly_name":"Шторы"}},
+ {"entity_id":"scene.dinner","state":"scening","attributes":{"friendly_name":"Ужин на террасе"}},
+ {"entity_id":"scene.goodnight","state":"scening","attributes":{"friendly_name":"Спокойной ночи"}}
+]

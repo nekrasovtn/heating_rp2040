@@ -1,0 +1,10 @@
+[Unit]
+Description=Moy Dom HDMI device selection
+ConditionPathExists=/etc/moy-dom-os/active
+After=systemd-udev-trigger.service
+Before=moy-panel.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /opt/moy-dom-os/panel.py display

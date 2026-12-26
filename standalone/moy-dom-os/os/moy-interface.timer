@@ -1,0 +1,8 @@
+[Unit]
+Description=Check Android UI package
+[Timer]
+OnActiveSec=45s
+OnUnitInactiveSec=30min
+Unit=moy-interface.service
+[Install]
+WantedBy=timers.target

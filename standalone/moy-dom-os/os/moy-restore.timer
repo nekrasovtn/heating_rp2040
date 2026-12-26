@@ -1,0 +1,11 @@
+[Unit]
+Description=Return to previous panel unless confirmed
+ConditionPathExists=/etc/moy-dom-os/trial
+
+[Timer]
+OnActiveSec=5min
+AccuracySec=2s
+Unit=moy-restore.service
+
+[Install]
+WantedBy=timers.target
