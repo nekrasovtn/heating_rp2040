@@ -1,0 +1,8 @@
+[Unit]
+Description=Restore original Orange Pi kiosk on trial timeout or display failure
+After=moy-opi.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/moy-opi/orange-quick2.pyz recover
+TimeoutStartSec=100

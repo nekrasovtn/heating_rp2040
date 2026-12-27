@@ -1,0 +1,7 @@
+[Unit]
+Description=Return to the original tty1 login unless confirmed
+
+[Timer]
+OnActiveSec=15min
+AccuracySec=1s
+Unit=moy-opi-return.service
