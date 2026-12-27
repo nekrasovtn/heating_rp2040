@@ -36,11 +36,13 @@ def bridge():
     return "\n".join(out)
 
 
-def run():
+def run(gains=0):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "weather_bridge.h").write_text(bridge())
         for folder in ["modular/logic_rp2040", "heating_rp2040"]:
+            if gains and folder != "heating_rp2040":
+                continue
             board = FW / folder
             sources = ["ha_link", "climate", "control"]
             if folder == "heating_rp2040":
@@ -48,13 +50,14 @@ def run():
             includes = [tmp, board, FW / "libraries/BoilernayaSensors/src", HERE / "shim",
                         HERE / "shim/dallas", FW / "modular/lib/BnModule/src"]
             subprocess.run(["g++", "-std=c++17", "-O2", "-DBOILERNAYA_BUS_TEST",
-                            "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                            *([f"-DTEST_GAINS={int(gains)}"] if gains else []), "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                             "-include", "cmath", *[f"-I{p}" for p in includes],
                             str(HERE / "test_weather.cpp"), *[str(board / f"{s}.cpp") for s in sources],
                             "-o", str(tmp / "weather")], check=True)
-            print(folder, flush=True)
+            if not gains:
+                print(folder, flush=True)
             subprocess.run([tmp / "weather"], check=True)
 
 
 if __name__ == "__main__":
-    run()
+    run(2 if "--chart" in sys.argv else int("--gains" in sys.argv))

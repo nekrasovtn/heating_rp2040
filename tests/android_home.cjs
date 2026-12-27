@@ -26,6 +26,7 @@ const path = require("node:path");
         return route.fulfill({path:path.join(app, "index.html"),contentType:"text/html; charset=utf-8"});
       }
       if (url.pathname.endsWith("/static/appearance.js")) return route.fulfill({path:path.join(app,"appearance.js")});
+      if (url.pathname.endsWith("/static/hydraulics.js")) return route.fulfill({path:path.join(app,"hydraulics.js")});
       const data = url.pathname.endsWith("/api/state") ? {
         app:{version:"0.29.48",channel:"developer",running_beta:true,beta_version:"0.29.49",
           channels:{developer:{app:"0.29.49",integration:"0.13.27"}}}, files:{installed:"0.13.27"}, settings:{},

@@ -297,12 +297,20 @@ static void checkFeedForward() {
 #if !MODULAR_SYSTEM
 #include "weather_model.h"
 #endif
+#ifdef TEST_GAINS
+#include "heat_events.h"
+#endif
 int main() {
+#ifdef TEST_GAINS
+  bus.gateway = gateway;
+  simulateGains(TEST_GAINS == 2);
+#else
   checkResponse();
   checkProtocol();
   checkLearning();
   checkFeedForward();
 #if !MODULAR_SYSTEM
   simulateWeather();
+#endif
 #endif
 }

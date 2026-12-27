@@ -1570,6 +1570,7 @@ class DomApplication extends HTMLElement {
     return this.ui.anim!=="off" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
   dismiss(exit=false){
+    if(this.modal==="hydraulics" && !exit && this.hydraulicEditor?.back())return;
     if(this.modal==="compose" && this.composer?.busy)return;
     if(this.saving)return;
     if(this.quickLook && this.modal==="facts")return this.appearanceSheet();
@@ -1617,13 +1618,13 @@ class DomApplication extends HTMLElement {
   }
   showSheet(kind,title,html){
     this.stopPrinter?.();
-    const more=nativeHome && (this.view==="settings" || ["service","updates","support","mail","promo","advanced","about","logout"].includes(kind));
+    const more=nativeHome && (this.view==="settings" || ["hydraulics","service","updates","support","mail","promo","advanced","about","logout"].includes(kind));
     const nested=more && this.sheet.open && this.modal!==kind;
     this.fromAdvanced=nested && this.modal==="advanced" && ["updates","about","logout"].includes(kind);
     this.sheet.toggleAttribute("data-more",more);
     this.modal=kind;
     const up=this.fromAdvanced?btn("close","back","Назад"):"";
-    const close=btn(this.fromAdvanced || (more && kind==="service")?"exit-sheet":"close","close","Закрыть");
+    const close=btn(this.fromAdvanced || (more && ["service","hydraulics"].includes(kind))?"exit-sheet":"close","close","Закрыть");
     const content=more && !["service","updates"].includes(kind)?`<div class="more-scroll">${html}</div>`:html;
     this.sheet.innerHTML=`<section><div class="row spread">${up}<h2>${esc(title)}</h2>${close}</div>${content}</section>`;
     if(!this.sheet.open)this.sheet.showModal();
@@ -2212,6 +2213,30 @@ class DomApplication extends HTMLElement {
     }catch(e){status.textContent=e.message||"Нет связи с Connect.";}
     finally{delete slot.dataset.busy;}
   }
+  async hydraulicSheet(){
+    if(!this.h.user?.is_admin)return;
+    const user=this.h.user.id;
+    this.showSheet("hydraulics","Проект котельной",'<div data-hydraulic>Загружаем схему…</div>');
+    const slot=this.sheet.querySelector("[data-hydraulic]");
+    const active=()=>slot.isConnected&&this.sheet.open&&this.h.user?.is_admin&&this.h.user.id===user;
+    const call=msg=>{
+      if(!active())throw new Error("Сеанс закрыт");
+      return this.h.callWS({type:"boilernaya/hydraulics",...msg});
+    };
+    this.hydraulicEditor=null;
+    try{
+      const data=await this.h.callWS({type:"boilernaya/ui"});
+      if(!active())return;
+      if(!data.hydraulics?.connected)throw new Error("Проверьте подключение контроллера и версию компонента HA.");
+      this.plantConfig=data;
+      const names=Object.fromEntries(data.zones.map(z=>[z.n,z.name]));
+      this.hydraulicEditor=HydraulicWizard.mount(slot,{state:data.hydraulics,names,call,onSaved:state=>{
+        if(!active())return;
+        this.plantConfig.hydraulics=state;
+        this.refresh();
+      }});
+    }catch(err){if(active())slot.textContent=err.message||"Нет связи с компонентом «Бойлерная».";}
+  }
   async componentPage(view){
     if(!this.h.user?.is_admin)return;
     const title=view==="service"?"Сервисные настройки":"Обновление компонентов";
@@ -2618,6 +2643,7 @@ class DomApplication extends HTMLElement {
     if(ui==="choose" && !this.draft)return this.inspect(entity);
     if(ui==="more")return this.search(this.limit+60);
     if(ui==="dismiss-install"){this.installDismissed=true;return this.render();}
+    if(ui==="hydraulics")return this.hydraulicSheet();
     if(ui==="updates" || ui==="service")return this.componentPage(ui);
     if(ui==="install")return this.installApp();
     if(ui==="companion-settings"){

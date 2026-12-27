@@ -189,6 +189,15 @@ const androidPlant=(()=>{
       };
       const controls=modeRow(l.scenario,"Сценарий","scene");
       if(controls)body+=`<div class="pl-list">${controls}</div>`;
+      const project=cfg.hydraulics;
+      if(project?.connected){
+        const g=project.graph;
+        const names=new Map((cfg.zones||[]).map(z=>[z.n,z.name]));
+        const rows=g?g.groups.map(x=>`<div class="pl-response"><b>${esc(x.title)} · ${esc(x.note)}</b><span>${x.zones.map(n=>esc(names.get(n)||"Зона "+n)).join(" · ")}</span></div>`).join("")+
+          `<div class="pl-response"><b>${esc(g.source)}</b><span>${esc([g.pump,g.dhw,g.coil&&"Калорифер · "+g.coil].filter(Boolean).join(" · "))}</span></div>`:"";
+        const edit=app.h.user?.is_admin?line('data-ui="hydraulics"',"plant",g?"Изменить проект":"Мастер настройки",project.status==="stale"?"Сверьте зоны":""):"";
+        body+=group("Проект контуров",rows||edit?`<div class="pl-list">${rows}${edit}</div>`:"");
+      }
       body+=group("Комнаты",zones.map(m=>zone(m)).join(""),heading("zones","Все зоны"));
       if(states[l.dhw])body+=group("Горячая вода",zone(["Бойлер",l.dhw,"°"],true)+modeRow(l.recMode,"Рециркуляция","cycle"),heading("boiler","Контур"));
       const balance=charts([["На улице",outdoor,"°"],["Дом теряет",loss,"кВт"],["Мощность котла",l.power,"кВт"],["Горячая вода",l.tank,"°"]]);

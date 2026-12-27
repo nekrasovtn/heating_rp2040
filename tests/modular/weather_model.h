@@ -22,7 +22,14 @@ struct House {
   double capacity, lag;
 };
 
-static Result simulate(House house, int mode, int horizon, Input input, bool seeded = true, bool automatic = false, bool group = false) {
+struct NoGains {
+  double watts(int) const { return 0; }
+  double bias(int) const { return 0; }
+  void track(int, double, bool, int, int) {}
+};
+
+template<class Profile = NoGains>
+static Result simulate(House house, int mode, int horizon, Input input, bool seeded = true, bool automatic = false, bool group = false, Profile* gains = nullptr) {
   g_nowUs = 1000000;
   g_fs.files.clear();
   g_fc_frame = {};
@@ -83,7 +90,7 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
       if (input == NoForecast) s.haOutdoorDelta = s.haWindAheadMs = NAN;
     }
     if (lost && t % 30 == 0) ha.pullClimate2(s); // ESP alive, HA feed interrupted
-    set(cfg.airSensorIdx, room);
+    set(cfg.airSensorIdx, room + (gains ? gains->bias(t-warm) : 0));
     set(cfg.floorSensorIdx, room + 2.5*power);
     set(OUTDOOR_SENSOR_IDX, outside);
     hub.requestConversion();
@@ -100,6 +107,7 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
     if (mode != CLIMATE_MODE_FULL) assert(!s.zoneFfPct[0]);
     if (lost && h >= 65.25) assert(!s.climateTeffShift && isnan(s.haOutdoorDelta));
     if (t >= warm) {
+      if (gains) gains->track(t-warm, room, s.boilerDemandOn, s.zoneDutyPct[0], horizon);
       out.mae += fabs(room-21);
       out.outside += fabs(room-21) > 0.5;
       out.over += fmax(0., room-21) * step / 3600.;
@@ -111,7 +119,7 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
     // UA 50 W/K. Heat capacity in kWh/K, emitter lag in seconds.
     power += ((s.boilerDemandOn ? 3.0 : 0.)-power)*step/house.lag;
     const double loss = 0.050*(room-outside+0.30*(wind-3.0));
-    room += (power + 0.85*sun - loss)*step/(3600.*house.capacity);
+    room += (power + 0.85*sun - loss + (gains ? gains->watts(t-warm)/1000. : 0.))*step/(3600.*house.capacity);
     g_nowUs += (step*1000-800)*1000;
   }
   out.mae /= (total-warm)/step;

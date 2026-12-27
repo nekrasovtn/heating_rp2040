@@ -311,6 +311,7 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 .promo-dialog p{line-height:1.55}.promo-dialog button{flex:1}
 </style>
 <script src="static/appearance.js"></script>
+<script src="static/hydraulics.js"></script>
 </head>
 <body>
 <header>
@@ -3412,11 +3413,42 @@ function flWizard() {
 }
 
 // ---------- мастер ----------
+function secHydraulics(){
+  return '<div id="hydraulic-setup"></div>';
+}
+function hydraulicSetup(){
+  const slot=$("#hydraulic-setup");
+  if(!slot)return;
+  const setup=!S.ha.entry||rewiz;
+  const state=S.ha.info?.hydraulics||{revision:"initial",status:"empty"};
+  const opts=setup?draft.options:S.ha.options;
+  const inactive=new Set((opts.inactive_zones||[]).map(String));
+  const names=Object.fromEntries(ZONE_DEF.map(([,name],i)=>[i+1,opts.zone_names?.[i+1]||name]));
+  const zones=Object.keys(names).filter(k=>!inactive.has(k)).map(Number);
+  const ot=opts.system==="modular"&&!!opts.modules?.ot?.on;
+  const call=msg=>api("api/hydraulics",msg);
+  if(!setup&&!state.connected){
+    slot.textContent="Откройте мастер подключения контроллера или обновите компонент «Бойлерная».";
+    return;
+  }
+  const changed=setup&&state.plan&&(S.ha.data?.heating_device!==draft.devices.heating_device||
+    String(zones)!==String(state.zones)||ot!==state.ot);
+  const context=JSON.stringify([draft.devices.heating_device,zones,ot]);
+  if(setup&&draft.project?.context!==context)draft.project=null;
+  slot.editor=HydraulicWizard.mount(slot,{
+    state:{...(changed?{status:"stale",revision:state.revision}:state),zones,ot,fuel:opts.boiler_fuel},names,setup,staged:setup?draft.project:null,
+    call:msg=>call(setup?{...msg,setup:{system:opts.system,modules:opts.modules,inactive_zones:[...inactive]}}:msg),
+    onSaved:result=>{
+      if(setup)draft.project=result?{...result,context}:null;
+      else{S.ha.info.hydraulics=result;toast(result.plan?"Проект сохранён":"Проект удалён");}
+    }
+  });
+}
 function skipStep(i) {
-  if (i === 2 || i === 4 || i === 5) return !draft.devices.heating_device;   // зоны, энергия, погода - только с отоплением
+  if (i === 2 || i === 3 || i === 5 || i === 6) return !draft.devices.heating_device;   // зоны, контуры, энергия, погода - только с отоплением
   return false;
 }
-const STEPS = [["Что есть в доме", secHave], ["Поиск плат", secLink], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
+const STEPS = [["Что есть в доме", secHave], ["Поиск плат", secLink], ["Зоны", secZones], ["Контуры", secHydraulics], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
 function wizard() {
   if (WZ.mode === "flash") return flWizard();
   const s = STEPS[step];
@@ -3429,7 +3461,9 @@ function wizard() {
 async function saveAll(withDash) {
   if (busy) return; busy = true; render();
   try {
-    await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old, ...(draft.use && schemeOf() ? {water_scheme: schemeOf()} : {})});
+    const project=withDash&&draft.devices.heating_device&&draft.project;
+    await api("api/settings", {devices: draft.devices, options: draft.options,
+      ...(project?{hydraulic_change:{revision:project.revision,plan:project.plan}}:{}), hide_old: draft.hide_old, ...(draft.use && schemeOf() ? {water_scheme: schemeOf()} : {})});
     rewiz = false; WZ.mode = ""; flReset();
     if (withDash) await api("api/dashboards", {action: "apply", names: null, hide_old: draft.hide_old});
     toast(withDash ? "Готово: настройки применены, панели созданы" : "Сохранено");
@@ -4003,6 +4037,7 @@ function secConnect() {
 
 // Service tiles share the add-on pages and their validation, save and live-control handlers.
 const serviceSections={
+  hydraulics:["Контуры","Проект котельной","#e0834f","M4 5H20V11H4ZM12 11V15M4 20V15H20V20M12 15V20"],
   ctrlH:["Отопление","Контроллер и выходы","#ec8350","M13 2C14 9 6 8 6 15a6 6 0 1 0 12 0c0-3-1-5-2-6l-2 2c1-3 1-6-1-9Z"],
   ctrlW:["Водоочистка","Фильтры и клапаны","#529cea","M12 2Q5 11 5 15a7 7 0 1 0 14 0Q19 11 12 2ZM9 15q0 3 3 3"],
   ctrlV:["Вентиляция","Датчики и режимы","#39ab99","M3 8h11a3 3 0 1 0-3-3M2 12h17a2.5 2.5 0 1 0-2-4M5 16h9a3 3 0 1 1-3 3"],
@@ -4053,18 +4088,18 @@ function render() {
   else if (!onlyHome && ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
     if (!ha.entry || rewiz) h += wizard();
     else {
-      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["connect","Подписка"], ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
+      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"],["hydraulics","Контуры"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["connect","Подписка"], ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (S.app?.channel === "developer") T.push(["tpp06Entities", "Настройки TPP06"]);
       if(serviceView && tab!=="service" && !T.some(t=>t[0]===tab))tab="service";
       if(serviceView && tab==="service")h+=serviceTiles(T);
       else {
       if (!T.some(t => t[0] === tab)) tab = "overview";
       if(serviceView)h+='<button hidden data-service-back data-tab="service"></button>';
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, connect: secConnect, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
+      const body = {overview, zones: secZones, hydraulics: secHydraulics, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, connect: secConnect, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       if(!serviceView && !updatesView)h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive || switchingChannel ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
-      const noSave = ["ctrlH", "ctrlW", "ctrlV", "connect", "upd", "dash", "devices", "tpp06Entities"].includes(tab);
+      const noSave = ["hydraulics", "ctrlH", "ctrlW", "ctrlV", "connect", "upd", "dash", "devices", "tpp06Entities"].includes(tab);
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
       }
     }
@@ -4082,6 +4117,7 @@ function render() {
     if (expanded.has(el.dataset.notes)) el.open = expanded.get(el.dataset.notes);
   });
   bindInputs(app);
+  hydraulicSetup();
   const panelAccess = app.querySelector("[data-tpp06-access]");
   if (panelAccess) {
     const id = panelAccess.dataset.tpp06Access;
@@ -4311,7 +4347,7 @@ function render() {
       setTimeout(refresh, 20000);
     } catch (e) { toast(e.message, true); button.disabled = false; }
   });
-  on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
+  on("back", () => { if($("#hydraulic-setup")?.editor?.back())return; step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
   on("next", () => {
     if (step === 0) { const u = draft.use || {}; if (!rolesAll().some(([k]) => u[k])) return toast("Нажмите хотя бы на одно устройство", true); }
     if (step === 1) { const panel = draft.use?.tpp06_device && draft.devices.tpp06_device;
@@ -4319,7 +4355,8 @@ function render() {
         return toast("Проверьте разрешение TPP06 или выберите «Продолжить без управления»", true);
       const miss = rolesAll().filter(([k]) => draft.use?.[k] && !draft.devices[slot(k)]);
       if (miss.length && !confirm(`Не нашлась плата: ${miss.map(m => m[2]).join(", ")}. Продолжить без неё? Когда она появится в сети, запустите мастер ещё раз.`)) return; }
-    if (step === 4 && energyBad()) return toast(energyBad(), true);
+    if ($("#hydraulic-setup")?.editor?.editing()) return toast("Примите схему или отмените её редактирование", true);
+    if (step === 5 && energyBad()) return toast(energyBad(), true);
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
   on("cancelwiz", () => { rewiz = false; WZ.mode = ""; flReset(); draft = null; initDraft(); tab = "devices"; render(); });
@@ -4375,7 +4412,7 @@ setInterval(async () => {
     if (!LOADED_VER) LOADED_VER = v;
     else if (v !== LOADED_VER && !document.querySelector(".modal") && !busy) location.reload(); } catch (e) {}
 }, 60000);
-setInterval(() => { if (!busy && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state?light=1").then(s => { s.plan = S.plan; S = s; render(); }).catch(() => {}); }, 30000);
+setInterval(() => { if (!busy && !rewiz && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state?light=1").then(s => { s.plan = S.plan; S = s; render(); }).catch(() => {}); }, 30000);
 // вкладка «Обновления»: ход обновления виден сразу, без выхода из приложения
 let UPD_T = 0;
 const updRunning = () => (S?.ha?.updates || []).some(e => S.ha.states[e]?.attr?.in_progress);

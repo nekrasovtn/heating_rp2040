@@ -10,6 +10,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
+from . import hydraulics
 from .const import (
     ALICE_INTENTS, ALICE_VAR_LIST, ALICE_VARS, NOTIFY_VARS, WATER_ITEM_VARS, CONF_HEATING_DEVICE, CONF_SOFTENER_DEVICE,
     CONF_TPP06_DEVICE, CONF_WATER_DEVICE, DEFAULT_OPTIONS, DOMAIN, NOTIFY_TEXTS, ZONES,
@@ -27,6 +28,7 @@ def async_register(hass: HomeAssistant) -> None:
     hass.data[_REGISTERED] = True
     websocket_api.async_register_command(hass, ws_info)
     websocket_api.async_register_command(hass, ws_configure)
+    websocket_api.async_register_command(hass, ws_hydraulics)
     websocket_api.async_register_command(hass, ws_alice_preview)
     websocket_api.async_register_command(hass, ws_notify)
     websocket_api.async_register_command(hass, ws_gas)
@@ -96,7 +98,8 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
         "data": {k: v for k, v in data.items() if k != "alice_secret"},
         "alice_url_path": f"/api/boilernaya/alice/{data.get('alice_secret', '')}" if entry else None,
         "external_url": hass.config.external_url,
-        "options": opts,
+        "options": {k: v for k, v in opts.items() if k != hydraulics.KEY},
+        "hydraulics": hydraulics.snapshot(data.get(CONF_HEATING_DEVICE), opts),
         "devices": {k: {"id": v, "name": device_name(hass, v)} for k, v in devs.items()},
         "maps": {"V": maps["ventilation_device"], "H": maps[CONF_HEATING_DEVICE], "W": maps[CONF_WATER_DEVICE], "S": maps[CONF_SOFTENER_DEVICE],
                  "B": own},
@@ -118,25 +121,74 @@ async def ws_info(hass: HomeAssistant, connection, msg) -> None:
 
 
 @websocket_api.websocket_command({
+    vol.Required("type"): "boilernaya/hydraulics",
+    vol.Required("action"): vol.In(["read", "preview", "save"]),
+    vol.Optional("change"): dict,
+    vol.Optional("setup"): dict,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_hydraulics(hass: HomeAssistant, connection, msg) -> None:
+    """Preview is also available before the initial entry is created."""
+    entry = _entry(hass)
+    device = entry.data.get(CONF_HEATING_DEVICE) if entry else None
+    opts = dict(entry.options) if entry else {}
+    current = hydraulics.snapshot(device, opts)
+    try:
+        if msg["action"] == "preview":
+            setup = msg.get("setup", {})
+            preview = {**opts, **{k: setup[k] for k in ("system", "modules", "inactive_zones") if k in setup}}
+            if not isinstance(preview.get("inactive_zones", []), list):
+                raise ValueError("Проверьте список зон.")
+            current = hydraulics.compile_plan(msg.get("change", {}).get("plan"), preview)
+        elif msg["action"] == "save":
+            if not entry or not device:
+                raise ValueError("Сначала подключите контроллер отопления.")
+            opts.update(hydraulics.change(device, opts, msg.get("change"), current))
+            hass.config_entries.async_update_entry(entry, options=opts)
+            current = hydraulics.snapshot(device, opts)
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_hydraulics", str(exc))
+        return
+    connection.send_result(msg["id"], current)
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): "boilernaya/configure",
     vol.Optional("data"): dict,
     vol.Optional("options"): dict,
+    vol.Optional("hydraulic_change"): dict,
 })
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_configure(hass: HomeAssistant, connection, msg) -> None:
     entry = _entry(hass)
+    options = dict(msg.get("options") or {})
+    options.pop(hydraulics.KEY, None)
+    if "hydraulic_change" in msg:
+        before = hydraulics.snapshot(entry.data.get(CONF_HEATING_DEVICE) if entry else None,
+                                     entry.options if entry else {})
+        request = msg["hydraulic_change"]
+        # The add-on creates a blank config entry before submitting first setup.
+        if request.get("revision") == "initial" and before["status"] == "empty":
+            request = {**request, "revision": before["revision"]}
+        try:
+            options.update(hydraulics.change((msg.get("data") or {}).get(CONF_HEATING_DEVICE),
+                           {**(entry.options if entry else {}), **options}, request, before))
+        except ValueError as exc:
+            connection.send_error(msg["id"], "invalid_hydraulics", str(exc))
+            return
     if entry is None:
         res = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": "import"},
-            data={"data": msg.get("data") or {}, "options": msg.get("options") or {}})
+            data={"data": msg.get("data") or {}, "options": options})
         if res.get("type") != "create_entry":
             connection.send_error(msg["id"], "setup_failed", str(res.get("reason") or res))
             return
         connection.send_result(msg["id"], {"entry_id": res["result"].entry_id, "created": True})
         return
     new_data = {**entry.data, **(msg.get("data") or {})}
-    new_opts = {**entry.options, **(msg.get("options") or {})}
+    new_opts = {**entry.options, **options}
     hass.config_entries.async_update_entry(entry, data=new_data, options=new_opts)
     connection.send_result(msg["id"], {"entry_id": entry.entry_id, "created": False})
 

@@ -62,8 +62,17 @@ const path=require("node:path");
       set(V,"binary_sensor/V11 Запрос","binary_sensor.fan","on");
       set(V,"select/V02 Режим вентиляции","select.mode","Непрерывно",null,{options:["Непрерывно","Выключено"]});
       set(V,"select/V18 Метод расчёта расхода","select.method","По мощности");
-      d.saved={widgets:[]};d.houseReady=true;d.plantConfig={maps:{H,B,W,S,V},zones};
-      const callWS=async m=>m.entity_ids?Object.fromEntries(m.entity_ids.map(id=>[id,Array.from({length:64},(_,i)=>({
+      d.saved={widgets:[]};d.houseReady=true;d.plantConfig={maps:{H,B,W,S,V},zones,
+        hydraulics:{status:"empty",connected:true,zones:[1,2,3],revision:"rev"}};
+      window.hydroCalls=[];
+      const graph={source:"Газовый котёл",pump:"В котле",dhw:"Без ГВС",checks:["Проток"],
+        groups:[{title:"Радиаторы",zones:[1,3],note:"Прямая подача"},{title:"Тёплый пол",zones:[2],note:"до 40 °C"}]};
+      const hydro=msg=>{
+        hydroCalls.push(msg);
+        return msg.action==="preview"?graph:{...d.plantConfig.hydraulics,status:"saved",plan:msg.change.plan,graph};
+      };
+      const callWS=async m=>m.type==="boilernaya/hydraulics"?hydro(m):
+        m.type==="boilernaya/ui"?d.plantConfig:m.entity_ids?Object.fromEntries(m.entity_ids.map(id=>[id,Array.from({length:64},(_,i)=>({
         lu:Date.now()/1000-(64-i)*1350,s:String(id==="sensor.water_ox_day"?Math.round(451*Math.floor(i/4)/15):
           +states[id].state+Math.sin(i/4)*.64+.24*Math.sin(i/1.2))}))])):new Promise(()=>{});
       d.model={user:{id:"local",is_admin:true},states,themes:{darkMode:true},callWS,callService:async(...a)=>window.last=a};
@@ -74,6 +83,29 @@ const path=require("node:path");
       await page.waitForTimeout(360);
       if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,name+".png")});
     };
+    await tap("[data-system-tab=heat]");
+    await tap("[data-ui=hydraulics]");
+    await tap("[data-hy=start]");
+    await tap("[data-hy-key=layout][data-value=mixed]");
+    await shot("hydraulics");
+    await tap("[data-hy=next]");
+    await tap("[data-hy=next]");
+    assert.match(await page.locator(".hy-error").innerText(),/хотя бы/);
+    await tap('[data-hy-zone="2"]');
+    await tap("[data-hy=next]");
+    await page.evaluate(()=>dom.dismiss());
+    assert.equal(await page.locator('[data-hy-zone="2"]').getAttribute("aria-pressed"),"true");
+    await tap("[data-hy=next]");
+    await tap("[data-hy=next]");
+    await page.locator(".hy-map").waitFor();
+    assert.deepEqual(await page.evaluate(()=>hydroCalls.map(c=>c.action)),["preview"]);
+    await shot("hydraulic-map");
+    await tap("[data-hy=next]");
+    assert.deepEqual(await page.evaluate(()=>hydroCalls.map(c=>c.action)),["preview","save"]);
+    assert.deepEqual(await page.evaluate(()=>hydroCalls[1].change.plan.floor),[2]);
+    await tap("dialog [data-ui=exit-sheet]");
+    await page.locator("dialog").first().waitFor({state:"hidden"});
+    assert.match(await page.locator(".pl-screen").innerText(),/Тёплый пол/);
     const routes=new Set();
     for(const key of ["heat","water","energy","vent"]){
       await tap("[data-system-tab="+key+"]");

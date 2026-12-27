@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import runpy
 import shutil
 import uuid
 import zipfile
@@ -49,6 +50,9 @@ CORE_API = "http://supervisor/core/api"
 CORE_WS = "ws://supervisor/core/websocket"
 HERE = os.path.dirname(os.path.abspath(__file__))
 INTEG_SRC = os.path.join(HERE, "integration")
+# On a fresh HA installation there may be no registered integration WS commands
+# until the first entry exists. Load only the dependency-free planning module.
+_compile_hydraulics = runpy.run_path(os.path.join(INTEG_SRC, "hydraulics.py"))["compile_plan"]
 INTEG_DST = "/homeassistant/custom_components/boilernaya"
 DATA = "/data/settings.json"
 DOMAIN = "boilernaya"
@@ -495,7 +499,8 @@ async def apply_settings(body: dict) -> dict:
     data = {k: v for k, v in devices.items() if k in FLOW_DEVICE_KEYS}
     for _ in range(10):
         try:
-            return await ha.call({"type": "boilernaya/configure", "data": data, "options": options})
+            return await ha.call({"type": "boilernaya/configure", "data": data, "options": options,
+                                  **({"hydraulic_change": body["hydraulic_change"]} if "hydraulic_change" in body else {})})
         except HAError as err:
             if err.code != "unknown_command":
                 raise
@@ -1857,6 +1862,28 @@ async def api_restart(_req):
     except Exception:  # noqa: BLE001 - соединение рвётся при перезапуске
         pass
     return ok()
+
+
+@routes.post("/api/hydraulics")
+async def api_hydraulics(req):
+    if req.content_type != "application/json":
+        return fail("Ожидается JSON", 400)
+    body = await req.json()
+    if not isinstance(body, dict):
+        return fail("Ожидаются параметры проекта.", 400)
+    try:
+        if body.get("action") == "preview" and "setup" in body:
+            setup, change = body["setup"], body.get("change")
+            if not isinstance(setup, dict) or not isinstance(change, dict):
+                return fail("Проверьте параметры проекта.", 400)
+            return ok(_compile_hydraulics(change.get("plan"), setup))
+        result = await ha.call({"type": "boilernaya/hydraulics",
+                                **{k: body[k] for k in ("action", "change", "setup") if k in body}})
+    except ValueError as err:
+        return fail(str(err))
+    except HAError as err:
+        return fail("Обновите компонент «Бойлерная» в HA." if err.code == "unknown_command" else err.message)
+    return ok(result)
 
 
 @routes.post("/api/settings")
@@ -3640,6 +3667,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
     # One UI, two entry points. The phone build contains no dashboard adapter.
     with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
         source = [b"(() => {", fh.read()]
+    with open(os.path.join(HERE, "static", "hydraulics.js"), "rb") as fh:
+        source.append(fh.read())
     css = _dom_file("house.css")
     css += b"\n" + _dom_file("android-plant.css")
     source.append(b"const STYLE = " + json.dumps(css.decode()).encode() + b";")
