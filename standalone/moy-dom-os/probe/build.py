@@ -12,6 +12,64 @@ BASE = "9ca5fbc24272337a7ef8c124b307d4ea358342cb9286e942fc5672475cefa5c4"
 APK = "21e922ce6b7a1a26da29cdd6fcc74b84eb05794f9f08d5099fbc54a6e6e31b45"
 
 
+def response(source, methods):
+    # The APK hash above pins all original sections. Retain the runtime
+    # all-or-nothing guards across future APK updates, including CSS changes.
+    def section(name, start, end, edits):
+        first = source.index(start)
+        last = source.index(end, first)
+        part = source[first:last]
+        for old, new in edits:
+            if part.count(old) != (2 if old == "transition:transform .18s ease" else 1):
+                raise ValueError(f"{name}: ambiguous edit {old}")
+        methods.append([name, start, end, sha256(part.encode()).hexdigest(), edits])
+
+    section("Transitions", 'const STYLE = "', '\n', [
+        ("animation:enter .29s", "animation:enter .145s"),
+        ("animation:dim .24s", "animation:dim .12s"),
+        ("animation:undim .155s", "animation:undim .0775s"),
+        ("animation:arrive .32s", "animation:arrive .16s"),
+        ("28ms", "14ms"),
+        ("animation:pop .35s", "animation:pop .175s"),
+        ("animation:more-in .28s", "animation:more-in .14s"),
+        ("animation-delay:.045s", "animation-delay:.0225s"),
+        ("animation-delay:.09s", "animation-delay:.045s"),
+        ("animation:pl-enter .26s", "animation:pl-enter .13s"),
+        ("transition:background-color .22s,transform .17s,color .2s,opacity .2s",
+         "transition:background-color .11s,transform .085s,color .1s,opacity .1s"),
+        ("transition:background .15s", "transition:background .075s"),
+        ("transition:color .22s,background .22s", "transition:color .11s,background .11s"),
+        ("transition:transform .18s,background-color .2s", "transition:transform .09s,background-color .1s"),
+        ("transition:transform .18s ease", "transition:transform .09s ease"),
+        ("transition:width .24s", "transition:width .12s"),
+        ("transition:y .24s", "transition:y .12s"),
+        ("animation:trace .72s", "animation:trace .36s"),
+    ])
+    start = "class DomApplication extends HTMLElement {"
+    section("Response", start, "  set model(h){", [
+        (start, (HERE / "quick.js").read_text() + "\n" + start),
+        ("this.room=ALL;", "panelResponse(this);this.room=ALL;"),
+        ("  disconnectedCallback(){", "  disconnectedCallback(){this.panelRelease?.();"),
+    ])
+    section("Exit", "  dismiss(exit=false){", "  showSheet(kind,title,html){",
+            [("duration:155,easing:", "duration:77.5,easing:")])
+    dialog = next(row for row in methods if row[0] == "Dialog")
+    dialog[4].append(["duration:290,easing:", "duration:145,easing:"])
+    methods.sort(key=lambda row: source.index(row[1]))
+    pos = 0
+    for name, start, end, digest, edits in methods:
+        first = source.index(start, pos)
+        pos = source.index(end, first)
+        part = source[first:pos]
+        if sha256(part.encode()).hexdigest() != digest:
+            raise ValueError(name)
+        for old, new in edits:
+            if old not in part:
+                raise ValueError(name)
+            part = part.replace(old, new)
+    return json.dumps(methods, ensure_ascii=False, indent=2).encode()
+
+
 def build(base, apk, output):
     if sha256(base.read_bytes()).hexdigest() != BASE or sha256(apk.read_bytes()).hexdigest() != APK:
         raise ValueError("Expected DOM 1 from 53302e9 and APK 0.6.30 from 39b81a7")
@@ -35,6 +93,7 @@ def build(base, apk, output):
                 raise ValueError("Unmatched edit in " + name)
             part = part.replace(old, new)
     files["methods30.json"] = json.dumps(methods, ensure_ascii=False, indent=2).encode()
+    files["quick30.json"] = response(source, methods)
     files["__main__.py"] = (HERE / "probe.py").read_bytes()
     files["scanout.py"] = (HERE / "scanout.py").read_bytes()
     with ZipFile(output, "w") as archive:

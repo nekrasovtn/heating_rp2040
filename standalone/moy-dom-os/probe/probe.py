@@ -28,6 +28,7 @@ DROPINS = {key: f"[Service]\nEnvironment={key}\n".encode() for key in (FLAG, LIN
 SAVED = Path("/etc/systemd/system/moy-wayland.service.d/93-moy-linear.conf")
 SAVED_DATA = b"# Moy Dom OS - verified LINEAR output\n" + DROPINS[LINEAR]
 VERSIONS = {"0.6.28": "methods.json", "0.6.29": "methods.json", "0.6.30": "methods30.json"}
+QUICK = "quick30.json"
 FILES = {
     "methods.json": "13f89d659a501026bde86dcb54dfbcb049f215784d0ad0adf8c2ed1a48a5359c",
     "panel_web.py": "375724c52284f4a2d4ab8230fbff17655cf11dd46ae6040a02510f4ff105e88a",
@@ -70,7 +71,7 @@ def state():
         require(output, "Чужая настройка вывода")
     methods = None
     if DOM.exists():
-        methods = next((name for name in set(VERSIONS.values()) if DOM.read_bytes() == binding(name)), None)
+        methods = next((name for name in set(VERSIONS.values()) | {QUICK} if DOM.read_bytes() == binding(name)), None)
         require(methods, "Чужая настройка DOM")
     return output, methods
 
@@ -211,7 +212,7 @@ def live(target):
     expected = payload(target[1]) if target[1] else (PANEL / "methods.json").read_bytes()
     require((proc / "root/opt/panel/methods.json").read_bytes() == expected, "Методы не подключены")
     if target[1]:
-        require(VERSIONS.get(version()) == target[1], "Интерфейс сменился во время запуска")
+        require((version() == "0.6.30" if target[1] == QUICK else VERSIONS.get(version()) == target[1]), "Интерфейс сменился во время запуска")
 
 
 def restart(target):
@@ -271,7 +272,7 @@ def status():
     print("Wayland", "работает" if active(SERVICE) else "остановлен", "· интерфейс", version() or "не готов")
     print("Вывод · LINEAR сохранён" if saved() else "Вывод · " + OUTPUTS[output] +
           (" (временно)" if output else ""))
-    print("Проба DOM", "· подключена" if methods else "· выключена")
+    print("Проба DOM ·", "быстрые карточки ×2" if methods == QUICK else "подключена" if methods else "выключена")
     print("Автообновление", "· таймер активен" if active("moy-interface.timer") else "· проверьте таймер")
     if active(SERVICE):
         n = ctl("show", SERVICE, "--property=NRestarts", "--value").stdout.strip()
@@ -309,6 +310,9 @@ def change(action):
             require(supports(FLAG), "Сборка wlroots не поддерживает эту проверку.")
             # Isolate output from all optional DOM changes.
             target = (FLAG, None)
+        elif action == "quick":
+            require(version() == "0.6.30", "Быстрые карточки проверены с интерфейсом 0.6.30.")
+            target = (before[0], QUICK)
         else:
             name = VERSIONS.get(version())
             require(name, "Проба DOM рассчитана на интерфейсы 0.6.28–0.6.30.")
@@ -337,7 +341,7 @@ def change(action):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["keep", "forget", "display", "status", "compose", "dom", "undo"])
+    parser.add_argument("action", choices=["quick", "keep", "forget", "display", "status", "compose", "dom", "undo"])
     action = parser.parse_args().action
     require(os.geteuid() == 0, "Используйте sudo")
     if action != "status":

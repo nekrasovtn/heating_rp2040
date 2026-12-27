@@ -265,6 +265,45 @@ class Check(unittest.TestCase):
                 self.assertRaises(RuntimeError):
             probe.live((None,None))
 
+    def test_quick_preserves_saved_output_and_original_dom(self):
+        probe.write_saved()
+        probe.change("dom")
+        old = self.dom.read_bytes()
+        probe.change("quick")
+        self.assertEqual(probe.state(), (None,"quick30.json"))
+        self.assertTrue(probe.saved())
+        self.assertFalse(self.drop.exists())
+        probe.change("quick")
+        self.assertEqual(self.restart.call_count,2)
+        probe.change("dom")
+        self.assertEqual(self.dom.read_bytes(),old)
+        self.assertTrue(probe.saved())
+
+    def test_quick_guards(self):
+        self.ready.write_text("0.6.29")
+        probe.change("dom")
+        with self.assertRaises(RuntimeError):
+            probe.change("quick")
+        self.assertEqual(probe.state(), (None,"methods.json"))
+        self.ready.write_text("0.6.30")
+        probe.change("dom")
+        self.restart.side_effect=[RuntimeError("test"),None]
+        with self.assertRaises(RuntimeError):
+            probe.change("quick")
+        self.assertEqual(probe.state(), (None,"methods30.json"))
+
+    def test_quick_build(self):
+        import json
+        with ZipFile(self.archive) as z:
+            rules = json.loads(z.read("quick30.json"))
+            baseline = json.loads(z.read("methods30.json"))
+        edits = {row[0]:row[4] for row in rules}
+        for name,_,_,_,original in baseline:
+            self.assertEqual(edits[name][:len(original)],original)
+        self.assertIn(["animation:enter .29s","animation:enter .145s"],edits["Transitions"])
+        self.assertIn(["duration:155,easing:", "duration:77.5,easing:"],edits["Exit"])
+        self.assertIn(Path(__file__).with_name("quick.js").read_text(),edits["Response"][0][1])
+
     def test_bundle(self):
         with ZipFile(self.archive) as z:
             self.assertEqual(z.read("__main__.py"),Path(probe.__file__).read_bytes())
