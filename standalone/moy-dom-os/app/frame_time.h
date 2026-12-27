@@ -10,19 +10,34 @@
 class FrameTime {
 public:
     using Time = std::int64_t;
-    using Parts = std::array<Time,6>;
+    // Six consecutive stages, plus time spent on early submission WITHIN
+    // output (index 5). Never subtract it from the historical output metric.
+    using Parts = std::array<Time,7>;
     struct Sample {
         int fps = 0, scrollFps = 0;
         Time gap = 0, scrollGap = 0;
         Parts longest{},mean{};
         int intervals=0;
-        bool averaged=false;
+        bool averaged=false, early=false;
         bool complete = false, windowOnly = false;
     };
 
     // Includes intervening window frames where the document did not move.
-    void swap(Time sync, Time enter, Time leave, Time pass, Time rendered, Time now, int y) {
+    void swap(Time sync, Time enter, Time leave, Time pass, Time rendered, Time now, int y, Time submitted=0) {
         std::lock_guard<std::mutex> guard(lock);
+        if (sample.early != (submitted!=0)) {
+            // A switch may race a completed swipe or its delayed JS report.
+            // Start a new series at the first swap using the new policy.
+            history.fill({});
+            cursor=0;
+            last=first=moved=worst=moves=0;
+            lastSwipe=now;
+            total=span=longest={};
+            valid=allValid=true;
+            complete=false;
+            sample={};
+            sample.early=submitted!=0;
+        }
         if (!last || now-last>1600000) {
             start=now;
             peak=count=0;
@@ -40,8 +55,9 @@ public:
         if (moved && now-moved>800000) finish();
         // Retain a short, in-memory history of timings only, without positions.
         // Software backends can omit the render pass signal.
-        const bool ok=last && last<=sync && sync<=enter && enter<=leave && leave<=pass && pass<=rendered && rendered<=now;
-        const Parts parts{sync-last,enter-sync,leave-enter,pass-leave,rendered-pass,now-rendered};
+        const bool ok=last && last<=sync && sync<=enter && enter<=leave && leave<=pass && pass<=rendered && rendered<=now
+                      && (!submitted || (rendered<=submitted && submitted<=now));
+        const Parts parts{sync-last,enter-sync,leave-enter,pass-leave,rendered-pass,now-rendered,submitted ? submitted-rendered : 0};
         history[cursor]={now,parts,ok};
         cursor=(cursor+1)%history.size();
         if (moved) {

@@ -327,17 +327,39 @@ PanelWindow {
     property int gap: 0
     property string lastSwipe: ""
     property var stages: []
+    property int submitMode: -1
+    property string previousSwipe: ""
+    property string submitInfo: ""
+    function toggleSubmit() {
+        hide.restart()
+        if (!osHost.changeSubmit(submitMode===0)) {
+            previousSwipe="Не удалось сохранить режим"
+            return
+        }
+        previousSwipe=lastSwipe ? (submitMode===1 ? "Ранняя" : "Штатная") + " · " +
+                      lastSwipe + (stages.length>=13 ? " · вывод " + stages[11] + " мс" : "") : ""
+        submitMode=osHost.submitMode()
+        lastSwipe=submitInfo=""
+        fps=gap=0
+        stages=[]
+    }
     function showSample(s) {
         fps=s[0]
         gap=s[1]
         if (!s[2]) return
         lastSwipe=(s[4] ? "Окно при прокрутке " : "Прокрутка ") + s[2] + " FPS  ·  макс. " + s[3] + " мс"
-        const next=s.slice(5)
+        submitInfo=s.length===20 ? "В среднем за шаг  ·  отправка " + s[18].toFixed(1) +
+                                  " мс  ·  после неё " + s[19].toFixed(1) + " мс" : ""
+        const next=s.slice(5,18)
         if (next.length!==stages.length || next.some((v,i)=>v!==stages[i])) stages=next
     }
     Timer {
         interval: 500; repeat: true; running: screen.online
-        onTriggered: screen.showSample(osHost.frameStats())
+        onTriggered: {
+            if (screen.submitMode<0 && typeof osHost.submitMode==="function")
+                screen.submitMode=osHost.submitMode()
+            screen.showSample(osHost.frameStats())
+        }
     }
     Rectangle {
         id: meter
@@ -486,6 +508,39 @@ PanelWindow {
                         }
                     }
                 }
+            }
+            Text {
+                width: parent.width
+                visible: screen.submitInfo!==""
+                text: screen.submitInfo
+                font.pixelSize: badge.unit*.74
+                color: "#ced9ee"
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
+            Text {
+                width: parent.width
+                visible: screen.previousSwipe!==""
+                text: screen.previousSwipe
+                font.pixelSize: badge.unit*.74
+                color: "#a4b7cf"
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
+            Rectangle {
+                visible: screen.submitMode>=0
+                width: parent.width
+                height: badge.unit*2.15
+                radius: badge.unit*.55
+                color: submitTap.pressed ? "#275990" : "#1d3d60"
+                Text {
+                    anchors.centerIn: parent
+                    text: screen.submitMode===1 ? "Ранняя отправка на GPU  ·  Вернуть штатную" :
+                                                  "Штатная отправка  ·  Включить раннюю"
+                    color: "#cce8ff"
+                    font.pixelSize: badge.unit*.84
+                }
+                TapHandler { id: submitTap; onTapped: screen.toggleSubmit() }
             }
         }
         Timer { id: hide; interval: 12000; onTriggered: screen.details=false }

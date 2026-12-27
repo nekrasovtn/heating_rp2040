@@ -52,4 +52,22 @@ int main() {
     }
     const auto missing=frames.read(start+4600000);
     assert(!missing.averaged && !missing.complete && missing.scrollFps==10);
+
+    // Switching policies never carries an old result or a delayed gesture
+    // over to the next sample. The two submission phases still sum to output.
+    FrameTime toggle;
+    for (int i=0;i<24;++i) {
+        const auto now=start+i*50000;
+        toggle.swap(now-44000,now-43000,now-39000,now-35000,now-25000,now,i/2,
+                    i>=8 && i<16 ? now-21000 : 0);
+        if (i==8 || i==16) {
+            toggle.windowGesture(start,now);
+            assert(toggle.read(now).scrollFps==0);
+        }
+        if (i==7 || i==15 || i==23) {
+            auto sample=toggle.read(now+900000);
+            assert(sample.averaged && sample.early==(i==15) && sample.scrollFps==10);
+            assert(sample.mean[5]==50000 && sample.mean[6]==(i==15 ? 8000 : 0));
+        }
+    }
 }

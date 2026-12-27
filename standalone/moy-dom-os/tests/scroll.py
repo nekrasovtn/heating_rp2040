@@ -17,6 +17,10 @@ METER = """
         showSample([30,34,10,100,false,10,2,16,2,30,40,9,1,13,1,20,30,5])
         if (fps!==30 || gap!==34 || stages[2]!==16 || stages[8]!==13) Qt.exit(6)
         if (lastSwipe!=="Прокрутка 10 FPS  ·  макс. 100 мс") Qt.exit(7)
+        showSample([32,65,32,65,false,0,0,31,0,0,33,0,0,6,0,0,25,24,2.5,22.5])
+        if (stages.length!==13 || stages[11]!==25 || !submitInfo.includes("22.5")) Qt.exit(8)
+        showSample([32,65,32,65,false,0,0,31,0,0,33,0,0,6,0,0,25,24])
+        if (submitInfo!=="" || osHost.submitMode()!==-1 || osHost.changeSubmit(true)) Qt.exit(9)
         stages=[]
         fps=gap=0
         lastSwipe=""
