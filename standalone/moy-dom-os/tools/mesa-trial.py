@@ -44,9 +44,11 @@ RASTER_BINARY = '0f5c4e41837fbb70b4368db728aa8c32bef48b72c386e22eaaafad57ad1533b
 RASTER_QML = '49c24a93b2738563ea3c6390042a54e56c43fb8f47536355f22f11654229cd1b'
 CARDS_BINARY = '4320c26b7beb16754eafde73fa2e0132935f6868e6bf4a3e2bb74d229074a288'
 CARDS_QML = 'c08baea54075e3240efcf854e93f3278abec9a7759e1ee0a5f4098935365e507'
+VSYNC_BINARY = '4f6decf99676f63cc07d68d2e4dc8f26453f0f6942b6d2f3cb0572452b119121'
+VSYNC_QML = '6d37ba519c63a777bc05dfceabaf03d348eab181a19d197d9d7773cafa72e5f0'
 ASSETS = {
-    'bin/moy-dom': '4f6decf99676f63cc07d68d2e4dc8f26453f0f6942b6d2f3cb0572452b119121',
-    'app/Main.qml': '6d37ba519c63a777bc05dfceabaf03d348eab181a19d197d9d7773cafa72e5f0',
+    'bin/moy-dom': '16bc512d18843e42a41c2697b3b6733654d9d260bcfc959f23bbc5146669edfc',
+    'app/Main.qml': '02a7dc5b3c612b67802cdbf59922ed4e7702688677fb2cce6bf548a80e0c454a',
 }
 CACHE = ROOT / ('mesa-' + VERSION)
 LIB = 'usr/lib/aarch64-linux-gnu'
@@ -280,8 +282,8 @@ def update_surface():
         old = path.read_bytes()
         if old == new:
             continue
-        known = (PREVIOUS_BINARY, FRAMES_BINARY, RASTER_BINARY, CARDS_BINARY) if name == 'bin/moy-dom' else (
-            GRAPHICS_QML, SURFACE_QML, NATIVE_QML, FPS_QML, SCROLL_QML, FRAMES_QML, RASTER_QML, CARDS_QML)
+        known = (PREVIOUS_BINARY, FRAMES_BINARY, RASTER_BINARY, CARDS_BINARY, VSYNC_BINARY) if name == 'bin/moy-dom' else (
+            GRAPHICS_QML, SURFACE_QML, NATIVE_QML, FPS_QML, SCROLL_QML, FRAMES_QML, RASTER_QML, CARDS_QML, VSYNC_QML)
         require(hashlib.sha256(old).hexdigest() in known, 'Неизвестная версия ' + name)
         changes.append((path, new))
     if not changes:

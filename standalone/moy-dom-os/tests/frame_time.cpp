@@ -19,6 +19,7 @@ int main() {
     const auto result=frames.read(start+2400000);
     assert(result.scrollFps==10 && result.scrollGap==100000 && result.complete);
     assert((result.longest==FrameTime::Parts{20000,4000,14000,2000,20000,40000}));
+    assert(result.gapSwaps==2 && result.slowOutput==20000 && result.meanOutput==20000);
     assert(result.averaged && result.intervals==3 && result.mean==result.longest);
     assert(frames.read(start+3100000).fps==0);
     frames.windowGesture(start+1050000,start+1400000);
@@ -35,6 +36,7 @@ int main() {
     assert(window.windowOnly && window.scrollFps==20 && window.scrollGap==50000);
     assert((window.longest==FrameTime::Parts{10000,2000,7000,1000,10000,20000}));
 
+    assert(window.gapSwaps==1 && window.slowOutput==20000 && window.meanOutput==20000);
     assert(window.averaged && window.intervals==10 && window.mean==window.longest);
     FrameTime varied;
     for (int i=0;i<=6;++i) {
@@ -53,21 +55,30 @@ int main() {
     const auto missing=frames.read(start+4600000);
     assert(!missing.averaged && !missing.complete && missing.scrollFps==10);
 
-    // Switching policies never carries an old result or a delayed gesture
-    // over to the next sample. The two submission phases still sum to output.
-    FrameTime toggle;
-    for (int i=0;i<24;++i) {
-        const auto now=start+i*50000;
-        toggle.swap(now-44000,now-43000,now-39000,now-35000,now-25000,now,i/2,
-                    i>=8 && i<16 ? now-21000 : 0);
-        if (i==8 || i==16) {
-            toggle.windowGesture(start,now);
-            assert(toggle.read(now).scrollFps==0);
-        }
-        if (i==7 || i==15 || i==23) {
-            auto sample=toggle.read(now+900000);
-            assert(sample.averaged && sample.early==(i==15) && sample.scrollFps==10);
-            assert(sample.mean[5]==50000 && sample.mean[6]==(i==15 ? 8000 : 0));
-        }
+    // A real stall stays visible. A new press separates two gestures.
+    FrameTime single, repeated;
+    for (int i=0;i<14;++i) {
+        const auto now=start+40000*i+(i>=7?314000:0);
+        const auto out=i==7?257000:20000;
+        if (i==7) repeated.press();
+        for (auto *meter:{&single,&repeated})
+            meter->swap(now-out-5000,now-out-4000,now-out-3000,now-out-2000,now-out,now,i);
     }
+    repeated.press();
+    single.press();
+    auto swipe=repeated.read(start+900000);
+    assert(swipe.scrollGap==40000 && swipe.intervals==6 && swipe.scrollFps==25);
+    auto stall=single.read(start+900000);
+    assert(stall.scrollGap==354000 && stall.slowOutput==257000 && stall.gapSwaps==1);
+    // One long interval can contain many short swaps.
+    FrameTime many;
+    for(int i=0;i<17;++i) {
+        const auto now=start+32000*i;
+        const auto output=i==5?29000:18000;
+        many.swap(now-output-2000,now-output-1800,now-output-800,now-output-200,now-output,now,i<2?i:2+(i-2)/7);
+    }
+    many.press();
+    auto group=many.read(start+550000);
+    assert(group.gapSwaps==7 && group.slowOutput==29000 && group.longest[5]==137000);
+    assert(group.meanOutput==18733);
 }

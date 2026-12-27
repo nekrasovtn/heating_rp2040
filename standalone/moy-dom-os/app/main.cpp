@@ -1,13 +1,14 @@
 // Copyright (c) 2026 nekrasovtn. See LICENSE and NOTICE.
 #include <QGuiApplication>
+#include <QMouseEvent>
 #include <atomic>
 #include <chrono>
 #include <memory>
 #include "frame_time.h"
+#include "dashboard.h"
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
-#include <QSGRendererInterface>
 #include <QQuickWebEngineProfile>
 #include <QWebEngineUrlScheme>
 #include <QWebEngineUrlSchemeHandler>
@@ -60,6 +61,14 @@ public:
     }
     struct Bracket { FrameTime::Time enter=0,leave=0; };
     const std::shared_ptr<Bracket> bracket=std::make_shared<Bracket>();
+    bool event(QEvent *event) override {
+        if (event->type()==QEvent::TouchBegin ||
+            (event->type()==QEvent::MouseButtonPress &&
+             static_cast<QMouseEvent*>(event)->source()==Qt::MouseEventNotSynthesized))
+            emit pressed();
+        return QQuickWindow::event(event);
+    }
+    Q_SIGNAL void pressed();
     PanelWindow(){
         connect(this,&QQuickWindow::beforeRendering,this,[b=bracket]{
             b->enter=micros();
@@ -133,46 +142,27 @@ class Shell final: public QWebEngineUrlSchemeHandler {
     FrameTime frames;
     std::atomic<int> scrollY{0};
 public:
-    // -1 when not supported. Only the GUI thread changes the preference.
-    std::atomic<int> policy{-1};
-    Q_INVOKABLE int submitMode() const { return policy.load(); }
-    Q_INVOKABLE bool changeSubmit(bool early) {
-        if (submitMode()<0) return false;
-        if (!demo && !writeFile(dataDir()+"/gpu-submit",early?"early":"standard")) return false;
-        policy.store(early ? 1 : 0);
-        qInfo()<<"MoyDom early GPU submit:"<<early;
-        return true;
-    }
     void monitor(QQuickWindow *window) {
         // These connections run on the render thread. Never access QML here.
-        struct Marks { FrameTime::Time sync=0,pass=0,rendered=0,submitted=0; int y=0; };
+        struct Marks { FrameTime::Time sync=0,pass=0,rendered=0; int y=0; };
         auto m=std::make_shared<Marks>();
         // Previous releases use a plain Window during an interrupted update.
         auto panel=qobject_cast<PanelWindow*>(window);
+        if (panel) connect(panel,&PanelWindow::pressed,this,[this]{ frames.press(); });
         auto b=panel ? panel->bracket : std::make_shared<PanelWindow::Bracket>();
         connect(window,&QQuickWindow::beforeSynchronizing,window,[this,m]{
             m->sync=PanelWindow::micros();
-            m->pass=m->rendered=m->submitted=0;
+            m->pass=m->rendered=0;
             m->y=scrollY.load(std::memory_order_relaxed);
         },Qt::DirectConnection);
         connect(window,&QQuickWindow::beforeRenderPassRecording,window,[m]{
             m->pass=PanelWindow::micros();
         },Qt::DirectConnection);
-        connect(window,&QQuickWindow::afterRendering,window,[this,window,m]{
+        connect(window,&QQuickWindow::afterRendering,window,[m]{
             m->rendered=PanelWindow::micros();
-            if (policy.load()!=1 || !m->pass) return;
-            auto *gl=QOpenGLContext::currentContext();
-            if (!gl || !gl->isValid()) return;
-            // Qt 6.8 GLES replays the recorded scene in beginExternalCommands.
-            // Flush that batch before EGLFS waits for the previous KMS flip.
-            // Qt still owns the swap, presentation fences and GBM buffers.
-            window->beginExternalCommands();
-            gl->functions()->glFlush();
-            window->endExternalCommands();
-            m->submitted=PanelWindow::micros();
         },Qt::DirectConnection);
         connect(window,&QQuickWindow::frameSwapped,window,[this,m,b]{
-            frames.swap(m->sync,b->enter,b->leave,m->pass,m->rendered,PanelWindow::micros(),m->y,m->submitted);
+            frames.swap(m->sync,b->enter,b->leave,m->pass,m->rendered,PanelWindow::micros(),m->y);
         },Qt::DirectConnection);
     }
     Q_INVOKABLE void scrollPosition(double y){
@@ -183,19 +173,19 @@ public:
         const auto until=PanelWindow::micros()-qRound64(ageMs*1000);
         frames.windowGesture(until-qRound64(durationMs*1000),until);
     }
-    Q_INVOKABLE QVariantList frameStats(){
+    Q_INVOKABLE QVariantList frameStats(bool split=false){
         const auto s=frames.read(PanelWindow::micros());
         auto ms=[](FrameTime::Time t){return int((t+500)/1000);};
-        if (s.early!=(submitMode()==1)) return {0,0,0,0,false};
         QVariantList values{s.fps,ms(s.gap),s.scrollFps,ms(s.scrollGap),s.windowOnly};
         if (s.complete) {
-            for (int i=0;i<6;++i) values.append(ms(s.longest[i]));
+            for (auto part:s.longest) values.append(ms(part));
             if (s.averaged) {
-                for (int i=0;i<6;++i) values.append(ms(s.mean[i]));
+                for (auto part:s.mean) values.append(ms(part));
                 values.append(s.intervals);
-                if (s.early) {
-                    values.append(s.mean[6]/1000.0);
-                    values.append((s.mean[5]-s.mean[6])/1000.0);
+                if (split) {
+                    values.append(s.gapSwaps);
+                    values.append(ms(s.slowOutput));
+                    values.append(ms(s.meanOutput));
                 }
             }
         }
@@ -289,6 +279,10 @@ public:
         const auto type=types.value(file.section('.',-1));
         QByteArray contents=readFile(assets+"/"+file);
         if(contents.isEmpty()||type.isEmpty()){job->fail(Job::UrlNotFound);return;}
+        if(file=="house.js"){
+            const bool incremental=prepareDashboard(contents);
+            qInfo()<<"MoyDom incremental dashboard:"<<incremental;
+        }
         if(file=="session.js") contents=readFile(dir()+"/platform.js");
         if(file=="connect.js"){
             Json setup{{"server",session.server},{"demo",demo},{"version",QString::fromUtf8(readFile(assets+"/version").trimmed())}};
@@ -339,10 +333,7 @@ int main(int argc,char **argv){
     auto size=qEnvironmentVariable("MOY_SIZE").split('x');
     if(size.size()==2)window->resize(size[0].toInt(),size[1].toInt());
     else window->showFullScreen();
-    const bool kms=app.platformName()=="eglfs" && qgetenv("QT_QPA_EGLFS_INTEGRATION")=="eglfs_kms";
-    const bool test=app.arguments().contains("--demo") && app.arguments().contains("--test-early-submit");
-    const bool early=test || readFile(dataDir()+"/gpu-submit")!="standard";
-    QObject::connect(window,&QQuickWindow::beforeRendering,window,[window,&host,kms,test,early]{
+    QObject::connect(window,&QQuickWindow::beforeRendering,window,[window]{
         // Query the live Qt scene graph context on its render thread.
         auto *context=QOpenGLContext::currentContext();
         if(!context)return;
@@ -355,11 +346,6 @@ int main(int argc,char **argv){
         const auto version=get(GL_VERSION);
         if(renderer.isEmpty())return;
         qInfo().noquote()<<"MoyDom Qt renderer:"<<renderer<<"|"<<version;
-        if (window->rendererInterface()->graphicsApi()==QSGRendererInterface::OpenGL &&
-            (test || (kms && renderer.contains("Mali-G31") && renderer.contains("Panfrost")))) {
-            host.policy.store(early ? 1 : 0);
-            qInfo()<<"MoyDom early GPU submit:"<<early<<"Qt swap interval:"<<context->format().swapInterval();
-        }
         QMetaObject::invokeMethod(window,[window,renderer,version]{
             window->setProperty("driverVersion",version);
             window->setProperty("driverName",renderer);

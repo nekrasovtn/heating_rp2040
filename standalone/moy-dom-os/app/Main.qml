@@ -20,7 +20,10 @@ PanelWindow {
         id: view
         anchors.fill: parent
         profile: osProfile
-        onScrollPositionChanged: osHost.scrollPosition(scrollPosition.y)
+        onScrollPositionChanged: {
+            osHost.scrollPosition(scrollPosition.y)
+            if (screen.details) screen.details=false
+        }
         visible: screen.ready
         focus: screen.ready
         backgroundColor: screen.color
@@ -95,6 +98,52 @@ PanelWindow {
                 // The live dashboard sits behind the native dialog. Pause its
                 // visuals, but keep HA updates and the foreground controls live.
                 if (host.sheet && host.main && !host.main.contains(host.sheet)) {
+                    // A touch on a blurred ::backdrop may end without a
+                    // compatibility click. Use the same CSS pixel coordinates
+                    // as the dialog, including WebEngine zoom and page scroll.
+                    const dialog = host.sheet;
+                    let tap, released;
+                    const outside = e => {
+                        const r = dialog.getBoundingClientRect();
+                        return e.clientX<r.left || e.clientX>r.right ||
+                               e.clientY<r.top || e.clientY>r.bottom;
+                    };
+                    const far = e => Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12;
+                    window.addEventListener("pointerdown",e=>{
+                        tap=released=null;
+                        if (!dialog.open || e.button!==0 || !e.isPrimary ||
+                            dialog.classList.contains("leaving") || typeof host.dismiss!=="function") return;
+                        const path=e.composedPath();
+                        // Inputs and the touch keyboard have their own handlers.
+                        if (path.some(el=>el.matches?.(":popover-open")) ||
+                            (path.includes(dialog) && path[0]!==dialog)) return;
+                        if (outside(e)) tap={x:e.clientX,y:e.clientY,id:e.pointerId,
+                                            modal:host.modal,section:dialog.firstElementChild,time:e.timeStamp};
+                    },true);
+                    window.addEventListener("pointermove",e=>{
+                        if (tap && (e.pointerId!==tap.id || far(e))) tap.dragged=true;
+                    },{capture:true,passive:true});
+                    window.addEventListener("pointercancel",()=>{tap=null;},true);
+                    window.addEventListener("pointerup",e=>{
+                        const t=tap;
+                        if (!t || e.pointerId!==t.id) return;
+                        const valid=!t.dragged && !far(e) && e.timeStamp-t.time<700 &&
+                            dialog.open && host.modal===t.modal && dialog.firstElementChild===t.section &&
+                            outside(e) && !dialog.classList.contains("leaving");
+                        tap=null;
+                        released={x:e.clientX,y:e.clientY,time:e.timeStamp};
+                        if (valid) host.dismiss();
+                    },true);
+                    // Consume only the matching follow-up click, even when the
+                    // sheet closed immediately or returned to the parent device.
+                    window.addEventListener("click",e=>{
+                        const t=released;
+                        if (!t || !e.detail || e.timeStamp-t.time>800 ||
+                            Math.hypot(e.clientX-t.x,e.clientY-t.y)>12) return;
+                        released=null;
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                    },true);
                     let clickTime = 0, generation = 0;
                     host.main.addEventListener("click", event => {
                         clickTime = event.timeStamp;
@@ -131,10 +180,16 @@ PanelWindow {
                     recent = null;
                     return result;
                 };
-                function finish() {
+                function endSample() {
                     if (lastMove-firstMove>=180)
                         recent = {end:lastMove,duration:Math.min(10000,lastMove-firstMove)};
                     firstMove=lastMove=undefined;
+                }
+                // A new finger starts a separate measurement, without forcing a
+                // dashboard redraw in between two fast consecutive swipes.
+                window.addEventListener("pointerdown",endSample,{capture:true,passive:true});
+                function finish() {
+                    endSample();
                     clearTimeout(timer);
                     timer = 0;
                     host.removeAttribute("data-moy-pan");
@@ -145,10 +200,9 @@ PanelWindow {
                     }
                 }
                 function pan(event) {
-                    if (event.type==="scroll" && event.target===document) {
-                        lastMove=performance.now();
-                        firstMove ??= lastMove;
-                    }
+                    if (event.target!==document || host.sheet?.open) return;
+                    lastMove=performance.now();
+                    firstMove ??= lastMove;
                     const first = !timer;
                     clearTimeout(timer);
                     timer = setTimeout(finish, 280);
@@ -160,15 +214,16 @@ PanelWindow {
                             !host.page.classList.contains("photo") && host.main.querySelector(".grid[data-browse]");
                         if (!grid) host.setAttribute("data-moy-pan","");
                     }
-                    if (dashboard && !owned && event.type==="scroll" && event.target===document &&
-                        !host.draft && !host.sheet?.open) {
+                    if (dashboard && !owned && !host.draft) {
                         tick.call(host);
                         owned = host.scrolling===true;
                         if (owned) clearTimeout(host.idleTimer);
                     }
                 }
-                for (const event of ["touchmove","scroll","wheel"])
-                    window.addEventListener(event, pan, {capture:true, passive:true});
+                // Only real scrolling should invalidate styles. Finger jitter on
+                // a tap, wheel input at the edge and scroll inside a modal used
+                // to change the blur and animation state of the entire page.
+                window.addEventListener("scroll",pan,{capture:true,passive:true});
                 document.addEventListener("visibilitychange",()=>{
                     if (document.hidden && timer) finish();
                     else skyMotion();
@@ -196,16 +251,18 @@ PanelWindow {
         .native .summary.night :is(.fact-settings,.facts button) {
             background-image:linear-gradient(130deg,#14243888,#1b2b4147);
         }
-        .native .summary {contain:paint}
+        .native dialog::backdrop {touch-action:manipulation}
+        /* Isolate the animated banner from the scrolling tiles. Keep the
+           layer hint on the group, never allocate a layer for every tile. */
+        .native .summary {contain:paint;will-change:transform}
+        .native:not(.photo) .inner > .grid[data-browse] {will-change:transform}
         :host([data-moy-sky-hidden]) .native .summary .sky * {animation-play-state:paused!important}
         .native .moving .grid[data-browse]>article {animation-fill-mode:backwards}
         :host([data-moy-pan]) .native .inner :is(svg *, .machine *, .hero *){animation-play-state:paused!important}
         .native:not(.photo) .grid[data-browse]>article,
         .native:not(.photo) .dock,
         .native:not(.photo) .inner :is(.pl-hero,.pl-zone,.pl-trend,.pl-list,.pl-filter,.pl-split,.pl-route),
-        :host([data-moy-pan]) .native :is(.dock,.inner *),
-        :host([data-moy-pan]) .native dialog,
-        :host([data-moy-pan]) .native dialog::backdrop {
+        :host([data-moy-pan]) .native :is(.dock,.inner *) {
             backdrop-filter:none!important;
         }
         .native .inner.in-scroll, .native .inner.in-scroll * {
@@ -276,6 +333,7 @@ PanelWindow {
             screen.readGesture(data[0])
             screen.readCard(data[1])
         })
+        screen.showSample(osHost.frameStats(true))
         details = true
         hide.restart()
         if (!probe.active && (!checkedAt || composition==="?" || raster==="?"))
@@ -283,7 +341,9 @@ PanelWindow {
     }
     onOnlineChanged: if (online) {
         armIntervals()
-        showDetails()
+        // The large diagnostic overlay is opt-in. The small counter and a
+        // single startup GPU report are sufficient for normal operation.
+        if (!checkedAt) probe.active=true
     }
     Loader {
         id: probe
@@ -327,39 +387,20 @@ PanelWindow {
     property int gap: 0
     property string lastSwipe: ""
     property var stages: []
-    property int submitMode: -1
-    property string previousSwipe: ""
-    property string submitInfo: ""
-    function toggleSubmit() {
-        hide.restart()
-        if (!osHost.changeSubmit(submitMode===0)) {
-            previousSwipe="Не удалось сохранить режим"
-            return
-        }
-        previousSwipe=lastSwipe ? (submitMode===1 ? "Ранняя" : "Штатная") + " · " +
-                      lastSwipe + (stages.length>=13 ? " · вывод " + stages[11] + " мс" : "") : ""
-        submitMode=osHost.submitMode()
-        lastSwipe=submitInfo=""
-        fps=gap=0
-        stages=[]
-    }
+    property string outputReport: ""
     function showSample(s) {
         fps=s[0]
         gap=s[1]
         if (!s[2]) return
         lastSwipe=(s[4] ? "Окно при прокрутке " : "Прокрутка ") + s[2] + " FPS  ·  макс. " + s[3] + " мс"
-        submitInfo=s.length===20 ? "В среднем за шаг  ·  отправка " + s[18].toFixed(1) +
-                                  " мс  ·  после неё " + s[19].toFixed(1) + " мс" : ""
+        outputReport=s.length===21 ? "Средний вывод кадра " + s[20] + " мс\nКадров за паузу " +
+                                      s[18] + "  ·  самый долгий вывод " + s[19] + " мс" : ""
         const next=s.slice(5,18)
         if (next.length!==stages.length || next.some((v,i)=>v!==stages[i])) stages=next
     }
     Timer {
         interval: 500; repeat: true; running: screen.online
-        onTriggered: {
-            if (screen.submitMode<0 && typeof osHost.submitMode==="function")
-                screen.submitMode=osHost.submitMode()
-            screen.showSample(osHost.frameStats())
-        }
+        onTriggered: screen.showSample(osHost.frameStats(true))
     }
     Rectangle {
         id: meter
@@ -511,36 +552,12 @@ PanelWindow {
             }
             Text {
                 width: parent.width
-                visible: screen.submitInfo!==""
-                text: screen.submitInfo
-                font.pixelSize: badge.unit*.74
-                color: "#ced9ee"
+                visible: screen.outputReport!==""
+                text: screen.outputReport
+                color: "#b9d8fa"
+                font.pixelSize: badge.unit*.78
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-            }
-            Text {
-                width: parent.width
-                visible: screen.previousSwipe!==""
-                text: screen.previousSwipe
-                font.pixelSize: badge.unit*.74
-                color: "#a4b7cf"
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-            }
-            Rectangle {
-                visible: screen.submitMode>=0
-                width: parent.width
-                height: badge.unit*2.15
-                radius: badge.unit*.55
-                color: submitTap.pressed ? "#275990" : "#1d3d60"
-                Text {
-                    anchors.centerIn: parent
-                    text: screen.submitMode===1 ? "Ранняя отправка на GPU  ·  Вернуть штатную" :
-                                                  "Штатная отправка  ·  Включить раннюю"
-                    color: "#cce8ff"
-                    font.pixelSize: badge.unit*.84
-                }
-                TapHandler { id: submitTap; onTapped: screen.toggleSubmit() }
             }
         }
         Timer { id: hide; interval: 12000; onTriggered: screen.details=false }

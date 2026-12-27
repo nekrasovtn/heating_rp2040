@@ -10,34 +10,26 @@
 class FrameTime {
 public:
     using Time = std::int64_t;
-    // Six consecutive stages, plus time spent on early submission WITHIN
-    // output (index 5). Never subtract it from the historical output metric.
-    using Parts = std::array<Time,7>;
+    using Parts = std::array<Time,6>;
     struct Sample {
         int fps = 0, scrollFps = 0;
         Time gap = 0, scrollGap = 0;
         Parts longest{},mean{};
-        int intervals=0;
-        bool averaged=false, early=false;
+        int intervals=0, gapSwaps=0;
+        Time slowOutput=0, meanOutput=0;
+        bool averaged=false;
         bool complete = false, windowOnly = false;
     };
 
-    // Includes intervening window frames where the document did not move.
-    void swap(Time sync, Time enter, Time leave, Time pass, Time rendered, Time now, int y, Time submitted=0) {
+    // A fresh physical press separates swipes even during the idle timeout.
+    void press() {
         std::lock_guard<std::mutex> guard(lock);
-        if (sample.early != (submitted!=0)) {
-            // A switch may race a completed swipe or its delayed JS report.
-            // Start a new series at the first swap using the new policy.
-            history.fill({});
-            cursor=0;
-            last=first=moved=worst=moves=0;
-            lastSwipe=now;
-            total=span=longest={};
-            valid=allValid=true;
-            complete=false;
-            sample={};
-            sample.early=submitted!=0;
-        }
+        if (moved) finish();
+    }
+
+    // Includes intervening window frames where the document did not move.
+    void swap(Time sync, Time enter, Time leave, Time pass, Time rendered, Time now, int y) {
+        std::lock_guard<std::mutex> guard(lock);
         if (!last || now-last>1600000) {
             start=now;
             peak=count=0;
@@ -55,12 +47,13 @@ public:
         if (moved && now-moved>800000) finish();
         // Retain a short, in-memory history of timings only, without positions.
         // Software backends can omit the render pass signal.
-        const bool ok=last && last<=sync && sync<=enter && enter<=leave && leave<=pass && pass<=rendered && rendered<=now
-                      && (!submitted || (rendered<=submitted && submitted<=now));
-        const Parts parts{sync-last,enter-sync,leave-enter,pass-leave,rendered-pass,now-rendered,submitted ? submitted-rendered : 0};
+        const bool ok=last && last<=sync && sync<=enter && enter<=leave && leave<=pass && pass<=rendered && rendered<=now;
+        const Parts parts{sync-last,enter-sync,leave-enter,pass-leave,rendered-pass,now-rendered};
         history[cursor]={now,parts,ok};
         cursor=(cursor+1)%history.size();
         if (moved) {
+            ++spanSwaps;
+            spanOutput=std::max(spanOutput,parts[5]);
             valid=valid && ok;
             for (unsigned i=0;i<span.size();++i) span[i]+=parts[i];
         }
@@ -68,16 +61,21 @@ public:
             if (!moved) first=now;
             else {
                 ++moves;
+                swaps+=spanSwaps;
                 if (valid) accumulate(total,span);
                 else allValid=false;
                 if (now-moved>worst) {
                     worst=now-moved;
                     longest=span;
+                    gapSwaps=spanSwaps;
+                    slowOutput=spanOutput;
                     complete=valid;
                 }
             }
             moved=now;
             span={};
+            spanSwaps=0;
+            spanOutput=0;
             valid=true;
         }
         position=y;
@@ -120,6 +118,9 @@ public:
         sample.scrollGap=maxGap;
         sample.complete=slowest.ok;
         sample.longest=slowest.parts;
+        sample.gapSwaps=1;
+        sample.slowOutput=slowest.parts[5];
+        sample.meanOutput=sum[5]/intervals;
         average(sum,intervals,all);
     }
 
@@ -146,12 +147,15 @@ private:
             sample.scrollFps=rate(moves,moved-first);
             sample.scrollGap=worst;
             sample.longest=longest;
+            sample.gapSwaps=gapSwaps;
+            sample.slowOutput=slowOutput;
+            sample.meanOutput=total[5]/swaps;
             average(total,moves,allValid);
             sample.complete=complete;
         }
         total={};
         allValid=true;
-        moved=first=worst=moves=0;
+        moved=first=worst=moves=swaps=0;
     }
     struct Entry { Time at; Parts parts; bool ok; };
     std::array<Entry,768> history{};
@@ -161,6 +165,8 @@ private:
     Sample sample;
     Time last=0,start=0,peak=0,first=0,moved=0,worst=0;
     int count=0,moves=0,position=0;
+    int swaps=0,spanSwaps=0,gapSwaps=0;
+    Time spanOutput=0,slowOutput=0;
     Parts span{},longest{},total{};
     bool valid=true,complete=false,allValid=true;
 };
