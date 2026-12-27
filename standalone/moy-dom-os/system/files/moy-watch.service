@@ -1,0 +1,7 @@
+[Unit]
+Description=Confirm or recover one system trial after the panel is visible
+After=local-fs.target
+[Service]
+Type=oneshot
+TimeoutStartSec=6min
+ExecStart=/opt/moy/watch

@@ -418,6 +418,8 @@ def _water_sensors(hub: Hub) -> list[SensorEntity]:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
+    from .screens import attach
+    attach(entry, "sensor", add)
     hub: Hub = entry.runtime_data
     notifier = hub.services["notifier"]
     panel_notices = ValueSensor(

@@ -1,0 +1,53 @@
+#!/moy/busybox sh
+# First PID on the board's ext4 partition. Never run this script from a terminal.
+set -eu
+[ "$$" = 1 ] || exit 1
+bb=/moy/busybox
+$bb mount -t proc proc /proc
+$bb mount -t sysfs sysfs /sys
+[ -c /dev/null ] || $bb mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+$bb mount --make-rprivate /
+for k in loop overlay; do
+    if [ -f "/moy/$k.ko" ] && [ ! -d "/sys/module/$k" ]; then
+        $bb insmod "/moy/$k.ko"
+    fi
+done
+read -r slot < /moy/current
+case "$slot" in a|b) ;; *) exit 1 ;; esac
+stable=$slot
+# Consume a trial BEFORE trying the image. A hard reset returns to the stable slot.
+if [ -f /moy/next ]; then
+    read -r candidate < /moy/next || candidate=invalid
+    $bb rm /moy/next
+    $bb sync
+    case "$candidate" in a|b) slot=$candidate ;; esac
+fi
+root_image() {
+    $bb mount -t squashfs -o ro,loop "/moy/$1.sqfs" /lower
+}
+if ! root_image "$slot"; then
+    [ "$slot" != "$stable" ] || exit 1
+    slot=$stable
+    root_image "$slot"
+fi
+echo "Moy OS slot=$slot stable=$stable"
+$bb mount -t tmpfs -o size=160m,mode=0755 tmpfs /memory
+$bb mkdir /memory/upper /memory/work
+$bb mount -t overlay -o lowerdir=/lower,upperdir=/memory/upper,workdir=/memory/work overlay /newroot
+echo "$slot" >/newroot/etc/moy-slot
+$bb cp /moy/board /newroot/etc/moy-board
+if [ -f /moy/modules.conf ]; then $bb cp /moy/modules.conf /newroot/etc/modules-load.d/moy.conf; fi
+$bb mkdir -p /moy/state /moy/state/moy-opi /moy/state/moy-opi-ui
+$bb chmod 700 /moy/state
+for d in moy-opi moy-opi-ui; do
+    $bb mount --bind "/moy/state/$d" "/newroot/var/lib/$d"
+done
+if [ ! -s /moy/state/machine-id ]; then
+    $bb tr -d '-' </proc/sys/kernel/random/uuid >/moy/state/machine-id
+fi
+$bb cp /moy/state/machine-id /newroot/etc/machine-id
+for d in dev sys proc; do $bb mount --move "/$d" "/newroot/$d"; done
+cd /newroot
+$bb pivot_root . mnt/medium
+exec /usr/lib/systemd/systemd

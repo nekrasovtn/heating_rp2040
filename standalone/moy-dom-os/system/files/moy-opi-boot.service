@@ -1,0 +1,6 @@
+[Unit]
+Description=Detect HDMI and set the compositor profile
+After=systemd-udev-trigger.service
+[Service]
+Type=oneshot
+ExecStart=/opt/moy/hdmi

@@ -83,6 +83,8 @@ class LockSwitch(SwitchEntity, RestoreEntity):
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
+    from .screens import attach
+    attach(entry, "switch", add)
     hub: Hub = entry.runtime_data
     ents = [LockSwitch(hub)]
     if hub.has_heating:

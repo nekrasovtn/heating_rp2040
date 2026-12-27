@@ -422,6 +422,8 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
+    from .screens import attach
+    attach(entry, "update", add)
     hub: Hub = entry.runtime_data
     if hub.has_heating:
         ents: list[UpdateEntity] = [RpFirmwareUpdate(hub)]

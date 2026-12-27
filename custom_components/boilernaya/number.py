@@ -33,6 +33,8 @@ class OptionNumber(OptionEntity, NumberEntity):
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
+    from .screens import attach
+    attach(entry, "number", add)
     hub: Hub = entry.runtime_data
     if hub.has_heating:
         add([OptionNumber(hub, CONF_LOAD_THRESHOLD, "load_threshold", "Порог уведомления: загрузка котла",

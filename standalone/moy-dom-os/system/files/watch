@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+M=/mnt/medium/moy
+slot=$(cat /etc/moy-slot)
+[ "$slot" != "$(cat "$M/current")" ] || exit 0
+for n in $(seq 1 50); do
+    sleep 5
+    if [ -s /run/moy-opi/ready ] && systemctl is-active --quiet moy-management.service; then
+        sleep 25
+        if [ -s /run/moy-opi/ready ] && systemctl is-active --quiet moy-opi.service; then
+            echo "$slot" >"$M/current.tmp"
+            mv "$M/current.tmp" "$M/current"
+            rm -f "$M/trying"
+            sync
+            exit 0
+        fi
+    fi
+done
+systemctl reboot

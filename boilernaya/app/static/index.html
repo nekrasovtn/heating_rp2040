@@ -312,6 +312,7 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 </style>
 <script src="static/appearance.js"></script>
 <script src="static/hydraulics.js"></script>
+<script src="static/screens.js"></script>
 </head>
 <body>
 <header>
@@ -2453,7 +2454,7 @@ function secDashboards() {
   const top = ["home","native"].filter(name=>panels[name]).map(name=>row([name,panels[name]])).join("");
   const standard = Object.entries(panels).filter(([name])=>name!=="home" && name!=="native").map(row).join("");
   const modes = !S.ha?.entry || rewiz ? "" : secPanelsChoice();
-  return `${domInstaller()}${top}${modes}${standard ? `<h2 style="margin-top:22px">Штатные панели HA</h2>${standard}` : ""}${secLook()}`;
+  return `${MoyScreens.html()}${domInstaller()}${top}${modes}${standard ? `<h2 style="margin-top:22px">Штатные панели HA</h2>${standard}` : ""}${secLook()}`;
 }
 
 // ---------- обзор ----------
@@ -3172,6 +3173,8 @@ let FL = {};
 function flReset(dev, from) { FL = {dev: dev || "", how: "", st: "", kind: "", busy: false, done: false, port: "", ports: null, salt: "", from: from || ""}; }
 flReset();
 const FDEV = {
+  w2:{k:"os",t:"Tanix W2",d:"S905W2 · USB и установка на eMMC",ic:"🖥️"},
+  opi3lts:{k:"os",t:"Orange Pi 3 LTS",d:"Allwinner H6 · microSD",ic:"🖥️"},
   vent: {k: "esphome", role: "ventilation", t: "Контроллер вентиляции", d: "ESP32-S3 N16R8 · два USB-C", ic: "🌀"},
   classic: {k: "rp", t: "Контроллер отопления", d: "плата RP2040 «один контроллер»: датчики, насосы, котёл", ic: "🔥"},
   esp: {k: "esphome", role: "heating", t: "Связь с Home Assistant", d: "плата ESP32 котельной — общая для обеих систем", ic: "📡"},
@@ -3182,7 +3185,7 @@ const FDEV = {
   thermo: {k: "s3", t: "Термостат комнаты", d: "экран 4 дюйма в комнате (ESP32-S3)", ic: "🎛️"},
   wfilter: {k: "esphome", role: "water-filter", t: "Обезжелезивание", d: "плата ESP32 у клапана без соли", ic: "💧"},
   wsoft: {k: "esphome", role: "water-softener", t: "Умягчитель", d: "плата ESP32 у клапана с солью", ic: "🧂"}};
-const FGROUPS = [["Отопление: один контроллер", ["classic", "esp"]], ["Отопление: модули на шине", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]], ["Вентиляция", ["vent"]]];
+const FGROUPS = [["Отопление: один контроллер", ["classic", "esp"]], ["Отопление: модули на шине", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]], ["Вентиляция", ["vent"]], ["Сенсорные экраны · Мой дом OS", ["w2", "opi3lts"]]];
 const FHOW = {ha: ["🏠", "К компьютеру с Home Assistant", "мини-ПК или Raspberry Pi, где работает HA. Подходит любой браузер, даже телефон"],
   browser: ["💻", "К этому компьютеру", "прошьёт браузер Chrome, Edge, Opera или Яндекс"]};
 function flRole() { const d = FDEV[FL.dev] || {}; return d.role === "water-softener" && FL.salt === "one" ? "water-filter" : d.role; }
@@ -3231,6 +3234,7 @@ function flDone() {
     <button type="button" class="secondary" data-flexit>${S.ha?.entry ? "Закончить" : "К настройке системы"}</button></div>`;
 }
 function flPage() {
+  if (FDEV[FL.dev]?.k==="os") return MoyScreens.flash(FL.dev);
   const d = FDEV[FL.dev];
   if (!d) {   // 1. какая плата
     return `<div class="wzhead"><h2>Какую плату прошиваем?</h2><div class="hint">Подойдёт новая плата, заменённая или та, что сейчас на старой прошивке. Остальные устройства и настройки не меняются.</div></div>
@@ -4119,6 +4123,7 @@ function render() {
     if (expanded.has(el.dataset.notes)) el.open = expanded.get(el.dataset.notes);
   });
   bindInputs(app);
+  MoyScreens.bind(app);
   hydraulicSetup();
   const panelAccess = app.querySelector("[data-tpp06-access]");
   if (panelAccess) {

@@ -3916,6 +3916,25 @@ async def ha_lan_host() -> str:
     return ""
 
 
+@routes.post("/api/screens")
+async def api_screens(req):
+    # This bridge operates with Supervisor credentials. Carry the actual Ingress actor.
+    actor = req.headers.get("X-Remote-User-Id") if req.remote == "172.30.32.2" else None
+    if not actor or req.content_type != "application/json":
+        return fail("Откройте «Бойлерную» в Home Assistant от имени администратора", 403)
+    body = await req.json()
+    if not isinstance(body, dict) or set(body) - {"action", "uid", "value", "name", "pin"}:
+        return fail("Проверьте параметры экрана")
+    try:
+        return ok(await ha.call({"type": "boilernaya/screens", "actor": actor, **body}, timeout=10))
+    except HAError as exc:
+        if exc.code in ("invalid", "unauthorized"):
+            return fail(exc.message)
+        return fail("Обновите компонент «Бойлерная» до 0.13.34 или новее и перезапустите HA", 409)
+    except (TimeoutError, ConnectionError):
+        return fail("Нет связи с Home Assistant", 503)
+
+
 @routes.get("/api/screen/netcfg")
 async def api_screen_netcfg(_req):
     """Сеть для экрана схемы и термостатов (передаётся им по USB после прошивки)."""
