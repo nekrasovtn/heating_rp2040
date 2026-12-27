@@ -1,0 +1,51 @@
+"""Repack only the reviewed DOM 1 data. Do not execute code from the input zip."""
+import argparse
+from hashlib import sha256
+from pathlib import Path
+import json
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+HERE = Path(__file__).resolve().parent
+OLD = "3ff4f3c9bc61b62e6316999bbdf8439a20404102a74655eddf61de6d784b451c"
+NEW = "d38ca7d2ff7d34f74f65efce04344d1f57576756f21250536ca59d1a52c9c134"
+BASE = "9ca5fbc24272337a7ef8c124b307d4ea358342cb9286e942fc5672475cefa5c4"
+APK = "21e922ce6b7a1a26da29cdd6fcc74b84eb05794f9f08d5099fbc54a6e6e31b45"
+
+
+def build(base, apk, output):
+    if sha256(base.read_bytes()).hexdigest() != BASE or sha256(apk.read_bytes()).hexdigest() != APK:
+        raise ValueError("Expected DOM 1 from 53302e9 and APK 0.6.30 from 39b81a7")
+    with ZipFile(base) as bundle:
+        files = {f: bundle.read(f) for f in ("LICENSE", "NOTICE", "methods.json")}
+    with ZipFile(apk) as bundle:
+        source = bundle.read("assets/house.js").decode()
+    methods = json.loads(files["methods.json"])
+    pos = 0
+    for method in methods:
+        name, start, end, digest, edits = method
+        i = source.index(start, pos)
+        pos = source.index(end, i)
+        part = source[i:pos]
+        if name == "Dialog" and digest == OLD:
+            method[3] = NEW
+        if sha256(part.encode()).hexdigest() != method[3]:
+            raise ValueError("Unexpected change in " + name)
+        for old, new in edits:
+            if old not in part:
+                raise ValueError("Unmatched edit in " + name)
+            part = part.replace(old, new)
+    files["methods30.json"] = json.dumps(methods, ensure_ascii=False, indent=2).encode()
+    files["__main__.py"] = (HERE / "probe.py").read_bytes()
+    with ZipFile(output, "w") as archive:
+        for name, body in files.items():
+            archive.writestr(ZipInfo(name), body, compress_type=ZIP_DEFLATED)
+    print(sha256(output.read_bytes()).hexdigest(), output.name)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("base", type=Path)
+    cli.add_argument("apk", type=Path)
+    cli.add_argument("--output", type=Path, default=HERE / "panel-check.pyz")
+    args = cli.parse_args()
+    build(args.base, args.apk, args.output)
