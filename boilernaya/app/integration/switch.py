@@ -93,6 +93,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
                          icon="mdi:alarm-light-outline"),
             OptionSwitch(hub, CONF_NOTIFY_LOAD, "notify_load", "Уведомление: пора увеличить мощность котла",
                          icon="mdi:fire-alert"),
+            OptionSwitch(hub, "forecast_auto", "forecast_auto", "Прогноз погоды: горизонт по комнатам",
+                         icon="mdi:home-clock-outline"),
             OptionSwitch(hub, CONF_FORECAST, "forecast_enabled", "Прогноз погоды: передача в контроллер",
                          icon="mdi:weather-partly-cloudy"),
         ]

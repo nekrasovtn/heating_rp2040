@@ -407,7 +407,39 @@ bool HaLink::pushSterilize(const SystemState& s) {
 }
 
 // v6.7: часы RP (продолжают идти без ESP/HA) и устаревание входов из HA.
+// Independent, low-priority telemetry slot. Legacy gateways get one
+// capability probe per minute. This input cannot bypass hydraulic permits.
+void HaLink::response(SystemState& s, uint32_t now) {
+  if (!s.espSynced || (!_a1 && _probeMs && uint32_t(now-_probeMs) < 60000)) return;
+  _probeMs = now;
+  uint16_t in[4]{};
+  _a1 = !_modbus.readAuxInputs(ESP32_HA_ADDR, 0x0700, in, 4)
+      && in[0] == 0xA201 && in[1] <= 1 && in[2] <= 3 && in[3] <= 247;
+  if (!_a1) return;
+  auto &a = s.response;
+  a.configMs = now;
+  a.group = in[1];
+  if (_ventAddr != in[3]) a.vent = 0;
+  _ventAddr = in[3];
+  if (_ventAddr) {
+    uint16_t v[2]{};
+    if (_ventAddr >= 214 && _ventAddr <= 216 &&
+        !_modbus.readAuxInputs(_ventAddr, 0x0710, v, 2) &&
+        v[0] == 0xB701 && v[1] <= 3) {
+      a.vent = v[1];
+      a.ventMs = now;
+    } else a.vent = 0;
+  } else {
+    a.vent = in[2];
+    a.ventMs = now;
+  }
+  uint16_t data[5*ZONE_COUNT+4];
+  a.encode(s, data);
+  _modbus.writeMultipleHoldingRegisters(ESP32_HA_ADDR, 0x0720, data, 5*ZONE_COUNT+4);
+}
+
 void HaLink::tick(SystemState& s, unsigned long now) {
+  s.response.expire(now);
   // v7.0.1: отметки времени ставятся через millis() внутри обмена с ESP - они могут быть
   // ПОЗЖЕ, чем now этого прохода цикла. Простое now - t тогда переполнялось (~49 дней):
   // входы из HA (солнце, прогноз, ветер) каждый раз признавались устаревшими, а часы

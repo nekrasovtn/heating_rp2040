@@ -75,7 +75,16 @@ BOILER_MODELS = {   # тепловая мощность мин/макс, кВт;
 }
 
 DEFAULT_FW_URL = "https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/main/ota/"
+HRV_INPUTS = (
+    "hrv_outside_entity", "hrv_inlet_entity", "hrv_supply_entity", "hrv_extract_entity",
+    "hrv_discharge_entity", "hrv_qs_entity", "hrv_qe_entity", "hrv_return_entity",
+    "hrv_permit_entity", "hrv_frost_entity", "hrv_contact_entity",
+    "hrv_filter_s_entity", "hrv_filter_e_entity",
+)
 DEFAULT_OPTIONS = {
+    **dict.fromkeys(HRV_INPUTS, ""),
+    "forecast_auto": False,
+    "hrv_share": False,
     CONF_NOTIFY_TARGETS: [],
     CONF_NOTIFY_PERSISTENT: True,
     CONF_ALICE_SPEAKER: "",
@@ -133,7 +142,7 @@ DEFAULT_OPTIONS = {
     "alice_answers": {},
 }
 # опции, которые меняются переключателями на панелях: без перезапуска интеграции
-LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
+LIVE_OPTIONS = {*HRV_INPUTS, "forecast_auto", "hrv_share", CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
                 CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
                 CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES, CONF_WEATHER, CONF_WEATHER_INTERVAL, CONF_FORECAST_HOURS,
                 CONF_WIND_SENSOR, CONF_OUTDOOR_HA, CONF_SOLAR_SOURCE, CONF_SOLAR_SENSOR, CONF_SOLAR_LUX_FULL,

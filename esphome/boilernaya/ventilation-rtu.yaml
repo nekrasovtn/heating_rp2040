@@ -1,0 +1,21 @@
+# Optional isolated RS-485 transceiver with automatic direction control.
+# Give it dedicated pins and a free address on the RP master bus.
+uart:
+  - id: vent_rs485
+    tx_pin: ${hrv_tx}
+    rx_pin: ${hrv_rx}
+    baud_rate: 9600
+modbus:
+  - id: vent_bus
+    uart_id: vent_rs485
+    role: server
+modbus_server:
+  - modbus_id: vent_bus
+    address: ${hrv_slave}
+    registers:
+      - address: 0x0710
+        value_type: U_WORD
+        read_lambda: 'return 0xB701;'
+      - address: 0x0711
+        value_type: U_WORD
+        read_lambda: 'return ventilation::hrv().signal;'

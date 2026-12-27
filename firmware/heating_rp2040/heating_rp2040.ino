@@ -226,8 +226,11 @@ void syncGateway(unsigned long now) {
     case 5:
       OUT.poll(modbus, HW.espAddr(), ioBoard);
       break;
+    case 6:
+      haLink.response(state, now);
+      break;
   }
-  if (++slowStep == 6) {
+  if (++slowStep == 7) {
     slowStep = 0;
     lastClimSync = millis();
   }

@@ -354,6 +354,12 @@ async def collect() -> dict:
                     groups[name] = salt_relabel(groups[name])
             except Exception:  # noqa: BLE001
                 LOG.exception("settings groups %s", name)
+    adaptive = [{"label": label, "entity_id": maps["H"][key]} for key, label in (
+        ("switch/A11 Отопление: длинный цикл", "Объединять запросы · цикл 40 мин"),
+        ("number/A12 Вентиляция: адрес RTU", "Адрес RTU · 214–216 или 0 для Wi-Fi"),
+    ) if maps["H"].get(key)]
+    if adaptive:
+        groups.setdefault("heating", []).append({"title": "Цикл отопления и вентиляция", "items": adaptive})
     vent = build_vent_groups(maps.get("V") or {})   # у вентиляции нет шаблона Lovelace - группы строим по карте
     if vent:
         groups["vent"] = vent
@@ -382,7 +388,7 @@ async def collect() -> dict:
     want |= {s["entity_id"] for s in states if s["entity_id"].startswith("weather.") or s["entity_id"] == "sun.sun"}
     for mk in ("H", "W", "S", "V"):   # для «Обзора»: все показания контроллеров
         want |= {e for k, e in maps[mk].items() if k.split("/", 1)[0] in ("sensor", "binary_sensor", "text_sensor", "climate")}
-    ATTRS = ("friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
+    ATTRS = ("через_часов", "по_комнатам", "friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
              "installed_version", "latest_version", "in_progress", "update_percentage", "title", "release_summary",
              "device_class", "release_url", "temperature", "humidity", "cloud_coverage", "wind_speed",
              "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution",
@@ -581,14 +587,16 @@ def salt_relabel(obj):
 
 def build_vent_groups(vmap: dict) -> list:
     """Настройки вентиляции для вкладки в приложении: режим, метод и параметры ESP."""
-    mode, method, params = [], [], []
+    mode, method, params, recovery = [], [], [], []
     for key, eid in vmap.items():
         dom, _, name = key.partition("/")
         label = _vent_label(name)
         if not label or not eid:
             continue
         item = {"entity_id": eid, "label": label}
-        if dom == "select" and name.startswith("V18 "):
+        if name.startswith("R") and dom in ("number", "select"):
+            recovery.append(item)
+        elif dom == "select" and name.startswith("V18 "):
             method.append(item)
         elif dom in ("select", "switch"):
             mode.append(item)
@@ -597,6 +605,8 @@ def build_vent_groups(vmap: dict) -> list:
     out = []
     if mode:
         out.append({"title": "Режим работы", "items": sorted(mode, key=lambda i: i["label"])})
+    if recovery:
+        out.append({"title": "Рекуператор · расчёт без управления реле", "items": sorted(recovery, key=lambda i: i["label"])})
     if method:
         out.append({"title": "Метод расчёта расхода", "items": sorted(method, key=lambda i: i["label"])})
     if params:
@@ -1092,7 +1102,7 @@ VENT_PROXY_KEYS = {
     "vent_speed": "ventilation_air_velocity", "vent_measured": "ventilation_measured_flow",
     "vent_humidity": "ventilation_humidity",
 }
-VENT_KEYS = ("vent_pin", "vent_inverted")
+VENT_KEYS = ("vent_pin", "vent_inverted", "vent_rtu", "vent_contact")
 PIN_KEYS = VENT_KEYS + ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
 D1_PINS = {"D0": 16, "D1": 5, "D2": 4, "D3": 0, "D4": 2, "D5": 14, "D6": 12, "D7": 13, "D8": 15, "RX": 3, "TX": 1}
 
@@ -1246,6 +1256,10 @@ def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, boa
             f"  board: !include boilernaya/boards/{board}.yaml\n"
             f"  boilernaya: !include boilernaya/{ver[role]['file']}\n"
             + ("".join(brine_packages(pins or {})) if role == "water-softener" else "")
+            + ("  hrv_rtu: !include {file: boilernaya/ventilation-rtu.yaml, vars: {hrv_tx: GPIO17, hrv_rx: GPIO18, hrv_slave: '"
+               + pins["vent_rtu"] + "'}}\n" if role == "ventilation" and (pins or {}).get("vent_rtu") in ("214", "215", "216") else "")
+            + ("  hrv_contact: !include boilernaya/ventilation-contact.yaml\n"
+               if role == "ventilation" and (pins or {}).get("vent_contact") == "true" else "")
             + (vent_inputs(pins or {}, proxy_entities) if role == "ventilation" else ""))
 
 
@@ -1606,6 +1620,10 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         for key, value in ventilation.items():
             if key not in VENT_KEYS or not isinstance(value, str):
                 raise HAError("config", "Неизвестный параметр вентиляции")
+            if key == "vent_rtu" and value not in ("0", "214", "215", "216"):
+                raise HAError("config", "Проверьте адрес узла вентиляции")
+            if key == "vent_contact" and value not in ("true", "false"):
+                raise HAError("config", "Проверьте тип входа запроса")
             if key == "vent_pin" and value not in ("GPIO4", "GPIO5", "GPIO6", "GPIO7", "GPIO15", "GPIO16"):
                 raise HAError("config", "Выберите свободный вывод ESP32")
             if key == "vent_inverted" and value not in ("true", "false"):
@@ -1859,6 +1877,20 @@ async def api_settings(req):
 
 
 VENT_SOURCE_OPTIONS = {
+    "hrv_outside_entity": "vent_entities",
+    "hrv_inlet_entity": "vent_entities",
+    "hrv_supply_entity": "vent_entities",
+    "hrv_extract_entity": "vent_entities",
+    "hrv_discharge_entity": "vent_entities",
+    "hrv_qs_entity": "vent_entities",
+    "hrv_qe_entity": "vent_entities",
+    "hrv_return_entity": "vent_entities",
+    "hrv_permit_entity": "vent_entities",
+    "hrv_frost_entity": "vent_entities",
+    "hrv_contact_entity": "vent_entities",
+    "hrv_filter_s_entity": "vent_entities",
+    "hrv_filter_e_entity": "vent_entities",
+
     "vent_activity_entity": "vent_entities",
     "vent_presence_entity": "vent_entities",
     "vent_inside_entity": "vent_entities",
@@ -1880,6 +1912,9 @@ def validate_vent_sources(sources: dict, candidates: dict) -> dict:
         raise ValueError("Не выбраны источники вентиляции")
     checked = {}
     for key, entity_id in sources.items():
+        if key == "hrv_share" and isinstance(entity_id, bool):
+            checked[key] = entity_id
+            continue
         candidate_type = VENT_SOURCE_OPTIONS.get(key)
         if not candidate_type or not isinstance(entity_id, str):
             raise ValueError("Неизвестный источник вентиляции")
@@ -3628,8 +3663,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.6.28"
-ANDROID_SHA256 = "d146e9325259d00d5ba0d14a790cbce2296e9edbb550fd230d1818755ec874fa"
+ANDROID_VERSION = "0.6.29"
+ANDROID_SHA256 = "0a13b1a9dc4335c76cac481e4810e3be81670ff09087f57c4498854de5522c9c"
 
 
 @routes.get("/api/android/apk")

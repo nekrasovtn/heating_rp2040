@@ -1,0 +1,30 @@
+# Optional isolated voltage-free OEM outputs. Closed to GND = asserted.
+# Safety remains hard-wired at the appliance. Open healthy loop = alarm.
+binary_sensor:
+  - platform: gpio
+    id: hrv_call_input
+    internal: true
+    pin:
+      number: GPIO8
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 250ms
+      - delayed_off: 250ms
+  - platform: gpio
+    id: hrv_ok_input
+    internal: true
+    pin:
+      number: GPIO9
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 500ms
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto &h = ventilation::hrv();
+          h.wired = true;
+          h.healthy = id(hrv_ok_input).has_state() && id(hrv_ok_input).state;
+          h.call = id(hrv_call_input).has_state() && id(hrv_call_input).state;

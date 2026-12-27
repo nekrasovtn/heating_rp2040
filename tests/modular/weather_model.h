@@ -3,6 +3,7 @@
 struct Result {
   double mae = 0, outside = 0, over = 0, under = 0, on = 0, shift = 0;
   unsigned starts = 0;
+  int learned = 0, selected = 0, count = 0;
 };
 
 static double weather(double h) {
@@ -21,7 +22,7 @@ struct House {
   double capacity, lag;
 };
 
-static Result simulate(House house, int mode, int horizon, Input input, bool seeded = true) {
+static Result simulate(House house, int mode, int horizon, Input input, bool seeded = true, bool automatic = false, bool group = false) {
   g_nowUs = 1000000;
   g_fs.files.clear();
   g_fc_frame = {};
@@ -45,6 +46,7 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
   ClimateManager climate;
   climate.begin(s, millis());
   s.climateMode = mode;
+  s.response.group = group;
   ZoneLearn table{};
   // Same initial steady-state calibration for every warm-start run.
   const int bins[] = {-20,-14,-8,-3,2,7,12,17};
@@ -68,6 +70,12 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
     s.currentMinuteOfDay = t/60 % 1440;
     s.haSolarIdx = s.haSolarAheadIdx = sun*100;
     if (t % 300 == 0 && !lost) {
+      if (automatic) {
+        const int chosen = s.response.recommended();
+        horizon = chosen ? chosen : 3;
+        if (chosen) { ++out.learned; out.selected += chosen; }
+        ++out.count;
+      }
       double pred = weather(h+horizon)-outside + 0.6*sin(h*0.42);
       if (input == Reversed) pred = -pred;
       frame(s, 1800000000+t, horizon, pred, 9, t%1800, 0,
@@ -85,6 +93,7 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
     controller.update(s, hub, 0, step, zone);
     bool prev = s.boilerDemandOn;
     demand.update(s, s.zoneValveOn[0], millis());
+    s.boilerDemandApplied = s.boilerDemandOn;
     assert(isfinite(s.zoneControlTemp[0]) && s.outdoorSource == 1);
     assert(s.zoneDutyPct[0] >= 0 && s.zoneDutyPct[0] <= 100 && !s.zoneSensorBlocked[0]);
     assert(fabs(s.climateTeffShift) <= CLIMATE_TEFF_MAX_SHIFT_C);
@@ -130,5 +139,17 @@ static void simulateWeather() {
     report("FULL-reversed", 3, simulate(model, 2, 3, Reversed));
     report("FULL-outage", 3, simulate(model, 2, 3, Down));
     report("FULL-cold", 3, simulate(model, 2, 3, Normal, false));
+    const auto ref = simulate(model, 2, 3, Normal);
+    for (bool grouped : {false,true}) {
+      Result r = simulate(model, 2, 3, Normal, true, true, grouped);
+      assert(r.learned > r.count/2);
+      assert(r.mae <= ref.mae+0.02 && r.outside <= ref.outside+1.0);
+      if (grouped) assert(r.starts <= 0.85*ref.starts);
+      report(grouped ? "AUTO-group" : "AUTO", 0, r);
+      fprintf(stderr,"%s group=%d learned=%d/%d mean horizon=%.2f\n", model.name, grouped, r.learned, r.count, double(r.selected)/std::max(1,r.learned));
+    }
+    report("AUTO-outage",0,simulate(model,2,3,Down,true,true,true));
+    report("AUTO-wrong",0,simulate(model,2,3,Reversed,true,true,true));
+    report("AUTO-cold",0,simulate(model,2,3,Normal,false,true,true));
   }
 }

@@ -181,3 +181,19 @@ def test_downgrade_and_failed_frame_never_mix_transports():
     feeder.hass.states["text.fc"] = SimpleNamespace(state="unavailable")
     asyncio.run(feeder.run())
     assert writes == ["text", "number"]
+
+
+def test_auto_horizon_uses_only_valid_controller_estimates():
+    feeder, _, _, _, frames = _fixture()
+    feeder.hub.opts.update(forecast_hours=4, forecast_auto=True)
+    old = feeder.hub.h
+    feeder.hub.h = lambda k: "sensor.room_hours" if k.startswith("sensor/A8 ") else old(k)
+    for value, expected in [(None, 4), (0, 4), (2, 2), (6, 6), (7, 4), (2.5, 4), (float("nan"), 4)]:
+        feeder.hub.num = lambda eid: value
+        asyncio.run(feeder.run())
+        assert frames[-1][1] == expected
+        assert feeder.v["automatic"] == (value in (2, 6))
+    feeder.hub.opts["forecast_auto"] = False
+    feeder.hub.num = lambda eid: 2
+    asyncio.run(feeder.run())
+    assert frames[-1][1] == 4

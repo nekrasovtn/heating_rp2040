@@ -53,6 +53,71 @@ static void frame(SystemState& s, uint32_t stamp, int h, double delta, int sourc
   assert(g_fc_frame[4] == stamp && ha.pullClimate2(s));
 }
 
+static uint16_t config[4] = {0xA201,1,2,0}, status[39]{};
+static bool wiredOk = true;
+static void checkResponse() {
+  SystemState s{};
+  s.espSynced = true;
+  HaLink link(bus);
+  bus.gateway = [](uint16_t addr, uint16_t* words, uint16_t n) -> uint8_t {
+    if (addr == 0x0710) {
+      assert(n==2);
+      words[0] = wiredOk ? 0xB701 : 0;
+      words[1] = 3;
+    } else {
+      assert(addr==0x0700 && n==4);
+      std::copy(config,config+4,words);
+    }
+    return 0;
+  };
+  bus.gatewayWrite = [](uint16_t a, uint16_t* b, uint16_t n) -> uint8_t {
+    assert(a==0x0720 && n==39);
+    std::copy(b,b+n,status);
+    return 0;
+  };
+  auto &r = s.response;
+  assert(!r.group && !r.recommended());
+  for (int i=0; i<3; ++i) {
+    BnRoom &zone = r.room[i];
+    zone.quality = 85; zone.active = true;
+    zone.lag = 30; zone.cool = zone.heat = 60+120*i;
+  }
+  assert(r.recommended()==2);
+  s.zoneSensorBlocked[0]=true;
+  s.zoneFloorLimited[1]=true;
+  s.zoneFfPct[2]=30;
+  r.weatherDelta[2]=2;
+  link.response(s,UINT32_MAX-15000);
+  assert(r.group && r.vent==2 && status[36]==2 && status[38]==2);
+  assert(status[4]>>8==2 && status[9]>>8==3 && status[14]>>8==8);
+  BoilerDemandController demand;
+  demand.begin();
+  s.heatingEnabled=true; s.valve3wPosition=0;
+  demand.update(s,false,500);
+  assert(!s.boilerDemandOn); // ventilation alone cannot start the boiler
+  demand.update(s,true,10000);
+  assert(s.boilerDemandOn && r.starts==1);
+  demand.update(s,false,10001);
+  assert(!s.boilerDemandOn);
+  r.expire(16000);
+  assert(!r.vent && r.group);
+  r.expire(76000);
+  assert(!r.group);
+  config[3]=214;
+  link.response(s,80000);
+  assert(r.vent==3);
+  wiredOk=false;
+  link.response(s,85000);
+  assert(!r.vent); // no fallback to Wi-Fi while a wired link is selected
+  r.room[0].observe(25,-3,true,1,90000,false);
+  assert(!r.room[0].horizon());
+  BnRoom flat;
+  for(unsigned i=1;i<=36000;i+=5) flat.observe(21,-5,false,5,i*1000,true);
+  assert(!flat.horizon() && !flat.heat && !flat.cool);
+  bus.gatewayWrite=nullptr;
+  puts("Room identification guards / A1 / RTU / lost request / isolated heat demand OK");
+}
+
 static void checkProtocol() {
   SystemState s{};
   s.espSynced = true;
@@ -233,6 +298,7 @@ static void checkFeedForward() {
 #include "weather_model.h"
 #endif
 int main() {
+  checkResponse();
   checkProtocol();
   checkLearning();
   checkFeedForward();

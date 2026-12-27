@@ -124,6 +124,7 @@ void ZoneController::begin(const ZoneConfig& cfg) {
 
 void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_t zoneIdx, float dtSec,
                             ZoneClimate& zc) {
+  _pid.groupWindow(_cfg.pidWindowSec, state.response.group);
   float air   = sensors.getTemp(_cfg.airSensorIdx);
   float floor = sensors.getTemp(_cfg.floorSensorIdx);
   state.zoneAirTemp[zoneIdx]   = air;
@@ -667,6 +668,8 @@ void BoilerDemandController::update(SystemState& state, bool anyTrustedZoneOpen,
       _everChanged = true;
     }
   }
+  if (_lastState && !state.boilerDemandOn && state.response.starts < 65535)
+    ++state.response.starts;
   state.boilerDemandOn = _lastState;
 }
 

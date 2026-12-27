@@ -263,8 +263,11 @@ void syncGateway(unsigned long now) {
       MODULES.poll(modbus, HW.espAddr(), fwUpdate.busy());
       break;
     }
+    case 8:
+      haLink.response(state, now);
+      break;
   }
-  if (++slowStep == 8) {
+  if (++slowStep == 9) {
     slowStep = 0;
     lastClimSync = millis();
   }

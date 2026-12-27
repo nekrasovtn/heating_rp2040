@@ -230,6 +230,7 @@ public:
   bool pullClimate(SystemState& state);
   bool pushClimate(const SystemState& state);
   bool pullClimate2(SystemState& state);
+  void response(SystemState& state, uint32_t now);
   void tick(SystemState& state, unsigned long nowMs);   // v6.7: часы RP + устаревание входов из HA
   bool pushClimate2(const SystemState& state);
   bool pullSterilize(SystemState& state);
@@ -238,6 +239,9 @@ public:
   unsigned long lastOkMs() const { return _lastOkMs; }   // v6.9: когда ESP последний раз ответил
 private:
   HeatingBus& _modbus;
+  uint32_t _probeMs = 0;
+  bool _a1 = false;
+  uint8_t _ventAddr = 0;
   unsigned long _lastOkMs = 0;
   uint16_t _failCount = 0;
   static int16_t tempToReg(float t);

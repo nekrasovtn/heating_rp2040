@@ -213,6 +213,10 @@ class WeatherFeeder:
         cloud_1h = forecast_at(fc, now, 1, "cloud_coverage")
         cloud_1h = cloud_now if cloud_1h is None else cloud_1h
         hours = _option(o.get(CONF_FORECAST_HOURS), 3, 1, 6)
+        model_hours = self.hub.num(self.hub.h("sensor/A8 Горизонт по комнатам")) if o.get("forecast_auto") else None
+        auto = model_hours in (1, 2, 3, 4, 5, 6)
+        if auto:
+            hours = int(model_hours)
         t_ahead, delta, wind_ahead = forecast_ahead(fc, now, hours, unit, temp_unit, a.get("temperature"))
         outdoor_src = o.get(CONF_OUTDOOR_HA)
         if outdoor_src:
@@ -225,7 +229,7 @@ class WeatherFeeder:
         self.v = {
             "outdoor": None if outdoor is None else round(outdoor, 1),
             "delta": delta, "wind_now": self._wind_now(wst, unit), "wind_ahead": wind_ahead,
-            "outdoor_ahead": t_ahead, "hours": hours,
+            "outdoor_ahead": t_ahead, "hours": hours, "automatic": auto,
             "received": _iso(received), "issued": _iso(issued),
             "valid_at": _iso(stamp + hours * 3600) if fc else None,
             "age_sec": stamp - (issued or received) if fc else None,

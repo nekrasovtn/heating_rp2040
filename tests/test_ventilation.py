@@ -50,6 +50,14 @@ class VentilationTests(TestCase):
         self.assertIn("id(vent_flow_method).current_option()", config)
         self.assertEqual(config.count("state_class: measurement"), 3)
 
+    def test_rtu_and_dry_contacts_are_optional(self):
+        for pins in ({}, {"vent_rtu": "214", "vent_contact": "true"}):
+            text = self.helpers["wrapper_text"]("ventilation", self.versions, "vent", "Vent",
+                                                "esp32s3_n16r8", None, pins)
+            self.assertEqual(self.helpers["parse_wrapper"](text)["pins"], pins)
+            self.assertEqual("ventilation-contact.yaml" in text, bool(pins))
+            self.assertEqual("ventilation-rtu.yaml" in text, bool(pins))
+
     def test_optional_inputs_survive_wrapper_rebuild(self):
         pins = {"vent_activity": "binary_sensor.phone", "vent_inside": "sensor.room",
                 "vent_pin": "GPIO16", "vent_inverted": "true"}

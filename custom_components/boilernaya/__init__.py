@@ -56,6 +56,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub.services["notifier"] = notifier
     starts = []
     if hub.has_ventilation:
+        from .hrv import RecoveryBridge
+        hub.services["hrv"] = RecoveryBridge(hub)
+        starts.append("hrv")
         from .vent_history import VentilationHistory
         hub.services["vent_history"] = VentilationHistory(hub)
         starts.append("vent_history")

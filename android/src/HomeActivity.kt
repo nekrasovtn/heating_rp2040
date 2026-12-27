@@ -818,7 +818,7 @@ class HomeActivity : Activity() {
         }
         if(mode=="updates"){
             if(!overlay)label("Обновление приложения",28,ink,8,true)
-            label("Мой дом · 0.6.28 · developer",15,muted,8)
+            label("Мой дом · 0.6.29 · developer",15,muted,8)
             section("УСТАНОВКА")
             updateOptions(column)
             button("Готово",true){back()}
@@ -1008,7 +1008,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.28",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.29",11,muted,26,true).letterSpacing=.10f
     }
 
     private var onMailPermission:((Boolean)->Unit)?=null
@@ -1109,7 +1109,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.28"
+            userAgentString += " BoilernayaAndroid/0.6.29"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){

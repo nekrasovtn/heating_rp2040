@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.20.0"
+    version: "3.21.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -87,6 +87,18 @@ time:
 #  которые редактирует пользователь - RP2040 читает их через REG_SET_*.
 # =========================================================================
 globals:
+  - id: response_data
+    type: std::array<uint16_t, 39>
+    initial_value: 'std::array<uint16_t, 39>{}'
+  - id: response_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: vent_demand
+    type: uint16_t
+    initial_value: '0'
+  - id: vent_demand_ms
+    type: uint32_t
+    initial_value: '0'
   # v3.12: адреса и выводы RP2040 (меняются из HA с пробой и откатом, см. hw_config.h в прошивке RP)
   - id: g_hw_seq
     type: uint16_t
@@ -1849,6 +1861,174 @@ modbus_server:
         read_lambda: 'return id(g_mod_tab)[63];'
         write_lambda: 'id(g_mod_tab)[63] = x; return true;'
       # v3.19: фазы сети (V целые, A ×10; 0x7FFF - нет или старше 15 мин) - читает модуль логики 7.7
+      - address: 0x0700
+        value_type: U_WORD
+        read_lambda: 'return 0xA201;'
+      - address: 0x0701
+        value_type: U_WORD
+        read_lambda: 'return id(response_group).state ? 1 : 0;'
+      - address: 0x0702
+        value_type: U_WORD
+        read_lambda: 'return millis()-id(vent_demand_ms) < 35000UL ? id(vent_demand) : 0;'
+      - address: 0x0703
+        value_type: U_WORD
+        read_lambda: 'return isfinite(id(response_rtu).state) ? (uint16_t)id(response_rtu).state : 0;'
+      - address: 0x0720
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[0];'
+        write_lambda: 'id(response_data)[0] = x; return true;'
+      - address: 0x0721
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[1];'
+        write_lambda: 'id(response_data)[1] = x; return true;'
+      - address: 0x0722
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[2];'
+        write_lambda: 'id(response_data)[2] = x; return true;'
+      - address: 0x0723
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[3];'
+        write_lambda: 'id(response_data)[3] = x; return true;'
+      - address: 0x0724
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[4];'
+        write_lambda: 'id(response_data)[4] = x; return true;'
+      - address: 0x0725
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[5];'
+        write_lambda: 'id(response_data)[5] = x; return true;'
+      - address: 0x0726
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[6];'
+        write_lambda: 'id(response_data)[6] = x; return true;'
+      - address: 0x0727
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[7];'
+        write_lambda: 'id(response_data)[7] = x; return true;'
+      - address: 0x0728
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[8];'
+        write_lambda: 'id(response_data)[8] = x; return true;'
+      - address: 0x0729
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[9];'
+        write_lambda: 'id(response_data)[9] = x; return true;'
+      - address: 0x072A
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[10];'
+        write_lambda: 'id(response_data)[10] = x; return true;'
+      - address: 0x072B
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[11];'
+        write_lambda: 'id(response_data)[11] = x; return true;'
+      - address: 0x072C
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[12];'
+        write_lambda: 'id(response_data)[12] = x; return true;'
+      - address: 0x072D
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[13];'
+        write_lambda: 'id(response_data)[13] = x; return true;'
+      - address: 0x072E
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[14];'
+        write_lambda: 'id(response_data)[14] = x; return true;'
+      - address: 0x072F
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[15];'
+        write_lambda: 'id(response_data)[15] = x; return true;'
+      - address: 0x0730
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[16];'
+        write_lambda: 'id(response_data)[16] = x; return true;'
+      - address: 0x0731
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[17];'
+        write_lambda: 'id(response_data)[17] = x; return true;'
+      - address: 0x0732
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[18];'
+        write_lambda: 'id(response_data)[18] = x; return true;'
+      - address: 0x0733
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[19];'
+        write_lambda: 'id(response_data)[19] = x; return true;'
+      - address: 0x0734
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[20];'
+        write_lambda: 'id(response_data)[20] = x; return true;'
+      - address: 0x0735
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[21];'
+        write_lambda: 'id(response_data)[21] = x; return true;'
+      - address: 0x0736
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[22];'
+        write_lambda: 'id(response_data)[22] = x; return true;'
+      - address: 0x0737
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[23];'
+        write_lambda: 'id(response_data)[23] = x; return true;'
+      - address: 0x0738
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[24];'
+        write_lambda: 'id(response_data)[24] = x; return true;'
+      - address: 0x0739
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[25];'
+        write_lambda: 'id(response_data)[25] = x; return true;'
+      - address: 0x073A
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[26];'
+        write_lambda: 'id(response_data)[26] = x; return true;'
+      - address: 0x073B
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[27];'
+        write_lambda: 'id(response_data)[27] = x; return true;'
+      - address: 0x073C
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[28];'
+        write_lambda: 'id(response_data)[28] = x; return true;'
+      - address: 0x073D
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[29];'
+        write_lambda: 'id(response_data)[29] = x; return true;'
+      - address: 0x073E
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[30];'
+        write_lambda: 'id(response_data)[30] = x; return true;'
+      - address: 0x073F
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[31];'
+        write_lambda: 'id(response_data)[31] = x; return true;'
+      - address: 0x0740
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[32];'
+        write_lambda: 'id(response_data)[32] = x; return true;'
+      - address: 0x0741
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[33];'
+        write_lambda: 'id(response_data)[33] = x; return true;'
+      - address: 0x0742
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[34];'
+        write_lambda: 'id(response_data)[34] = x; return true;'
+      - address: 0x0743
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[35];'
+        write_lambda: 'id(response_data)[35] = x; return true;'
+      - address: 0x0744
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[36];'
+        write_lambda: 'id(response_data)[36] = x; return true;'
+      - address: 0x0745
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[37];'
+        write_lambda: 'id(response_data)[37] = x; return true;'
+      - address: 0x0746
+        value_type: U_WORD
+        read_lambda: 'return id(response_data)[38];'
+        write_lambda: 'id(response_data)[38] = x; id(response_ms) = millis(); return true;'
       - address: 0x0690
         value_type: S_WORD
         read_lambda: 'return (isnan(id(g_el)[0]) || millis() - id(g_el_ms)[0] > 900000UL) ? (int16_t)0x7FFF : (int16_t)lroundf(id(g_el)[0] * 1.0f);'
@@ -2975,6 +3155,20 @@ modbus_server:
         write_lambda: 'id(g_ster_hold_min) = x; return true;'
 
 sensor:
+  - platform: template
+    name: "A8 Горизонт по комнатам"
+    id: response_horizon
+    unit_of_measurement: "ч"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: |-
+      auto h = id(response_data)[38];
+      return id(response_ms) && millis()-id(response_ms)<30000UL && h>=1 && h<=6 ? (float)h : NAN;
+  - platform: template
+    name: "A9 Запросы котлу с запуска"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: 'return id(response_ms) && millis()-id(response_ms)<30000UL ? (float)id(response_data)[35] : NAN;'
   # v3.12: текущие адреса и выводы RP2040 (эхо от RP)
   - platform: template
     name: "HW6 RP: адрес платы гальваноразвязки"
@@ -4153,6 +4347,17 @@ select:
     initial_option: "Воскресенье"
 
 number:
+  - platform: template
+    name: "A12 Вентиляция: адрес RTU"
+    id: response_rtu
+    min_value: 0
+    max_value: 247
+    step: 1
+    initial_value: 0
+    restore_value: true
+    optimistic: true
+    entity_category: config
+    mode: box
   # v3.16: адрес модуля, которому «FW4 RP: обновить модуль» отправит прошивку (выставляет приложение)
   - platform: template
     name: "FW3 RP: модуль для прошивки"
@@ -4523,6 +4728,12 @@ datetime:
     initial_value: "03:00:00"
 
 switch:
+  - platform: template
+    name: "A11 Отопление: длинный цикл"
+    id: response_group
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
   - platform: template
     name: "Отопление: общий выключатель"
     id: heating_enable_switch
@@ -4910,6 +5121,34 @@ binary_sensor:
 # НОВОЕ: "блокировка" выбора режима зоны, если физически доступен только
 # один из двух датчиков (воздух ИЛИ пол).
 interval:
+  - interval: 10s
+    then:
+      - lambda: |-
+          auto &a = id(response_data);
+          const char *why[] = {"ПИД", "Зона отключена", "Датчик", "Предел пола", "Отопление отключено",
+            "ГВС или переход", "По другим зонам", "Рост температуры", "Похолодание / ветер",
+            "Потепление", "По улице"};
+          auto room = [&](int i, auto *sensor) {
+            if (!id(response_ms) || millis()-id(response_ms)>=30000UL) {
+              sensor->publish_state("Нет связи с RP");
+              return;
+            }
+            auto q = &a[5*i];
+            uint16_t reason = q[4] >> 8;
+            std::string msg = std::to_string(q[4]&255) + "% · " + (reason < 11 ? why[reason] : "—");
+            if (q[2] && q[0] && q[1]) {
+              msg += " · +1° " + std::to_string(q[0]) + " мин · −1° " + std::to_string(q[1])
+                + " мин · инерция " + std::to_string(q[2]) + " мин · R² " + std::to_string(q[3]) + "%";
+            } else if (reason == 0 || reason >= 7) msg += " · мало данных";
+            sensor->publish_state(msg);
+          };
+          room(0, id(room_response_1));
+          room(1, id(room_response_2));
+          room(2, id(room_response_3));
+          room(3, id(room_response_4));
+          room(4, id(room_response_5));
+          room(5, id(room_response_6));
+          room(6, id(room_response_7));
   # Latch expiry even across a 32-bit millis() rollover. Keep protocol marker.
   - interval: 30s
     then:
@@ -5127,6 +5366,41 @@ interval:
 
 # НОВОЕ: наглядный индикатор фактически применённого режима по зоне
 text_sensor:
+  - platform: template
+    name: "A1 Отклик зоны 1"
+    id: room_response_1
+    update_interval: never
+  - platform: template
+    name: "A2 Отклик зоны 2"
+    id: room_response_2
+    update_interval: never
+  - platform: template
+    name: "A3 Отклик зоны 3"
+    id: room_response_3
+    update_interval: never
+  - platform: template
+    name: "A4 Отклик зоны 4"
+    id: room_response_4
+    update_interval: never
+  - platform: template
+    name: "A5 Отклик зоны 5"
+    id: room_response_5
+    update_interval: never
+  - platform: template
+    name: "A6 Отклик зоны 6"
+    id: room_response_6
+    update_interval: never
+  - platform: template
+    name: "A7 Отклик зоны 7"
+    id: room_response_7
+    update_interval: never
+  - platform: template
+    name: "A10 Контур вентиляции"
+    update_interval: 10s
+    lambda: |-
+      if (!id(response_ms) || millis()-id(response_ms)>=30000UL) return std::string("Нет связи с RP");
+      auto v = id(response_data)[36];
+      return std::string(v == 1 ? "Ожидание" : v == 2 ? "Нужно тепло" : v == 3 ? "Защита" : "Нет сигнала");
   # v3.16: модули на шине (от RP 7.3): «адрес:тип:версия:флаги;…», адрес 0 - сам модуль логики.
   # тип: 1 логика, 2 температуры, 3 OpenTherm, 4 реле, 5 экран, 6 термостат, 255 прошивка не «Бойлерной», 0 нет ответа;
   # флаги: 1 на связи, 2 мала область FS (обновление по шине невозможно)
@@ -5752,6 +6026,28 @@ text_sensor:
 
 # v3.9: откуда ESP берёт файлы прошивки RP2040 (HA, папка /config/www/rp2040)
 text:
+  - platform: template
+    name: "A13 Вентиляция: сигнал"
+    id: response_vent
+    optimistic: true
+    restore_value: false
+    mode: text
+    max_length: 20
+    entity_category: config
+    set_action:
+      - lambda: |-
+          auto now = id(ha_time).now();
+          id(vent_demand) = 0;
+          if (!now.is_valid() || x.size() != 15 || x.compare(0,3,"V1,") || x[13] != ',' ||
+              x[14] < '0' || x[14] > '3') return;
+          int64_t stamp = 0;
+          for (int i=3; i<13; ++i) {
+            if (x[i] < '0' || x[i] > '9') return;
+            stamp = stamp*10 + x[i]-'0';
+          }
+          if (stamp > now.timestamp+3 || stamp < now.timestamp-20) return;
+          id(vent_demand) = x[14]-'0';
+          id(vent_demand_ms) = millis();
   # F1,<source>,<hours>,<received>,<issued or 0>,<sample>,<delta word>,<now wind>,<future wind>,<outdoor>
   # No restore: a reboot must not mark an old forecast as newly received.
   - platform: template

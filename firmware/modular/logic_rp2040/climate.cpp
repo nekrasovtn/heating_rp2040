@@ -131,6 +131,12 @@ void ZoneClimate::learnTick(const SystemState& st, uint8_t z, float T, float sp,
 
 ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, float dtSec, unsigned long nowMs) {
   ClimateOut co;
+  st.response.weatherDelta[z] = 0;
+  st.response.room[z].observe(st.zoneAirTemp[z], st.outdoorTemp,
+      st.boilerDemandApplied && (!st.headsInstalled || st.zoneValveOn[z]), dtSec, nowMs,
+      st.zoneAirSensorOk[z] && !st.zoneSensorBlocked[z] && !st.zoneFloorLimited[z] &&
+      !st.dhwBlocked && !st.boilerHeating && st.valve3wPosition == 0,
+      (!isfinite(st.solarIdx) || st.solarIdx < 15));
   co.predTemp = T;
   if (isnan(T)) { _ringN = 0; _slopeValid = false; return co; }
 
@@ -180,6 +186,7 @@ ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, floa
     const float current = baseDuty(st.outdoorTemp, &c);
     if (c > 0) {
       float base = current * c;
+      const float neutral = base;
       const float shift = st.climateTeffShift;
       if (shift != 0) {
         float confidence = 0;
@@ -190,12 +197,14 @@ ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, floa
       float ePred = sp - co.predTemp;
       float scale = clampf((ePred + 0.5f) / 0.6f, 0.0f, 1.0f);
       co.ffPct = base * (st.ffWeightPct / 100.0f) * scale;
+      st.response.weatherDelta[z] = (base-neutral) * (st.ffWeightPct / 100.0f) * scale;
     }
   }
   return co;
 }
 
 void ZoneClimate::idle(SystemState& st, uint8_t z) {
+  st.response.room[z].interrupt();
   st.zoneFfPct[z] = 0; st.zonePredTemp[z] = NAN; st.zoneSunSlope[z] = 0;
 }
 

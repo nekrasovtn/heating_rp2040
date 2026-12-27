@@ -10,7 +10,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.28",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.29",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -313,12 +313,12 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       assert.equal(await verifySheet("service"),sheetColor);
       await tap(".desk-grid button");
       await page.locator(".service-desk input").fill("мощность");
-      await tap(".desk-list button");
+      await tap(".desk-grid button[data-group]:visible");
       await page.frameLocator("iframe[data-updates]").locator(".crow input").waitFor();
-      await back();await page.locator(".desk-list").waitFor();
-      await back();await page.locator(".desk-grid").waitFor();
+      await back();await page.locator(".desk-grid button[data-group]").waitFor();
+      await back();await page.locator(".desk-grid button[data-index]").waitFor();
       await tap(".desk-grid button");
-      await page.locator(".desk-list").waitFor();
+      await page.locator(".desk-grid button[data-group]").waitFor();
       await tap("dialog [data-ui=exit-sheet]");await checkMore();
       account="family";
       await page.reload();

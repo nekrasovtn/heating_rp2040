@@ -2,12 +2,14 @@
 #include <Arduino.h>
 #include "config.h"
 #include <BnForecast.h>
+#include <BnResponse.h>
 #include "sensors.h"
 #include "io_board.h"
 
 class ZoneClimate;   // v6: см. climate.h
 
 struct SystemState {
+  BnResponse response;
   // --- уставки (из HA, но реально хранятся и применяются ТОЛЬКО тут -
   // персистентность обеспечивает SettingsStore/EEPROM, см. settings_store.h) ---
   float    zoneSetpoint[ZONE_COUNT]   = {21,21,21,21,21,21,21};
@@ -202,6 +204,9 @@ struct SystemState {
 class ZonePid {
 public:
   void begin(uint16_t windowSec);
+  void groupWindow(uint16_t base, bool group) {
+    _windowSec = group && base == 1800 ? 2400 : base;
+  }
   // ИЗМЕНЕНО: коэффициенты теперь передаются параметрами (runtime,
   // из SystemState), а не берутся из #define - позволяет крутить их
   // из HA без перепрошивки.

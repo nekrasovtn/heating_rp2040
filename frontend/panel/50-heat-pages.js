@@ -3,7 +3,7 @@ const SETTINGS_HEAT = [
   ["Общие", ["switch/Отопление: общий выключатель", "select/Сценарий отопления", "select/Счётчик энергии: мощность котла", "switch/Диагностика: включена"]],
   ["Климат и прогноз", ["select/K10 Климат: режим", "select/K11 Солнце: источник", "switch/K14 Климат: термоголовки установлены",
     "number/K12 Климат: горизонт прогноза", "number/K13 Климат: вес подпитки по погоде", "number/Прогноз 1: вес, %",
-    "number/Прогноз 2: макс. изменение, °C", "number/Ветер 3: поправка температуры", "B:forecast_enabled",
+    "number/Прогноз 2: макс. изменение, °C", "number/Ветер 3: поправка температуры", "B:forecast_enabled", "B:forecast_auto",
     "sensor/K9 Климат: обучение", "button/K15 Климат: сбросить обучение"]],
   ["Бойлер и ГВС", ["number/Бойлер: гистерезис", "switch/K19 Бойлер: ограничение ГВС", "select/Рециркуляция: режим",
     "number/Рециркуляция: период", "number/Рециркуляция: длительность импульса", "time/Рециркуляция: начало", "time/Рециркуляция: конец",
@@ -12,6 +12,7 @@ const SETTINGS_HEAT = [
   ["Тревоги и уведомления", ["number/Тревога 3: бойлер холоднее, °C", "number/Тревога 4: бойлер холодный дольше, мин",
     "number/Тревога 5: зона ниже уставки на, °C", "number/Тревога 6: зона ниже уставки дольше, мин", "B:notify_faults",
     "B:notify_alerts", "B:notify_load", "B:load_threshold", "B:alice_voice", "B:alice_from", "B:alice_to", "B:test_notify"]],
+  ["Циклы и вентиляция", ["switch/A11 Отопление: длинный цикл", "number/A12 Вентиляция: адрес RTU"]],
   ["ПИД зон", ["number/ПИД зон: Kp", "number/ПИД зон: Ki", "number/ПИД зон: Kd", "number/ПИД зон: мин. скважность"]],
   ["Энергия", ["number/Счётчик энергии: цена за кВт·ч", "button/Счётчик энергии: сбросить"]],
 ];
@@ -118,7 +119,7 @@ Object.assign(BoilernayaPanel.prototype, {
     const hum = w ? w.attributes.humidity : ctx.num(B("wx_humidity")), wind = ctx.num(B("wx_wind_now")) ?? (w ? w.attributes.wind_speed : null);
     const pres = ctx.num(B("wx_pressure")) ?? (w ? w.attributes.pressure : null), ahead = ctx.num(B("wx_outdoor_ahead"));
     return `<div class="card"><div class="wx">${weatherArt(cond === "sunny" && night ? "clear-night" : cond, night)}
-      <div><div class="wt">${fmt(t, 1)}°</div><div class="wd">${esc(WX_RU[cond] || cond || "")}${ahead != null ? ` · через ${this._cfg.forecast_hours || 3} ч ${fmt(ahead, 1)}°` : ""}</div>
+      <div><div class="wt">${fmt(t, 1)}°</div><div class="wd">${esc(WX_RU[cond] || cond || "")}${ahead != null ? ` · через ${Number(ctx.st(ctx.B("wx_outdoor_ahead"))?.attributes?.через_часов) || this._cfg.forecast_hours || 3} ч ${fmt(ahead, 1)}°` : ""}</div>
         <div class="wf">${hum != null ? `<span>влажность <b>${fmt(+hum, 0)} %</b></span>` : ""}${wind != null ? `<span>ветер <b>${fmt(+wind, 1)} м/с</b></span>` : ""}${pres != null ? `<span>давление <b>${fmt(+pres * 0.750062, 0)} мм</b></span>` : ""}</div></div></div>
       ${this._fcStrip()}</div>`;
   },
@@ -146,7 +147,7 @@ Object.assign(BoilernayaPanel.prototype, {
     const ff = ctx.zones().map(z => {
       const tp = ctx.num(H(ctx.zkey(z, "sensor", "прогноз температуры [Tpred]"))), f = ctx.num(H(ctx.zkey(z, "sensor", "подпитка по погоде [FF]")));
       const sun = ctx.num(H(ctx.zkey(z, "sensor", "ожидаемый рост от солнца [SUN]"))), dt = ctx.num(H(ctx.zkey(z, "sensor", "скорость изменения [dT]")));
-      return `<div class="r"><div class="k"><b>${esc(z.name)}</b><small>через ${fh} ч: ${fmt(tp, 1)}° · скорость ${fmt(dt, 2)}°/ч</small></div><div class="v">${f != null ? `${fmt(f, 0)} %` : "—"}<small class="muted" style="display:block;font-weight:500">солнце +${fmt(sun, 1)}°</small></div></div>`;
+      return `<div class="r"><div class="k"><b>${esc(z.name)}</b><small>через ${fmt(ctx.num(H("number/K12 Климат: горизонт прогноза")),0)} мин · ${fmt(tp, 1)}° · скорость ${fmt(dt, 2)}°/ч</small></div><div class="v">${f != null ? `${fmt(f, 0)} %` : "—"}<small class="muted" style="display:block;font-weight:500">солнце +${fmt(sun, 1)}°</small></div></div>`;
     }).join("");
     const learn = ctx.num(H("sensor/K9 Климат: обучение"));
     return `<div class="grid g-2">
@@ -157,6 +158,16 @@ Object.assign(BoilernayaPanel.prototype, {
           <div class="muted" style="font-size:12.5px">Доля часов суток, по которым контроллер набрал замеры остывания и прогрева от солнца. Растёт, когда пол не греет дольше 40 минут — зимой медленно.</div>
           <div class="rows" style="margin-top:6px">${this._row(ctx, H("text_sensor/K17 Солнце: источник данных"), "Источник солнца")}${this._row(ctx, H("text_sensor/K16 Улица: источник температуры"), "Улица")}${this._row(ctx, H("text_sensor/K18 Дом: статус оценки потерь"), "Оценка потерь")}</div></div>
       </div>
+      ${H("sensor/A8 Горизонт по комнатам") ? `<div class="sec">Почему меняется нагрев</div>
+      <div class="grid g-hero">
+        ${this._tile(ctx,{eid:H("sensor/A8 Горизонт по комнатам"),label:"Рекомендация дома",icon:"clock",d:0,sub:fc.по_комнатам?"Применена к прогнозу":"Прогноз по настройке"})}
+        ${this._tile(ctx,{eid:H("sensor/A9 Запросы котлу с запуска"),label:"Запросы с запуска RP",icon:"flame",d:0,sub:"Включая ГВС"})}
+        ${this._tile(ctx,{chart:false,label:"Водяной преднагрев",icon:"fan",val:ctx.txt(H("text_sensor/A10 Контур вентиляции"))||"—",sub:"Сигнал от вентиляции"})}
+      </div>
+      <div class="card"><div class="rows">${ctx.zones().map(z=>{
+        const eid=H(`text_sensor/A${z.n} Отклик зоны ${z.n}`);
+        return eid?`<div class="r"><div class="k"><b>${esc(z.name)}</b><small>${esc(ctx.txt(eid)||"—")}</small></div></div>`:"";
+      }).join("")}</div><div class="muted">Процент показывает расчётную долю нагрева. Время на 1 °C оценено по воздуху. Чем выше R², тем лучше модель описывает наблюдения.</div></div>` : ""}
       <div class="sec">Погода для контроллера</div>
       <div class="grid g-hero">
         ${this._tile(ctx, {eid: H("sensor/K1 Улица: температура"), label: "Улица", icon: "thermo", color: "cold", cls: "cold"})}
@@ -248,6 +259,17 @@ Object.assign(BoilernayaPanel.prototype, {
   },
   _p_settings(ctx) {
     const lb = this._lockbar(ctx);
-    return lb.html + this._settingsGrid(ctx, SETTINGS_HEAT, lb.locked);
+    const topics = SETTINGS_HEAT.map(([title,keys],i)=>({title,i,
+      rows:keys.map(k=>this._ctl(ctx,k,lb.locked)).filter(Boolean)})).filter(t=>t.rows.length);
+    const current=topics.find(t=>t.i===this._heatTopic);
+    const guide=["Сценарии и мощность","Солнце, улица и ветер","Нагрев и расписание","Защита и сообщения",
+      "Котёл и преднагреватель","Коэффициенты регулирования","Тариф и счётчик"];
+    if(current)return lb.html+`<button class="btn" data-act="heat-topic" data-v="-1">‹ Все темы</button>
+      <div class="card" style="margin-top:12px"><h3>${esc(current.title)}</h3>
+      ${current.i===4?'<div class="muted">Длинный цикл объединяет запросы, возможны большие колебания температуры. Адрес 0 для передачи через HA, 214–216 для собственного узла RTU. Сигнал не включает котёл.</div>':""}
+      <div class="rows">${current.rows.join("")}</div></div>`;
+    return lb.html+`<div class="grid g-2">${topics.map(t=>`<button class="card" style="text-align:left;color:inherit;font:inherit;cursor:pointer" data-act="heat-topic" data-v="${t.i}">
+      <h3>${ico(["flame","wind","drop","alert","fan","chart","bolt"][t.i])} ${esc(t.title)} ›</h3>
+      <span class="muted">${guide[t.i]} · ${t.rows.length}</span></button>`).join("")}</div>`;
   },
 });

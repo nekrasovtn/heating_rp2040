@@ -1,6 +1,6 @@
 {
   "heating": {
-    "version": "3.20.0",
+    "version": "3.21.0",
     "file": "heating.yaml",
     "title": "Контроллер отопления",
     "board_default": "esp32s3_supermini",
@@ -111,6 +111,8 @@
     "brine/inlet.yaml",
     "brine/inlet_ha.yaml",
     "ventilation.yaml",
+    "ventilation-rtu.yaml",
+    "ventilation-contact.yaml",
     "ventilation.h",
     "ventilation_history.h",
     "boards/esp32s3_n16r8.yaml",
@@ -144,7 +146,7 @@
     }
   ],
   "ventilation": {
-    "version": "0.1.7",
+    "version": "0.2.0",
     "file": "ventilation.yaml",
     "title": "Вентиляция",
     "board_default": "esp32s3_n16r8",
