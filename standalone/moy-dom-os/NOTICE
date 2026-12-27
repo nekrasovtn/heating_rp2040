@@ -4,7 +4,10 @@ The project is available under PolyForm Noncommercial License 1.0.0.
 Commercial use requires separate written permission from the copyright holder.
 Third-party components retain their original licenses and notices.
 
-Moy Dom OS uses dynamically linked Qt 6 (including Qt Quick and Qt WebEngine).
+The Wayland edition uses Chromium, Sway, wlroots and seatd from Debian.
+Their individual license notices are installed under /usr/share/doc in the runtime.
+
+The previous Alpha 3 edition uses dynamically linked Qt 6 (including Qt Quick and Qt WebEngine).
 Qt is copyright The Qt Company Ltd and other contributors. Qt and the
 Chromium components retain their own licenses. For LGPL portions, users
 may replace the libraries and reverse engineer for debugging modifications

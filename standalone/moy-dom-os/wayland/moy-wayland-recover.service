@@ -1,0 +1,8 @@
+[Unit]
+Description=Return to the previous Moy Dom panel after repeated startup failure
+ConditionPathExists=/etc/moy-dom-os/active
+After=moy-wayland.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/moy-wayland/install.py undo

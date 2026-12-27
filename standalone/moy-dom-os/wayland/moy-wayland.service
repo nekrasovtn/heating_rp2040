@@ -1,0 +1,49 @@
+[Unit]
+Description=Moy Dom Chromium Wayland
+ConditionPathExists=/etc/moy-dom-os/active
+Requires=moy-display.service moy-seat.service
+After=moy-display.service moy-seat.service moy-panel.service
+Conflicts=moy-panel.service
+StartLimitIntervalSec=180
+StartLimitBurst=3
+OnFailure=moy-wayland-recover.service
+
+[Service]
+User=moy-panel
+Group=moy-panel
+SupplementaryGroups=video render input
+RootDirectory=/opt/moy-wayland/runtime
+MountAPIVFS=yes
+BindReadOnlyPaths=/var/lib/moy-dom-releases /run/udev /run/moy-seat /etc/ssl/certs /etc/resolv.conf /etc/hosts -/etc/localtime /etc/machine-id
+StateDirectory=moy-dom-os
+StateDirectoryMode=0700
+RuntimeDirectory=moy-wayland
+RuntimeDirectoryMode=0700
+TemporaryFileSystem=/tmp:mode=1777,size=160M
+Environment=HOME=/var/lib/moy-dom-os XDG_RUNTIME_DIR=/run/moy-wayland XDG_SESSION_TYPE=wayland LANG=C.UTF-8
+Environment=LIBSEAT_BACKEND=seatd SEATD_SOCK=/run/moy-seat/seatd.sock WLR_BACKENDS=drm,libinput
+Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt GSETTINGS_BACKEND=memory
+EnvironmentFile=/run/moy-dom-screen/output
+UnsetEnvironment=QTWEBENGINE_CHROMIUM_FLAGS QT_LOGGING_RULES QT_QPA_EGLFS_KMS_CONNECTOR_INDEX QSG_INFO
+ExecStart=/usr/bin/python3 -I -u /opt/panel/run.py
+Restart=always
+RestartSec=4
+TimeoutStopSec=10
+StandardInput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

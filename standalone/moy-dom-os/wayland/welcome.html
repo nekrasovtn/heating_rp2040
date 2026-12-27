@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><title>Мой дом</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{color:#f7f8ff;background:radial-gradient(ellipse at 18% 0%,#314350,transparent 58%),radial-gradient(ellipse at 95% 95%,#44343d,transparent 45%),#101922;font:17px system-ui;margin:0;display:grid;place-items:center;min-height:100dvh;padding:18px}
+main{width:min(560px,96%);padding:30px;border:1px solid #fff2;background:#192531bb;box-shadow:0 24px 80px #05091455;border-radius:32px}
+header{display:flex;align-items:center;gap:14px;color:#ffb48c;font-size:21px;font-weight:600}
+svg{width:38px;stroke:currentColor;fill:none;stroke-width:1.55;stroke-linejoin:round}
+h1{font-size:clamp(24px,4vw,36px);letter-spacing:-.04em;margin:28px 0 10px}
+p{line-height:1.45;color:#c6d1de;margin:0 0 24px}
+input,button{width:100%;font:inherit;border:1px solid #ffffff24;border-radius:17px;padding:17px;background:#ffffff0b;color:inherit;margin:10px auto 0}input:focus{outline:2px solid #ffae83}
+button{color:#251c1a;background:#ffae83;font-weight:650;margin-top:18px}#error{color:#ffb48c;margin:12px auto 0;font-size:15px}
+body:focus-within{align-items:start}main:has(input:focus){margin-top:0;padding:16px 24px}main:has(input:focus) :is(header,h1,p){display:none}
+</style>
+<script defer src="keyboard.js"></script><script defer src="welcome.js"></script>
+</head><body><main>
+<header><svg viewBox="0 0 24 24"><path d="M3 10 12 2l9 8v11h-6v-8H9v8H3Z"/></svg>Мой дом</header>
+<h1>Подключите панель</h1>
+<p>Введите адрес Home Assistant. На следующем экране войдите в свой дом.</p>
+<form><label>Адрес дома<input type="url" autocomplete="off" placeholder="192.168.1.25 или https://home.example" spellcheck="false" required></label>
+<div id="error" role="status"></div><button>Войти через Home Assistant</button></form>
+</main></body></html>
