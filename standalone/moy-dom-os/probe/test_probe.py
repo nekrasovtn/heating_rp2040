@@ -24,10 +24,11 @@ class Check(unittest.TestCase):
         self.ready = base / "ready"
         self.ready.write_text("0.6.30")
         self.drop = folder / "test.conf"
+        self.saved = base / "etc" / "93-moy-linear.conf"
         self.dom = folder / "dom.conf"
         self.archive = Path(__file__).with_name("panel-check.pyz")
         stack.enter_context(patch.object(probe.sys, "argv", [str(self.archive)]))
-        stack.enter_context(patch.multiple(probe, DIR=folder, CACHE=cache,
+        stack.enter_context(patch.multiple(probe, DIR=folder, CACHE=cache, SAVED=self.saved,
             COMPOSE=self.drop, DOM=self.dom, OLD=folder / "legacy", READY=self.ready,
             FILES={}, active=lambda service:service == probe.SERVICE,
             ctl=lambda *args,**kw: SimpleNamespace(returncode=0), supports=lambda flag:True))
@@ -36,8 +37,8 @@ class Check(unittest.TestCase):
         stat = Path.stat
         def fake(path, *args, **kw):
             result = stat(path, *args, **kw)
-            if path in (cache,folder):
-                return SimpleNamespace(st_uid=0,st_mode=result.st_mode)
+            if path in (cache,folder,self.saved.parent,self.saved):
+                return SimpleNamespace(st_uid=0,st_mode=result.st_mode,st_ino=result.st_ino)
             return result
         stack.enter_context(patch.object(Path, "stat", fake))
 
@@ -184,6 +185,85 @@ class Check(unittest.TestCase):
                 probe.change("display")
             self.assertEqual(probe.state(), before)
             probe.change("undo")
+
+    def loaded(self, *args, **kwargs):
+        value = ""
+        if "--property=Environment" in args:
+            value = "HOME=/var/lib/moy-dom-os " + probe.LINEAR
+        if "--property=DropInPaths" in args:
+            value = str(self.saved)
+        return SimpleNamespace(returncode=0, stdout=value)
+
+    def test_keep_without_restart_and_dom_undo(self):
+        probe.create(self.drop, probe.DROPINS[probe.LINEAR])
+        with patch.object(scanout, "inspect", return_value=self.snapshot("LINEAR")), \
+                patch.object(probe, "live"), patch.object(probe, "ctl", side_effect=self.loaded):
+            probe.change("keep")
+            self.assertTrue(probe.saved())
+            self.assertFalse(self.drop.exists())
+            self.assertIn(b"Environment=WLR_DRM_NO_MODIFIERS=1", self.saved.read_bytes())
+            self.assertNotIn(b"WLR_SCENE_DISABLE", self.saved.read_bytes())
+            inode = self.saved.stat().st_ino
+            probe.change("keep")
+            self.assertEqual(self.saved.stat().st_ino, inode)
+            probe.change("undo")
+            self.restart.assert_not_called()
+            self.assertTrue(probe.saved())
+            probe.change("dom")
+            self.assertEqual(probe.state(), (None,"methods30.json"))
+            probe.change("undo")
+            self.assertEqual(probe.state(), (None,None))
+            self.assertTrue(probe.saved())
+            self.assertFalse(self.drop.exists())
+            with self.assertRaises(RuntimeError):
+                probe.change("compose")
+            probe.change("forget")
+            probe.change("forget")
+            self.assertFalse(probe.saved())
+            self.assertEqual(self.restart.call_count,3)
+
+    def test_keep_guarded(self):
+        with self.assertRaises(RuntimeError):
+            probe.change("keep")
+        probe.create(self.drop, probe.DROPINS[probe.LINEAR])
+        for snapshot in (None, self.snapshot("AFBC"), self.snapshot("LINEAR",samples=7),
+                         self.snapshot("LINEAR", "AFBC")):
+            with patch.object(scanout, "inspect", return_value=snapshot), \
+                    patch.object(probe, "live"), self.assertRaises(RuntimeError):
+                probe.change("keep")
+            self.assertFalse(self.saved.exists())
+            self.assertEqual(probe.state(), (probe.LINEAR,None))
+        self.restart.assert_not_called()
+
+    def test_keep_reload_rollback(self):
+        probe.create(self.drop, probe.DROPINS[probe.LINEAR])
+        with patch.object(scanout, "inspect", return_value=self.snapshot("LINEAR")), \
+                patch.object(probe, "live"), patch.object(probe, "ctl",
+                return_value=SimpleNamespace(returncode=0, stdout="")), self.assertRaises(RuntimeError):
+            probe.change("keep")
+        self.assertFalse(self.saved.exists())
+        self.assertEqual(probe.state(), (probe.LINEAR,None))
+        self.restart.assert_not_called()
+
+    def test_unknown_persistent_file(self):
+        self.saved.parent.mkdir()
+        self.saved.write_text("custom")
+        for action in ("keep","forget"):
+            with self.assertRaises(RuntimeError):
+                probe.change(action)
+        self.assertEqual(self.saved.read_text(), "custom")
+        self.restart.assert_not_called()
+
+    def test_live_saved_with_dom_after_reboot(self):
+        probe.write_saved()
+        contents = [b"LANG=C.UTF-8\0WLR_DRM_NO_MODIFIERS=1\0", probe.payload("methods30.json")]
+        with patch.object(probe, "ctl", return_value=SimpleNamespace(stdout="123")), \
+                patch.object(Path, "read_bytes", side_effect=[contents[0], probe.SAVED_DATA, contents[1]]):
+            probe.live((None,"methods30.json"))
+        with patch.object(probe, "ctl", return_value=SimpleNamespace(stdout="123")), \
+                patch.object(Path, "read_bytes", side_effect=[b"LANG=C\0", probe.SAVED_DATA]), \
+                self.assertRaises(RuntimeError):
+            probe.live((None,None))
 
     def test_bundle(self):
         with ZipFile(self.archive) as z:

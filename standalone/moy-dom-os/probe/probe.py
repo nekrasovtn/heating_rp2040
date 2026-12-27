@@ -1,4 +1,4 @@
-"""Reversible Wayland 1 checks. Only use transient systemd drop-ins under /run."""
+"""Reversible Wayland 1 checks. Only keep an observed LINEAR output on explicit request."""
 import argparse
 import fcntl
 import hashlib
@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 from zipfile import ZipFile
 
@@ -24,6 +25,8 @@ FLAG = "WLR_SCENE_DISABLE_DIRECT_SCANOUT=1"
 LINEAR = "WLR_DRM_NO_MODIFIERS=1"
 OUTPUTS = {None: "штатная", FLAG: "композиция Sway", LINEAR: "без явных модификаторов DRM"}
 DROPINS = {key: f"[Service]\nEnvironment={key}\n".encode() for key in (FLAG, LINEAR)}
+SAVED = Path("/etc/systemd/system/moy-wayland.service.d/93-moy-linear.conf")
+SAVED_DATA = b"# Moy Dom OS - verified LINEAR output\n" + DROPINS[LINEAR]
 VERSIONS = {"0.6.28": "methods.json", "0.6.29": "methods.json", "0.6.30": "methods30.json"}
 FILES = {
     "methods.json": "13f89d659a501026bde86dcb54dfbcb049f215784d0ad0adf8c2ed1a48a5359c",
@@ -119,13 +122,92 @@ def configure(target):
     ctl("daemon-reload")
 
 
+def saved():
+    folder = SAVED.parent
+    if folder.exists() or folder.is_symlink():
+        require(not folder.is_symlink() and folder.is_dir() and folder.stat().st_uid == 0
+                and not folder.stat().st_mode & 0o022, "Проверьте права " + str(folder))
+    require(not SAVED.is_symlink(), "Ссылка вместо настройки " + str(SAVED))
+    if not SAVED.exists():
+        return False
+    require(SAVED.is_file() and SAVED.stat().st_uid == 0 and not SAVED.stat().st_mode & 0o022
+            and SAVED.read_bytes() == SAVED_DATA, "Чужая настройка " + str(SAVED))
+    return True
+
+
+def write_saved():
+    SAVED.parent.mkdir(mode=0o755, exist_ok=True)
+    require(not saved(), "Настройка уже существует")
+    # Publish a complete file exclusively, never replace an administrator's file.
+    with tempfile.NamedTemporaryFile(dir=SAVED.parent, prefix=".moy-") as tmp:
+        tmp.write(SAVED_DATA)
+        tmp.flush()
+        os.fchmod(tmp.fileno(), 0o644)
+        os.fsync(tmp.fileno())
+        os.link(tmp.name, SAVED)
+
+
+def check_loaded():
+    paths = ctl("show", SERVICE, "--property=DropInPaths", "--value").stdout.split()
+    environment = ctl("show", SERVICE, "--property=Environment", "--value").stdout.split()
+    require(str(SAVED) in paths and LINEAR in environment and FLAG not in environment,
+            "systemd не подтвердил сохранённую настройку LINEAR")
+
+
+def keep(before):
+    preflight()
+    already = saved()
+    require(before[0] == LINEAR or (already and not before[0]),
+            "Сначала запустите display и проверьте изображение.")
+    live(before)
+    snapshot = scanout.inspect()
+    require(snapshot and snapshot.samples >= 8 and snapshot.layouts == {"LINEAR"},
+            "LINEAR не подтверждён. Настройки не изменены.")
+    if not already:
+        write_saved()
+    try:
+        # The running compositor already has the desired environment.
+        # Move only its output setting, leaving DOM and the APK timer untouched.
+        if before[0]:
+            COMPOSE.unlink()
+        ctl("daemon-reload")
+        check_loaded()
+        live((None, before[1]))
+    except BaseException:
+        if before[0] and not COMPOSE.exists():
+            create(COMPOSE, DROPINS[LINEAR])
+        if not already and saved():
+            SAVED.unlink()
+        ctl("daemon-reload")
+        raise
+    print("LINEAR сохранён для следующих запусков. Панель не перезапускалась.")
+
+
+def forget(before):
+    if not saved():
+        print("Сохранённой настройки LINEAR нет.")
+        return
+    require(not before[0], "Сначала снимите временную настройку командой undo.")
+    SAVED.unlink()
+    try:
+        ctl("daemon-reload")
+    except BaseException:
+        write_saved()
+        ctl("daemon-reload")
+        raise
+    if active(SERVICE) and not active("moy-panel.service"):
+        restart(before)
+    print("Постоянная настройка LINEAR удалена.")
+
+
 def live(target):
     pid = int(ctl("show", SERVICE, "--property=MainPID", "--value").stdout)
     require(pid > 1, "Не найден процесс панели")
     proc = Path("/proc") / str(pid)
     env = (proc / "environ").read_bytes().split(b"\0")
+    output = target[0] or (LINEAR if saved() else None)
     for flag in DROPINS:
-        require((flag.encode() in env) == (flag == target[0]), "Режим вывода не применён")
+        require((flag.encode() in env) == (flag == output), "Режим вывода не применён")
     expected = payload(target[1]) if target[1] else (PANEL / "methods.json").read_bytes()
     require((proc / "root/opt/panel/methods.json").read_bytes() == expected, "Методы не подключены")
     if target[1]:
@@ -187,24 +269,29 @@ def diagnostics():
 def status():
     output, methods = state()
     print("Wayland", "работает" if active(SERVICE) else "остановлен", "· интерфейс", version() or "не готов")
-    print("Временная настройка вывода", "·", OUTPUTS[output])
+    print("Вывод · LINEAR сохранён" if saved() else "Вывод · " + OUTPUTS[output] +
+          (" (временно)" if output else ""))
     print("Проба DOM", "· подключена" if methods else "· выключена")
     print("Автообновление", "· таймер активен" if active("moy-interface.timer") else "· проверьте таймер")
     if active(SERVICE):
         n = ctl("show", SERVICE, "--property=NRestarts", "--value").stdout.strip()
         print("Автоперезапуски службы", n)
-        if version() and (output or methods):
+        if version() and (output or methods or saved()):
             live((output, methods))
 
 
 def change(action):
     before = state()
+    if action == "keep":
+        return keep(before)
+    if action == "forget":
+        return forget(before)
     if action == "undo":
         target = (None, None)
     else:
         preflight()
         if action == "display":
-            if before == (LINEAR, None):
+            if before == (LINEAR, None) or saved():
                 live(before)
                 scanout.inspect()
                 return
@@ -218,6 +305,7 @@ def change(action):
             print("Обнаружен AFBC. Перезапускаю панель для проверки линейного вывода.", flush=True)
             target = (LINEAR, None)
         elif action == "compose":
+            require(not saved(), "Композиция Sway несовместима с сохранённой пробой LINEAR.")
             require(supports(FLAG), "Сборка wlroots не поддерживает эту проверку.")
             # Isolate output from all optional DOM changes.
             target = (FLAG, None)
@@ -249,7 +337,7 @@ def change(action):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["display", "status", "compose", "dom", "undo"])
+    parser.add_argument("action", choices=["keep", "forget", "display", "status", "compose", "dom", "undo"])
     action = parser.parse_args().action
     require(os.geteuid() == 0, "Используйте sudo")
     if action != "status":
@@ -261,7 +349,8 @@ def main():
         with (CACHE / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             change(action)
-        print("Перезагрузка снимает временные настройки. Для немедленного возврата используйте undo.")
+        if any(state()):
+            print("Временные настройки снимаются перезагрузкой или командой undo.")
     status()
     if action == "status" and active(SERVICE):
         scanout.inspect()
