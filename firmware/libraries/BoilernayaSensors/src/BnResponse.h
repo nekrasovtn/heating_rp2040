@@ -98,7 +98,10 @@ struct BnRoom {
   }
 };
 
+#include "BnTransient.h"
+
 struct BnResponse {
+  BnTransient transient[ZONE_COUNT];
   BnRoom room[ZONE_COUNT];
   float weatherDelta[ZONE_COUNT]{};
   bool group = false;
@@ -133,6 +136,7 @@ struct BnResponse {
         !s.heatingEnabled || s.floorHeatingBlocked ? 4 :
         s.dhwBlocked || s.boilerHeating || s.valve3wPosition != 0 ? 5 :
         !isfinite(s.zoneControlTemp[i]) ? 6 :
+        transient[i].paused() ? transient[i].reason :
         s.zonePredTemp[i] > s.zoneEffectiveSetpoint[i] && s.zonePredTemp[i] > s.zoneControlTemp[i] ? 7 :
         s.zoneFfPct[i] > 0.05f ? (weatherDelta[i] > 0.05f ? 8 :
           weatherDelta[i] < -0.05f ? 9 : 10) : 0;

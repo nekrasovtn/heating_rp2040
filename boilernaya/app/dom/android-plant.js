@@ -207,13 +207,24 @@ const androidPlant=(()=>{
           const n=Number(z.n)||Number(z.code?.slice(1));
           return [z.name||"Зона "+n,lookup(H,"text_sensor/A"+n+" ")];
         });
-      const rows=items(diag.filter(m=>!states[m[1]]?.state?.includes("Зона отключена")),m=>
-        `<div class="pl-response"><b>${esc(m[0])}</b><span>${esc(states[m[1]].state)}</span></div>`);
-      const vent=lookup(H,"text_sensor/A10 ");
+      const tips=new Map([
+        ["Приток тепла","Воздух быстро нагревается выше цели. Регулятор сохраняет прежнюю оценку потребности комнаты."],
+        ["Восстановление","После пика температура снижается. При подходе к цели регулятор учитывает скорость остывания."],
+        ["Резкое охлаждение","Показания быстро падают. Отопление продолжает работать по температуре."],
+        ["Скачок показаний","Если это повторяется, проверьте, не нагревается ли сам датчик."],
+        ["Предел пола","Нагрев ограничен для защиты пола."]
+      ]);
+      const rows=items(diag.filter(m=>!states[m[1]]?.state?.includes("Зона отключена")),m=>{
+        const text=available(states[m[1]])?states[m[1]].state:"Нет данных";
+        const tip=tips.get(text.split(" · ")[1]);
+        return `<div class="pl-response"><b>${esc(m[0])}</b><span>${esc(text)}</span>${tip?`<small>${tip}</small>`:""}</div>`;
+      });
+      const vent=lookup(H,"text_sensor/A10 "),horizon=lookup(H,"sensor/A8 "),calls=lookup(H,"sensor/A9 ");
       watch(vent);
-      const model=charts([["Горизонт дома",lookup(H,"sensor/A8 "),"ч"],["Запросы с запуска",lookup(H,"sensor/A9 "),""]]);
-      body+=group("Отклик комнат",model+(rows?`<div class="pl-list">${rows}</div>`:"")+
-        (available(states[vent])?`<div class="pl-response"><b>Запрос вентиляции</b><span>${esc(states[vent].state)}</span></div>`:""),heading("climate","Подробнее"));
+      const model=charts([["Горизонт дома",horizon,"ч"],["Запросы с запуска",calls,""]]);
+      const pending=horizon && !numeric(states[horizon])?`<div class="pl-response"><b>Горизонт дома</b><span>${numeric(states[calls])?"Сбор данных. Нужна оценка нагрева и остывания хотя бы одной комнаты с R² от 45%.":"Нет данных. Проверьте связь с контроллером."}</span></div>`:"";
+      body+=group("Отклик комнат",model+(pending||rows?`<div class="pl-list">${pending}${rows}</div>`:"")+
+        (available(states[vent])?`<div class="pl-response"><b>Запрос вентиляции</b><span>${esc(states[vent].state)}${states[vent].state==="Нет сигнала"?" · Проверьте связь, если подключён водяной контур.":""}</span></div>`:""),heading("climate","Подробнее"));
       headline=zones.length?`Греются зоны · ${liveCount(zones)} из ${zones.length}`:"Тепловой контур";
       shortcuts=sectionLinks([["scheme","Схема","plant"],["overview","Сводка","sensor"],["diag","Диагностика","service"]]);
       advanced=sectionLinks([...(!zones.length?[["zones","Зоны отопления","rooms"]]:[]),

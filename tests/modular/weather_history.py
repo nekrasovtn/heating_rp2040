@@ -1,7 +1,8 @@
-"""Reproduce the two earlier releases with their real controllers, not a legacy mode flag."""
+"""Reproduce earlier releases with their real controllers, not a legacy mode flag."""
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 
 import weather
 
@@ -19,7 +20,7 @@ int main() {
 """
 
 
-def compare(revision, protocol):
+def compare(revision, protocol, gains=False, response=False):
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         archive = subprocess.check_output(
@@ -29,8 +30,15 @@ def compare(revision, protocol):
         # Exclude tests for optional features not present in the selected commit.
         base = (HERE / "test_weather.cpp").read_text().split("static uint16_t config[4]")[0]
         model = (HERE / "weather_model.h").read_text().split("static void simulateWeather()")[0]
-        model = model.replace("s.response.group = group;", "").replace("s.response.recommended()", "0")
-        (tmp / "benchmark.cpp").write_text(base + model + MAIN.replace("INPUT", protocol))
+        if not response:
+            model = model.replace("s.response.group = group;", "").replace("s.response.recommended()", "0")
+        main = MAIN.replace("INPUT", protocol)
+        if gains:
+            events = (HERE / "heat_events.h").read_text().replace("2,3,Normal", "2,3,"+protocol)
+            if not response:
+                events = events.replace("mode < 3", "mode < 1")
+            main = events+"\nint main(){bus.gateway=gateway;simulateGains(false);}"
+        (tmp / "benchmark.cpp").write_text(base + model + main)
         (tmp / "weather_bridge.h").write_text(weather.bridge())
         includes = [tmp, board, tmp / "firmware/libraries/BoilernayaSensors/src", HERE / "shim", HERE / "shim/dallas"]
         sources = ["ha_link", "climate", "control", "sensors", "hw_config", "out_map", "io_board"]
@@ -38,10 +46,16 @@ def compare(revision, protocol):
                         "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-include", "cmath",
                         *[f"-I{p}" for p in includes], str(tmp / "benchmark.cpp"),
                         *[str(board / f"{s}.cpp") for s in sources], "-o", str(tmp / "run")], check=True)
-        print(revision, flush=True)
+        if not gains:
+            print(revision, flush=True)
         subprocess.run([tmp / "run"], check=True)
 
 
 if __name__ == "__main__":
+    if len(sys.argv)>1:
+        tag = sys.argv[1]
+        compare({"743":"1d6d7c6","744":"279d8b0","745":"3997cdf"}[tag],
+                "Old" if tag=="743" else "Normal", True, tag=="745")
+        sys.exit()
     compare("1d6d7c6", "Old")
     compare("279d8b0", "Normal")

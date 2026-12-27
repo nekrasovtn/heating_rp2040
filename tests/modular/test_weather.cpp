@@ -247,6 +247,131 @@ static void checkLearning() {
   puts("Trust timing for horizons 1..6 h and source changes OK");
 }
 
+static void checkTransient() {
+  using Event = BnTransient;
+  Event e;
+  uint32_t t = UINT32_MAX-90000;
+  auto minute = [&](float air, float sp=21.f, int look=30) {
+    for (int j=0;j<4;++j) e.update(air,sp,15,t+=15000,true,look);
+  };
+  for (int i=0;i<20;++i) minute(21 + (i%2)*.0625f);
+  assert(!e.paused() && !e.lead); // normal quantisation across millis rollover
+  minute(21.1875f);
+  assert(e.reason==Event::Gain && e.limitI(-.18f) && !e.limitI(.25f));
+  ZonePid pid;
+  pid.begin(1800);
+  pid.setIntegralPct(40,1);
+  pid.compute(21.2f,21,5,10,1,0,0,0,.3f,e.limitI(-.2f),21.2f);
+  assert(pid.integralPct(1)==40);
+  pid.compute(20.8f,21,5,10,1,0,0,0,.3f,e.limitI(.2f),20.8f);
+  assert(pid.integralPct(1)>40);
+  for(int m=0;m<8;++m) minute(21.375f);
+  for(int m=0;m<15;++m) minute(21.375f);
+  minute(21.1875f);
+  assert(e.reason==Event::Cooling && e.lead>0 && e.lead<=.24f);
+  minute(21.25f);
+  assert(!e.lead); // trend reversed
+  minute(21.125f,21,0);
+  assert(!e.lead);
+  minute(21,22);
+  assert(!e.paused());
+  minute(25,22);
+  assert(e.reason==Event::Spike && e.limitI(-3));
+  minute(20,22);
+  assert(e.reason==Event::Drop && !e.limitI(2) && !e.lead);
+  for(int i=0;i<32;++i) minute(20,22);
+  assert(!e.paused());
+  minute(25,22);
+  assert(e.paused());
+  e.update(25,22,1,t+=31000,true,30);
+  assert(!e.paused() && e.count==1);
+  e.update(NAN,22,1,t,true,30);
+  assert(!e.paused() && !e.count);
+  for(int i=0;i<20;++i) minute(21);
+  minute(21.25f);
+  assert(e.paused());
+  for(int i=0;i<70;++i) minute(21.25f);
+  assert(!e.paused()); // sustained bias must not hold I forever
+
+  SystemState s{};
+  s.heatingEnabled = s.zoneAirSensorOk[0] = true;
+  s.climateMode = CLIMATE_MODE_FULL;
+  s.zoneEffectiveMode[0] = s.zoneModeRequested[0] = ZONE_MODE_AIR;
+  s.zoneEffectiveSetpoint[0] = 21;
+  s.valve3wPosition = 0;
+  s.climateLookaheadMin = 30;
+  s.solarIdx = 0;
+  s.currentMinuteOfDay = 60;
+  s.outdoorTemp = -8;
+  ZoneLearn table{};
+  ZoneClimate zone;
+  zone.begin(&table,0);
+  uint32_t clock=0;
+  auto step=[&](float air,int minutes=1) {
+    s.zoneControlTemp[0] = s.zoneAirTemp[0] = air;
+    ClimateOut out;
+    for(int i=0;i<minutes*4;++i)
+      out=zone.step(s,0,air,21,15,clock+=15000);
+    return out;
+  };
+  auto &event=s.response.transient[0];
+  auto &room=s.response.room[0];
+  step(21,100);
+  assert(table.nBase[2] && table.nAll[1] && room.weight>0 && !event.paused());
+  float weight=room.weight;
+  int sun=table.nAll[1], base=table.nBase[2];
+  step(21.25f,40);
+  assert(event.reason==Event::Gain && !s.response.transient[1].paused());
+  assert(room.weight==weight && table.nBase[2]==base && table.nAll[1]==sun);
+  uint16_t wire[39]{};
+  s.response.encode(s,wire);
+  assert((wire[4]>>8)==11);
+  auto co=step(21.125f);
+  assert(event.reason==Event::Cooling && co.predTemp>=21 && co.predTemp<21.125f);
+  s.zoneFloorLimited[0]=true;
+  s.response.encode(s,wire);
+  assert((wire[4]>>8)==3);
+  assert(step(21.125f).predTemp>=21.125f && !event.paused() && !room.active);
+  s.zoneFloorLimited[0]=false;
+  step(21,75);
+  assert(table.nBase[2]>base && room.weight>weight);
+  for(int i=0;i<6;++i) {
+    step(21,15);
+    step(24);
+    assert(event.reason==Event::Spike);
+    if(i==0)s.dhwBlocked=true;
+    if(i==1)s.zoneEffectiveMode[0]=ZONE_MODE_COMBO;
+    if(i==2)s.zoneEffectiveMode[0]=ZONE_MODE_FLOOR;
+    if(i==3)s.zoneAirSensorOk[0]=false;
+    if(i==4)s.climateMode=CLIMATE_MODE_PREDICT;
+    if(i==5)s.valve3wPosition=1;
+    step(24);
+    assert(!event.paused() && !event.lead && !event.count);
+    s.dhwBlocked=false;
+    s.zoneEffectiveMode[0]=ZONE_MODE_AIR;
+    s.zoneAirSensorOk[0]=true;
+    s.climateMode=CLIMATE_MODE_FULL;
+    s.valve3wPosition=0;
+  }
+  step(21,15);
+  step(23);
+  zone.idle(s,0);
+  assert(!event.paused() && !event.count && !room.active);
+  s.solarIdx=25;
+  step(21,15);
+  step(21.1875f);
+  assert(!event.paused()); // expected gradual heating in sunlight
+  step(23);
+  assert(event.reason==Event::Spike && event.solarGain(s));
+  s.solarActual=1;
+  s.haSolarAheadIdx=25;
+  s.solarIdx=0;
+  assert(event.solarGain(s));
+  s.solarActual=2;
+  assert(!event.solarGain(s)); // no mixing HA forecast with a local lux sensor
+  puts("Transients, PID, recovery, learning, interlocks and response register OK");
+}
+
 static void checkFeedForward() {
   SystemState s{};
   s.climateMode = CLIMATE_MODE_FULL;
@@ -309,6 +434,7 @@ int main() {
   checkProtocol();
   checkLearning();
   checkFeedForward();
+  checkTransient();
 #if !MODULAR_SYSTEM
   simulateWeather();
 #endif

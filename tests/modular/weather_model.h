@@ -23,7 +23,8 @@ struct House {
 };
 
 struct NoGains {
-  double watts(int) const { return 0; }
+  double watts(int, double, double) const { return 0; }
+  double target(int) const { return 21; }
   double bias(int) const { return 0; }
   void track(int, double, bool, int, int) {}
 };
@@ -90,6 +91,7 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
       if (input == NoForecast) s.haOutdoorDelta = s.haWindAheadMs = NAN;
     }
     if (lost && t % 30 == 0) ha.pullClimate2(s); // ESP alive, HA feed interrupted
+    if (gains) s.zoneEffectiveSetpoint[0] = gains->target(t-warm);
     set(cfg.airSensorIdx, room + (gains ? gains->bias(t-warm) : 0));
     set(cfg.floorSensorIdx, room + 2.5*power);
     set(OUTDOOR_SENSOR_IDX, outside);
@@ -108,7 +110,7 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
     if (lost && h >= 65.25) assert(!s.climateTeffShift && isnan(s.haOutdoorDelta));
     if (t >= warm) {
       if (gains) gains->track(t-warm, room, s.boilerDemandOn, s.zoneDutyPct[0], horizon);
-      out.mae += fabs(room-21);
+      out.mae += fabs(room-s.zoneEffectiveSetpoint[0]);
       out.outside += fabs(room-21) > 0.5;
       out.over += fmax(0., room-21) * step / 3600.;
       out.under += fmax(0., 21-room) * step / 3600.;
@@ -119,7 +121,7 @@ static Result simulate(House house, int mode, int horizon, Input input, bool see
     // UA 50 W/K. Heat capacity in kWh/K, emitter lag in seconds.
     power += ((s.boilerDemandOn ? 3.0 : 0.)-power)*step/house.lag;
     const double loss = 0.050*(room-outside+0.30*(wind-3.0));
-    room += (power + 0.85*sun - loss + (gains ? gains->watts(t-warm)/1000. : 0.))*step/(3600.*house.capacity);
+    room += (power + 0.85*sun - loss + (gains ? gains->watts(t-warm,room,outside)/1000. : 0.))*step/(3600.*house.capacity);
     g_nowUs += (step*1000-800)*1000;
   }
   out.mae /= (total-warm)/step;

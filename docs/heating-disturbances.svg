@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="700" viewBox="0 0 1040 700">
+<title>Отопление · сравнение вечерних событий в 7.4.5 и 7.4.6</title>
+<rect width="1040" height="700" rx="26" fill="#101c2c"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#f3f7ff" font-size="16">
+<text x="44" y="58" font-weight="bold" font-size="30">Что меняется после вечернего нагрева</text>
+<text x="44" y="93" fill="#bdcde2">18 пар на строку · 3 дома × 3 режима × 2 серии · уставка 21 °C · начало в 18 часов</text>
+<text x="44" y="154">Условие</text>
+<text x="276" y="154">Средняя ошибка за неделю, °C</text>
+<text x="692" y="154">Минимум за 12 ч после, °C</text>
+<text x="276" y="178" fill="#b9c9de" font-size="14">Чем короче полоса, тем точнее</text>
+<text x="706" y="178" fill="#a9b8d0" font-weight="bold">7.4.5</text>
+<text x="880" y="178" fill="#64e1ce" font-weight="bold">7.4.6</text>
+<path d="M44 194h952" stroke="#29394d"/>
+<text x="44" y="227">Без события</text>
+<rect x="276" y="206" width="94.65" height="10" rx="5" fill="#a9b8d0"/>
+<text x="380.65" y="216" font-size="14" fill="#a9b8d0">0,106</text>
+<text x="706" y="228" fill="#a9b8d0" font-size="18">20,65</text>
+<rect x="276" y="227" width="94.65" height="10" rx="5" fill="#64e1ce"/>
+<text x="380.65" y="237" font-size="14" fill="#64e1ce">0,106</text>
+<text x="880" y="228" fill="#64e1ce" font-size="18">20,65</text>
+<path d="M793 222h34m-6 -6l6 6 -6 6" fill="none" stroke="#8292af"/>
+<path d="M44 248h952" stroke="#29394d"/>
+<text x="44" y="281">Четыре человека</text>
+<rect x="276" y="260" width="90.92" height="10" rx="5" fill="#a9b8d0"/>
+<text x="376.92" y="270" font-size="14" fill="#a9b8d0">0,102</text>
+<text x="706" y="282" fill="#a9b8d0" font-size="18">20,74</text>
+<rect x="276" y="281" width="90.92" height="10" rx="5" fill="#64e1ce"/>
+<text x="376.92" y="291" font-size="14" fill="#64e1ce">0,102</text>
+<text x="880" y="282" fill="#64e1ce" font-size="18">20,74</text>
+<path d="M793 276h34m-6 -6l6 6 -6 6" fill="none" stroke="#8292af"/>
+<path d="M44 302h952" stroke="#29394d"/>
+<text x="44" y="335">Гости</text>
+<rect x="276" y="314" width="122.09" height="10" rx="5" fill="#a9b8d0"/>
+<text x="408.09000000000003" y="324" font-size="14" fill="#a9b8d0">0,137</text>
+<text x="706" y="336" fill="#a9b8d0" font-size="18">20,40</text>
+<rect x="276" y="335" width="121.05" height="10" rx="5" fill="#64e1ce"/>
+<text x="407.05" y="345" font-size="14" fill="#64e1ce">0,136</text>
+<text x="880" y="336" fill="#64e1ce" font-size="18">20,41</text>
+<path d="M793 330h34m-6 -6l6 6 -6 6" fill="none" stroke="#8292af"/>
+<path d="M44 356h952" stroke="#29394d"/>
+<text x="44" y="389">Готовка</text>
+<rect x="276" y="368" width="129.78" height="10" rx="5" fill="#a9b8d0"/>
+<text x="415.78" y="378" font-size="14" fill="#a9b8d0">0,146</text>
+<text x="706" y="390" fill="#a9b8d0" font-size="18">20,42</text>
+<rect x="276" y="389" width="115.05" height="10" rx="5" fill="#64e1ce"/>
+<text x="401.05" y="399" font-size="14" fill="#64e1ce">0,129</text>
+<text x="880" y="390" fill="#64e1ce" font-size="18">20,58</text>
+<path d="M793 384h34m-6 -6l6 6 -6 6" fill="none" stroke="#8292af"/>
+<path d="M44 410h952" stroke="#29394d"/>
+<text x="44" y="443">Ужин и готовка</text>
+<rect x="276" y="422" width="163.73" height="10" rx="5" fill="#a9b8d0"/>
+<text x="449.73" y="432" font-size="14" fill="#a9b8d0">0,184</text>
+<text x="706" y="444" fill="#a9b8d0" font-size="18">20,33</text>
+<rect x="276" y="443" width="139.41" height="10" rx="5" fill="#64e1ce"/>
+<text x="425.40999999999997" y="453" font-size="14" fill="#64e1ce">0,157</text>
+<text x="880" y="444" fill="#64e1ce" font-size="18">20,51</text>
+<path d="M793 438h34m-6 -6l6 6 -6 6" fill="none" stroke="#8292af"/>
+<path d="M44 464h952" stroke="#29394d"/>
+<text x="44" y="497">Камин</text>
+<rect x="276" y="476" width="283.8" height="10" rx="5" fill="#a9b8d0"/>
+<text x="569.8" y="486" font-size="14" fill="#a9b8d0">0,319</text>
+<text x="706" y="498" fill="#a9b8d0" font-size="18">20,23</text>
+<rect x="276" y="497" width="273.6" height="10" rx="5" fill="#64e1ce"/>
+<text x="559.6" y="507" font-size="14" fill="#64e1ce">0,307</text>
+<text x="880" y="498" fill="#64e1ce" font-size="18">20,35</text>
+<path d="M793 492h34m-6 -6l6 6 -6 6" fill="none" stroke="#8292af"/>
+<path d="M44 518h952" stroke="#29394d"/>
+<text x="44" y="551">Плита у датчика</text>
+<rect x="276" y="530" width="120.77" height="10" rx="5" fill="#a9b8d0"/>
+<text x="406.77" y="540" font-size="14" fill="#a9b8d0">0,136</text>
+<text x="706" y="552" fill="#a9b8d0" font-size="18">20,43</text>
+<rect x="276" y="551" width="110.24" height="10" rx="5" fill="#64e1ce"/>
+<text x="396.24" y="561" font-size="14" fill="#64e1ce">0,124</text>
+<text x="880" y="552" fill="#64e1ce" font-size="18">20,58</text>
+<path d="M793 546h34m-6 -6l6 6 -6 6" fill="none" stroke="#8292af"/>
+<path d="M44 572h952" stroke="#29394d"/>
+<text x="44" y="605">Открытое окно</text>
+<rect x="276" y="584" width="135.55" height="10" rx="5" fill="#a9b8d0"/>
+<text x="421.55" y="594" font-size="14" fill="#a9b8d0">0,152</text>
+<text x="706" y="606" fill="#a9b8d0" font-size="18">19,90</text>
+<rect x="276" y="605" width="136.62" height="10" rx="5" fill="#64e1ce"/>
+<text x="422.62" y="615" font-size="14" fill="#64e1ce">0,154</text>
+<text x="880" y="606" fill="#64e1ce" font-size="18">19,90</text>
+<path d="M793 600h34m-6 -6l6 6 -6 6" fill="none" stroke="#8292af"/>
+<text x="44" y="663" fill="#bdcde2" font-size="15">Показаны средние по сериям. Минимум рассчитан по воздуху комнаты, без локальной ошибки датчика.</text>
+</g></svg>

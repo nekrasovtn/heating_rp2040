@@ -33,6 +33,9 @@ const path=require("node:path");
       set(H,"sensor/A9 Запросы котлу с запуска","sensor.calls",32,"");
       set(H,"text_sensor/A10 Контур вентиляции","sensor.water_request","Нужно тепло");
       set(H,"text_sensor/A1 Отклик зоны 1","sensor.response","42% · По улице · +1° 83 мин · −1° 130 мин");
+      set(H,"text_sensor/A2 Отклик зоны 2","sensor.response2","0% · Предел пола");
+      set(H,"text_sensor/A3 Отклик зоны 3","sensor.response3","19% · Восстановление · обучение на паузе");
+      set(H,"binary_sensor/Зона 2: неисправность 14","binary_sensor.fault","off");
       set(H,"switch/A11 Отопление: длинный цикл","switch.long","off");
       set(V,"select/R01 Преднагрев","select.preheat","Водяной с насосом");
       set(V,"text_sensor/R09 Рекуператор","sensor.recovery","Запрос тепла");
@@ -128,8 +131,25 @@ const path=require("node:path");
     await page.locator('dom-home-systems [data-k="pg-v_overview"]').waitFor();
     await tap("[data-ui=plant-back]");
     await tap("[data-system-tab=heat]");
+    const heatText=()=>page.locator(".pl-screen").innerText();
+    assert.match(await heatText(),/скорость остывания/);
+    assert.match(await heatText(),/для защиты пола/);
+    for(const [cause,hint] of [["Приток тепла","быстро нагревается"],["Скачок показаний","сам датчик"],["Резкое охлаждение","продолжает работать"]]){
+      await page.evaluate(cause=>{
+        dom.h.states["sensor.response3"].state="14% · "+cause+" · обучение на паузе";
+        dom.h.states["sensor.horizon"].state="unknown";
+        dom.render();
+      },cause);
+      assert.ok((await heatText()).includes(hint));
+      assert.match(await heatText(),/Сбор данных/);
+    }
+    await tap("[data-plant-page=diag]");
+    await page.getByText("Предел пола",{exact:true}).first().waitFor();
+    await tap("[data-ui=plant-back]");
     await tap("[data-plant-page=climate]");
     await page.getByText("Почему меняется нагрев",{exact:true}).waitFor();
+    await page.getByText("Сбор данных",{exact:true}).first().waitFor();
+    await page.getByText("Улица · контроллер",{exact:true}).first().waitFor();
     await tap("[data-ui=plant-back]");
     await tap("[data-plant-page=settings]");
     await tap('dom-home-systems [data-act="heat-topic"][data-v="4"]');

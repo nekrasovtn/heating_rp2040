@@ -241,7 +241,9 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
   float duty = _pid.compute(tIn, setpoint, dtSec,
                              state.pidKp, state.pidKi, state.pidKd, state.pidMinDutyPct, co.ffPct,
                              state.climateMode >= CLIMATE_MODE_PREDICT ? CLIMATE_TAPER_BAND_C : 0.0f,
-                             DHW_COMP_MODE >= 1 && state.climateMode >= CLIMATE_MODE_PREDICT && state.dhwBlocked,
+                             (DHW_COMP_MODE >= 1 && state.climateMode >= CLIMATE_MODE_PREDICT && state.dhwBlocked) ||
+                             (state.response.transient[zoneIdx].limitI(setpoint - _tRealFilt) &&
+                              !state.response.transient[zoneIdx].solarGain(state)),
                              _tRealFilt);
   state.zoneDutyRawPct[zoneIdx] = duty;     // "на доступное время" - по нему учимся
   // v6.1: пока бойлер забирает часть времени, скважность считается от

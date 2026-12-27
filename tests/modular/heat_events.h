@@ -1,12 +1,17 @@
 // Each pulse starts at 18:00 once or on six consecutive days. Day seven is undisturbed.
 // Measure physical temperature separately from the value seen by the sensor.
 #include <vector>
+#include <cstdlib>
+#include <string>
 
 struct Event {
   const char* name;
   int duration, heat;
   double local;
+  double extraUA = 0, setback = 0;
 };
+// Local time of day, in minutes. Includes offsets relative to the PWM cycle.
+static int eventStart = 18*60;
 struct Sample {
   double room;
   bool on;
@@ -17,10 +22,13 @@ struct Trace {
   std::vector<Sample> samples;
   int days = 6;
   bool active(int t) const {
-    return t >= 0 && t < days*86400 && t%86400 >= 18*3600 &&
-           t%86400 < 18*3600 + event.duration*60;
+    return t >= 0 && t < days*86400 && t%86400 >= eventStart*60 &&
+           t%86400 < eventStart*60 + event.duration*60;
   }
-  double watts(int t) const { return active(t) ? event.heat : 0; }
+  double watts(int t,double room,double outside) const {
+    return active(t) ? event.heat-event.extraUA*(room-outside) : 0.;
+  }
+  double target(int t) const { return active(t) ? 21+event.setback : 21; }
   double bias(int t) const { return active(t) ? event.local : 0.; }
   void track(int t, double room, bool on, int duty, int horizon) {
     assert(t == int(samples.size())*5 && isfinite(room));
@@ -29,11 +37,15 @@ struct Trace {
 };
 
 static void simulateGains(bool chart) {
+  if (!chart && getenv("BN_START")) eventStart = atoi(getenv("BN_START"));
+  assert(eventStart >= 0 && eventStart <= 20*60);
   if (chart) puts("event,minute,room,reference,request,baseline");
   else puts("house,control,event,days,W,minutes,bias_C,MAE_C,peak_C,low_after_C,max_rise_vs_ref_C,max_dip_vs_ref_C,above_21.5_min,on_delta_min,requests_delta,mean_duty_delta_pp,horizon_diff_min,unsettled_12h,worst_settled_min,day7_MAE_C,day7_ref_MAE_C");
   for (House m : {House{"light",1.5,1800},House{"medium",3,5400},House{"heavy",6,10800}}) {
+    if (getenv("BN_HOUSE") && std::string(m.name)!=getenv("BN_HOUSE")) continue;
     if (chart && m.capacity != 3) continue;
     for (int mode = 0; mode < 3; ++mode) {
+      if (getenv("BN_MODE") && mode!=atoi(getenv("BN_MODE"))) continue;
       if (chart && mode != 1) continue;
       Trace ref{};
       Result base = simulate(m,2,3,Normal,true,mode!=0,mode==2,&ref);
@@ -42,8 +54,11 @@ static void simulateGains(bool chart) {
                           Event{"guests",180,1000,0},Event{"cooking",90,1800,0},
                           Event{"dinner",90,2600,0},Event{"fireplace",180,3000,0},
                           Event{"heater",15,2000,0},Event{"sensor",10,0,4},
-                          Event{"sun_on_probe",60,0,2},Event{"stove_near_probe",90,1800,3}}) {
+                          Event{"sun_on_probe",60,0,2},Event{"stove_near_probe",90,1800,3},
+                          Event{"window",15,0,0,350},Event{"vent",45,0,0,150},
+                          Event{"setpoint",120,0,0,0,1.5}}) {
         if (chart && days != 1) continue;
+        if (getenv("BN_DAYS") && days!=atoi(getenv("BN_DAYS"))) continue;
         Trace trace{event,{},days};
         Result r = simulate(m,2,3,Normal,true,mode!=0,mode==2,&trace);
         assert(trace.samples.size() == ref.samples.size());
@@ -72,7 +87,7 @@ static void simulateGains(bool chart) {
         // paired trace to last at least 30 min. Ignore transient crossings
         // during cooling before the post-event undershoot.
         for (int day=0; day<days; ++day) {
-          int end = (day*1440+1080+event.duration)*12;
+          int end = (day*1440+eventStart+event.duration)*12;
           int stable = 0;
           for (int j=0; j<720*12; ++j) {
             Sample x = trace.samples[end+j], y = ref.samples[end+j];

@@ -132,11 +132,19 @@ void ZoneClimate::learnTick(const SystemState& st, uint8_t z, float T, float sp,
 ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, float dtSec, unsigned long nowMs) {
   ClimateOut co;
   st.response.weatherDelta[z] = 0;
+  const bool path = !st.zoneSensorBlocked[z] && !st.zoneFloorLimited[z] &&
+      !st.dhwBlocked && !st.boilerHeating && st.valve3wPosition == 0;
+  auto &event = st.response.transient[z];
+  const bool wasPaused = event.paused();
+  event.update(st.zoneAirTemp[z], sp, dtSec, nowMs,
+      st.climateMode == CLIMATE_MODE_FULL && st.zoneEffectiveMode[z] == ZONE_MODE_AIR &&
+      st.zoneAirSensorOk[z] && path && isfinite(T), st.climateLookaheadMin, event.solarGain(st));
+  // Do not feed an anomalous slope into the next training interval.
+  if (wasPaused && !event.paused()) { _ringN = 0; _slopeValid = false; }
   st.response.room[z].observe(st.zoneAirTemp[z], st.outdoorTemp,
       st.boilerDemandApplied && (!st.headsInstalled || st.zoneValveOn[z]), dtSec, nowMs,
-      st.zoneAirSensorOk[z] && !st.zoneSensorBlocked[z] && !st.zoneFloorLimited[z] &&
-      !st.dhwBlocked && !st.boilerHeating && st.valve3wPosition == 0,
-      (!isfinite(st.solarIdx) || st.solarIdx < 15));
+      st.zoneAirSensorOk[z] && path,
+      !event.paused() && (!isfinite(st.solarIdx) || st.solarIdx < 15));
   co.predTemp = T;
   if (isnan(T)) { _ringN = 0; _slopeValid = false; return co; }
 
@@ -150,7 +158,8 @@ ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, floa
   if (heatingNow) _lastHeatingMs = nowMs;
   if (isnan(_prevSp) || fabsf(sp - _prevSp) > 0.05f) { _prevSp = sp; _lastSpChangeMs = nowMs; }
 
-  _learnAccMs += (unsigned long)(dtSec * 1000.0f);
+  if (!path || event.paused()) _learnAccMs = 0;
+  else _learnAccMs += (unsigned long)(dtSec * 1000.0f);
   if (_learnAccMs >= CLIMATE_LEARN_TICK_MS) { _learnAccMs = 0; learnTick(st, z, T, sp, nowMs); }
 
   uint8_t mode = st.climateMode;
@@ -178,6 +187,8 @@ ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, floa
   }
   float rise = fminf(lookH * slopeUse, CLIMATE_MAX_PRED_RISE_C);
   co.predTemp = T + rise;
+  if (event.lead > 0 && !event.solarGain(st) && T > sp && T < sp+CLIMATE_TAPER_BAND_C)
+    co.predTemp = fmaxf(sp,T-event.lead);
 
   if (mode == CLIMATE_MODE_FULL && !isnan(st.outdoorTemp)) {
     float c = 0;
@@ -204,6 +215,8 @@ ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, floa
 }
 
 void ZoneClimate::idle(SystemState& st, uint8_t z) {
+  st.response.transient[z].clear();
+  _ringN = 0; _slopeValid = false; _learnAccMs = 0;
   st.response.room[z].interrupt();
   st.zoneFfPct[z] = 0; st.zonePredTemp[z] = NAN; st.zoneSunSlope[z] = 0;
 }

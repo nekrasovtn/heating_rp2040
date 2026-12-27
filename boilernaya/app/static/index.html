@@ -2250,7 +2250,7 @@ function secWeather() {
   const hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
   const tile = (label, v, sub) => `<div class="stat"><b>${v == null ? "—" : esc(v)}</b><span>${esc(label)}</span>${sub ? `<small class="muted" style="display:block">${esc(sub)}</small>` : ""}</div>`;
   const rp = (re, d) => { const e = hk(re); return e ? fmtState(e, d) : null; };
-  const actualHours = Number(S.ha.states[B.wx_delta]?.attributes?.через_часов) || (o.forecast_auto && Number(S.ha.states[hk(/^sensor\/A8 /)]?.state)) || +o.forecast_hours || 3;
+  const actualHours = Number(S.ha.states[B.wx_delta]?.attr?.через_часов) || (o.forecast_auto && Number(S.ha.states[hk(/^sensor\/A8 /)]?.state)) || +o.forecast_hours || 3;
   const own = (k, d) => B["wx_" + k] ? fmtState(B["wx_" + k], d) : null;
   const num0 = v => parseFloat(String(v).replace(",", "."));
   const opt = (key, v, title, sub) => `<div class="radio ${o[key] === v ? "on" : ""}" data-wopt="${key}" data-v="${v}"><input type="radio" ${o[key] === v ? "checked" : ""}><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</span></div>`;
@@ -2483,13 +2483,15 @@ function overview() {
     const out = num(E("H", "sensor/K1 Улица: температура")), house = num(E("H", "sensor/K8 Дом: средняя температура"));
     const boil = num(E("H", "sensor/Boiler Бойлер: температура")), pw = num(E("H", "sensor/Мощность отопления 1: общая, %"), 0);
     const charging = on(E("H", "binary_sensor/Бойлер: идёт зарядка 5")), demand = on(E("H", "binary_sensor/Котёл: запрос тепла 6"));
+    const priority = on(E("H", "binary_sensor/Бойлер: приоритет активен 4"));
+    const request = raw(E("H", "binary_sensor/Котёл: запрос тепла 6"));
     const cond = raw(Object.keys(st).find(k => k === ha.options?.weather_entity));
     const COND = {sunny: "☀️ ясно", "clear-night": "🌙 ясно", partlycloudy: "⛅ облачно", cloudy: "☁️ пасмурно", rainy: "🌧️ дождь", snowy: "🌨️ снег", "snowy-rainy": "🌨️ снег с дождём", fog: "🌫️ туман", windy: "💨 ветер", pouring: "🌧️ ливень", lightning: "⛈️ гроза"};
     h += `<div class="heroes">
-      ${hero("🌡️", "на улице", fmt(out, "°C"), [COND[cond] || "", B.wx_outdoor_ahead && num(B.wx_outdoor_ahead) != null ? `через ${Number(ha.states?.[B.wx_outdoor_ahead]?.attributes?.через_часов) || ha.options?.forecast_hours || 3} ч: ${fmt(num(B.wx_outdoor_ahead), "°C")}` : ""].filter(Boolean).join(" · "))}
+      ${hero("🌡️", "на улице", fmt(out, "°C"), [COND[cond] || "", B.wx_outdoor_ahead && num(B.wx_outdoor_ahead) != null ? `через ${Number(ha.states?.[B.wx_outdoor_ahead]?.attr?.через_часов) || ha.options?.forecast_hours || 3} ч: ${fmt(num(B.wx_outdoor_ahead), "°C")}` : ""].filter(Boolean).join(" · "))}
       ${hero("🏠", "в доме, средняя", fmt(house, "°C"), "")}
-      ${hero("🚿", "вода в бойлере", fmt(boil, "°C"), charging ? "🔥 греется" : "готова")}
-      ${hero("🔥", "котёл", demand ? "греет" : "ждёт", pw != null ? `мощность отопления ${fmt(pw, "%", 0)}` : "", demand ? "warm" : "")}
+      ${hero("🚿", "вода в бойлере", fmt(boil, "°C"), charging ? "идёт нагрев" : priority ? "приоритет ГВС" : raw(E("H", "binary_sensor/Бойлер: идёт зарядка 5")) === "off" ? "нагрев выключен" : "")}
+      ${hero("🔥", "котёл", demand ? (charging || priority ? "запрос ГВС" : "запрос тепла") : request === "off" ? "нет запроса" : "нет данных", [priority ? "приоритет бойлера" : "", pw != null ? `отопление комнат ${fmt(pw, "%", 0)}` : ""].filter(Boolean).join(" · "), demand ? "warm" : "")}
       ${B.rub_day ? hero("💰", "расходы сегодня", fmt(num(B.rub_day, 0), "₽", 0), `за месяц ${fmt(num(B.rub_month, 0), "₽", 0)}`) : ""}
       ${hero(probs.length ? "⚠️" : "✅", probs.length ? "требует внимания" : "всё в порядке", probs.length ? probs.length + " " + (probs.length === 1 ? "проблема" : "проблемы") : "норма", probs.slice(0, 2).map(esc).join(", "), probs.length ? "bad" : "good")}
     </div>`;
@@ -2501,11 +2503,11 @@ function overview() {
       const air = num(E("H", `sensor/${z.code} ${z.def}: температура воздуха`)), fl = num(E("H", `sensor/${z.code} ${z.def}: температура пола`));
       const sp = a.temperature ?? a.target_temp_low, heat = on(E("H", Object.keys(M.H || {}).find(k => k.startsWith(`binary_sensor/${z.code} `) && /реально греет/.test(k))));
       const pwr = num(E("H", Object.keys(M.H || {}).find(k => k.startsWith(`sensor/${z.code} `) && /мощность нагрева/.test(k))), 0);
-      const off = raw(cl) === "off", cur = air ?? fl;
+      const off = raw(cl) === "off", cur = Number.isFinite(a.current_temperature) ? a.current_temperature : air ?? fl;
       const diff = cur != null && sp != null ? cur - sp : null;
       return `<div class="zcard ${heat ? "heat" : ""} ${off ? "off" : ""}"><div class="zhead"><b>${esc(z.name)}</b>${heat ? `<span class="zflame" title="греется">🔥</span>` : ""}</div>
         <div class="ztemp">${fmt(cur, "°", 1)}<span class="${diff == null ? "" : diff < -0.5 ? "cold" : diff > 0.5 ? "hot" : "okc"}">${sp != null ? " / " + fmt(+sp, "°", 1) : ""}</span></div>
-        <div class="zsub">${air != null && fl != null ? `пол ${fmt(fl, "°", 1)}` : air == null && fl != null ? "по полу" : air == null ? "нет датчика" : ""}${pwr != null ? ` · ${fmt(pwr, "%", 0)}` : ""}${off ? " · выключена" : ""}</div>
+        <div class="zsub">${air != null && fl != null ? `пол ${fmt(fl, "°", 1)}` : air == null && fl != null ? "по полу" : cur == null ? "нет показаний" : ""}${pwr != null ? ` · ${fmt(pwr, "%", 0)}` : ""}${off ? " · выключена" : ""}</div>
         <div class="zbar"><i style="width:${Math.max(0, Math.min(100, pwr || 0))}%"></i></div></div>`; }).join("")}</div></div>`;
     // --- котельная
     const pumps = [["binary_sensor/Насос: тёплый пол 1", "насос пола"], ["binary_sensor/Насос: бойлер 2", "насос бойлера"], ["binary_sensor/Насос: рециркуляция ГВС 3", "рециркуляция"], ["binary_sensor/Бойлер: приоритет активен 4", "приоритет бойлера"]];

@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.21.0"
+    version: "3.22.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -5127,7 +5127,8 @@ interval:
           auto &a = id(response_data);
           const char *why[] = {"ПИД", "Зона отключена", "Датчик", "Предел пола", "Отопление отключено",
             "ГВС или переход", "По другим зонам", "Рост температуры", "Похолодание / ветер",
-            "Потепление", "По улице"};
+            "Потепление", "По улице", "Приток тепла", "Восстановление",
+            "Резкое охлаждение", "Скачок показаний"};
           auto room = [&](int i, auto *sensor) {
             if (!id(response_ms) || millis()-id(response_ms)>=30000UL) {
               sensor->publish_state("Нет связи с RP");
@@ -5135,7 +5136,8 @@ interval:
             }
             auto q = &a[5*i];
             uint16_t reason = q[4] >> 8;
-            std::string msg = std::to_string(q[4]&255) + "% · " + (reason < 11 ? why[reason] : "—");
+            std::string msg = std::to_string(q[4]&255) + "% · " + (reason < sizeof(why) / sizeof(*why) ? why[reason] : "—");
+            if (reason >= 11 && reason <= 14) msg += " · обучение на паузе";
             if (q[2] && q[0] && q[1]) {
               msg += " · +1° " + std::to_string(q[0]) + " мин · −1° " + std::to_string(q[1])
                 + " мин · инерция " + std::to_string(q[2]) + " мин · R² " + std::to_string(q[3]) + "%";

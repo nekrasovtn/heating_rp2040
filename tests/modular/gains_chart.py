@@ -1,7 +1,12 @@
-"""python3 tests/modular/weather.py --chart | python3 tests/modular/gains_chart.py > docs/heating-gains.svg"""
+"""python3 tests/modular/weather.py --chart | python3 tests/modular/gains_chart.py > /tmp/gains.svg"""
 from collections import defaultdict
 import csv
 import sys
+import re
+from pathlib import Path
+
+config = Path(__file__).resolve().parents[2] / "firmware/heating_rp2040/config.h"
+version = ".".join(re.search(r"#define FW_VERSION_CODE (\d+)", config.read_text())[1])
 
 
 traces = defaultdict(list)
@@ -56,5 +61,5 @@ for index, (key, title, minutes) in enumerate((
         ticks = "".join(f"M{112+i} {pos}h1" for i, row in enumerate(rows[:-1]) if row[request] == "1")
         print(f'<path d="{ticks}" stroke="{color}" stroke-width="7"/>')
     print('</g>')
-print('''<text x="44" y="1155" fill="#b9c9de">Модель 7.4.5 · Полосы под графиком показывают команду отопления. У камина своя шкала.</text>
+print(f'''<text x="44" y="1155" fill="#b9c9de">Модель {version} · Полосы под графиком показывают команду отопления. У камина своя шкала.</text>
 </g></svg>''')

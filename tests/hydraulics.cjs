@@ -13,7 +13,7 @@ const root=path.join(__dirname,"../boilernaya/app");
     page.on("pageerror",err=>errors.push(err.message));
     const state={app:{channel:"developer"},settings:{},files:{installed:"dev"},dom:{},connect:{enabled:false},
       ha:{entry:null,devices:{heating_device:{id:"board"}},options:{inactive_zones:["7"]},
-          candidates:{},maps:{H:{},W:{},S:{},V:{}},states:{}},dashboards:[]};
+          candidates:{weather:[],illuminance:[],percent:[],temperature:[],wind:[]},maps:{H:{},W:{},S:{},V:{}},states:{}},dashboards:[]};
     const base="https://home.test/api/hassio_ingress/mock/";
     await page.route(base+"**",r=>{
       const key=r.request().url().slice(base.length);
@@ -42,6 +42,21 @@ const root=path.join(__dirname,"../boilernaya/app");
       render();
     });
     const tap=s=>page.locator(s).first().tap();
+    const preview=await page.evaluate(()=>{
+      const previous=S.ha;
+      const H={"binary_sensor/Котёл: запрос тепла 6":"binary_sensor.demand",
+        "binary_sensor/Бойлер: приоритет активен 4":"binary_sensor.priority",
+        "sensor/Мощность отопления 1: общая, %":"sensor.duty"};
+      const B={wx_delta:"sensor.delta",wx_outdoor_ahead:"sensor.forecast"};
+      const states={"binary_sensor.demand":{state:"on"},"binary_sensor.priority":{state:"on"},
+        "sensor.duty":{state:"0"},"sensor.forecast":{state:"-7",attr:{через_часов:5}},
+        "sensor.delta":{state:"-2",attr:{через_часов:5}}};
+      S.ha={...previous,maps:{...previous.maps,H,B},states};
+      try{return [overview(),secWeather()];} finally{S.ha=previous;}
+    });
+    assert.match(preview[0],/запрос ГВС/);
+    assert.match(preview[0],/через 5 ч/);
+    assert.match(preview[1],/Улица через 5 ч/);
     await tap("#next");
     await tap("[data-hy=start]");
     await tap("[data-value=gas]");
