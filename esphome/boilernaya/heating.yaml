@@ -391,6 +391,11 @@ globals:
     type: int
     initial_value: '0'
   # v6.5: прогноз и тревоги
+  # F1: source, hours, received, issued, sample UTC, dT, wind, future wind, sample millis.
+  # hours == 0 until the first complete frame or after a legacy number write.
+  - id: g_fc_frame
+    type: std::array<uint32_t, 9>
+    initial_value: 'std::array<uint32_t, 9>{}'
   - id: g_fc_delta
     type: float
     initial_value: '0'
@@ -887,13 +892,13 @@ modbus_server:
         read_lambda: 'return (uint16_t)(id(g_clim_reset_counter) & 0xFFFF);'
       - address: 0x0046
         value_type: S_WORD
-        read_lambda: 'float v = id(g_ha_outdoor); if (isnan(v) || v < -60 || v > 60 || millis() - id(g_ha_outdoor_ms) > 10800000UL) return (int16_t)0x7FFF; return (int16_t)lroundf(v * 10.0f);'
+        read_lambda: 'float v = id(g_ha_outdoor); if (isnan(v) || v < -60 || v > 60 || (uint32_t)(millis() - id(g_ha_outdoor_ms)) >= (id(g_fc_frame)[1] ? 900000UL : 10800000UL)) return (int16_t)0x7FFF; return (int16_t)lroundf(v * 10.0f);'
       - address: 0x0047
         value_type: U_WORD
         read_lambda: 'float v = id(g_ha_solar); if (isnan(v) || millis() - id(g_ha_solar_ms) > 10800000UL) return (uint16_t)0xFFFF; return (uint16_t)lroundf(constrain(v, 0.0f, 100.0f) * 10.0f);'
       - address: 0x0048
         value_type: U_WORD
-        read_lambda: 'return id(g_clim_valid) ? 1 : 0;'
+        read_lambda: 'return !id(g_clim_valid) ? 0 : (id(g_fc_frame)[1] ? 0xF101 : 1);'
       - address: 0x0049
         value_type: U_WORD
         read_lambda: 'float v = id(g_ha_solar_ahead); if (isnan(v) || millis() - id(g_ha_solar_ms) > 10800000UL) return (uint16_t)0xFFFF; return (uint16_t)lroundf(constrain(v, 0.0f, 100.0f) * 10.0f);'
@@ -904,17 +909,60 @@ modbus_server:
       # v6.5: прогноз - изменение уличной T, °C*10 (знаковое). 0x7FFF = нет/устарел.
       - address: 0x004B
         value_type: U_WORD
-        read_lambda: 'if (!id(g_fc_have) || (uint32_t)(millis() - id(g_fc_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)(int16_t)lroundf(constrain(id(g_fc_delta), -20.0f, 20.0f) * 10.0f);'
+        read_lambda: |-
+          const auto &f = id(g_fc_frame);
+          if (f[1]) return (uint16_t)((uint32_t)(millis() - f[8]) >= 900000UL ? 0x7FFF : f[5]);
+          if (!id(g_fc_have) || (uint32_t)(millis() - id(g_fc_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)(int16_t)lroundf(constrain(id(g_fc_delta), -20.0f, 20.0f) * 10.0f);
       # v6.5: ветер из HA: 0x0052 сейчас, 0x0053 через 2-5 ч (м/с*10, 0x7FFF = нет/устарел), 0x0054 поправка, °C на м/с *100
       - address: 0x0052
         value_type: U_WORD
-        read_lambda: 'if (!id(g_wind_now_have) || (uint32_t)(millis() - id(g_wind_now_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)lroundf(constrain(id(g_wind_now), 0.0f, 60.0f) * 10.0f);'
+        read_lambda: |-
+          const auto &f = id(g_fc_frame);
+          if (f[1]) return (uint16_t)((uint32_t)(millis() - f[8]) >= 900000UL ? 0x7FFF : f[6]);
+          if (!id(g_wind_now_have) || (uint32_t)(millis() - id(g_wind_now_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)lroundf(constrain(id(g_wind_now), 0.0f, 60.0f) * 10.0f);
       - address: 0x0053
         value_type: U_WORD
-        read_lambda: 'if (!id(g_wind_ahead_have) || (uint32_t)(millis() - id(g_wind_ahead_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)lroundf(constrain(id(g_wind_ahead), 0.0f, 60.0f) * 10.0f);'
+        read_lambda: |-
+          const auto &f = id(g_fc_frame);
+          if (f[1]) return (uint16_t)((uint32_t)(millis() - f[8]) >= 900000UL ? 0x7FFF : f[7]);
+          if (!id(g_wind_ahead_have) || (uint32_t)(millis() - id(g_wind_ahead_ms)) > 10800000UL) return (uint16_t)0x7FFF; return (uint16_t)lroundf(constrain(id(g_wind_ahead), 0.0f, 60.0f) * 10.0f);
       - address: 0x0054
         value_type: U_WORD
         read_lambda: 'return (uint16_t)lroundf(id(wind_coef_number).state * 100.0f);'
+      # F1: one Modbus read 0x0052..0x005F. No epoch comparison on RP required.
+      - address: 0x0055
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[1] ? 0xF101 : 0);'
+      - address: 0x0056
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[5]);'
+      - address: 0x0057
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[1]);'
+      - address: 0x0058
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[0] >> 16);'
+      - address: 0x0059
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[0]);'
+      - address: 0x005A
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[2] >> 16);'
+      - address: 0x005B
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[2]);'
+      - address: 0x005C
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[2] ? f[4] - (f[3] ? f[3] : f[2]) : 0);'
+      - address: 0x005D
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(std::min((uint32_t)900, (uint32_t)(millis() - f[8]) / (uint32_t)1000));'
+      - address: 0x005E
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)((f[4] + f[1] * 3600U) >> 16);'
+      - address: 0x005F
+        value_type: U_WORD
+        read_lambda: 'const auto &f = id(g_fc_frame); return (uint16_t)(f[4] + f[1] * 3600U);'
       # ==== v3.9: обновление прошивки RP2040 по воздуху ====
       # Кусок файла (RP читает): 0x0500 session, 0x0501-02 смещение, 0x0503 длина, 0x0504.. данные (64 слова)
       - address: 0x0500
@@ -4249,6 +4297,7 @@ number:
     unit_of_measurement: "m/s"
     set_action:
       - lambda: |-
+          id(g_fc_frame)[1] = 0;  // legacy HA
           id(g_wind_now) = x;
           id(g_wind_now_ms) = millis();
           id(g_wind_now_have) = true;
@@ -4262,6 +4311,7 @@ number:
     unit_of_measurement: "m/s"
     set_action:
       - lambda: |-
+          id(g_fc_frame)[1] = 0;  // legacy HA
           id(g_wind_ahead) = x;
           id(g_wind_ahead_ms) = millis();
           id(g_wind_ahead_have) = true;
@@ -4347,6 +4397,7 @@ number:
     unit_of_measurement: "°C"
     set_action:
       - lambda: |-
+          id(g_fc_frame)[1] = 0;  // legacy HA
           id(g_fc_delta) = x;
           id(g_fc_ms) = millis();
           id(g_fc_have) = true;
@@ -4859,6 +4910,19 @@ binary_sensor:
 # НОВОЕ: "блокировка" выбора режима зоны, если физически доступен только
 # один из двух датчиков (воздух ИЛИ пол).
 interval:
+  # Latch expiry even across a 32-bit millis() rollover. Keep protocol marker.
+  - interval: 30s
+    then:
+      - lambda: |-
+          auto &f = id(g_fc_frame);
+          if (f[1] && (uint32_t)(millis() - f[8]) >= 900000UL) {
+            f[5] = f[6] = f[7] = 0x7FFF;
+            f[2] = f[3] = 0;
+          }
+          if ((uint32_t)(millis() - id(g_ha_outdoor_ms)) >= (f[1] ? 900000UL : 10800000UL)) id(g_ha_outdoor) = NAN;
+          if ((uint32_t)(millis() - id(g_fc_ms)) >= 10800000UL) id(g_fc_have) = false;
+          if ((uint32_t)(millis() - id(g_wind_now_ms)) >= 10800000UL) id(g_wind_now_have) = false;
+          if ((uint32_t)(millis() - id(g_wind_ahead_ms)) >= 10800000UL) id(g_wind_ahead_have) = false;
   # модульная система: изменение с экрана схемы -> сущность HA (RP видит подтверждение в 0x05FB)
   - interval: 1s
     then:
@@ -5688,6 +5752,63 @@ text_sensor:
 
 # v3.9: откуда ESP берёт файлы прошивки RP2040 (HA, папка /config/www/rp2040)
 text:
+  # F1,<source>,<hours>,<received>,<issued or 0>,<sample>,<delta word>,<now wind>,<future wind>,<outdoor>
+  # No restore: a reboot must not mark an old forecast as newly received.
+  - platform: template
+    name: "Погода F1"
+    id: forecast_frame_text
+    optimistic: true
+    restore_value: false
+    mode: text
+    max_length: 96
+    entity_category: config
+    set_action:
+      - lambda: |-
+          if (x.compare(0, 3, "F1,") != 0) return;
+          std::array<uint32_t, 9> f{};
+          size_t p = 3;
+          for (int i = 0; i < 9; ++i) {
+            size_t start = p;
+            while (p < x.size() && x[p] >= '0' && x[p] <= '9') {
+              uint32_t d = x[p++] - '0';
+              if (f[i] > (UINT32_MAX - d) / 10U) return;
+              f[i] = f[i] * 10U + d;
+            }
+            if (start == p || (i < 8 && (p == x.size() || x[p++] != ','))) return;
+          }
+          if (p != x.size() || f[1] < 1 || f[1] > 6 || f[4] < 1577836800U ||
+              f[4] > UINT32_MAX - 21600U || f[3] > f[2] || f[2] > f[4]) return;
+          if (f[5] > 65535 || (f[5] != 0x7FFF && abs((int16_t)f[5]) > 200)) return;
+          for (int i : {6, 7}) if (f[i] != 0x7FFF && f[i] > 600) return;
+          if (f[8] > 65535 || (f[8] != 0x7FFF && abs((int16_t)f[8]) >= 600)) return;
+          const uint16_t outdoor = f[8];
+          auto clock = id(ha_time).now();
+          uint32_t lag = 0;
+          if (clock.is_valid()) {
+            int64_t seconds = (int64_t)clock.timestamp - f[4];
+            if (seconds < -60 || seconds >= 900) return;
+            if (seconds > 0) lag = seconds;
+          }
+          const auto &prev = id(g_fc_frame);
+          uint32_t now = millis();
+          if (prev[1] && (uint32_t)(now - prev[8]) < 900000UL) {
+            if (f[4] < prev[4]) return;
+            if (f[4] == prev[4]) lag = std::max(lag, (uint32_t)(now - prev[8]) / (uint32_t)1000);
+          }
+          f[8] = now - lag * 1000U;
+          id(g_ha_outdoor_ms) = f[8];
+          id(g_ha_outdoor) = outdoor == 0x7FFF ? NAN : (int16_t)outdoor / 10.0f;
+          if (!f[2] || f[4] - (f[3] ? f[3] : f[2]) + lag >= 10800U) {
+            f[2] = f[3] = 0;
+            f[5] = f[7] = 0x7FFF;
+          }
+          id(g_fc_have) = id(g_wind_now_have) = id(g_wind_ahead_have) = false;
+          id(g_fc_frame) = f;
+          // Keep the existing HA readouts working. publish_state does not run set_action.
+          id(ha_outdoor_number).publish_state(id(g_ha_outdoor));
+          id(forecast_delta_number).publish_state(f[5] == 0x7FFF ? NAN : (int16_t)f[5] / 10.0f);
+          id(wind_now_number).publish_state(f[6] == 0x7FFF ? NAN : f[6] / 10.0f);
+          id(wind_ahead_number).publish_state(f[7] == 0x7FFF ? NAN : f[7] / 10.0f);
   - platform: template
     name: "RP прошивка: адрес файлов"
     id: fw_url_text

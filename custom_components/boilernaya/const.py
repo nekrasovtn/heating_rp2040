@@ -155,6 +155,7 @@ H = {  # отопление (termo2)
     "energy_dhw": "sensor/Энергия: ГВС, кВт·ч 28",
     "price": "number/Счётчик энергии: цена за кВт·ч",
     "power_level": "select/Счётчик энергии: мощность котла",
+    "fc_frame": "text/Погода F1",
     "fc_delta": "number/Прогноз dT улицы",
     "wind_now": "number/Ветер 1: сейчас",
     "wind_ahead": "number/Ветер 2: через 2–5 ч",

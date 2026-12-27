@@ -2221,9 +2221,9 @@ function secWeather() {
     <label class="field"><span>Служба погоды</span>${select("weather_entity", o.weather_entity, c.weather, "— нет —")}</label>
     ${c.weather.length ? "" : `<div class="hint">Нет ни одной погоды. Добавьте интеграцию: Настройки → Устройства и службы → Добавить → «Met.no» или «Яндекс.Погода».</div>`}
     <label class="field"><span>На сколько часов вперёд смотреть прогноз</span><select data-opt="forecast_hours">${[1, 2, 3, 4, 5, 6].map(h => `<option value="${h}" ${+o.forecast_hours === h ? "selected" : ""}>через ${h} ч</option>`).join("")}</select></label>
-    <div class="hint" style="margin-top:-4px">Контроллер узнаёт, какой будет улица и ветер ровно через это время, и начинает греть заранее. Для тёплого пола в стяжке обычно 3–4 ч.</div>
-    <label class="field"><span>Как часто обновлять прогноз</span><select data-opt="weather_interval">${[15, 30, 60, 120].map(m => `<option value="${m}" ${+o.weather_interval === m ? "selected" : ""}>раз в ${m} мин</option>`).join("")}</select></label>
-    ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", `контроллер начнёт греть заранее, если через ${o.forecast_hours || 3} ч похолодает или усилится ветер`)}
+    <div class="hint" style="margin-top:-4px">Этот срок относится к погоде на улице. В полном режиме контроллер учитывает прогноз, когда накопит данные о нагреве комнат. Начните с 3 часов.</div>
+    <label class="field"><span>Как часто запрашивать прогноз у поставщика</span><select data-opt="weather_interval">${[15, 30, 60, 120].map(m => `<option value="${m}" ${+o.weather_interval === m ? "selected" : ""}>раз в ${m} мин</option>`).join("")}</select></label>
+    ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", `Прогноз пересчитывается каждые 5 минут. Если связь пропадёт, отопление продолжит работать по датчикам.`)}
   </div></div>`;
   h += `<div class="ccard"><h4><span class="ico">🌡️</span>Запасная температура улицы</h4><div class="rows" style="padding:8px 16px 14px">
     <div class="hint">Контроллер берёт её, только если его собственный уличный датчик не работает.</div>

@@ -396,7 +396,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #ifndef CLIMATE_TEFF_MAX_SHIFT_C
 #define CLIMATE_TEFF_MAX_SHIFT_C    10.0f
 #endif
-// v6.5: обучение доверия к прогнозу: сравниваем ожидаемое изменение с фактическим через ~3.5 ч
+// F1 берёт горизонт из HA. 210 мин оставлены только для старого ESP.
 #ifndef FC_LEARN_SAMPLE_MIN
 #define FC_LEARN_SAMPLE_MIN         30
 #endif

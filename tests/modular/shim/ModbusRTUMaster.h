@@ -11,7 +11,10 @@ public:
   void begin(unsigned long, uint32_t = 0) {}
   uint8_t readCoils(uint8_t id, uint16_t a, bool* b, uint16_t q) { return rdBits(id, 1, a, b, q); }
   uint8_t readDiscreteInputs(uint8_t id, uint16_t a, bool* b, uint16_t q) { return rdBits(id, 2, a, b, q); }
-  uint8_t readHoldingRegisters(uint8_t id, uint16_t a, uint16_t* b, uint16_t q) { return rdRegs(id, 3, a, b, q); }
+  uint8_t (*gateway)(uint16_t, uint16_t*, uint16_t) = nullptr;
+  uint8_t readHoldingRegisters(uint8_t id, uint16_t a, uint16_t* b, uint16_t q) {
+    return gateway ? gateway(a, b, q) : rdRegs(id, 3, a, b, q);
+  }
   uint8_t readInputRegisters(uint8_t id, uint16_t a, uint16_t* b, uint16_t q) { return rdRegs(id, 4, a, b, q); }
   uint8_t writeSingleCoil(uint8_t id, uint16_t a, bool v) { uint8_t f[6] = {id, 5, (uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(v ? 0xFF : 0), 0}; return tx(f, 6, 6, nullptr); }
   uint8_t writeSingleHoldingRegister(uint8_t id, uint16_t a, uint16_t v) { uint8_t f[6] = {id, 6, (uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(v >> 8), (uint8_t)v}; return tx(f, 6, 6, nullptr); }

@@ -137,7 +137,12 @@ Object.assign(BoilernayaPanel.prototype, {
   },
   _p_climate(ctx) {
     const H = k => ctx.H(k), B = k => ctx.B(k);
-    const fh = this._cfg.forecast_hours || 3;
+    const fc = ctx.st(B("wx_delta"))?.attributes || {};
+    const fh = Math.max(1, Math.min(6, Number(fc.через_часов) || Number(this._cfg.forecast_hours) || 3));
+    const at = Date.parse(fc.выпущен || fc.получен);
+    const age = Math.floor((Date.now() - at) / 60000);
+    const freshness = !Number.isFinite(age) || age < 0 ? "" : age >= 180 ? "Данные устарели"
+      : (fc.выпущен ? "Выпущен" : "Получен") + (age ? ` ${age} мин назад` : " сейчас");
     const ff = ctx.zones().map(z => {
       const tp = ctx.num(H(ctx.zkey(z, "sensor", "прогноз температуры [Tpred]"))), f = ctx.num(H(ctx.zkey(z, "sensor", "подпитка по погоде [FF]")));
       const sun = ctx.num(H(ctx.zkey(z, "sensor", "ожидаемый рост от солнца [SUN]"))), dt = ctx.num(H(ctx.zkey(z, "sensor", "скорость изменения [dT]")));
@@ -156,8 +161,8 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="grid g-hero">
         ${this._tile(ctx, {eid: H("sensor/K1 Улица: температура"), label: "Улица", icon: "thermo", color: "cold", cls: "cold"})}
         ${this._tile(ctx, {eid: B("wx_outdoor_ahead"), label: `Через ${fh} ч по прогнозу`, icon: "thermo", color: "cold"})}
-        ${this._tile(ctx, {eid: B("wx_delta"), label: "Изменение за 2–5 ч", icon: "thermo", color: "acc"})}
-        ${this._tile(ctx, {eid: B("wx_wind_now"), label: "Ветер", icon: "wind", color: "acc", sub: ctx.num(B("wx_wind_ahead")) != null ? `через 2–5 ч ${fmt(ctx.num(B("wx_wind_ahead")), 1)} м/с` : ""})}
+        ${this._tile(ctx, {eid: B("wx_delta"), label: `Изменение за ${fh} ч`, icon: "thermo", color: "acc", sub: freshness})}
+        ${this._tile(ctx, {eid: B("wx_wind_now"), label: "Ветер", icon: "wind", color: "acc", sub: ctx.num(B("wx_wind_ahead")) != null ? `через ${fh} ч ${fmt(ctx.num(B("wx_wind_ahead")), 1)} м/с` : ""})}
         ${this._tile(ctx, {eid: B("wx_solar"), label: "Солнце", icon: "sun", color: "warn", d: 0, sub: ctx.num(B("wx_cloud")) != null ? `облачность ${fmt(ctx.num(B("wx_cloud")), 0)} %` : ""})}
         ${this._tile(ctx, {eid: B("wx_humidity"), label: "Влажность", icon: "drop", color: "cold", d: 0})}
       </div>

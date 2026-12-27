@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include "config.h"
+#include <BnForecast.h>
 #include "sensors.h"
 #include "io_board.h"
 
@@ -92,7 +93,8 @@ struct SystemState {
   // обработчик входов термостатов (applyZoneInputs) не должен его переоткрыть.
   bool     zoneFloorLimited[ZONE_COUNT] = {};
   bool zoneSensorBlocked[ZONE_COUNT] = {};
-  float    haOutdoorDelta   = NAN;     // v6.5: ожидаемое изменение уличной температуры через ~2-5 ч (из HA прогноза), °C
+  BnForecast forecast;       // необязательный пакет F1, только в ОЗУ
+  float    haOutdoorDelta   = NAN;     // v6.5: ожидаемое изменение уличной температуры на горизонте HA, °C
   // v6.5: параметры, регулируемые из HA (хранит ESP; пока не пришли - значения по умолчанию из config.h)
   float    fcWeight         = CLIMATE_FORECAST_WEIGHT;      // доля учитываемого изменения прогноза, 0..1
   float    fcMaxDelta       = CLIMATE_FORECAST_MAX_DELTA_C; // предел учитываемого изменения, °C
@@ -101,7 +103,7 @@ struct SystemState {
   float    alHouseColdC     = ALERT_HOUSE_COLD_C;
   uint16_t alHouseMin       = ALERT_HOUSE_ON_MIN;
   float    haWindNowMs      = NAN;     // v6.5: ветер сейчас из HA, м/с
-  float    haWindAheadMs    = NAN;     // v6.5: ожидаемый ветер через ~2-5 ч, м/с
+  float    haWindAheadMs    = NAN;     // v6.5: ожидаемый ветер на горизонте HA, м/с
   float    windCoef         = CLIMATE_WIND_COEF_DEFAULT;   // °C на м/с отклонения от обычного ветра
   float    windRefMs        = NAN;     // обычный ветер (медленное среднее)
   float    fcTrust          = FC_LEARN_PRIOR_TRUST;        // 0..1, обученное доверие к прогнозу

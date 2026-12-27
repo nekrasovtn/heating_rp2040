@@ -138,7 +138,7 @@
 #define REG_CSET_RESET_CTR         0x0045   // счётчик нажатий "сбросить обучение"
 #define REG_CSET_HA_OUTDOOR        0x0046   // погода из HA, °C*10 (TEMP_NAN_CODE = нет)
 #define REG_CSET_HA_SOLAR          0x0047   // индекс солнца из HA, %*10 (0xFFFF = нет)
-#define REG_CSET_VALID             0x0048   // ESP ставит 1, когда подтянул настройки из эха (иначе RP их не применяет)
+#define REG_CSET_VALID             0x0048   // 0 до эха, 1 старый обмен, 0xF101 пакет погоды F1
 #define REG_CSET_SOLAR_AHEAD       0x0049   // прогноз индекса солнца через ~час из HA, %*10 (0xFFFF = нет)
 #define REG_CSET_COUNT             10
 // v6.2: отдельный (необязательный) блок - старый ESP его просто не знает

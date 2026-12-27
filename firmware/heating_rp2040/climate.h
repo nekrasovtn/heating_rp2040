@@ -179,10 +179,8 @@ private:
   void updateOutdoor(SystemState& st, const SensorHub& sensors, unsigned long nowMs);
   void updateAlerts(SystemState& st, unsigned long nowMs);
   void updateForecast(SystemState& st, unsigned long nowMs);   // v6.5: ветер, обучение доверия, общая мощность
-  struct FcSample { unsigned long ms; float pred; float out; bool used; };
-  FcSample _fcS[12]; uint8_t _fcN = 0;
-  unsigned long _fcLastSampleMs = 0, _windLastMs = 0; bool _fcHave = false;
-  float _fcSxy = 0, _fcSxx = 0;
+  BnForecastLearning _forecastLearning;
+  unsigned long _windLastMs = 0;
   // v6.5: тревоги - "условие держится с" / "восстановление держится с" / включена
   struct AlertState { unsigned long since = 0, okSince = 0; bool on = false; };
   AlertState _alBoiler, _alHouse;

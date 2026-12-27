@@ -13,3 +13,6 @@ H=../../firmware/heating_rp2040
 g++ -std=c++17 -O1 -DBOILERNAYA_BUS_TEST -I ../../firmware/libraries/BoilernayaSensors/src -I shim -I shim/dallas -I "$H" -include cmath -o /tmp/bn_test_heating \
   test_heating.cpp "$H/sensors.cpp" "$H/hw_config.cpp" "$H/out_map.cpp" "$H/io_board.cpp" "$H/control.cpp" "$H/climate.cpp" "$H/sterilize.cpp" "$H/energy_meter.cpp"
 /tmp/bn_test_heating
+
+# Forecast packet, controller compatibility and the closed-loop simulation.
+python3 weather.py

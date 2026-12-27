@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import math
 import re
+import zlib
 from typing import Any, Iterable
 
 # ---------------------------------------------------------------------------
@@ -145,17 +146,71 @@ def forecast_at(forecast: list[dict[str, Any]], now: datetime, hours: float, fie
     return best
 
 
+def forecast_timestamp(value: Any) -> int | None:
+    """Only unambiguous ISO timestamps. Local wall times may repeat during DST."""
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            return int(dt.timestamp())
+    except (ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
+def _hourly(rows: list[dict], at: float, key: str, current: float | None = None) -> float | None:
+    """Interpolate adjacent hourly points in real time. Never extrapolate or bridge a missing hour."""
+    before = after = None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        v = row.get(key)
+        if not isinstance(v, (float, int)) or isinstance(v, bool) or not math.isfinite(v):
+            continue
+        t = forecast_timestamp(row.get("datetime"))
+        if t is None:
+            continue
+        if t == at:
+            return float(v)
+        if t < at and (before is None or t > before[0]):
+            before = (t, v)
+        if t > at and (after is None or t < after[0]):
+            after = (t, v)
+    if before and after and after[0] - before[0] <= 3600:
+        fraction = (at - before[0]) / (after[0] - before[0])
+        return before[1] + fraction * (after[1] - before[1])
+    # Some HA providers start with the next hour. Only the same provider's
+    # current reading is a usable anchor, never the first future point twice.
+    if after and after[0] - at <= 3600:
+        return current
+    return None
+
+
 def forecast_ahead(forecast: list[dict[str, Any]], now: datetime, hours: float, wind_unit: str = "km/h",
-                   temperature_unit: str = "°C"
+                   temperature_unit: str = "°C", current: float | None = None
                    ) -> tuple[float | None, float | None, float | None]:
-    """Прогноз ровно через hours часов: (температура, изменение относительно «сейчас», ветер в м/с).
-    Изменение считается по самому прогнозу (прогноз «через N ч» минус прогноз «сейчас»),
-    чтобы не зависеть от расхождения прогноза с уличным датчиком."""
-    t_now = temperature_c(forecast_at(forecast, now, 0, "temperature"), temperature_unit)
-    t_ahead = temperature_c(forecast_at(forecast, now, hours, "temperature"), temperature_unit)
-    w = forecast_at(forecast, now, hours, "wind_speed")
+    """Температура, изменение и ветер на точном горизонте. Округление после интерполяции."""
+    if now.tzinfo is None or not 1 <= hours <= 6:
+        return None, None, None
+    start = int(now.timestamp())
+    target = start + hours * 3600
+    t_now = temperature_c(_hourly(forecast, start, "temperature", current), temperature_unit)
+    t_ahead = temperature_c(_hourly(forecast, target, "temperature"), temperature_unit)
+    w = _hourly(forecast, target, "wind_speed")
     delta = round(t_ahead - t_now, 1) if t_now is not None and t_ahead is not None else None
     return (None if t_ahead is None else round(t_ahead, 1), delta, wind_ms(w, wind_unit))
+
+
+def _wire(v: float | None, low: int, high: int) -> int:
+    return round(v * 10) & 0xFFFF if v is not None and low <= v <= high else 0x7FFF
+
+
+def forecast_frame(source: tuple, hours: int, received: int, issued: int, now: int,
+                   delta: float | None, wind: float | None, ahead: float | None, outdoor: float | None) -> str:
+    """Single ESPHome operation. Temperatures and speeds in tenths, UTC seconds."""
+    tag = zlib.crc32(repr(source).encode())
+    fields = (tag, hours, received, issued, now, _wire(delta, -20, 20),
+              _wire(wind, 0, 60), _wire(ahead, 0, 60), _wire(outdoor, -59.9, 59.9))
+    return "F1," + ",".join(map(str, fields))
 
 
 def forecast_inputs(forecast: list[dict[str, Any]], now: datetime, wind_unit: str = "km/h"
