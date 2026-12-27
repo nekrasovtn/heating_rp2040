@@ -12,7 +12,7 @@ BASE = "9ca5fbc24272337a7ef8c124b307d4ea358342cb9286e942fc5672475cefa5c4"
 APK = "21e922ce6b7a1a26da29cdd6fcc74b84eb05794f9f08d5099fbc54a6e6e31b45"
 
 
-def response(source, methods):
+def response(source, methods, *, quick2=False):
     # The APK hash above pins all original sections. Retain the runtime
     # all-or-nothing guards across future APK updates, including CSS changes.
     def section(name, start, end, edits):
@@ -24,10 +24,14 @@ def response(source, methods):
                 raise ValueError(f"{name}: ambiguous edit {old}")
         methods.append([name, start, end, sha256(part.encode()).hexdigest(), edits])
 
-    section("Transitions", 'const STYLE = "', '\n', [
-        ("animation:enter .29s", "animation:enter .145s"),
-        ("animation:dim .24s", "animation:dim .12s"),
-        ("animation:undim .155s", "animation:undim .0775s"),
+    enter, dim, leave = (100, 90, 60) if quick2 else (145, 120, 77.5)
+    def duration(ms):
+        return f"{ms/1000:g}".lstrip("0") + "s"
+
+    transitions = [
+        ("animation:enter .29s", "animation:enter " + duration(enter)),
+        ("animation:dim .24s", "animation:dim " + duration(dim)),
+        ("animation:undim .155s", "animation:undim " + duration(leave)),
         ("animation:arrive .32s", "animation:arrive .16s"),
         ("28ms", "14ms"),
         ("animation:pop .35s", "animation:pop .175s"),
@@ -44,17 +48,25 @@ def response(source, methods):
         ("transition:width .24s", "transition:width .12s"),
         ("transition:y .24s", "transition:y .12s"),
         ("animation:trace .72s", "animation:trace .36s"),
-    ])
+    ]
+    script = (HERE / "quick.js").read_text()
+    hooks = "panelResponse(this);"
+    if quick2:
+        transitions.append(("@keyframes enter{from{opacity:.2;transform:translateY(45px)}",
+                            "@keyframes enter{from{opacity:.5;transform:translateY(20px)}"))
+        script += "\n" + (HERE / "quick2.js").read_text()
+        hooks += "panelImmediate(this);"
+    section("Transitions", 'const STYLE = "', '\n', transitions)
     start = "class DomApplication extends HTMLElement {"
     section("Response", start, "  set model(h){", [
-        (start, (HERE / "quick.js").read_text() + "\n" + start),
-        ("this.room=ALL;", "panelResponse(this);this.room=ALL;"),
+        (start, script + "\n" + start),
+        ("this.room=ALL;", hooks + "this.room=ALL;"),
         ("  disconnectedCallback(){", "  disconnectedCallback(){this.panelRelease?.();"),
     ])
     section("Exit", "  dismiss(exit=false){", "  showSheet(kind,title,html){",
-            [("duration:155,easing:", "duration:77.5,easing:")])
+            [("duration:155,easing:", f"duration:{leave},easing:")])
     dialog = next(row for row in methods if row[0] == "Dialog")
-    dialog[4].append(["duration:290,easing:", "duration:145,easing:"])
+    dialog[4].append(["duration:290,easing:", f"duration:{enter},easing:"])
     methods.sort(key=lambda row: source.index(row[1]))
     pos = 0
     for name, start, end, digest, edits in methods:
@@ -94,6 +106,7 @@ def build(base, apk, output):
             part = part.replace(old, new)
     files["methods30.json"] = json.dumps(methods, ensure_ascii=False, indent=2).encode()
     files["quick30.json"] = response(source, methods)
+    files["quick2-30.json"] = response(source, json.loads(files["methods30.json"]), quick2=True)
     files["__main__.py"] = (HERE / "probe.py").read_bytes()
     files["scanout.py"] = (HERE / "scanout.py").read_bytes()
     with ZipFile(output, "w") as archive:

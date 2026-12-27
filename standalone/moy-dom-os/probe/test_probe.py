@@ -304,6 +304,53 @@ class Check(unittest.TestCase):
         self.assertIn(["duration:155,easing:", "duration:77.5,easing:"],edits["Exit"])
         self.assertIn(Path(__file__).with_name("quick.js").read_text(),edits["Response"][0][1])
 
+    def test_quick2_preserves_saved_output_and_switches_back(self):
+        probe.write_saved()
+        probe.change("quick")
+        original = self.dom.read_bytes()
+        probe.change("quick2")
+        self.assertEqual(probe.state(), (None, probe.QUICK2))
+        self.assertTrue(probe.saved())
+        self.assertFalse(self.drop.exists())
+        probe.change("quick2")
+        self.assertEqual(self.restart.call_count, 2)
+        probe.change("quick")
+        self.assertEqual(self.dom.read_bytes(), original)
+        self.assertTrue(probe.saved())
+
+    def test_quick2_failure_reverts_to_quick1(self):
+        probe.configure((probe.LINEAR, probe.QUICK))
+        self.restart.side_effect = [RuntimeError("test"), None]
+        with self.assertRaises(RuntimeError):
+            probe.change("quick2")
+        self.assertEqual(probe.state(), (probe.LINEAR, probe.QUICK))
+        self.restart.assert_called_with((probe.LINEAR, probe.QUICK))
+        self.ready.write_text("0.6.31")
+        with self.assertRaises(RuntimeError):
+            probe.change("quick2")
+        self.assertEqual(self.restart.call_count, 2)
+        self.assertEqual(probe.state(), (probe.LINEAR, probe.QUICK))
+
+    def test_quick2_bundle(self):
+        import json
+        from hashlib import sha256
+        with ZipFile(self.archive) as z:
+            rules = json.loads(z.read(probe.QUICK2))
+            previous = z.read(probe.QUICK)
+        # Already active files in /run must still match on upgrade and rollback.
+        self.assertEqual(sha256(previous).hexdigest(),
+                         "0eb2e206d7eb8d4fa2ca940e360c804446e2b86861ada49a336ba4f5b45685b8")
+        edits = {row[0]: dict(row[4]) for row in rules}
+        for name, _, _, _, old in json.loads(previous):
+            if name not in ("Transitions", "Response", "Exit", "Dialog"):
+                self.assertEqual(edits[name], dict(old))
+        self.assertEqual(edits["Transitions"]["animation:enter .29s"], "animation:enter .1s")
+        self.assertEqual(edits["Exit"]["duration:155,easing:"], "duration:60,easing:")
+        self.assertEqual(edits["Dialog"]["duration:290,easing:"], "duration:100,easing:")
+        hook = edits["Response"]["class DomApplication extends HTMLElement {"]
+        for name in ("quick.js", "quick2.js"):
+            self.assertIn(Path(__file__).with_name(name).read_text(), hook)
+
     def test_bundle(self):
         with ZipFile(self.archive) as z:
             self.assertEqual(z.read("__main__.py"),Path(probe.__file__).read_bytes())
