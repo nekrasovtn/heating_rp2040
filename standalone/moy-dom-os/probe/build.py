@@ -36,6 +36,7 @@ def build(base, apk, output):
             part = part.replace(old, new)
     files["methods30.json"] = json.dumps(methods, ensure_ascii=False, indent=2).encode()
     files["__main__.py"] = (HERE / "probe.py").read_bytes()
+    files["scanout.py"] = (HERE / "scanout.py").read_bytes()
     with ZipFile(output, "w") as archive:
         for name, body in files.items():
             archive.writestr(ZipInfo(name), body, compress_type=ZIP_DEFLATED)

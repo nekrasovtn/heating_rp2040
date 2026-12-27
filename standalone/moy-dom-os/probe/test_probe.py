@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 import probe
+import scanout
 
 real_restart = probe.restart
 
@@ -29,7 +30,7 @@ class Check(unittest.TestCase):
         stack.enter_context(patch.multiple(probe, DIR=folder, CACHE=cache,
             COMPOSE=self.drop, DOM=self.dom, OLD=folder / "legacy", READY=self.ready,
             FILES={}, active=lambda service:service == probe.SERVICE,
-            ctl=lambda *args,**kw: SimpleNamespace(returncode=0), supports_composition=lambda:True))
+            ctl=lambda *args,**kw: SimpleNamespace(returncode=0), supports=lambda flag:True))
         self.restart = stack.enter_context(patch.object(probe,"restart"))
         # Only the root-ownership check is simulated during file operations.
         stat = Path.stat
@@ -45,21 +46,21 @@ class Check(unittest.TestCase):
         self.assertIn("WLR_SCENE_DISABLE_DIRECT_SCANOUT=1",self.drop.read_text())
         self.assertFalse(self.dom.exists())
         probe.change("compose")
-        self.restart.assert_called_once_with((True,None))
+        self.restart.assert_called_once_with((probe.FLAG,None))
         probe.change("dom")
-        self.assertEqual(probe.state(),(True,"methods30.json"))
+        self.assertEqual(probe.state(),(probe.FLAG,"methods30.json"))
         self.assertEqual((probe.CACHE/"methods30.json").read_bytes(),probe.payload("methods30.json"))
         probe.change("compose")
-        self.assertEqual(probe.state(),(True,None))
+        self.assertEqual(probe.state(),(probe.FLAG,None))
         probe.change("undo")
-        self.assertEqual(probe.state(),(False,None))
+        self.assertEqual(probe.state(),(None,None))
         self.assertEqual(self.restart.call_count,4)
 
     def test_previous_uis(self):
         for v in ("0.6.28","0.6.29"):
             self.ready.write_text(v)
             probe.change("dom")
-            self.assertEqual(probe.state(),(False,"methods.json"))
+            self.assertEqual(probe.state(),(None,"methods.json"))
             probe.change("undo")
 
     def test_unknown_ui(self):
@@ -67,7 +68,7 @@ class Check(unittest.TestCase):
         probe.change("compose")
         with self.assertRaises(RuntimeError):
             probe.change("dom")
-        self.assertEqual(probe.state(),(True,None))
+        self.assertEqual(probe.state(),(probe.FLAG,None))
         self.restart.assert_called_once()
 
     def test_unavailable_runtime(self):
@@ -75,7 +76,7 @@ class Check(unittest.TestCase):
             with patch.object(probe,"active",lambda name:name in (service,probe.SERVICE)):
                 with self.assertRaises(RuntimeError):
                     probe.change("compose")
-        with patch.object(probe,"supports_composition",lambda:False):
+        with patch.object(probe,"supports",lambda flag:False):
             with self.assertRaises(RuntimeError):
                 probe.change("compose")
         self.restart.assert_not_called()
@@ -91,29 +92,103 @@ class Check(unittest.TestCase):
         self.restart.side_effect=[RuntimeError("test"),None]
         with self.assertRaises(RuntimeError):
             probe.change("dom")
-        self.assertEqual(probe.state(),(True,None))
-        self.assertEqual(self.restart.call_args_list[-1],call((True,None)))
+        self.assertEqual(probe.state(),(probe.FLAG,None))
+        self.assertEqual(self.restart.call_args_list[-1],call((probe.FLAG,None)))
 
     def test_counts_only(self):
         log = ("panfrost GPU fault\n[drm] crtc flip_done timed out\n"
                "hdmi HPD disconnect\n[drm] initialized\n[backend/drm/abc] failed\n"
                "Mali-G31 (Panfrost)\nUnrelated service failure\n")
-        self.assertEqual(probe.counts(log), (1, 2, 1))
+        self.assertEqual(probe.counts(log), (1, 2, 1, 0))
         with patch.object(probe.subprocess, "run", return_value=SimpleNamespace(stdout=log.encode())), \
                 patch("builtins.print") as output:
             probe.diagnostics()
-            output.assert_called_once_with("За 2 мин · сообщения об ошибках GPU 1 · вывода DRM 2 · события HDMI 1")
+            output.assert_called_once_with("За 2 мин · сообщения об ошибках GPU 1 · вывода DRM 2 · события HDMI 1 · чтение EDID 0")
 
     def test_restart_budget(self):
         with patch.object(probe, "ctl") as ctl, patch.object(probe, "live") as live:
-            real_restart((True, None))
+            real_restart((probe.FLAG, None))
             self.assertEqual(ctl.call_args_list, [call("reset-failed", probe.SERVICE),
                                                   call("restart", probe.SERVICE)])
-            live.assert_called_once_with((True, None))
+            live.assert_called_once_with((probe.FLAG, None))
+
+    def test_actual_log(self):
+        startup = ("[ERROR] [wlr] [backend/drm/util.c:65] Failed to parse EDID\n"
+                   "Wayland card1-HDMI-A-1 {'width': 1920, 'height': 1200, 'refresh': 59999}\n"
+                   "Screen ready 0.6.30 direct scan-out: None")
+        self.assertEqual(probe.counts(startup), (0, 0, 0, 1))
+        self.assertEqual(probe.counts("[backend/drm/atomic.c:79] HDMI-A-1: atomic commit failed"),
+                         (0, 1, 0, 0))
+
+    def test_formats(self):
+        fb = scanout.FB2()
+        fb.modifier = 0x0800000000000061
+        self.assertEqual(scanout.layout(fb), "неизвестен")
+        fb.flags = scanout.DRM_MODE_FB_MODIFIERS
+        self.assertEqual(scanout.layout(fb), "AFBC")
+        fb.modifier = 0x0810000000000001
+        self.assertNotEqual(scanout.layout(fb), "AFBC")
+        fb.modifier = 0
+        self.assertEqual(scanout.layout(fb), "LINEAR")
+
+    def test_edid_and_timings(self):
+        self.assertEqual(scanout.edid_status(b""), "пусто")
+        edid = bytearray(scanout.HEADER + bytes(120))
+        self.assertIn("ошибка", scanout.edid_status(edid))
+        edid[-1] = -sum(edid) % 256
+        self.assertIn("в порядке", scanout.edid_status(edid))
+        edid[126] = 1
+        self.assertIn("блоки", scanout.edid_status(edid))
+        mode = scanout.Mode(width=1920, height=1200, clock=168500, ht=2200, vt=1245)
+        self.assertIn("61.519", scanout.timing_text(mode.timing()))
+
+    @staticmethod
+    def snapshot(*formats, samples=16, clk=168500):
+        timing = scanout.Mode(width=1920, height=1200, clock=clk, ht=2200, vt=1245).timing()
+        frames = frozenset((fmt, 1920, 1200, "XR24") for fmt in formats)
+        return scanout.Snapshot("card1-HDMI-A-1", timing, (), "пусто", frames, samples)
+
+    def test_no_afbc_no_changes(self):
+        for snapshot in (None, self.snapshot("LINEAR"), self.snapshot("неизвестен"),
+                         self.snapshot("AFBC", samples=2)):
+            with patch.object(scanout, "inspect", return_value=snapshot), patch.object(probe, "live"):
+                probe.change("display")
+                self.assertEqual(probe.state(), (None, None))
+        self.restart.assert_not_called()
+
+    def test_linear_switch_and_undo(self):
+        with patch.object(scanout, "inspect", side_effect=[self.snapshot("LINEAR", "AFBC"),
+                self.snapshot("LINEAR"), self.snapshot("LINEAR")]), patch.object(probe, "live"):
+            probe.change("display")
+            self.assertEqual(self.drop.read_text(), "[Service]\nEnvironment=WLR_DRM_NO_MODIFIERS=1\n")
+            probe.change("display")
+            self.restart.assert_called_once_with((probe.LINEAR, None))
+            self.assertFalse(self.dom.exists())
+            probe.change("undo")
+            self.assertEqual(probe.state(), (None, None))
+
+    def test_linear_preserves_mode(self):
+        for after in (None, self.snapshot("AFBC"), self.snapshot("LINEAR", samples=1),
+                      self.snapshot("LINEAR", clk=154000), self.snapshot("LINEAR", "AFBC")):
+            with patch.object(scanout, "inspect", side_effect=[self.snapshot("AFBC"), after]), \
+                    patch.object(probe, "live"), self.assertRaises(RuntimeError):
+                probe.change("display")
+            self.assertEqual(probe.state(), (None, None))
+            self.assertEqual(self.restart.call_args_list[-1], call((None, None)))
+
+    def test_display_not_stacked(self):
+        for action in ("compose", "dom"):
+            probe.change(action)
+            before = probe.state()
+            with self.assertRaises(RuntimeError):
+                probe.change("display")
+            self.assertEqual(probe.state(), before)
+            probe.change("undo")
 
     def test_bundle(self):
         with ZipFile(self.archive) as z:
             self.assertEqual(z.read("__main__.py"),Path(probe.__file__).read_bytes())
+            self.assertEqual(z.read("scanout.py"), Path(scanout.__file__).read_bytes())
             self.assertIn(b"d38ca7d2ff7d34f74f65efce04344d1f57576756f21250536ca59d1a52c9c134",
                           z.read("methods30.json"))
 

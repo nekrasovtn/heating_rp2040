@@ -10,6 +10,8 @@ import sys
 import time
 from zipfile import ZipFile
 
+import scanout
+
 SERVICE = "moy-wayland.service"
 PANEL = Path("/opt/moy-wayland/runtime/opt/panel")
 READY = Path("/run/moy-wayland/ready")
@@ -19,7 +21,9 @@ COMPOSE = DIR / "91-moy-compose.conf"
 DOM = DIR / "92-moy-dom.conf"
 OLD = DIR / "90-dom1.conf"
 FLAG = "WLR_SCENE_DISABLE_DIRECT_SCANOUT=1"
-COMPOSITION = f"[Service]\nEnvironment={FLAG}\n".encode()
+LINEAR = "WLR_DRM_NO_MODIFIERS=1"
+OUTPUTS = {None: "штатная", FLAG: "композиция Sway", LINEAR: "без явных модификаторов DRM"}
+DROPINS = {key: f"[Service]\nEnvironment={key}\n".encode() for key in (FLAG, LINEAR)}
 VERSIONS = {"0.6.28": "methods.json", "0.6.29": "methods.json", "0.6.30": "methods30.json"}
 FILES = {
     "methods.json": "13f89d659a501026bde86dcb54dfbcb049f215784d0ad0adf8c2ed1a48a5359c",
@@ -56,19 +60,21 @@ def state():
                     and not path.stat().st_mode & 0o022, "Проверьте права " + str(path))
     for path in (COMPOSE, DOM):
         require(not path.is_symlink(), "Неизвестный файл настройки")
-    composed = COMPOSE.exists()
-    if composed:
-        require(COMPOSE.read_bytes() == COMPOSITION, "Чужая настройка вывода")
+    output = None
+    if COMPOSE.exists():
+        body = COMPOSE.read_bytes()
+        output = next((key for key, data in DROPINS.items() if data == body), None)
+        require(output, "Чужая настройка вывода")
     methods = None
     if DOM.exists():
         methods = next((name for name in set(VERSIONS.values()) if DOM.read_bytes() == binding(name)), None)
         require(methods, "Чужая настройка DOM")
-    return composed, methods
+    return output, methods
 
 
-def supports_composition():
+def supports(flag):
     folder = PANEL.parents[1] / "usr/lib/aarch64-linux-gnu"
-    return any(b"WLR_SCENE_DISABLE_DIRECT_SCANOUT" in f.read_bytes()
+    return any(flag.split("=")[0].encode() in f.read_bytes()
                for f in folder.glob("libwlroots*.so*") if f.is_file())
 
 
@@ -97,14 +103,14 @@ def payload(name):
 
 
 def configure(target):
-    composed, methods = target
+    output, methods = target
     if methods:
         path = CACHE / methods
         data = payload(methods)
         if not path.exists():
             create(path, data)
         require(not path.is_symlink() and path.read_bytes() == data, "Проверьте временный файл DOM")
-    for path, body in [(COMPOSE, COMPOSITION if composed else None),
+    for path, body in [(COMPOSE, DROPINS.get(output)),
                        (DOM, binding(methods) if methods else None)]:
         if path.exists() and path.read_bytes() != body:
             path.unlink()
@@ -118,7 +124,8 @@ def live(target):
     require(pid > 1, "Не найден процесс панели")
     proc = Path("/proc") / str(pid)
     env = (proc / "environ").read_bytes().split(b"\0")
-    require((FLAG.encode() in env) == target[0], "Режим вывода не применён")
+    for flag in DROPINS:
+        require((flag.encode() in env) == (flag == target[0]), "Режим вывода не применён")
     expected = payload(target[1]) if target[1] else (PANEL / "methods.json").read_bytes()
     require((proc / "root/opt/panel/methods.json").read_bytes() == expected, "Методы не подключены")
     if target[1]:
@@ -143,17 +150,21 @@ def restart(target):
 
 
 def counts(lines):
-    gpu = display = link = 0
+    gpu = display = link = edid = 0
     for line in lines.lower().splitlines():
         # Return only counts. Do not copy logs, titles, URLs or device identifiers.
         fault = re.search(r"fail|error|fault|hang|reset|stall|time.?out|timed out|underrun|underflow", line)
+        if fault and "edid" in line:
+            edid += 1
+            continue
         if fault and re.search(r"panfrost|mali|\bgpu\b", line):
             gpu += 1
+            continue
         if fault and re.search(r"\bdrm\b|crtc|vblank|page.?flip|backend/drm/|meson[-_]vpu", line):
             display += 1
-        if re.search(r"hdmi|edid", line) and (fault or re.search(r"hot.?plug|disconnect|hpd|link down", line)):
+        elif "hdmi" in line and (fault or re.search(r"hot.?plug|disconnect|hpd|link down", line)):
             link += 1
-    return gpu, display, link
+    return gpu, display, link, edid
 
 
 def diagnostics():
@@ -169,33 +180,47 @@ def diagnostics():
     if not log.stdout.strip():
         print("За 2 мин в журнале нет записей ядра и панели")
         return
-    gpu, drm, hdmi = counts(log.stdout.decode(errors="replace"))
-    print(f"За 2 мин · сообщения об ошибках GPU {gpu} · вывода DRM {drm} · события HDMI {hdmi}")
+    gpu, drm, hdmi, edid = counts(log.stdout.decode(errors="replace"))
+    print(f"За 2 мин · сообщения об ошибках GPU {gpu} · вывода DRM {drm} · события HDMI {hdmi} · чтение EDID {edid}")
 
 
 def status():
-    composed, methods = state()
+    output, methods = state()
     print("Wayland", "работает" if active(SERVICE) else "остановлен", "· интерфейс", version() or "не готов")
-    print("Временная настройка вывода", "· композиция Sway" if composed else "· штатная")
+    print("Временная настройка вывода", "·", OUTPUTS[output])
     print("Проба DOM", "· подключена" if methods else "· выключена")
     print("Автообновление", "· таймер активен" if active("moy-interface.timer") else "· проверьте таймер")
     if active(SERVICE):
         n = ctl("show", SERVICE, "--property=NRestarts", "--value").stdout.strip()
         print("Автоперезапуски службы", n)
-        if version() and (composed or methods):
-            live((composed, methods))
+        if version() and (output or methods):
+            live((output, methods))
 
 
 def change(action):
     before = state()
     if action == "undo":
-        target = (False, None)
+        target = (None, None)
     else:
         preflight()
-        if action == "compose":
-            require(supports_composition(), "Сборка wlroots не поддерживает эту проверку.")
+        if action == "display":
+            if before == (LINEAR, None):
+                live(before)
+                scanout.inspect()
+                return
+            require(before == (None, None), "Сначала снимите предыдущую пробу командой undo.")
+            live(before)
+            original = scanout.inspect()
+            if not original or original.samples < 8 or "AFBC" not in original.layouts:
+                print("Активное сжатие AFBC не подтверждено. Вывод оставлен без изменений.")
+                return
+            require(supports(LINEAR), "В wlroots нет настройки модификаторов DRM.")
+            print("Обнаружен AFBC. Перезапускаю панель для проверки линейного вывода.", flush=True)
+            target = (LINEAR, None)
+        elif action == "compose":
+            require(supports(FLAG), "Сборка wlroots не поддерживает эту проверку.")
             # Isolate output from all optional DOM changes.
-            target = (True, None)
+            target = (FLAG, None)
         else:
             name = VERSIONS.get(version())
             require(name, "Проба DOM рассчитана на интерфейсы 0.6.28–0.6.30.")
@@ -206,6 +231,13 @@ def change(action):
         configure(target)
         if action != "undo" or active(SERVICE):
             restart(target)
+        if action == "display":
+            updated = scanout.inspect()
+            require(updated and updated.port == original.port and updated.timing == original.timing,
+                    "Не удалось подтвердить прежние параметры HDMI")
+            require(updated.samples >= 8 and updated.layouts == {"LINEAR"},
+                    "Линейный формат не подтверждён")
+            print("Подтверждён LINEAR с тем же режимом HDMI. Настройка временная.")
     except BaseException:
         if action != "undo":
             print("Возвращаю предыдущие временные настройки.", file=sys.stderr)
@@ -217,7 +249,7 @@ def change(action):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["status", "compose", "dom", "undo"])
+    parser.add_argument("action", choices=["display", "status", "compose", "dom", "undo"])
     action = parser.parse_args().action
     require(os.geteuid() == 0, "Используйте sudo")
     if action != "status":
@@ -229,9 +261,11 @@ def main():
         with (CACHE / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             change(action)
-        print("Перезагрузка убирает обе пробы. Для немедленного возврата используйте undo.")
+        print("Перезагрузка снимает временные настройки. Для немедленного возврата используйте undo.")
     status()
-    if action == "status":
+    if action == "status" and active(SERVICE):
+        scanout.inspect()
+    if action in ("display", "status"):
         diagnostics()
 
 
