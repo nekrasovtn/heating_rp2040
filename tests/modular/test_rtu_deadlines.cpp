@@ -104,6 +104,19 @@ struct FakeUart {
 }  // namespace
 
 int main() {
+  // An optional diagnostic frame that gets no reply must not stall normal
+  // control traffic for the gateway backoff period.
+  FakeUart diagnostic;
+  heating::RtuMaster<FakeUart> diagBus(diagnostic);
+  diagBus.begin(9600, 16, 1);
+  diagnostic.gatewaySilent = true;
+  uint16_t health[108] = {};
+  const auto sent = diagnostic.time;
+  assert(diagBus.writeMultipleHoldingRegisters(16, 0x0760, health, 108, true) == 4);
+  assert(diagnostic.time - sent < 430000 && !diagBus.gatewayFailures());
+  diagnostic.gatewaySilent = false;
+  assert(diagBus.readHoldingRegisters(16, 0, health, 1) == 0);
+
   FakeUart port;
   heating::RtuMaster<FakeUart> bus(port);
   bus.begin(9600, 16, 1);

@@ -1038,10 +1038,10 @@ function secNotify() {
   const o = draft.options, c = C();
   const targets = c.notify.length ? c.notify.map(t => `<label class="switch"><span>${esc(t.name)}</span><span class="toggle"><input type="checkbox" data-pick="notify_targets" value="${esc(t.entity_id)}" ${o.notify_targets.includes(t.entity_id) ? "checked" : ""}><i></i></span></label>`).join("")
     : `<div class="hint">Нет приложений-получателей. Установите приложение Home Assistant на телефон и войдите в него.</div>`;
-  return `<h2>Уведомления</h2><div class="hint">Куда и о чём сообщать. Логика тревог работает в контроллерах; здесь — только доставка.</div>
+  return `<h2>Уведомления</h2><div class="hint">Выберите получателей и события. Защита отопления работает на контроллере независимо от уведомлений.</div>
   <h3>Получатели</h3>${targets}${toggle("notify_persistent", o.notify_persistent, "Показывать в уведомлениях Home Assistant")}
   <h3>О чём сообщать</h3>
-  ${hasH() ? toggle("notify_faults", o.notify_faults, "Неисправности и потеря связи", "датчики, насосы, связь с RP2040 и ESP") : ""}
+  ${hasH() ? toggle("notify_faults", o.notify_faults, "Неисправности и потеря связи", "Насосы, связь с RP2040 и ESP. Для датчиков моноблока — 1 мин без показаний, 2 мин нестабильной связи и отбой после 30 с нормы.") : ""}
   ${hasH() ? toggle("notify_alerts", o.notify_alerts, "Тревоги", "нет горячей воды, дом не прогревается") : ""}
   ${hasW() ? toggle("notify_water", o.notify_water, "Водоочистка", "соль, картриджи, регенерации, септик") : ""}
   ${hasH() ? toggle("notify_load", o.notify_load, "Высокая загрузка котла", "пора переключить котёл на большую мощность") : ""}

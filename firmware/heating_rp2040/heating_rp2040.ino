@@ -172,7 +172,7 @@ void syncGateway(unsigned long now) {
 
   if (fastDue && (!lastWasFast || (!sensorsDue && !slowDue))) {
     bool okPull = haLink.pullSetpoints(state);
-    bool okPush = haLink.pushStatus(state);
+    bool okPush = haLink.pushStatus(state, sensors);
     if (!okPull || !okPush || !haLink.isLinkHealthy())
          state.faultBits |= FAULT_BIT_ESP_COMM;
     else state.faultBits &= ~FAULT_BIT_ESP_COMM;
@@ -229,8 +229,11 @@ void syncGateway(unsigned long now) {
     case 6:
       haLink.response(state, now);
       break;
+    case 7:
+      if (state.espSynced) haLink.pushSensorHealth(sensors, now);
+      break;
   }
-  if (++slowStep == 7) {
+  if (++slowStep == 8) {
     slowStep = 0;
     lastClimSync = millis();
   }

@@ -42,6 +42,20 @@ enum SensorCmdResult : uint8_t {
 // и с BOILER_SENSOR_IDX / SUPPLY_SENSOR_IDX / RETURN_SENSOR_IDX.
 extern const DeviceAddress SENSOR_ADDRESSES[SENSOR_COUNT];
 
+// Wire codes shared with the ESP gateway. Valid samples can still have
+// intermittent errors (including those repaired by a scratchpad retry).
+enum class SensorHealth : uint8_t {
+    Unassigned, Waiting, Good, Occasional, Unstable, Held, Failed, Recovering, Expired
+};
+
+struct SensorStats {
+    uint32_t retriesOk = 0, failed = 0;
+    uint16_t consecutive = 0;
+    uint32_t errors = 0;   // one bit per conversion, including successful retries
+    uint8_t window = 0;
+    uint8_t recentErrors() const { return __builtin_popcount(errors); }
+};
+
 class SensorHub {
 public:
     void begin();
@@ -52,6 +66,10 @@ public:
     float getTemp(int8_t idx) const;   // NAN если idx<0 или датчик не отвечает
     bool  isSensorOk(int8_t idx) const;
     SampleState sampleState(int8_t idx) const;
+    // Telemetry only. Never feed this value to the PID or safety logic.
+    float displayTemp(int8_t idx) const;
+    SensorHealth health(int8_t idx) const;
+    const SensorStats& stats(uint8_t slot) const { return _stats[slot]; }
     uint32_t outdoorSampleToken() const { return _samples[OUTDOOR_SENSOR_IDX].token(); }
     bool isAssigned(int8_t idx) const {
         return idx >= 0 && idx < SENSOR_COUNT && !isEmptyAddr(_addr[idx]);
@@ -86,6 +104,13 @@ private:
     OneWire _oneWire;   // v6.9: вывод задаётся в begin() (HW.v().owPin, меняется из HA)
     DallasTemperature _sensors{&_oneWire};
     BnTemperatureSample _samples[SENSOR_COUNT];
+    SensorStats _stats[SENSOR_COUNT];
+    struct DisplayValue {
+        float value = NAN;
+        uint32_t at = 0;
+        bool expired(uint32_t now) const { return uint32_t(now - at) >= BnTemperatureSample::maxAgeMs; }
+    } _display[SENSOR_COUNT];
+    float readSensor(const uint8_t* addr, bool& retried);
     unsigned long _requestedAt = 0;
     bool _pending = false;
 

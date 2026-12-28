@@ -102,18 +102,20 @@ bool HaLink::pullSetpoints(SystemState& state) {
   return true;
 }
 
-bool HaLink::pushStatus(const SystemState& state) {
+bool HaLink::pushStatus(const SystemState& state, const SensorHub& sensors) {
   uint16_t buf[REG_STAT_COUNT];
   memset(buf, 0, sizeof(buf));
   auto O = [](uint16_t reg) { return reg - REG_STAT_ZONE_AIR_BASE; };
 
+  // Only the display channels bridge a short gap. The validity mask,
+  // control temperature, faults and relay commands below remain strict.
   for (uint8_t i = 0; i < ZONE_COUNT; i++) {
-    buf[O(REG_STAT_ZONE_AIR_BASE)   + i] = (uint16_t)tempToReg(state.zoneAirTemp[i]);
-    buf[O(REG_STAT_ZONE_FLOOR_BASE) + i] = (uint16_t)tempToReg(state.zoneFloorTemp[i]);
+    buf[O(REG_STAT_ZONE_AIR_BASE)   + i] = (uint16_t)tempToReg(sensors.displayTemp(ZONES[i].airSensorIdx));
+    buf[O(REG_STAT_ZONE_FLOOR_BASE) + i] = (uint16_t)tempToReg(sensors.displayTemp(ZONES[i].floorSensorIdx));
   }
-  buf[O(REG_STAT_BOILER_TEMP)] = (uint16_t)tempToReg(state.boilerTemp);
-  buf[O(REG_STAT_SUPPLY_TEMP)] = (uint16_t)tempToReg(state.supplyTemp);
-  buf[O(REG_STAT_RETURN_TEMP)] = (uint16_t)tempToReg(state.returnTemp);
+  buf[O(REG_STAT_BOILER_TEMP)] = (uint16_t)tempToReg(sensors.displayTemp(BOILER_SENSOR_IDX));
+  buf[O(REG_STAT_SUPPLY_TEMP)] = (uint16_t)tempToReg(sensors.displayTemp(SUPPLY_SENSOR_IDX));
+  buf[O(REG_STAT_RETURN_TEMP)] = (uint16_t)tempToReg(sensors.displayTemp(RETURN_SENSOR_IDX));
 
   uint16_t valveMask = 0;
   for (uint8_t i = 0; i < ZONE_COUNT; i++)
@@ -199,6 +201,32 @@ bool HaLink::pushStatus(const SystemState& state) {
   _failCount = 0;
   _lastOkMs = millis();
   return true;
+}
+
+void HaLink::pushSensorHealth(const SensorHub& sensors, uint32_t now) {
+  // Legacy gateways get one probe per minute. Neither transaction may
+  // put normal setpoint/relay exchanges into a communication backoff.
+  if (_healthSentMs && uint32_t(now - _healthSentMs) < (_healthSupported ? 5000UL : 60000UL)) return;
+  _healthSentMs = now;
+  uint16_t cap = 0;
+  _healthSupported = !_modbus.readAuxHolding(ESP32_HA_ADDR, REG_SENSOR_HEALTH_CAP, cap)
+                     && cap == SENSOR_HEALTH_MAGIC;
+  if (!_healthSupported) return;
+
+  static_assert(SENSOR_COUNT == 18 && SENSOR_HEALTH_WORDS * SENSOR_COUNT <= 123, "Modbus health layout");
+  uint16_t buf[SENSOR_COUNT * SENSOR_HEALTH_WORDS];
+  for (uint8_t i = 0; i < SENSOR_COUNT; ++i) {
+    auto* out = buf + i * SENSOR_HEALTH_WORDS;
+    const auto& s = sensors.stats(i);
+    out[0] = (uint16_t(sensors.health(i)) << 12) | (s.window << 6) | s.recentErrors();
+    out[1] = s.consecutive;
+    out[2] = s.retriesOk >> 16;
+    out[3] = uint16_t(s.retriesOk);
+    out[4] = s.failed >> 16;
+    out[5] = uint16_t(s.failed);
+  }
+  _healthSupported = !_modbus.writeMultipleHoldingRegisters(ESP32_HA_ADDR, REG_SENSOR_HEALTH_BASE,
+                                                           buf, SENSOR_COUNT * SENSOR_HEALTH_WORDS, true);
 }
 
 bool HaLink::pushSensors(const SystemState& state) {

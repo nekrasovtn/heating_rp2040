@@ -218,9 +218,11 @@ class Ctx {
   hfind(prefix) { const k = Object.keys((this.cfg.maps || {}).H || {}).find(x => x.startsWith(prefix)); return k ? this.H(k) : null; }
   zone(z) {
     const clim = this.H(this.zkey(z, "climate")), c = this.st(clim);
+    const held = (this.txt(this.H("text_sensor/SN Удержание температуры")) || "").split(", ");
     const air = this.H(this.zkey(z, "sensor", "температура воздуха")), floor = this.H(this.zkey(z, "sensor", "температура пола"));
     const heatEid = this.hfind(`binary_sensor/${z.code} ${z.base}: реально греет`), powEid = this.hfind(`sensor/${z.code} ${z.base}: мощность нагрева`);
     return {
+      airHeld: held.includes(`Z${z.n} воздух`), floorHeld: held.includes(`Z${z.n} пол`),
       ...z, clim, c, air, floor, airV: this.num(air), floorV: this.num(floor),
       cur: c && c.attributes.current_temperature != null ? +c.attributes.current_temperature : null,
       set: c && c.attributes.temperature != null ? +c.attributes.temperature : null,
@@ -1749,7 +1751,7 @@ function zoneCardHtml(ctx, hist, z, {big = false, pend = null} = {}) {
     <div class="chartable" data-chart="${t || ""}" data-color="heat" data-title="${esc(z.name)}" data-ref="${z.set ?? ""}" data-spans="${z.heatEid || ""}">
       ${spark(hist.series(t, ctx.hass), {h: big ? 100 : 42, color: "heat", ref: z.set, spans: z.heatEid ? hist.onSpans(z.heatEid, ctx.hass) : null})}</div>
     <div class="bar"><i style="width:${clamp(z.pow || 0, 0, 100)}%"></i></div>
-    <div class="zfoot">${z.airV != null ? `<span>воздух ${fmt(z.airV, 1)}°</span>` : ""}${z.floorV != null ? `<span>пол ${fmt(z.floorV, 1)}°</span>` : ""}
+    <div class="zfoot">${z.airV != null ? `<span>воздух ${fmt(z.airV, 1)}°${z.airHeld ? " (последнее)" : ""}</span>` : ""}${z.floorV != null ? `<span>пол ${fmt(z.floorV, 1)}°${z.floorHeld ? " (последнее)" : ""}</span>` : ""}
       <span>мощность ${fmt(z.pow, 0)} %</span>${z.preset ? `<span>по: ${esc(z.preset.toLowerCase())}</span>` : ""}</div>
     ${big ? `<div class="zt" style="margin-top:4px"><div class="pills">${z.presets.map(p => `<button class="pill ${p === z.preset ? "on" : ""}" data-act="preset" data-eid="${z.clim}" data-v="${esc(p)}">${esc(p)}</button>`).join("")}</div><span class="sp"></span>
       <label class="tg" title="Вкл/выкл"><input type="checkbox" data-act="hvacT" data-eid="${z.clim}" ${off ? "" : "checked"}><i></i></label></div>` : ""}
@@ -2618,6 +2620,35 @@ Object.assign(BoilernayaPanel.prototype, {
       ${ls ? `<div class="card" style="margin-top:14px"><h3>${ico("bolt")} Мощность котла</h3><div class="pills">${(ls.attributes.options || []).map(o => `<button class="pill ${o === ls.state ? "on" : ""}" data-act="select" data-eid="${lvl}" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>
         <div class="muted" style="margin-top:8px">Укажите ступень, на которую включены автоматы котла, — по ней считается энергия.</div></div>` : ""}`;
   },
+  _temperatureDiagnostics(ctx) {
+    const slots = ctx.cfg.temperatureSlots || [];
+    const zones = ctx.cfg.zones || [];
+    const rows = [];
+    let noData = false;
+    slots.forEach(([n, kind], slot) => {
+      const info = ctx.txt(ctx.H(`text_sensor/SN Диагностика ${slot}`));
+      if (!info || info === "Не назначен") return;
+      if (info === "Нет диагностики RP") { noData = true; return; }
+      const [level, ...details] = info.split(" · ");
+      const zone = zones.find(z => z.n === n);
+      const label = n ? `${zone?.name || "Зона " + n} · ${kind}` : kind;
+      const rank = ["Нет показаний", "Данные устарели"].includes(level) ? 0
+        : level === "Нестабильно" ? 1 : level === "Норма" ? 3 : 2;
+      rows.push({rank, html: `<div class="r" style="flex-wrap:wrap;gap:4px 10px">
+        <div class="k" style="flex-basis:160px;overflow-wrap:anywhere">${esc(label)} <span class="muted">SL${slot}</span></div>
+        <span class="badge ${["bad","warn","warn","ok"][rank]}">${esc(level)}</span>
+        ${details.length ? `<small class="muted" style="flex-basis:100%">${esc(details.join(" · "))}</small>` : ""}
+      </div>`});
+    });
+    if (!rows.length && !(noData && /^7\.4\.[7-9]/.test(ctx.txt(ctx.H("text_sensor/RP прошивка: версия")) || ""))) return "";
+    const held = ctx.txt(ctx.H("text_sensor/SN Удержание температуры"));
+    return `<div class="card" style="grid-column:1/-1"><h3>${ico("thermo")} Датчики температуры</h3>
+      ${rows.length ? `<div class="muted">Сбои при первом чтении за последние 32 опроса. От 4 сбоев — нестабильная связь. Счётчики повторов и потерь ведутся с запуска RP или смены датчика.</div>
+        ${held?.startsWith("Z") ? `<p>Показано последнее подтверждённое значение до 6 с · ${esc(held)}</p>` : ""}
+        <div class="rows">${rows.sort((a,b) => a.rank - b.rank).map(r => r.html).join("")}</div>`
+        : '<div class="muted">Нет свежих данных диагностики от RP2040.</div>'}
+    </div>`;
+  },
   _p_diag(ctx) {
     const H = k => ctx.H(k);
     const faultRow = (key, label, problem, note = "") => {
@@ -2649,7 +2680,8 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="grid" style="align-content:start">
         ${this._tile(ctx, {eid: H("sensor/Подача (общая)"), label: "Подача", icon: "thermo", color: "heat"})}
         ${this._tile(ctx, {eid: H("sensor/Обратка (общая)"), label: "Обратка", icon: "thermo", color: "cold"})}
-      </div></div>`;
+      </div>
+      ${this._temperatureDiagnostics(ctx)}</div>`;
   },
   _p_settings(ctx) {
     const lb = this._lockbar(ctx);

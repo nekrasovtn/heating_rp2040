@@ -27,7 +27,7 @@ public:
     return tx(f.data(), f.size(), 6, nullptr);
   }
   uint8_t (*gatewayWrite)(uint16_t, uint16_t*, uint16_t) = nullptr;
-  uint8_t writeMultipleHoldingRegisters(uint8_t id, uint16_t a, uint16_t* b, uint16_t q) {
+  uint8_t writeMultipleHoldingRegisters(uint8_t id, uint16_t a, uint16_t* b, uint16_t q, bool = false) {
     if (gatewayWrite) return gatewayWrite(a,b,q);
     std::vector<uint8_t> f = {id, 16, (uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(q >> 8), (uint8_t)q, (uint8_t)(q * 2)};
     for (uint16_t i = 0; i < q; i++) { f.push_back(b[i] >> 8); f.push_back(b[i] & 0xFF); }

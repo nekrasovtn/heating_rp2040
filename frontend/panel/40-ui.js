@@ -260,7 +260,7 @@ function zoneCardHtml(ctx, hist, z, {big = false, pend = null} = {}) {
     <div class="chartable" data-chart="${t || ""}" data-color="heat" data-title="${esc(z.name)}" data-ref="${z.set ?? ""}" data-spans="${z.heatEid || ""}">
       ${spark(hist.series(t, ctx.hass), {h: big ? 100 : 42, color: "heat", ref: z.set, spans: z.heatEid ? hist.onSpans(z.heatEid, ctx.hass) : null})}</div>
     <div class="bar"><i style="width:${clamp(z.pow || 0, 0, 100)}%"></i></div>
-    <div class="zfoot">${z.airV != null ? `<span>воздух ${fmt(z.airV, 1)}°</span>` : ""}${z.floorV != null ? `<span>пол ${fmt(z.floorV, 1)}°</span>` : ""}
+    <div class="zfoot">${z.airV != null ? `<span>воздух ${fmt(z.airV, 1)}°${z.airHeld ? " (последнее)" : ""}</span>` : ""}${z.floorV != null ? `<span>пол ${fmt(z.floorV, 1)}°${z.floorHeld ? " (последнее)" : ""}</span>` : ""}
       <span>мощность ${fmt(z.pow, 0)} %</span>${z.preset ? `<span>по: ${esc(z.preset.toLowerCase())}</span>` : ""}</div>
     ${big ? `<div class="zt" style="margin-top:4px"><div class="pills">${z.presets.map(p => `<button class="pill ${p === z.preset ? "on" : ""}" data-act="preset" data-eid="${z.clim}" data-v="${esc(p)}">${esc(p)}</button>`).join("")}</div><span class="sp"></span>
       <label class="tg" title="Вкл/выкл"><input type="checkbox" data-act="hvacT" data-eid="${z.clim}" ${off ? "" : "checked"}><i></i></label></div>` : ""}

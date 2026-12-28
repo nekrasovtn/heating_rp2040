@@ -217,11 +217,18 @@
 
 #define TEMP_NAN_CODE   0x7FFF
 
+// Optional monoblock DS18B20 diagnostics, separate from the control frame.
+#define REG_SENSOR_HEALTH_CAP  0x0750
+#define SENSOR_HEALTH_MAGIC    0xD501
+#define REG_SENSOR_HEALTH_BASE 0x0760
+#define SENSOR_HEALTH_WORDS    6
+
 class HaLink {
 public:
   explicit HaLink(HeatingBus& modbus);
   bool pullSetpoints(SystemState& state);
-  bool pushStatus(const SystemState& state);
+  bool pushStatus(const SystemState& state, const SensorHub& sensors);
+  void pushSensorHealth(const SensorHub& sensors, uint32_t now);
   // НОВОЕ: редкий блок про датчики. Его сбой НЕ влияет на _failCount /
   // флаг связи с ESP (необязательный канал).
   bool pushSensors(const SystemState& state);
@@ -240,6 +247,8 @@ public:
 private:
   HeatingBus& _modbus;
   uint32_t _probeMs = 0;
+  uint32_t _healthSentMs = 0;
+  bool _healthSupported = false;
   bool _a1 = false;
   uint8_t _ventAddr = 0;
   unsigned long _lastOkMs = 0;

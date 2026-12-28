@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -25,6 +25,7 @@ from .const import (
     CONF_NOTIFY_TARGETS,
     CONF_NOTIFY_WATER,
     DOMAIN,
+    TEMPERATURE_SLOTS,
 )
 from .hub import Hub
 from .logic import in_window
@@ -47,6 +48,8 @@ class Notifier:
         self.hub = hub
         self.hass: HomeAssistant = hub.hass
         self._timers: dict[str, Any] = {}
+        self._sensor_since: dict[tuple[int, str], float] = {}
+        self._sensor_sent: dict[int, str] = {}
         self._last_load_note = 0.0
         self._last_water_events: dict[str, str] = {}
         self.panel_notices: list[str] = []
@@ -88,6 +91,10 @@ class Notifier:
     def start(self) -> None:
         hub = self.hub
         if hub.has_heating:
+            # ESPHome may create the entities after HA has started. Poll
+            # the refreshed local map, including states that never change.
+            hub.unsubs.append(async_track_time_interval(
+                self.hass, self._check_temperatures, timedelta(seconds=10)))
             faults = {eid: name for key, name in hub.active_faults().items() if (eid := hub.heat.get(key))}
             if faults:
                 hub.unsubs.append(async_track_state_change_event(
@@ -188,6 +195,43 @@ class Notifier:
             t()
 
     # ---------------- обработчики ----------------
+    async def _check_temperatures(self, _now) -> None:
+        hub = self.hub
+        if not hub.opts.get(CONF_NOTIFY_FAULTS):
+            self._sensor_since.clear()
+            self._sensor_sent.clear()
+            return
+        now = time.monotonic()
+        for slot, (zone, kind) in enumerate(TEMPERATURE_SLOTS):
+            state = hub.state(hub.h(f"text_sensor/SN Диагностика {slot}"))
+            level, _, detail = (state.state if state else "").partition(" · ")
+            if level == "Не назначен" or (zone and not hub.zone_active(zone)):
+                self._sensor_sent.pop(slot, None)
+                level = ""
+            # Count time in the condition, not time since the latest
+            # counter change. Missing telemetry can never confirm recovery.
+            lost = level in ("Нет показаний", "Данные устарели")
+            unstable = lost or level == "Нестабильно"
+            def sustained(key: str, condition: bool, delay: int) -> bool:
+                if not condition:
+                    self._sensor_since.pop((slot, key), None)
+                    return False
+                return now - self._sensor_since.setdefault((slot, key), now) >= delay
+
+            failed = sustained("lost", lost, 60)
+            warning = sustained("unstable", unstable, 120)
+            recovered = sustained("ok", level == "Норма", 30)
+            sent = self._sensor_sent.get(slot)
+            label = f"{hub.zone_name(zone)} · {kind}" if zone else kind
+            name = f"{label} (SL{slot})"
+            if recovered and sent:
+                self._sensor_sent.pop(slot)
+                await self.send(*hub.text("temperature_ok", name=name))
+            elif (failed and sent != "lost") or (warning and not lost and not sent):
+                self._sensor_sent[slot] = "lost" if failed else "unstable"
+                await self.send(*hub.text("temperature_fault", name=name, level=level,
+                                          detail=detail[:1].upper() + detail[1:] + "."))
+
     @callback
     def _on_fault(self, ev: Event, names: dict[str, str]) -> None:
         if not self.hub.opts.get(CONF_NOTIFY_FAULTS):
@@ -202,7 +246,15 @@ class Notifier:
             async def fire(_now, eid=eid, delay=delay):
                 self._timers.pop(key, None)
                 st = self.hass.states.get(eid)
-                if st and st.state == "on":
+                # Keep the legacy alarms as a fallback. Avoid reporting
+                # the same failed probe twice on new gateways.
+                if (eid == self.hub.h("binary_sensor/Бойлер: датчик неисправен 9")
+                        and self._sensor_sent.get(9) == "lost"):
+                    return
+                if (eid == self.hub.h("binary_sensor/Датчики подача-обратка 10")
+                        and any(self._sensor_sent.get(i) == "lost" for i in (10, 11))):
+                    return
+                if st and st.state == "on" and self.hub.opts.get(CONF_NOTIFY_FAULTS):
                     await self.send(*self.hub.text("fault", name=names[eid], minutes=delay // 60))
             self._arm(key, delay, fire)
         else:

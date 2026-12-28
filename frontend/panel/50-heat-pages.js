@@ -234,6 +234,35 @@ Object.assign(BoilernayaPanel.prototype, {
       ${ls ? `<div class="card" style="margin-top:14px"><h3>${ico("bolt")} Мощность котла</h3><div class="pills">${(ls.attributes.options || []).map(o => `<button class="pill ${o === ls.state ? "on" : ""}" data-act="select" data-eid="${lvl}" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>
         <div class="muted" style="margin-top:8px">Укажите ступень, на которую включены автоматы котла, — по ней считается энергия.</div></div>` : ""}`;
   },
+  _temperatureDiagnostics(ctx) {
+    const slots = ctx.cfg.temperatureSlots || [];
+    const zones = ctx.cfg.zones || [];
+    const rows = [];
+    let noData = false;
+    slots.forEach(([n, kind], slot) => {
+      const info = ctx.txt(ctx.H(`text_sensor/SN Диагностика ${slot}`));
+      if (!info || info === "Не назначен") return;
+      if (info === "Нет диагностики RP") { noData = true; return; }
+      const [level, ...details] = info.split(" · ");
+      const zone = zones.find(z => z.n === n);
+      const label = n ? `${zone?.name || "Зона " + n} · ${kind}` : kind;
+      const rank = ["Нет показаний", "Данные устарели"].includes(level) ? 0
+        : level === "Нестабильно" ? 1 : level === "Норма" ? 3 : 2;
+      rows.push({rank, html: `<div class="r" style="flex-wrap:wrap;gap:4px 10px">
+        <div class="k" style="flex-basis:160px;overflow-wrap:anywhere">${esc(label)} <span class="muted">SL${slot}</span></div>
+        <span class="badge ${["bad","warn","warn","ok"][rank]}">${esc(level)}</span>
+        ${details.length ? `<small class="muted" style="flex-basis:100%">${esc(details.join(" · "))}</small>` : ""}
+      </div>`});
+    });
+    if (!rows.length && !(noData && /^7\.4\.[7-9]/.test(ctx.txt(ctx.H("text_sensor/RP прошивка: версия")) || ""))) return "";
+    const held = ctx.txt(ctx.H("text_sensor/SN Удержание температуры"));
+    return `<div class="card" style="grid-column:1/-1"><h3>${ico("thermo")} Датчики температуры</h3>
+      ${rows.length ? `<div class="muted">Сбои при первом чтении за последние 32 опроса. От 4 сбоев — нестабильная связь. Счётчики повторов и потерь ведутся с запуска RP или смены датчика.</div>
+        ${held?.startsWith("Z") ? `<p>Показано последнее подтверждённое значение до 6 с · ${esc(held)}</p>` : ""}
+        <div class="rows">${rows.sort((a,b) => a.rank - b.rank).map(r => r.html).join("")}</div>`
+        : '<div class="muted">Нет свежих данных диагностики от RP2040.</div>'}
+    </div>`;
+  },
   _p_diag(ctx) {
     const H = k => ctx.H(k);
     const faultRow = (key, label, problem, note = "") => {
@@ -265,7 +294,8 @@ Object.assign(BoilernayaPanel.prototype, {
       <div class="grid" style="align-content:start">
         ${this._tile(ctx, {eid: H("sensor/Подача (общая)"), label: "Подача", icon: "thermo", color: "heat"})}
         ${this._tile(ctx, {eid: H("sensor/Обратка (общая)"), label: "Обратка", icon: "thermo", color: "cold"})}
-      </div></div>`;
+      </div>
+      ${this._temperatureDiagnostics(ctx)}</div>`;
   },
   _p_settings(ctx) {
     const lb = this._lockbar(ctx);

@@ -25,7 +25,7 @@ esphome:
   friendly_name: ${friendly_name}
   project:
     name: nekrasovtn.boilernaya_heating
-    version: "3.22.0"
+    version: "3.23.0"
 
 logger:
   # v3.7: без вывода в USB-JTAG (без хоста блокирует порт -> interrupt/task watchdog); логи по сети остаются
@@ -87,6 +87,15 @@ time:
 #  которые редактирует пользователь - RP2040 читает их через REG_SET_*.
 # =========================================================================
 globals:
+  - id: sensor_health
+    type: std::array<uint16_t, 108>
+    initial_value: 'std::array<uint16_t, 108>{}'
+  - id: sensor_health_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: sensor_mask_ms
+    type: uint32_t
+    initial_value: '0'
   - id: response_data
     type: std::array<uint16_t, 39>
     initial_value: 'std::array<uint16_t, 39>{}'
@@ -1872,7 +1881,7 @@ modbus_server:
         read_lambda: 'return millis()-id(vent_demand_ms) < 35000UL ? id(vent_demand) : 0;'
       - address: 0x0703
         value_type: U_WORD
-        read_lambda: 'return isfinite(id(response_rtu).state) ? (uint16_t)id(response_rtu).state : 0;'
+        read_lambda: 'return std::isfinite(id(response_rtu).state) ? (uint16_t)id(response_rtu).state : 0;'
       - address: 0x0720
         value_type: U_WORD
         read_lambda: 'return id(response_data)[0];'
@@ -2029,6 +2038,125 @@ modbus_server:
         value_type: U_WORD
         read_lambda: 'return id(response_data)[38];'
         write_lambda: 'id(response_data)[38] = x; id(response_ms) = millis(); return true;'
+      # Моноблок 7.4.7. Данные приходят одним кадром, по 6 слов на слот.
+      - address: 0x0750
+        value_type: U_WORD
+        read_lambda: 'return 0xD501;'
+      - address: 0x0760
+        <<: &sensor_health_reg
+          value_type: U_WORD
+          read_lambda: 'return id(sensor_health)[address - 0x0760];'
+          write_lambda: |-
+            id(sensor_health)[address - 0x0760] = x;
+            if (address == 0x07CB) id(sensor_health_ms) = millis();
+            return true;
+      - {<<: *sensor_health_reg, address: 0x0761}
+      - {<<: *sensor_health_reg, address: 0x0762}
+      - {<<: *sensor_health_reg, address: 0x0763}
+      - {<<: *sensor_health_reg, address: 0x0764}
+      - {<<: *sensor_health_reg, address: 0x0765}
+      - {<<: *sensor_health_reg, address: 0x0766}
+      - {<<: *sensor_health_reg, address: 0x0767}
+      - {<<: *sensor_health_reg, address: 0x0768}
+      - {<<: *sensor_health_reg, address: 0x0769}
+      - {<<: *sensor_health_reg, address: 0x076A}
+      - {<<: *sensor_health_reg, address: 0x076B}
+      - {<<: *sensor_health_reg, address: 0x076C}
+      - {<<: *sensor_health_reg, address: 0x076D}
+      - {<<: *sensor_health_reg, address: 0x076E}
+      - {<<: *sensor_health_reg, address: 0x076F}
+      - {<<: *sensor_health_reg, address: 0x0770}
+      - {<<: *sensor_health_reg, address: 0x0771}
+      - {<<: *sensor_health_reg, address: 0x0772}
+      - {<<: *sensor_health_reg, address: 0x0773}
+      - {<<: *sensor_health_reg, address: 0x0774}
+      - {<<: *sensor_health_reg, address: 0x0775}
+      - {<<: *sensor_health_reg, address: 0x0776}
+      - {<<: *sensor_health_reg, address: 0x0777}
+      - {<<: *sensor_health_reg, address: 0x0778}
+      - {<<: *sensor_health_reg, address: 0x0779}
+      - {<<: *sensor_health_reg, address: 0x077A}
+      - {<<: *sensor_health_reg, address: 0x077B}
+      - {<<: *sensor_health_reg, address: 0x077C}
+      - {<<: *sensor_health_reg, address: 0x077D}
+      - {<<: *sensor_health_reg, address: 0x077E}
+      - {<<: *sensor_health_reg, address: 0x077F}
+      - {<<: *sensor_health_reg, address: 0x0780}
+      - {<<: *sensor_health_reg, address: 0x0781}
+      - {<<: *sensor_health_reg, address: 0x0782}
+      - {<<: *sensor_health_reg, address: 0x0783}
+      - {<<: *sensor_health_reg, address: 0x0784}
+      - {<<: *sensor_health_reg, address: 0x0785}
+      - {<<: *sensor_health_reg, address: 0x0786}
+      - {<<: *sensor_health_reg, address: 0x0787}
+      - {<<: *sensor_health_reg, address: 0x0788}
+      - {<<: *sensor_health_reg, address: 0x0789}
+      - {<<: *sensor_health_reg, address: 0x078A}
+      - {<<: *sensor_health_reg, address: 0x078B}
+      - {<<: *sensor_health_reg, address: 0x078C}
+      - {<<: *sensor_health_reg, address: 0x078D}
+      - {<<: *sensor_health_reg, address: 0x078E}
+      - {<<: *sensor_health_reg, address: 0x078F}
+      - {<<: *sensor_health_reg, address: 0x0790}
+      - {<<: *sensor_health_reg, address: 0x0791}
+      - {<<: *sensor_health_reg, address: 0x0792}
+      - {<<: *sensor_health_reg, address: 0x0793}
+      - {<<: *sensor_health_reg, address: 0x0794}
+      - {<<: *sensor_health_reg, address: 0x0795}
+      - {<<: *sensor_health_reg, address: 0x0796}
+      - {<<: *sensor_health_reg, address: 0x0797}
+      - {<<: *sensor_health_reg, address: 0x0798}
+      - {<<: *sensor_health_reg, address: 0x0799}
+      - {<<: *sensor_health_reg, address: 0x079A}
+      - {<<: *sensor_health_reg, address: 0x079B}
+      - {<<: *sensor_health_reg, address: 0x079C}
+      - {<<: *sensor_health_reg, address: 0x079D}
+      - {<<: *sensor_health_reg, address: 0x079E}
+      - {<<: *sensor_health_reg, address: 0x079F}
+      - {<<: *sensor_health_reg, address: 0x07A0}
+      - {<<: *sensor_health_reg, address: 0x07A1}
+      - {<<: *sensor_health_reg, address: 0x07A2}
+      - {<<: *sensor_health_reg, address: 0x07A3}
+      - {<<: *sensor_health_reg, address: 0x07A4}
+      - {<<: *sensor_health_reg, address: 0x07A5}
+      - {<<: *sensor_health_reg, address: 0x07A6}
+      - {<<: *sensor_health_reg, address: 0x07A7}
+      - {<<: *sensor_health_reg, address: 0x07A8}
+      - {<<: *sensor_health_reg, address: 0x07A9}
+      - {<<: *sensor_health_reg, address: 0x07AA}
+      - {<<: *sensor_health_reg, address: 0x07AB}
+      - {<<: *sensor_health_reg, address: 0x07AC}
+      - {<<: *sensor_health_reg, address: 0x07AD}
+      - {<<: *sensor_health_reg, address: 0x07AE}
+      - {<<: *sensor_health_reg, address: 0x07AF}
+      - {<<: *sensor_health_reg, address: 0x07B0}
+      - {<<: *sensor_health_reg, address: 0x07B1}
+      - {<<: *sensor_health_reg, address: 0x07B2}
+      - {<<: *sensor_health_reg, address: 0x07B3}
+      - {<<: *sensor_health_reg, address: 0x07B4}
+      - {<<: *sensor_health_reg, address: 0x07B5}
+      - {<<: *sensor_health_reg, address: 0x07B6}
+      - {<<: *sensor_health_reg, address: 0x07B7}
+      - {<<: *sensor_health_reg, address: 0x07B8}
+      - {<<: *sensor_health_reg, address: 0x07B9}
+      - {<<: *sensor_health_reg, address: 0x07BA}
+      - {<<: *sensor_health_reg, address: 0x07BB}
+      - {<<: *sensor_health_reg, address: 0x07BC}
+      - {<<: *sensor_health_reg, address: 0x07BD}
+      - {<<: *sensor_health_reg, address: 0x07BE}
+      - {<<: *sensor_health_reg, address: 0x07BF}
+      - {<<: *sensor_health_reg, address: 0x07C0}
+      - {<<: *sensor_health_reg, address: 0x07C1}
+      - {<<: *sensor_health_reg, address: 0x07C2}
+      - {<<: *sensor_health_reg, address: 0x07C3}
+      - {<<: *sensor_health_reg, address: 0x07C4}
+      - {<<: *sensor_health_reg, address: 0x07C5}
+      - {<<: *sensor_health_reg, address: 0x07C6}
+      - {<<: *sensor_health_reg, address: 0x07C7}
+      - {<<: *sensor_health_reg, address: 0x07C8}
+      - {<<: *sensor_health_reg, address: 0x07C9}
+      - {<<: *sensor_health_reg, address: 0x07CA}
+      - {<<: *sensor_health_reg, address: 0x07CB}
       - address: 0x0690
         value_type: S_WORD
         read_lambda: 'return (isnan(id(g_el)[0]) || millis() - id(g_el_ms)[0] > 900000UL) ? (int16_t)0x7FFF : (int16_t)lroundf(id(g_el)[0] * 1.0f);'
@@ -2330,7 +2458,7 @@ modbus_server:
       - address: 0x0121
         value_type: U_WORD
         read_lambda: 'return id(g_zone_sensor_mask);'
-        write_lambda: 'id(g_zone_sensor_mask) = x; return true;'
+        write_lambda: 'id(g_zone_sensor_mask) = x; id(sensor_mask_ms) = millis(); return true;'
 
       # ==== НОВОЕ: скважность ПИД по зонам (%*10) ====
       - address: 0x0122
@@ -5121,6 +5249,64 @@ binary_sensor:
 # НОВОЕ: "блокировка" выбора режима зоны, если физически доступен только
 # один из двух датчиков (воздух ИЛИ пол).
 interval:
+  # Последний снимок RP. Не публикуем одинаковые сообщения каждый цикл.
+  - interval: 2s
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          if (id(sensor_mask_ms) && uint32_t(now - id(sensor_mask_ms)) >= 6000) {
+            id(sensor_mask_ms) = 0;
+            id(g_zone1_air) = id(g_zone1_floor) = id(g_zone1_ctrl) = NAN;
+            id(g_zone2_air) = id(g_zone2_floor) = id(g_zone2_ctrl) = NAN;
+            id(g_zone3_air) = id(g_zone3_floor) = id(g_zone3_ctrl) = NAN;
+            id(g_zone4_air) = id(g_zone4_floor) = id(g_zone4_ctrl) = NAN;
+            id(g_zone5_air) = id(g_zone5_floor) = id(g_zone5_ctrl) = NAN;
+            id(g_zone6_air) = id(g_zone6_floor) = id(g_zone6_ctrl) = NAN;
+            id(g_zone7_air) = id(g_zone7_floor) = id(g_zone7_ctrl) = NAN;
+            id(g_boiler_temp) = id(g_supply_temp) = id(g_return_temp) = NAN;
+          }
+          if (uint32_t(now - id(sensor_health_ms)) >= 30000) id(sensor_health_ms) = 0;
+          const char *levels[] = {"Не назначен", "Ожидание", "Норма", "Редкие сбои",
+            "Нестабильно", "Последнее значение", "Нет показаний", "Восстановление", "Данные устарели"};
+          auto report = [&](int slot, auto *sensor) {
+            const auto *q = &id(sensor_health)[6 * slot];
+            const unsigned level = q[0] >> 12, window = (q[0] >> 6) & 63, errors = q[0] & 63;
+            std::string msg;
+            if (!id(sensor_health_ms) || level >= sizeof(levels)/sizeof(*levels)
+                || window > 32 || errors > window) {
+              msg = "Нет диагностики RP";
+            } else {
+              msg = levels[level];
+              if (errors >= 4 && (level == 5 || level == 7))
+                msg = "Нестабильно · " + msg;
+              if (level > 1) {
+                const uint32_t saved = (uint32_t(q[2]) << 16) | q[3];
+                const uint32_t lost = (uint32_t(q[4]) << 16) | q[5];
+                msg += " · сбои " + std::to_string(errors) + "/" + std::to_string(window)
+                  + " · спасено повтором " + std::to_string(saved) + " · потери " + std::to_string(lost)
+                  + " · подряд " + std::to_string(q[1]);
+              }
+            }
+            if (sensor->state != msg) sensor->publish_state(msg);
+          };
+          report(0, id(sensor_diag_0));
+          report(1, id(sensor_diag_1));
+          report(2, id(sensor_diag_2));
+          report(3, id(sensor_diag_3));
+          report(4, id(sensor_diag_4));
+          report(5, id(sensor_diag_5));
+          report(6, id(sensor_diag_6));
+          report(7, id(sensor_diag_7));
+          report(8, id(sensor_diag_8));
+          report(9, id(sensor_diag_9));
+          report(10, id(sensor_diag_10));
+          report(11, id(sensor_diag_11));
+          report(12, id(sensor_diag_12));
+          report(13, id(sensor_diag_13));
+          report(14, id(sensor_diag_14));
+          report(15, id(sensor_diag_15));
+          report(16, id(sensor_diag_16));
+          report(17, id(sensor_diag_17));
   - interval: 10s
     then:
       - lambda: |-
@@ -5228,9 +5414,18 @@ interval:
   - interval: 5s
     then:
       - lambda: |-
+          if (!id(sensor_mask_ms) || uint32_t(millis() - id(sensor_mask_ms)) >= 6000) return;
           auto lockZone = [](esphome::climate::Climate *clim, uint16_t mask, uint8_t bit) {
             bool airOk   = mask & (1u << bit);
             bool floorOk = mask & (0x100u << bit);
+            // У назначенного датчика временно нет данных. Сохраняем
+            // выбранный режим, допустимый режим уже определяет сам RP.
+            if ((id(g_fw_rp_ver) >= 747 && id(g_fw_rp_ver) < 750) || id(sensor_health_ms)) {
+              constexpr uint8_t airSlot[] = {0, 2, 3, 15, 16, 17, 7};
+              constexpr uint8_t floorSlot[] = {1, 13, 14, 4, 5, 6, 8};
+              if ((!airOk && id(g_sens_slot_addr)[4 * airSlot[bit]]) ||
+                  (!floorOk && id(g_sens_slot_addr)[4 * floorSlot[bit]])) return;
+            }
             const char *forced = nullptr;
 
             if (airOk && !floorOk) forced = "Воздух";
@@ -5368,6 +5563,116 @@ interval:
 
 # НОВОЕ: наглядный индикатор фактически применённого режима по зоне
 text_sensor:
+  # Маска достоверности и сырые показания поступают в одном быстром кадре.
+  - platform: template
+    name: "SN Удержание температуры"
+    entity_category: diagnostic
+    update_interval: 1s
+    lambda: |-
+      if (!id(sensor_mask_ms) || uint32_t(millis() - id(sensor_mask_ms)) >= 6000)
+        return std::string("Нет связи с RP");
+      const float air[] = {id(g_zone1_air), id(g_zone2_air), id(g_zone3_air), id(g_zone4_air), id(g_zone5_air), id(g_zone6_air), id(g_zone7_air)};
+      const float floor[] = {id(g_zone1_floor), id(g_zone2_floor), id(g_zone3_floor), id(g_zone4_floor), id(g_zone5_floor), id(g_zone6_floor), id(g_zone7_floor)};
+      std::string msg;
+      for (int i = 0; i < 7; ++i) {
+        auto add = [&](const char *name) {
+          if (!msg.empty()) msg += ", ";
+          msg += "Z" + std::to_string(i + 1) + " " + name;
+        };
+        if (std::isfinite(air[i]) && !(id(g_zone_sensor_mask) & (1u << i))) add("воздух");
+        if (std::isfinite(floor[i]) && !(id(g_zone_sensor_mask) & (0x100u << i))) add("пол");
+      }
+      return msg.empty() ? std::string("Нет") : msg;
+  - platform: template
+    name: "SN Диагностика 0"
+    id: sensor_diag_0
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 1"
+    id: sensor_diag_1
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 2"
+    id: sensor_diag_2
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 3"
+    id: sensor_diag_3
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 4"
+    id: sensor_diag_4
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 5"
+    id: sensor_diag_5
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 6"
+    id: sensor_diag_6
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 7"
+    id: sensor_diag_7
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 8"
+    id: sensor_diag_8
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 9"
+    id: sensor_diag_9
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 10"
+    id: sensor_diag_10
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 11"
+    id: sensor_diag_11
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 12"
+    id: sensor_diag_12
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 13"
+    id: sensor_diag_13
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 14"
+    id: sensor_diag_14
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 15"
+    id: sensor_diag_15
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 16"
+    id: sensor_diag_16
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    name: "SN Диагностика 17"
+    id: sensor_diag_17
+    entity_category: diagnostic
+    update_interval: never
   - platform: template
     name: "A1 Отклик зоны 1"
     id: room_response_1

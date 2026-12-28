@@ -22,7 +22,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, ZONES
+from .const import DOMAIN, TEMPERATURE_SLOTS, ZONES
 from .hub import device_entity_map, find_device_with
 
 _LOGGER = logging.getLogger(__name__)
@@ -149,7 +149,7 @@ async def ws_ui(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], {
         "maps": {"V": device_entity_map(hass, ventilation_device(hass, entry)), "H": hub.heat, "W": hub.water, "S": hub.soft, "B": _own_map(hass, entry)},
         "hydraulics": snapshot(entry.data.get("heating_device"), opts),
-        "zones": zones, "ui": await load_ui(hass), "admin": connection.user.is_admin,
+        "zones": zones, "temperatureSlots": TEMPERATURE_SLOTS, "ui": await load_ui(hass), "admin": connection.user.is_admin,
         "forecast_hours": opts.get("forecast_hours") or 3,
         "weather": opts.get("weather_entity"),
     })
