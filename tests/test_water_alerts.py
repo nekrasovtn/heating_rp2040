@@ -6,6 +6,7 @@ import ast
 import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
+import runpy
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
@@ -40,14 +41,15 @@ def load_notifier():
     tree = ast.parse(source.read_bytes(), filename=str(source))
     names = {"Notifier", "_water_event_parts"}
     definitions = [n for n in tree.body if getattr(n, "name", None) in names]
+    const = runpy.run_path(str(source.with_name("const.py")))
+    logic = runpy.run_path(str(source.with_name("logic.py")))
     env = {
+        **{key: value for key, value in const.items() if key.startswith("CONF_")},
+        "parse_water_alert": logic["parse_water_alert"],
+        "in_window": logic["in_window"],
         "Store": AlertStore,
         "callback": lambda fn: fn,
         "DOMAIN": "boilernaya",
-        "CONF_NOTIFY_WATER": "notify_water",
-        "CONF_NOTIFY_TARGETS": "notify_targets",
-        "CONF_NOTIFY_PERSISTENT": "notify_persistent",
-        "CONF_ALICE_SPEAKER": "alice_speaker",
         "timedelta": timedelta,
         "dt_util": SimpleNamespace(utcnow=lambda: datetime.now(timezone.utc),
                                     now=lambda: datetime(2026, 12, 19, 7, 42, tzinfo=timezone.utc)),
@@ -86,11 +88,12 @@ class WaterAlertReconnectTest(unittest.IsolatedAsyncioTestCase):
             has_water=True, soft=True, unsubs=[], services={},
             w=lambda key: PRIMARY if key == "alert" else None,
             ws=lambda key: SOFTENER if key == "alert" else None,
-            opts={"notify_water": True}, water_text=lambda title, message: (title, message),
+            opts={"notify_water": True}, text=lambda key, **values: (key, values),
         )
         notifier = self.notifier_type(hub)
 
-        async def send(title, message):
+        async def send(title, message, *, event):
+            self.assertEqual(event, title)
             self.sent.append((title, message))
 
         notifier.send = send

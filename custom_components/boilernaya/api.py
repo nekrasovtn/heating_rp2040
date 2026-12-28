@@ -233,7 +233,7 @@ async def ws_notify(hass: HomeAssistant, connection, msg) -> None:
         connection.send_error(msg["id"], "not_ready", "Интеграция не настроена")
         return
     title, message = rd.text(msg["key"], **{k: str(v) for k, v in msg["vals"].items()})
-    await notifier.send(title, message, speak=False)
+    await notifier.send(title, message, speak=False, event=msg["key"])
     connection.send_result(msg["id"], {"ok": True})
 
 

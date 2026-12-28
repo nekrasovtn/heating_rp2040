@@ -13,6 +13,10 @@ CONF_TPP06_DEVICE = "tpp06_device"          # Linux-панель TPP06 (толь
 
 # --- опции ---
 CONF_NOTIFY_TARGETS = "notify_targets"     # список notify-сервисов (без "notify.")
+CONF_NOTIFY_PHONES = "notify_phones"
+# Исключения по ключам шаблонов. Новые события по умолчанию разрешены.
+CONF_NOTIFY_PHONES_MUTED = "notify_phones_muted"
+CONF_ALICE_VOICE_MUTED = "alice_voice_muted"
 CONF_NOTIFY_PERSISTENT = "notify_persistent"
 CONF_ALICE_SPEAKER = "alice_speaker"       # media_player Яндекс.Станции (озвучка)
 CONF_ALICE_FROM = "alice_from"
@@ -86,6 +90,9 @@ DEFAULT_OPTIONS = {
     "forecast_auto": False,
     "hrv_share": False,
     CONF_NOTIFY_TARGETS: [],
+    CONF_NOTIFY_PHONES: True,
+    CONF_NOTIFY_PHONES_MUTED: [],
+    CONF_ALICE_VOICE_MUTED: [],
     CONF_NOTIFY_PERSISTENT: True,
     CONF_ALICE_SPEAKER: "",
     CONF_ALICE_FROM: "08:00:00",
@@ -143,7 +150,9 @@ DEFAULT_OPTIONS = {
 }
 # опции, которые меняются переключателями на панелях: без перезапуска интеграции
 LIVE_OPTIONS = {"hydraulic_project", *HRV_INPUTS, "forecast_auto", "hrv_share", CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
-                CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
+                CONF_NOTIFY_TARGETS, CONF_NOTIFY_PHONES, CONF_NOTIFY_PHONES_MUTED, CONF_NOTIFY_PERSISTENT,
+                CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE, CONF_ALICE_VOICE_MUTED,
+                CONF_ALICE_SPEAKER,
                 CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES, CONF_WEATHER, CONF_WEATHER_INTERVAL, CONF_FORECAST_HOURS,
                 CONF_WIND_SENSOR, CONF_OUTDOOR_HA, CONF_SOLAR_SOURCE, CONF_SOLAR_SENSOR, CONF_SOLAR_LUX_FULL,
                 CONF_VENT_ACTIVITY_ENTITY, CONF_VENT_PRESENCE_ENTITY, CONF_VENT_INSIDE_ENTITY,

@@ -37,6 +37,18 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
 .toggle{position:relative;width:44px;height:26px;flex:none}.toggle input{opacity:0;width:0;height:0}
 .toggle i{position:absolute;inset:0;background:#c8d0d9;border-radius:999px;transition:calc(.2s * var(--motion-scale))}.toggle i:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:calc(.2s * var(--motion-scale))}
 .toggle input:checked+i{background:var(--accent)}.toggle input:checked+i:before{transform:translateX(18px)}
+.notify-routes{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
+.notify-routes th,.notify-routes td{padding:7px 0;border-bottom:1px solid var(--line);text-align:center}
+.notify-routes th:first-child{text-align:left;font-weight:500;overflow-wrap:anywhere}
+.notify-routes thead th{color:var(--muted);font-size:12px}
+.notify-routes th:not(:first-child){width:66px}
+.notify-routes tbody tr:last-child>*{border-bottom:0}
+.notify-routes label{display:grid;place-items:center;min-height:36px;cursor:pointer}
+.notify-routes input{width:20px;height:20px;accent-color:var(--accent);cursor:pointer}
+.notify-routes input:disabled{opacity:.45;cursor:default}
+.notify-channels .toggle input:focus-visible+i{outline:2px solid var(--ink);outline-offset:3px}
+.notify-channels .switch>span:first-child{min-width:0;overflow-wrap:anywhere}
+.notify-channels .grid2{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
 .picker{border:1px solid var(--line);border-radius:10px;overflow:hidden}.picker input[type=search]{border:0;border-bottom:1px solid var(--line);border-radius:0}
 .picker .list{max-height:220px;overflow:auto}.picker .item{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
 .picker .item:last-child{border-bottom:0}.picker .item small{color:var(--muted)}.picker .item .val{margin-left:auto;color:var(--muted);font-size:13px;white-space:nowrap}
@@ -326,7 +338,7 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ZONE_DEF = [["Z1","Гостиная"],["Z2","Спальня 1"],["Z3","Спальня 2"],["Z4","Кухня"],["Z5","Санузел 1"],["Z6","Санузел 2"],["Z7","Прихожая"]];
-const DEFAULTS = {notify_targets:[],notify_persistent:true,alice_speaker:"",alice_from:"08:00:00",alice_to:"22:00:00",
+const DEFAULTS = {notify_phones:true,notify_phones_muted:[],alice_voice_muted:[],notify_targets:[],notify_persistent:true,alice_speaker:"",alice_from:"08:00:00",alice_to:"22:00:00",
   notify_faults:true,notify_alerts:true,notify_water:true,notify_load:true,load_threshold:70,weather_entity:"",
   forecast_enabled:true,forecast_auto:false,hrv_share:false,weather_interval:30,forecast_hours:3,wind_sensor:"",outdoor_ha_sensor:"",solar_source:"auto",solar_sensor:"",solar_lux_full:60000,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
   tariff:0,boiler_fuel:"electric",boiler_model:"mizudo_m20th",boiler_ctrl:"opentherm",gas_method:"opentherm",gas_meter:"",gas_kwh_m3:9.3,gas_eff:90.5,gas_pmin:6.8,gas_pmax:20,gas_load:50,gas_tariff:0,system:"classic",alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10,zone_names:{},texts:{},water_texts:{},alice_phrases:{},alice_answers:{}};
@@ -524,11 +536,23 @@ function bindInputs(root) {
     search.oninput=()=>show(-1);
     chooser.onclick=e=>{const b=e.target.closest("button");if(!b)return;search.value="";show(b.dataset.themeIdx==null?-1:Number(b.dataset.themeIdx));};
   }
+  root.querySelectorAll("[data-notify-event]").forEach(el => {
+    el.addEventListener("change", () => {
+      const field = el.dataset.notifyMuted, key = el.dataset.notifyEvent;
+      const muted = new Set(draft.options[field] || []);
+      if (el.checked) muted.delete(key); else muted.add(key);
+      draft.options[field] = [...muted];
+    });
+  });
   root.querySelectorAll("[data-opt]").forEach(el => el.addEventListener("change", () => {
     const k = el.dataset.opt; let v = el.type === "checkbox" ? el.checked : el.value;
     if (el.type === "number" || el.type === "range") v = parseFloat(v || 0);
     if (el.type === "time") v = (v || "00:00") + ":00";
-    draft.options[k] = v; if (el.dataset.rerender !== undefined) render();
+    draft.options[k] = v;
+    if (k === "notify_phones" || k === "alice_voice") {
+      root.querySelectorAll(`[data-notify-muted="${k}_muted"]`).forEach(box => { box.disabled = !v; });
+    }
+    if (el.dataset.rerender !== undefined) render();
   }));
   root.querySelectorAll("[data-dev]").forEach(el => el.addEventListener("change", () => {
     draft.devices[el.dataset.dev] = el.value;
@@ -1034,24 +1058,60 @@ function secZones() {
   <div class="hint">Название можно поменять — оно появится на панелях, в уведомлениях и ответах Алисы.</div>
   ${ZONE_DEF.map(([c, n], i) => `<div class="zone"><span style="flex:1;display:flex;gap:10px;align-items:center"><b>${i + 1}.</b><input type="text" data-zname="${i + 1}" placeholder="${esc(n)}" value="${esc(draft.options.zone_names[String(i + 1)] || "")}" style="max-width:260px"></span><label class="toggle" title="Активна"><input type="checkbox" data-zone="${i + 1}" ${off.has(String(i + 1)) ? "" : "checked"}><i></i></label></div>`).join("")}`;
 }
+function notificationRoutes(o, templates) {
+  const groups = [["heating", "Отопление", hasH()], ["water", "Водоочистка", hasW()], ["all", "Общие", true]];
+  const checkbox = (channel, title, key, label) => {
+    const field = channel + "_muted";
+    return `<label><input type="checkbox" aria-label="${esc(title + " · " + label)}"
+      data-notify-event="${esc(key)}" data-notify-muted="${field}"
+      ${o[field]?.includes(key) ? "" : "checked"} ${o[channel] ? "" : "disabled"}></label>`;
+  };
+  return `<h3>Куда отправлять каждое событие</h3>
+    <div class="hint">Снимите галочку, чтобы отключить сообщение только для одного канала. Общие выключатели выше имеют приоритет. При повторном включении канала выбор сохранится.</div>`
+    + groups.map(([group, title, visible]) => {
+      const events = Object.entries(templates).filter(([,item]) => item.group === group);
+      if (!visible || !events.length) return "";
+      return `<details class="grp" ${group === "heating" || (group === "water" && !hasH()) ? "open" : ""}>
+        <summary>${title}</summary><div class="grpbody"><table class="notify-routes" aria-label="${title}">
+        <thead><tr><th scope="col">Событие</th><th scope="col">Телефоны</th><th scope="col">Алиса</th></tr></thead>
+        <tbody>${events.map(([key, {label}]) => `<tr><th scope="row">${esc(label)}</th>
+          <td>${checkbox("notify_phones", "Телефоны", key, label)}</td>
+          <td>${key === "app_update" ? '<span aria-label="Обновления не озвучиваются" title="Обновления не озвучиваются">—</span>'
+            : checkbox("alice_voice", "Алиса", key, label)}</td></tr>`).join("")}</tbody>
+        </table></div></details>`;
+    }).join("");
+}
 function secNotify() {
-  const o = draft.options, c = C();
-  const targets = c.notify.length ? c.notify.map(t => `<label class="switch"><span>${esc(t.name)}</span><span class="toggle"><input type="checkbox" data-pick="notify_targets" value="${esc(t.entity_id)}" ${o.notify_targets.includes(t.entity_id) ? "checked" : ""}><i></i></span></label>`).join("")
+  const o = draft.options, c = C(), info = S.ha?.info;
+  const supported = !S.ha?.entry || vcmp(info?.version, "0.13.36") >= 0;
+  const selected = new Set((o.notify_targets || []).map(id => id.replace(/^notify\./, "")));
+  const recipients = new Map(c.notify.map(t => [t.entity_id, t.name]));
+  // Сохранённые получатели могут временно отсутствовать в списке сервисов HA.
+  for (const id of selected) if (!recipients.has(id)) recipients.set(id, id + " (недоступен)");
+  const targets = recipients.size ? [...recipients].map(([id, name]) =>
+    `<label class="switch"><span>${esc(name)}</span><span class="toggle"><input type="checkbox" data-pick="notify_targets" value="${esc(id)}" ${selected.has(id) ? "checked" : ""}><i></i></span></label>`).join("")
     : `<div class="hint">Нет приложений-получателей. Установите приложение Home Assistant на телефон и войдите в него.</div>`;
-  return `<h2>Уведомления</h2><div class="hint">Выберите получателей и события. Защита отопления работает на контроллере независимо от уведомлений.</div>
-  <h3>Получатели</h3>${targets}${toggle("notify_persistent", o.notify_persistent, "Показывать в уведомлениях Home Assistant")}
+  return `<div class="notify-channels"><h2>Уведомления</h2>
+  <div class="hint">Защита отопления работает на контроллере независимо от уведомлений.</div>
+  <h3>Каналы доставки</h3>
+  ${supported ? toggle("notify_phones", o.notify_phones, "Отправлять на телефоны", "Для всех выбранных получателей. Список сохранится при отключении.")
+    : '<div class="banner info">Для отдельного выключателя телефонов и выбора каналов по событиям обновите компонент «Бойлерная» до 0.13.36 и перезапустите Home Assistant.</div>'}
+  ${toggle("alice_voice", o.alice_voice, "Озвучивать Алисой", "Только на выбранной колонке в указанные часы.")}
+  ${toggle("notify_persistent", o.notify_persistent, "Показывать в уведомлениях Home Assistant")}
+  <h3>Получатели</h3><div class="hint">Канал «Телефоны» управляет всеми выбранными здесь сервисами уведомлений Home Assistant, включая группы.</div>${targets}
+  <div class="hint">«Мой дом» отдельно показывает события из ленты дома и Home Assistant. Их можно отключить на самом телефоне в «Ещё → Уведомления → Home Assistant».</div>
+  <h3>Алиса</h3>
+  <label class="field"><span>Колонка для озвучки</span>${select("alice_speaker", o.alice_speaker, c.media_player, "— не озвучивать —")}</label>
+  <div class="grid2"><label class="field"><span>Озвучивать с</span><input type="time" data-opt="alice_from" value="${esc(String(o.alice_from).slice(0,5))}"></label>
+  <label class="field"><span>до</span><input type="time" data-opt="alice_to" value="${esc(String(o.alice_to).slice(0,5))}"></label></div>
   <h3>О чём сообщать</h3>
   ${hasH() ? toggle("notify_faults", o.notify_faults, "Неисправности и потеря связи", "Насосы, связь с RP2040 и ESP. Для датчиков моноблока — 1 мин без показаний, 2 мин нестабильной связи и отбой после 30 с нормы.") : ""}
   ${hasH() ? toggle("notify_alerts", o.notify_alerts, "Тревоги", "нет горячей воды, дом не прогревается") : ""}
   ${hasW() ? toggle("notify_water", o.notify_water, "Водоочистка", "соль, картриджи, регенерации, септик") : ""}
   ${hasH() ? toggle("notify_load", o.notify_load, "Высокая загрузка котла", "пора переключить котёл на большую мощность") : ""}
   ${hasH() ? `<label class="field"><span>Порог загрузки котла за 24 ч: <b id="thr">${o.load_threshold}</b> %</span><input type="range" min="30" max="100" step="5" value="${o.load_threshold}" data-opt="load_threshold" oninput="$('#thr').textContent=this.value"></label>` : ""}
-  <h3>Алиса</h3>
-  <label class="field"><span>Колонка для озвучки</span>${select("alice_speaker", o.alice_speaker, c.media_player, "— не озвучивать —")}</label>
-  ${toggle("alice_voice", o.alice_voice, "Озвучивать уведомления")}
-  <div class="grid2"><label class="field"><span>Озвучивать с</span><input type="time" data-opt="alice_from" value="${esc(String(o.alice_from).slice(0,5))}"></label>
-  <label class="field"><span>до</span><input type="time" data-opt="alice_to" value="${esc(String(o.alice_to).slice(0,5))}"></label></div>
-  ${S.ha?.info ? secTexts() : ""}`;
+  ${supported && info?.texts_default ? notificationRoutes(o, info.texts_default) : ""}
+  </div>${info ? secTexts() : ""}`;
 }
 function hasH() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.H || {}).length : draft.devices.heating_device); }
 function hasW() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.W || {}).length : draft.devices.water_device); }

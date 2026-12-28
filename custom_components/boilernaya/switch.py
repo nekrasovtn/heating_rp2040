@@ -12,7 +12,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
     CONF_ALICE_VOICE, CONF_FORECAST, CONF_LOCK_MINUTES, CONF_NOTIFY_ALERTS, CONF_NOTIFY_FAULTS,
-    CONF_NOTIFY_LOAD, CONF_NOTIFY_WATER,
+    CONF_NOTIFY_LOAD, CONF_NOTIFY_PHONES, CONF_NOTIFY_WATER,
 )
 from .hub import Hub
 from .settings_base import OptionEntity
@@ -103,6 +103,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
     if hub.has_water:
         ents.append(OptionSwitch(hub, CONF_NOTIFY_WATER, "notify_water", "Уведомления: водоочистка",
                                  icon="mdi:water-alert"))
+    ents.append(OptionSwitch(hub, CONF_NOTIFY_PHONES, "notify_phones", "Отправлять уведомления на телефоны",
+                             icon="mdi:cellphone-message"))
     ents.append(OptionSwitch(hub, CONF_ALICE_VOICE, "alice_voice", "Озвучивать уведомления Алисой",
                              icon="mdi:account-voice"))
     add(ents)

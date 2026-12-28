@@ -12,6 +12,7 @@ from homeassistant.helpers import selector as sel
 
 from .const import (
     CONF_ALICE_FROM, CONF_ALICE_SECRET, CONF_ALICE_SKILL, CONF_ALICE_SPEAKER, CONF_ALICE_TO,
+    CONF_ALICE_VOICE, CONF_ALICE_VOICE_MUTED, CONF_NOTIFY_PHONES, CONF_NOTIFY_PHONES_MUTED, NOTIFY_TEXTS,
     CONF_ENERGY_ENTITY, CONF_ENERGY_SOURCE, CONF_FORECAST, CONF_FW_URL, CONF_HEATING_DEVICE,
     CONF_LOAD_THRESHOLD, CONF_NOTIFY_ALERTS, CONF_NOTIFY_FAULTS, CONF_NOTIFY_LOAD,
     CONF_NOTIFY_PERSISTENT, CONF_NOTIFY_TARGETS, CONF_NOTIFY_WATER, CONF_SOFTENER_DEVICE,
@@ -37,11 +38,21 @@ def _optional_entity(key: str, d: dict[str, Any]) -> vol.Optional:
 
 
 def notify_schema(hass: HomeAssistant, d: dict[str, Any]) -> vol.Schema:
+    def muted_events(*, voice: bool = False) -> sel.SelectSelector:
+        items = [{"value": key, "label": item["label"]} for key, item in NOTIFY_TEXTS.items()
+                 if not (voice and key == "app_update")]
+        return sel.SelectSelector(sel.SelectSelectorConfig(
+            options=items, multiple=True, mode=sel.SelectSelectorMode.DROPDOWN))
+
     return vol.Schema({
+        vol.Optional(CONF_NOTIFY_PHONES, default=_opt(CONF_NOTIFY_PHONES, d)): sel.BooleanSelector(),
         vol.Optional(CONF_NOTIFY_TARGETS, default=_opt(CONF_NOTIFY_TARGETS, d)): sel.SelectSelector(
             sel.SelectSelectorConfig(options=_notify_targets(hass), multiple=True,
                                      mode=sel.SelectSelectorMode.LIST)),
+        vol.Optional(CONF_NOTIFY_PHONES_MUTED, default=_opt(CONF_NOTIFY_PHONES_MUTED, d)): muted_events(),
         vol.Optional(CONF_NOTIFY_PERSISTENT, default=_opt(CONF_NOTIFY_PERSISTENT, d)): sel.BooleanSelector(),
+        vol.Optional(CONF_ALICE_VOICE, default=_opt(CONF_ALICE_VOICE, d)): sel.BooleanSelector(),
+        vol.Optional(CONF_ALICE_VOICE_MUTED, default=_opt(CONF_ALICE_VOICE_MUTED, d)): muted_events(voice=True),
         _optional_entity(CONF_ALICE_SPEAKER, d): sel.EntitySelector(sel.EntitySelectorConfig(domain="media_player")),
         vol.Optional(CONF_ALICE_FROM, default=_opt(CONF_ALICE_FROM, d)): sel.TimeSelector(),
         vol.Optional(CONF_ALICE_TO, default=_opt(CONF_ALICE_TO, d)): sel.TimeSelector(),

@@ -2397,7 +2397,7 @@ const SETTINGS_HEAT = [
     "button/K26 Стерилизация: запустить сейчас", "button/K27 Стерилизация: отменить"]],
   ["Тревоги и уведомления", ["number/Тревога 3: бойлер холоднее, °C", "number/Тревога 4: бойлер холодный дольше, мин",
     "number/Тревога 5: зона ниже уставки на, °C", "number/Тревога 6: зона ниже уставки дольше, мин", "B:notify_faults",
-    "B:notify_alerts", "B:notify_load", "B:load_threshold", "B:alice_voice", "B:alice_from", "B:alice_to", "B:test_notify"]],
+    "B:notify_alerts", "B:notify_load", "B:load_threshold", "B:notify_phones", "B:alice_voice", "B:alice_from", "B:alice_to", "B:test_notify"]],
   ["Циклы и вентиляция", ["switch/A11 Отопление: длинный цикл", "number/A12 Вентиляция: адрес RTU"]],
   ["ПИД зон", ["number/ПИД зон: Kp", "number/ПИД зон: Ki", "number/ПИД зон: Kd", "number/ПИД зон: мин. скважность"]],
   ["Энергия", ["number/Счётчик энергии: цена за кВт·ч", "button/Счётчик энергии: сбросить"]],
@@ -2946,7 +2946,7 @@ Object.assign(BoilernayaPanel.prototype, {
       ["Картриджи BB20", ["W:number/BB20 in resource m3", "W:number/BB20 in resource days", "W:number/BB20 out resource m3", "W:number/BB20 out resource days", "W:number/Oxidizer drain flow"]],
       ["Септик", ["W:switch/Septic present", "W:number/Septic 1h warning", "W:number/Septic 1h maximum", "W:number/Septic 24h warning", "W:number/Septic 24h maximum"]],
       ["Уведомления", ["W:switch/Notify valve link", "W:switch/Notify regeneration start end", "W:switch/Notify regeneration forecast", "W:switch/Notify resource exhausted",
-        "W:switch/Notify salt", "W:switch/Notify BB20", "S:switch/Notify brine refill", "S:switch/Notify brine regeneration quality", "S:switch/Notify salt sensor", "B:notify_water", "B:test_notify"]],
+        "W:switch/Notify salt", "W:switch/Notify BB20", "S:switch/Notify brine refill", "S:switch/Notify brine regeneration quality", "S:switch/Notify salt sensor", "B:notify_water", "B:notify_phones", "B:alice_voice", "B:test_notify"]],
     ];
     return lb.html + this._settingsGrid(ctx, secs, lb.locked);
   },

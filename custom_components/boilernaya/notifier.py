@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_ALICE_FROM,
     CONF_ALICE_VOICE,
+    CONF_ALICE_VOICE_MUTED,
     CONF_ALICE_SPEAKER,
     CONF_ALICE_TO,
     CONF_LOAD_THRESHOLD,
@@ -22,13 +23,15 @@ from .const import (
     CONF_NOTIFY_FAULTS,
     CONF_NOTIFY_LOAD,
     CONF_NOTIFY_PERSISTENT,
+    CONF_NOTIFY_PHONES,
+    CONF_NOTIFY_PHONES_MUTED,
     CONF_NOTIFY_TARGETS,
     CONF_NOTIFY_WATER,
     DOMAIN,
     TEMPERATURE_SLOTS,
 )
 from .hub import Hub
-from .logic import in_window
+from .logic import in_window, parse_water_alert
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,7 +60,11 @@ class Notifier:
         self._water_store = Store(self.hass, 1, f"{DOMAIN}.{hub.entry.entry_id}.water_titles", atomic_writes=True)
 
     # ---------------- отправка ----------------
-    async def send(self, title: str, message: str, speak: bool = True) -> None:
+    async def send_event(self, key: str, **values: Any) -> None:
+        """Маршрут зависит от ключа события, даже если пользователь поменял текст."""
+        await self.send(*self.hub.text(key, **values), event=key)
+
+    async def send(self, title: str, message: str, speak: bool = True, *, event: str = "") -> None:
         caption = " ".join((title.strip() or message).split())[:100]
         if caption:
             notice = f"{dt_util.now():%H:%M} · {caption}"
@@ -66,17 +73,23 @@ class Notifier:
                 for update in self.panel_updates:
                     update()
         o = self.hub.opts
-        for target in o.get(CONF_NOTIFY_TARGETS) or []:
+        phones = o.get(CONF_NOTIFY_PHONES, True) and event not in (o.get(CONF_NOTIFY_PHONES_MUTED) or ())
+        targets = (o.get(CONF_NOTIFY_TARGETS) or ()) if phones else ()
+        for target in targets:
             svc = target.split(".", 1)[-1]
             try:
                 await self.hass.services.async_call("notify", svc, {"title": title, "message": message})
             except Exception as err:  # noqa: BLE001 - один получатель не должен ломать остальных
                 _LOGGER.warning("Уведомление через notify.%s не отправлено: %s", svc, err)
         if o.get(CONF_NOTIFY_PERSISTENT):
-            await self.hass.services.async_call(
-                "persistent_notification", "create", {"title": title, "message": message})
+            try:
+                await self.hass.services.async_call(
+                    "persistent_notification", "create", {"title": title, "message": message})
+            except Exception as err:  # noqa: BLE001 - канал HA не должен блокировать Алису
+                _LOGGER.warning("Уведомление в Home Assistant не отправлено: %s", err)
         spk = o.get(CONF_ALICE_SPEAKER)
-        if speak and spk and o.get(CONF_ALICE_VOICE, True) and self.hass.states.get(spk):
+        voice = o.get(CONF_ALICE_VOICE, True) and event not in (o.get(CONF_ALICE_VOICE_MUTED) or ())
+        if speak and voice and spk and self.hass.states.get(spk):
             now = dt_util.now()
             if in_window((now.hour, now.minute), o.get(CONF_ALICE_FROM), o.get(CONF_ALICE_TO)):
                 try:
@@ -226,11 +239,11 @@ class Notifier:
             name = f"{label} (SL{slot})"
             if recovered and sent:
                 self._sensor_sent.pop(slot)
-                await self.send(*hub.text("temperature_ok", name=name))
+                await self.send_event("temperature_ok", name=name)
             elif (failed and sent != "lost") or (warning and not lost and not sent):
                 self._sensor_sent[slot] = "lost" if failed else "unstable"
-                await self.send(*hub.text("temperature_fault", name=name, level=level,
-                                          detail=detail[:1].upper() + detail[1:] + "."))
+                await self.send_event("temperature_fault", name=name, level=level,
+                                      detail=detail[:1].upper() + detail[1:] + ".")
 
     @callback
     def _on_fault(self, ev: Event, names: dict[str, str]) -> None:
@@ -255,7 +268,7 @@ class Notifier:
                         and any(self._sensor_sent.get(i) == "lost" for i in (10, 11))):
                     return
                 if st and st.state == "on" and self.hub.opts.get(CONF_NOTIFY_FAULTS):
-                    await self.send(*self.hub.text("fault", name=names[eid], minutes=delay // 60))
+                    await self.send_event("fault", name=names[eid], minutes=delay // 60)
             self._arm(key, delay, fire)
         else:
             self._cancel(key)
@@ -268,7 +281,7 @@ class Notifier:
         if new and new.state == "unavailable":
             async def fire(_now):
                 self._timers.pop("offline", None)
-                await self.send(*self.hub.text("offline"))
+                await self.send_event("offline")
             self._arm("offline", OFFLINE_DELAY, fire)
         else:
             self._cancel("offline")
@@ -284,9 +297,9 @@ class Notifier:
         def r1(v):
             return "—" if v is None else f"{v:.1f}".replace(".", ",")
         if ev.data["entity_id"] == hub.h("alert_water"):
-            self.hass.async_create_task(self.send(*hub.text("no_hot_water", temp=r1(hub.num(hub.h("boiler_temp"))))))
+            self.hass.async_create_task(self.send_event("no_hot_water", temp=r1(hub.num(hub.h("boiler_temp")))))
         else:
-            self.hass.async_create_task(self.send(*hub.text("house_cold", avg=r1(hub.num(hub.h("house_avg"))))))
+            self.hass.async_create_task(self.send_event("house_cold", avg=r1(hub.num(hub.h("house_avg")))))
 
     @callback
     def _on_water_alert(self, ev: Event) -> None:
@@ -310,7 +323,8 @@ class Notifier:
     async def _finish_water_event(self, title: str, message: str, notify: bool) -> None:
         await self._save_water_data()
         if notify:
-            await self.send(*self.hub.water_text(title, message))
+            key, values = parse_water_alert(title, message)
+            await self.send_event(key, **values)
 
     @callback
     def _on_salt_filled(self, ev: Event) -> None:
@@ -339,5 +353,5 @@ class Notifier:
         nxt = {3: 6, 6: 9}.get(p)
         tail = (f"Сейчас {p} кВт — стоит переключить котёл на {nxt} кВт.") if nxt \
             else (f"Котёл уже на максимальной мощности ({p} кВт)." if p else "")
-        await self.send(*hub.text("load_high", load=f"{load_pct:.0f}", threshold=f"{thr:.0f}",
-                                  reserve=f"{max(0, 100 - load_pct):.0f}", advice=tail))
+        await self.send_event("load_high", load=f"{load_pct:.0f}", threshold=f"{thr:.0f}",
+                              reserve=f"{max(0, 100 - load_pct):.0f}", advice=tail)
