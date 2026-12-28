@@ -37,6 +37,18 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
 .toggle{position:relative;width:44px;height:26px;flex:none}.toggle input{opacity:0;width:0;height:0}
 .toggle i{position:absolute;inset:0;background:#c8d0d9;border-radius:999px;transition:calc(.2s * var(--motion-scale))}.toggle i:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:calc(.2s * var(--motion-scale))}
 .toggle input:checked+i{background:var(--accent)}.toggle input:checked+i:before{transform:translateX(18px)}
+.notify-routes{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
+.notify-routes th,.notify-routes td{padding:7px 0;border-bottom:1px solid var(--line);text-align:center}
+.notify-routes th:first-child{text-align:left;font-weight:500;overflow-wrap:anywhere}
+.notify-routes thead th{color:var(--muted);font-size:12px}
+.notify-routes th:not(:first-child){width:66px}
+.notify-routes tbody tr:last-child>*{border-bottom:0}
+.notify-routes label{display:grid;place-items:center;min-height:36px;cursor:pointer}
+.notify-routes input{width:20px;height:20px;accent-color:var(--accent);cursor:pointer}
+.notify-routes input:disabled{opacity:.45;cursor:default}
+.notify-channels .toggle input:focus-visible+i{outline:2px solid var(--ink);outline-offset:3px}
+.notify-channels .switch>span:first-child{min-width:0;overflow-wrap:anywhere}
+.notify-channels .grid2{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
 .picker{border:1px solid var(--line);border-radius:10px;overflow:hidden}.picker input[type=search]{border:0;border-bottom:1px solid var(--line);border-radius:0}
 .picker .list{max-height:220px;overflow:auto}.picker .item{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
 .picker .item:last-child{border-bottom:0}.picker .item small{color:var(--muted)}.picker .item .val{margin-left:auto;color:var(--muted);font-size:13px;white-space:nowrap}
@@ -79,6 +91,11 @@ details.grp[open]>summary{border-bottom:1px solid var(--line)}
 details.grp>.grpbody{padding:14px 14px 2px;border-radius:0 0 14px 14px}
 details.grp .cnt{font-weight:500;color:var(--muted);font-size:13px}
 details summary{cursor:pointer;font-weight:600;margin:6px 0}
+[data-heat-chooser]{display:grid;gap:10px;margin-bottom:16px}
+[data-heat-chooser] nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:8px}
+[data-heat-chooser] nav button{min-height:62px;text-align:left;white-space:normal;line-height:1.25}
+[data-heat-chooser] [aria-pressed=true]{color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+[data-heat-chooser] [hidden],[data-heat-chooser]+.cgrid>[hidden]{display:none!important}
 .cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:start}
 .ccard{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
 .ccard>h4{margin:0;padding:12px 16px;font-size:15px;display:flex;gap:10px;align-items:center;background:var(--chip);border-bottom:1px solid var(--line)}
@@ -306,6 +323,8 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 .promo-dialog p{line-height:1.55}.promo-dialog button{flex:1}
 </style>
 <script src="static/appearance.js"></script>
+<script src="static/hydraulics.js"></script>
+<script src="static/screens.js"></script>
 </head>
 <body>
 <header>
@@ -319,9 +338,9 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ZONE_DEF = [["Z1","Гостиная"],["Z2","Спальня 1"],["Z3","Спальня 2"],["Z4","Кухня"],["Z5","Санузел 1"],["Z6","Санузел 2"],["Z7","Прихожая"]];
-const DEFAULTS = {notify_targets:[],notify_persistent:true,alice_speaker:"",alice_from:"08:00:00",alice_to:"22:00:00",
+const DEFAULTS = {notify_phones:true,notify_phones_muted:[],alice_voice_muted:[],notify_targets:[],notify_persistent:true,alice_speaker:"",alice_from:"08:00:00",alice_to:"22:00:00",
   notify_faults:true,notify_alerts:true,notify_water:true,notify_load:true,load_threshold:70,weather_entity:"",
-  forecast_enabled:true,weather_interval:30,forecast_hours:3,wind_sensor:"",outdoor_ha_sensor:"",solar_source:"auto",solar_sensor:"",solar_lux_full:60000,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
+  forecast_enabled:true,forecast_auto:false,hrv_share:false,weather_interval:30,forecast_hours:3,wind_sensor:"",outdoor_ha_sensor:"",solar_source:"auto",solar_sensor:"",solar_lux_full:60000,energy_source:"rp",boiler_meters:[],boiler_power:[],auto_stage:true,house_meters:[],house_power:[],
   tariff:0,boiler_fuel:"electric",boiler_model:"mizudo_m20th",boiler_ctrl:"opentherm",gas_method:"opentherm",gas_meter:"",gas_kwh_m3:9.3,gas_eff:90.5,gas_pmin:6.8,gas_pmax:20,gas_load:50,gas_tariff:0,system:"classic",alice_skill:false,alice_voice:true,inactive_zones:[],lock_minutes:10,zone_names:{},texts:{},water_texts:{},alice_phrases:{},alice_answers:{}};
 const phonePage=window.parent!==window && new URLSearchParams(location.search).get("view");
 const updatesView=phonePage==="updates", serviceView=phonePage==="service";
@@ -490,11 +509,50 @@ function picker(id, selected, items, multi = true, attr = "data-pick") {
   return `<div class="picker"><input type="search" placeholder="Поиск…" data-filter="${id}"><div class="list">${rows || `<div class="empty">Подходящих датчиков нет</div>`}</div></div>`;
 }
 function bindInputs(root) {
+  root.querySelectorAll("[data-hrv-source]").forEach(slot=>slot.parentElement.ontoggle=()=>{
+    if(slot.childElementCount || !slot.parentElement.open)return;
+    slot.innerHTML=ventSourcePicker(slot.dataset.hrvSource);
+    bindInputs(slot);
+  });
+  const share = root.querySelector("[data-hrv-share]");
+  if(share)share.onchange=async()=>{
+    try{
+      await api("api/ventilation/sources",{sources:{hrv_share:share.checked}});
+      draft.options.hrv_share=share.checked;
+      toast("Сохранено");await refresh();
+    }catch(e){share.checked=!share.checked;toast(e.message,true);}
+  };
+  const chooser=root.querySelector("[data-heat-chooser]");
+  if(chooser){
+    const cards=[...chooser.nextElementSibling.children];
+    const search=chooser.querySelector("input"), tiles=chooser.querySelector("nav");
+    tiles.innerHTML=cards.map((c,i)=>`<button class="secondary" data-theme-idx="${i}">${esc(c.querySelector("h4,h3")?.textContent.trim() || "Подключение")}</button>`).join("");
+    const show=idx=>{
+      const q=search.value.trim().toLowerCase();
+      cards.forEach((card,i)=>card.hidden=idx>=0?i!==idx:!card.textContent.toLowerCase().includes(q));
+      [...tiles.children].forEach((b,i)=>{b.hidden=!!q && cards[i].hidden;b.setAttribute("aria-pressed",i===idx);});
+      chooser.querySelector("small").hidden=cards.some(c=>!c.hidden);
+    };
+    search.oninput=()=>show(-1);
+    chooser.onclick=e=>{const b=e.target.closest("button");if(!b)return;search.value="";show(b.dataset.themeIdx==null?-1:Number(b.dataset.themeIdx));};
+  }
+  root.querySelectorAll("[data-notify-event]").forEach(el => {
+    el.addEventListener("change", () => {
+      const field = el.dataset.notifyMuted, key = el.dataset.notifyEvent;
+      const muted = new Set(draft.options[field] || []);
+      if (el.checked) muted.delete(key); else muted.add(key);
+      draft.options[field] = [...muted];
+    });
+  });
   root.querySelectorAll("[data-opt]").forEach(el => el.addEventListener("change", () => {
     const k = el.dataset.opt; let v = el.type === "checkbox" ? el.checked : el.value;
     if (el.type === "number" || el.type === "range") v = parseFloat(v || 0);
     if (el.type === "time") v = (v || "00:00") + ":00";
-    draft.options[k] = v; if (el.dataset.rerender !== undefined) render();
+    draft.options[k] = v;
+    if (k === "notify_phones" || k === "alice_voice") {
+      root.querySelectorAll(`[data-notify-muted="${k}_muted"]`).forEach(box => { box.disabled = !v; });
+    }
+    if (el.dataset.rerender !== undefined) render();
   }));
   root.querySelectorAll("[data-dev]").forEach(el => el.addEventListener("change", () => {
     draft.devices[el.dataset.dev] = el.value;
@@ -861,7 +919,7 @@ function secHave() {
   useInit();
   const card = ([k, ico, title, sub]) => { const on = draft.use[k];
     return `<div class="role ${on ? "on" : ""}"><div class="rh" data-use="${k}"><span class="ri">${ico}</span><div style="flex:1"><b>${title}</b><small>${sub}</small></div><span class="cb ${on ? "on" : ""}">${on ? "✓" : ""}</span></div>
-      ${on && k === "ventilation_device" ? `<div class="rb"><b>Вытяжной вентилятор</b><div class="hint">Одно реле на ESP32. Рекуператор и система с тепловым насосом пока недоступны.</div></div>` : on && k === "heating_device" ? `<div class="rb"><div class="lbl2" style="margin-top:0">Какая система</div>
+      ${on && k === "ventilation_device" ? `<div class="rb"><b>Вытяжной вентилятор</b><div class="hint">Одно реле на ESP32. Отдельно можно включить мониторинг рекуператора и передачу запроса тепла.</div></div>` : on && k === "heating_device" ? `<div class="rb"><div class="lbl2" style="margin-top:0">Какая система</div>
         <div class="bigopts two">${[["classic", "Один контроллер", "классическая система: плата RP2040 с датчиками, ESP32 для связи с HA и плата реле"], ["modular", "Модули на шине", "модульная система: модуль логики, температур, OpenTherm, реле, экран и термостаты на проводе RS-485"]].map(([v, t, d]) =>
           `<button type="button" class="bigopt ${(draft.options.system || "classic") === v ? "on" : ""}" data-sys="${v}"><b>${t}</b><small>${d}</small></button>`).join("")}</div>
         ${isModular() && (S.ha?.options?.system || "classic") === "classic" && S.ha?.entry ? `<div class="help" style="margin-top:10px"><b>Переходите с одного контроллера на модули?</b><div class="hint" style="margin-top:4px">Контроллер и модуль логики — разные платы, хоть на обеих стоит RP2040: у контроллера шина RS-485 на выводах GP8/GP9 и датчики прямо на плате, у модуля логики — шина на GP4/GP5, а датчики на модуле температур. Поэтому по воздуху контроллер в модуль логики не превратить: после такой прошивки он потеряет связь с ESP. Модуль логики, экран и термостаты один раз прошейте по USB: «Устройства» → «Прошить плату». Плата ESP32 остаётся та же — её прошивка общая для обеих систем.</div></div>` : ""}
@@ -1000,24 +1058,60 @@ function secZones() {
   <div class="hint">Название можно поменять — оно появится на панелях, в уведомлениях и ответах Алисы.</div>
   ${ZONE_DEF.map(([c, n], i) => `<div class="zone"><span style="flex:1;display:flex;gap:10px;align-items:center"><b>${i + 1}.</b><input type="text" data-zname="${i + 1}" placeholder="${esc(n)}" value="${esc(draft.options.zone_names[String(i + 1)] || "")}" style="max-width:260px"></span><label class="toggle" title="Активна"><input type="checkbox" data-zone="${i + 1}" ${off.has(String(i + 1)) ? "" : "checked"}><i></i></label></div>`).join("")}`;
 }
+function notificationRoutes(o, templates) {
+  const groups = [["heating", "Отопление", hasH()], ["water", "Водоочистка", hasW()], ["all", "Общие", true]];
+  const checkbox = (channel, title, key, label) => {
+    const field = channel + "_muted";
+    return `<label><input type="checkbox" aria-label="${esc(title + " · " + label)}"
+      data-notify-event="${esc(key)}" data-notify-muted="${field}"
+      ${o[field]?.includes(key) ? "" : "checked"} ${o[channel] ? "" : "disabled"}></label>`;
+  };
+  return `<h3>Куда отправлять каждое событие</h3>
+    <div class="hint">Снимите галочку, чтобы отключить сообщение только для одного канала. Общие выключатели выше имеют приоритет. При повторном включении канала выбор сохранится.</div>`
+    + groups.map(([group, title, visible]) => {
+      const events = Object.entries(templates).filter(([,item]) => item.group === group);
+      if (!visible || !events.length) return "";
+      return `<details class="grp" ${group === "heating" || (group === "water" && !hasH()) ? "open" : ""}>
+        <summary>${title}</summary><div class="grpbody"><table class="notify-routes" aria-label="${title}">
+        <thead><tr><th scope="col">Событие</th><th scope="col">Телефоны</th><th scope="col">Алиса</th></tr></thead>
+        <tbody>${events.map(([key, {label}]) => `<tr><th scope="row">${esc(label)}</th>
+          <td>${checkbox("notify_phones", "Телефоны", key, label)}</td>
+          <td>${key === "app_update" ? '<span aria-label="Обновления не озвучиваются" title="Обновления не озвучиваются">—</span>'
+            : checkbox("alice_voice", "Алиса", key, label)}</td></tr>`).join("")}</tbody>
+        </table></div></details>`;
+    }).join("");
+}
 function secNotify() {
-  const o = draft.options, c = C();
-  const targets = c.notify.length ? c.notify.map(t => `<label class="switch"><span>${esc(t.name)}</span><span class="toggle"><input type="checkbox" data-pick="notify_targets" value="${esc(t.entity_id)}" ${o.notify_targets.includes(t.entity_id) ? "checked" : ""}><i></i></span></label>`).join("")
+  const o = draft.options, c = C(), info = S.ha?.info;
+  const supported = !S.ha?.entry || vcmp(info?.version, "0.13.36") >= 0;
+  const selected = new Set((o.notify_targets || []).map(id => id.replace(/^notify\./, "")));
+  const recipients = new Map(c.notify.map(t => [t.entity_id, t.name]));
+  // Сохранённые получатели могут временно отсутствовать в списке сервисов HA.
+  for (const id of selected) if (!recipients.has(id)) recipients.set(id, id + " (недоступен)");
+  const targets = recipients.size ? [...recipients].map(([id, name]) =>
+    `<label class="switch"><span>${esc(name)}</span><span class="toggle"><input type="checkbox" data-pick="notify_targets" value="${esc(id)}" ${selected.has(id) ? "checked" : ""}><i></i></span></label>`).join("")
     : `<div class="hint">Нет приложений-получателей. Установите приложение Home Assistant на телефон и войдите в него.</div>`;
-  return `<h2>Уведомления</h2><div class="hint">Куда и о чём сообщать. Логика тревог работает в контроллерах; здесь — только доставка.</div>
-  <h3>Получатели</h3>${targets}${toggle("notify_persistent", o.notify_persistent, "Показывать в уведомлениях Home Assistant")}
+  return `<div class="notify-channels"><h2>Уведомления</h2>
+  <div class="hint">Защита отопления работает на контроллере независимо от уведомлений.</div>
+  <h3>Каналы доставки</h3>
+  ${supported ? toggle("notify_phones", o.notify_phones, "Отправлять на телефоны", "Для всех выбранных получателей. Список сохранится при отключении.")
+    : '<div class="banner info">Для отдельного выключателя телефонов и выбора каналов по событиям обновите компонент «Бойлерная» до 0.13.36 и перезапустите Home Assistant.</div>'}
+  ${toggle("alice_voice", o.alice_voice, "Озвучивать Алисой", "Только на выбранной колонке в указанные часы.")}
+  ${toggle("notify_persistent", o.notify_persistent, "Показывать в уведомлениях Home Assistant")}
+  <h3>Получатели</h3><div class="hint">Канал «Телефоны» управляет всеми выбранными здесь сервисами уведомлений Home Assistant, включая группы.</div>${targets}
+  <div class="hint">«Мой дом» отдельно показывает события из ленты дома и Home Assistant. Их можно отключить на самом телефоне в «Ещё → Уведомления → Home Assistant».</div>
+  <h3>Алиса</h3>
+  <label class="field"><span>Колонка для озвучки</span>${select("alice_speaker", o.alice_speaker, c.media_player, "— не озвучивать —")}</label>
+  <div class="grid2"><label class="field"><span>Озвучивать с</span><input type="time" data-opt="alice_from" value="${esc(String(o.alice_from).slice(0,5))}"></label>
+  <label class="field"><span>до</span><input type="time" data-opt="alice_to" value="${esc(String(o.alice_to).slice(0,5))}"></label></div>
   <h3>О чём сообщать</h3>
-  ${hasH() ? toggle("notify_faults", o.notify_faults, "Неисправности и потеря связи", "датчики, насосы, связь с RP2040 и ESP") : ""}
+  ${hasH() ? toggle("notify_faults", o.notify_faults, "Неисправности и потеря связи", "Насосы, связь с RP2040 и ESP. Для датчиков моноблока — 1 мин без показаний, 2 мин нестабильной связи и отбой после 30 с нормы.") : ""}
   ${hasH() ? toggle("notify_alerts", o.notify_alerts, "Тревоги", "нет горячей воды, дом не прогревается") : ""}
   ${hasW() ? toggle("notify_water", o.notify_water, "Водоочистка", "соль, картриджи, регенерации, септик") : ""}
   ${hasH() ? toggle("notify_load", o.notify_load, "Высокая загрузка котла", "пора переключить котёл на большую мощность") : ""}
   ${hasH() ? `<label class="field"><span>Порог загрузки котла за 24 ч: <b id="thr">${o.load_threshold}</b> %</span><input type="range" min="30" max="100" step="5" value="${o.load_threshold}" data-opt="load_threshold" oninput="$('#thr').textContent=this.value"></label>` : ""}
-  <h3>Алиса</h3>
-  <label class="field"><span>Колонка для озвучки</span>${select("alice_speaker", o.alice_speaker, c.media_player, "— не озвучивать —")}</label>
-  ${toggle("alice_voice", o.alice_voice, "Озвучивать уведомления")}
-  <div class="grid2"><label class="field"><span>Озвучивать с</span><input type="time" data-opt="alice_from" value="${esc(String(o.alice_from).slice(0,5))}"></label>
-  <label class="field"><span>до</span><input type="time" data-opt="alice_to" value="${esc(String(o.alice_to).slice(0,5))}"></label></div>
-  ${S.ha?.info ? secTexts() : ""}`;
+  ${supported && info?.texts_default ? notificationRoutes(o, info.texts_default) : ""}
+  </div>${info ? secTexts() : ""}`;
 }
 function hasH() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.H || {}).length : draft.devices.heating_device); }
 function hasW() { return !!(S.ha?.entry ? Object.keys(S.ha.maps.W || {}).length : draft.devices.water_device); }
@@ -1159,10 +1253,24 @@ function secCtrlH() { return secControllers("heating"); }
 function secCtrlW() { return secControllers("water"); }
 function secCtrlV() {
   const base = secControllers("vent");
-  return base + (Object.keys(S.ha?.maps?.V || {}).length ? ventSourcesCard() : "");
+  return base + recoverySources() + (Object.keys(S.ha?.maps?.V || {}).length ? ventSourcesCard() : "");
 }
 const VENT_SRC = {vent_activity: "vent_activity", vent_presence: "vent_presence"};
 const VENT_OPTION = {
+  hrv_outside: "hrv_outside_entity",
+  hrv_inlet: "hrv_inlet_entity",
+  hrv_supply: "hrv_supply_entity",
+  hrv_extract: "hrv_extract_entity",
+  hrv_discharge: "hrv_discharge_entity",
+  hrv_qs: "hrv_qs_entity",
+  hrv_qe: "hrv_qe_entity",
+  hrv_return: "hrv_return_entity",
+  hrv_permit: "hrv_permit_entity",
+  hrv_frost: "hrv_frost_entity",
+  hrv_contact: "hrv_contact_entity",
+  hrv_filter_s: "hrv_filter_s_entity",
+  hrv_filter_e: "hrv_filter_e_entity",
+
   vent_activity: "vent_activity_entity", vent_presence: "vent_presence_entity",
   vent_inside: "vent_inside_entity", vent_outside: "vent_outside_entity",
   vent_speed: "vent_speed_entity", vent_measured: "vent_measured_entity", vent_humidity: "vent_humidity_entity",
@@ -1177,6 +1285,14 @@ function ventSourcePicker(key, wizard = false) {
   if (selected && !choices.some(item => item.entity_id === selected)) choices.unshift({entity_id: selected, name: "Сущность сейчас недоступна", state: "", unit: ""});
   choices.unshift({entity_id: "", name: "Не выбрано", state: "", unit: ""});
   return picker(option, [selected], choices, false, "data-vent-source").replace(`data-vent-source="${option}"`, `data-vent-source="${option}"${wizard ? " data-vent-wizard" : " data-vent-save"}`);
+}
+function recoverySources() {
+  if(!S.ha?.maps?.V?.["select/R01 Преднагрев"])return "";
+  const fields = [['outside', 'Улица до преднагрева · °C'], ['inlet', 'Вход в ядро после преднагрева · °C'], ['supply', 'Приток после ядра до догрева · °C'], ['extract', 'Вытяжка из комнат · °C'], ['discharge', 'Выброс после ядра · °C'], ['qs', 'Расход притока · м³/ч'], ['qe', 'Расход вытяжки · м³/ч'], ['return', 'Обратка воды · °C'], ['permit', 'Защиты исправны · on'], ['frost', 'Угроза замерзания · on'], ['contact', 'Внешний запрос тепла · on'], ['filter_s', 'Перепад фильтра притока · Па'], ['filter_e', 'Перепад фильтра вытяжки · Па']];
+  return `<div class="card"><h3>Датчики рекуператора</h3>
+    <div class="hint">Показания должны обновляться не реже раза в 5 минут. Для воды обязательны обратка и оба сигнала защиты. Если штатный запрос не выбран, он рассчитывается по температуре перед ядром и расходу притока.</div>
+    <label class="switch"><span>Передавать запрос отоплению через HA по Wi-Fi<small>Только для диагностики. Для Modbus выберите адрес узла в отоплении.</small></span><input type="checkbox" data-hrv-share ${S.ha.options?.hrv_share?"checked":""}></label>
+    ${fields.map(([id,label])=>`<details class="field"><summary>${esc(label)} · ${esc(S.ha.options?.["hrv_"+id+"_entity"]||"Выбрать")}</summary><div data-hrv-source="hrv_${id}"></div></details>`).join("")}</div>`;
 }
 function ventSourcesCard() {
   const options = S.ha?.options || {};
@@ -1554,7 +1670,10 @@ function secControllers(only) {
     : `Настройки самих контроллеров. Применяются сразу и хранятся в контроллере — работают и без Home Assistant.${only === "heating" ? " Погода и прогноз — на вкладке «Погода»." : ""}`;
   const head = `<div class="secthead"><span class="ico">${only === "heating" ? "🔥" : only === "vent" ? "🌀" : "💧"}</span><div><h2>${title}</h2><div class="hint">${description}</div></div></div>`;
   if (!gs.length) return head + `<div class="hint">Контроллеры не найдены.</div>`;
-  return head + `<div class="cgrid">${only === "heating" ? sensorsCard() : ""}${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() + outCard() : ""}${only === "vent" ? "" : espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>${only === "water" ? keyscanCard() : ""}`;
+  const chooser=only==="heating" && !document.body.classList.contains("service-view") ? `
+    <div data-heat-chooser><input type="search" placeholder="Найти настройку отопления" aria-label="Поиск настроек">
+    <nav></nav><button class="secondary">Все темы</button><small hidden>Совпадений нет</small></div>`:"";
+  return head + chooser + `<div class="cgrid">${only === "heating" ? sensorsCard() : ""}${gs.map(g => ctlGroupCard(g)).join("")}${only === "heating" ? hwCard() + outCard() : ""}${only === "vent" ? "" : espPinsCard(only === "heating" ? "heating" : "water-filter")}${only === "water" ? espPinsCard("water-softener") : ""}</div>${only === "water" ? keyscanCard() : ""}`;
 }
 // ---------- мастер обучения кнопок клапана ----------
 const KEY_PINS = {esp32dev: ["GPIO25", "GPIO26", "GPIO33"], esp32s3_supermini: ["GPIO7", "GPIO8", "GPIO9"], esp32c3_supermini: ["GPIO5", "GPIO6", "GPIO7"], d1_mini: ["D6 (GPIO12)", "D7 (GPIO13)", "D2 (GPIO4)"]};
@@ -2192,6 +2311,7 @@ function secWeather() {
   const hk = re => (Object.entries(H).find(([k]) => re.test(k)) || [])[1];
   const tile = (label, v, sub) => `<div class="stat"><b>${v == null ? "—" : esc(v)}</b><span>${esc(label)}</span>${sub ? `<small class="muted" style="display:block">${esc(sub)}</small>` : ""}</div>`;
   const rp = (re, d) => { const e = hk(re); return e ? fmtState(e, d) : null; };
+  const actualHours = Number(S.ha.states[B.wx_delta]?.attr?.через_часов) || (o.forecast_auto && Number(S.ha.states[hk(/^sensor\/A8 /)]?.state)) || +o.forecast_hours || 3;
   const own = (k, d) => B["wx_" + k] ? fmtState(B["wx_" + k], d) : null;
   const num0 = v => parseFloat(String(v).replace(",", "."));
   const opt = (key, v, title, sub) => `<div class="radio ${o[key] === v ? "on" : ""}" data-wopt="${key}" data-v="${v}"><input type="radio" ${o[key] === v ? "checked" : ""}><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</span></div>`;
@@ -2204,9 +2324,9 @@ function secWeather() {
   h += `<div class="ccard" style="margin-bottom:14px"><h4><span class="ico">📍</span>Сейчас</h4><div style="padding:14px"><div class="cgrid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">
     ${tile("Улица (датчик контроллера)", rp(/K1 Улица: температура/), rp(/K16/) ? "источник: " + rp(/K16/) : "")}
     ${tile("Улица по прогнозу", own("outdoor"), wst ? "погода: " + (S.ha.states[o.weather_entity]?.state || "") : "")}
-    ${tile(`Улица через ${o.forecast_hours || 3} ч`, own("outdoor_ahead"), own("delta") ? "изменение " + (num0(own("delta")) > 0 ? "+" : "") + own("delta") : "")}
+    ${tile(`Улица через ${actualHours} ч`, own("outdoor_ahead"), own("delta") ? "изменение " + (num0(own("delta")) > 0 ? "+" : "") + own("delta") : "")}
     ${tile("Ветер сейчас", own("wind_now"))}
-    ${tile(`Ветер через ${o.forecast_hours || 3} ч`, own("wind_ahead"))}
+    ${tile(`Ветер через ${actualHours} ч`, own("wind_ahead"))}
     ${tile("Облачность", own("cloud", 0))}
     ${tile("Солнце сейчас", own("solar", 0), rp(/K17/) ? "контроллер берёт: " + rp(/K17/) : "")}
     ${tile("Солнце через час", own("solar_ahead", 0))}
@@ -2220,10 +2340,11 @@ function secWeather() {
   h += `<div class="ccard"><h4><span class="ico">🛰️</span>Прогноз погоды</h4><div class="rows" style="padding:8px 16px 14px">
     <label class="field"><span>Служба погоды</span>${select("weather_entity", o.weather_entity, c.weather, "— нет —")}</label>
     ${c.weather.length ? "" : `<div class="hint">Нет ни одной погоды. Добавьте интеграцию: Настройки → Устройства и службы → Добавить → «Met.no» или «Яндекс.Погода».</div>`}
-    <label class="field"><span>На сколько часов вперёд смотреть прогноз</span><select data-opt="forecast_hours">${[1, 2, 3, 4, 5, 6].map(h => `<option value="${h}" ${+o.forecast_hours === h ? "selected" : ""}>через ${h} ч</option>`).join("")}</select></label>
-    <div class="hint" style="margin-top:-4px">Контроллер узнаёт, какой будет улица и ветер ровно через это время, и начинает греть заранее. Для тёплого пола в стяжке обычно 3–4 ч.</div>
-    <label class="field"><span>Как часто обновлять прогноз</span><select data-opt="weather_interval">${[15, 30, 60, 120].map(m => `<option value="${m}" ${+o.weather_interval === m ? "selected" : ""}>раз в ${m} мин</option>`).join("")}</select></label>
-    ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", `контроллер начнёт греть заранее, если через ${o.forecast_hours || 3} ч похолодает или усилится ветер`)}
+    ${toggle("forecast_auto", o.forecast_auto, "Подбирать горизонт по комнатам", "По данным контроллера. Если наблюдений мало, используем срок ниже.")}
+    <label class="field"><span>Горизонт вручную и на время обучения</span><select data-opt="forecast_hours">${[1, 2, 3, 4, 5, 6].map(h => `<option value="${h}" ${+o.forecast_hours === h ? "selected" : ""}>через ${h} ч</option>`).join("")}</select></label>
+    <div class="hint" style="margin-top:-4px">Этот срок относится к погоде на улице. В полном режиме контроллер учитывает прогноз, когда накопит данные о нагреве комнат. Начните с 3 часов.</div>
+    <label class="field"><span>Как часто запрашивать прогноз у поставщика</span><select data-opt="weather_interval">${[15, 30, 60, 120].map(m => `<option value="${m}" ${+o.weather_interval === m ? "selected" : ""}>раз в ${m} мин</option>`).join("")}</select></label>
+    ${toggle("forecast_enabled", o.forecast_enabled, "Передавать прогноз и ветер в контроллер", `Прогноз пересчитывается каждые 5 минут. Если связь пропадёт, отопление продолжит работать по датчикам.`)}
   </div></div>`;
   h += `<div class="ccard"><h4><span class="ico">🌡️</span>Запасная температура улицы</h4><div class="rows" style="padding:8px 16px 14px">
     <div class="hint">Контроллер берёт её, только если его собственный уличный датчик не работает.</div>
@@ -2235,7 +2356,7 @@ function secWeather() {
     ${modeRadio("wind", "wind_sensor", "weather", "Из прогноза погоды")}
     ${modeRadio("wind", "wind_sensor", "sensor", "Свой датчик ветра (анемометр)", "скорость в м/с, км/ч или миль/ч — пересчитаем сами")}
     ${mode("wind", "wind_sensor") === "sensor" ? picker("wind_sensor", [o.wind_sensor], c.wind || [], false) : ""}
-    <div class="hint" style="margin-top:8px">Ветер «через ${o.forecast_hours || 3} ч» всегда берётся из прогноза. Насколько сильно ветер влияет на нагрев — в настройке «Ветер: поправка» ниже.</div>
+    <div class="hint" style="margin-top:8px">Ветер «через ${actualHours} ч» всегда берётся из прогноза. Насколько сильно ветер влияет на нагрев — в настройке «Ветер: поправка» ниже.</div>
   </div></div>`;
   h += `<div class="ccard"><h4><span class="ico">☀️</span>Солнце</h4><div class="rows" style="padding:8px 16px 14px">
     ${opt("solar_source", "auto", "Считать по высоте солнца и облачности", "ничего ставить не нужно: координаты дома + облачность из прогноза")}
@@ -2393,7 +2514,7 @@ function secDashboards() {
   const top = ["home","native"].filter(name=>panels[name]).map(name=>row([name,panels[name]])).join("");
   const standard = Object.entries(panels).filter(([name])=>name!=="home" && name!=="native").map(row).join("");
   const modes = !S.ha?.entry || rewiz ? "" : secPanelsChoice();
-  return `${domInstaller()}${top}${modes}${standard ? `<h2 style="margin-top:22px">Штатные панели HA</h2>${standard}` : ""}${secLook()}`;
+  return `${MoyScreens.html()}${domInstaller()}${top}${modes}${standard ? `<h2 style="margin-top:22px">Штатные панели HA</h2>${standard}` : ""}${secLook()}`;
 }
 
 // ---------- обзор ----------
@@ -2423,13 +2544,15 @@ function overview() {
     const out = num(E("H", "sensor/K1 Улица: температура")), house = num(E("H", "sensor/K8 Дом: средняя температура"));
     const boil = num(E("H", "sensor/Boiler Бойлер: температура")), pw = num(E("H", "sensor/Мощность отопления 1: общая, %"), 0);
     const charging = on(E("H", "binary_sensor/Бойлер: идёт зарядка 5")), demand = on(E("H", "binary_sensor/Котёл: запрос тепла 6"));
+    const priority = on(E("H", "binary_sensor/Бойлер: приоритет активен 4"));
+    const request = raw(E("H", "binary_sensor/Котёл: запрос тепла 6"));
     const cond = raw(Object.keys(st).find(k => k === ha.options?.weather_entity));
     const COND = {sunny: "☀️ ясно", "clear-night": "🌙 ясно", partlycloudy: "⛅ облачно", cloudy: "☁️ пасмурно", rainy: "🌧️ дождь", snowy: "🌨️ снег", "snowy-rainy": "🌨️ снег с дождём", fog: "🌫️ туман", windy: "💨 ветер", pouring: "🌧️ ливень", lightning: "⛈️ гроза"};
     h += `<div class="heroes">
-      ${hero("🌡️", "на улице", fmt(out, "°C"), [COND[cond] || "", B.wx_outdoor_ahead && num(B.wx_outdoor_ahead) != null ? `через ${ha.options?.forecast_hours || 3} ч: ${fmt(num(B.wx_outdoor_ahead), "°C")}` : ""].filter(Boolean).join(" · "))}
+      ${hero("🌡️", "на улице", fmt(out, "°C"), [COND[cond] || "", B.wx_outdoor_ahead && num(B.wx_outdoor_ahead) != null ? `через ${Number(ha.states?.[B.wx_outdoor_ahead]?.attr?.через_часов) || ha.options?.forecast_hours || 3} ч: ${fmt(num(B.wx_outdoor_ahead), "°C")}` : ""].filter(Boolean).join(" · "))}
       ${hero("🏠", "в доме, средняя", fmt(house, "°C"), "")}
-      ${hero("🚿", "вода в бойлере", fmt(boil, "°C"), charging ? "🔥 греется" : "готова")}
-      ${hero("🔥", "котёл", demand ? "греет" : "ждёт", pw != null ? `мощность отопления ${fmt(pw, "%", 0)}` : "", demand ? "warm" : "")}
+      ${hero("🚿", "вода в бойлере", fmt(boil, "°C"), charging ? "идёт нагрев" : priority ? "приоритет ГВС" : raw(E("H", "binary_sensor/Бойлер: идёт зарядка 5")) === "off" ? "нагрев выключен" : "")}
+      ${hero("🔥", "котёл", demand ? (charging || priority ? "запрос ГВС" : "запрос тепла") : request === "off" ? "нет запроса" : "нет данных", [priority ? "приоритет бойлера" : "", pw != null ? `отопление комнат ${fmt(pw, "%", 0)}` : ""].filter(Boolean).join(" · "), demand ? "warm" : "")}
       ${B.rub_day ? hero("💰", "расходы сегодня", fmt(num(B.rub_day, 0), "₽", 0), `за месяц ${fmt(num(B.rub_month, 0), "₽", 0)}`) : ""}
       ${hero(probs.length ? "⚠️" : "✅", probs.length ? "требует внимания" : "всё в порядке", probs.length ? probs.length + " " + (probs.length === 1 ? "проблема" : "проблемы") : "норма", probs.slice(0, 2).map(esc).join(", "), probs.length ? "bad" : "good")}
     </div>`;
@@ -2441,11 +2564,11 @@ function overview() {
       const air = num(E("H", `sensor/${z.code} ${z.def}: температура воздуха`)), fl = num(E("H", `sensor/${z.code} ${z.def}: температура пола`));
       const sp = a.temperature ?? a.target_temp_low, heat = on(E("H", Object.keys(M.H || {}).find(k => k.startsWith(`binary_sensor/${z.code} `) && /реально греет/.test(k))));
       const pwr = num(E("H", Object.keys(M.H || {}).find(k => k.startsWith(`sensor/${z.code} `) && /мощность нагрева/.test(k))), 0);
-      const off = raw(cl) === "off", cur = air ?? fl;
+      const off = raw(cl) === "off", cur = Number.isFinite(a.current_temperature) ? a.current_temperature : air ?? fl;
       const diff = cur != null && sp != null ? cur - sp : null;
       return `<div class="zcard ${heat ? "heat" : ""} ${off ? "off" : ""}"><div class="zhead"><b>${esc(z.name)}</b>${heat ? `<span class="zflame" title="греется">🔥</span>` : ""}</div>
         <div class="ztemp">${fmt(cur, "°", 1)}<span class="${diff == null ? "" : diff < -0.5 ? "cold" : diff > 0.5 ? "hot" : "okc"}">${sp != null ? " / " + fmt(+sp, "°", 1) : ""}</span></div>
-        <div class="zsub">${air != null && fl != null ? `пол ${fmt(fl, "°", 1)}` : air == null && fl != null ? "по полу" : air == null ? "нет датчика" : ""}${pwr != null ? ` · ${fmt(pwr, "%", 0)}` : ""}${off ? " · выключена" : ""}</div>
+        <div class="zsub">${air != null && fl != null ? `пол ${fmt(fl, "°", 1)}` : air == null && fl != null ? "по полу" : cur == null ? "нет показаний" : ""}${pwr != null ? ` · ${fmt(pwr, "%", 0)}` : ""}${off ? " · выключена" : ""}</div>
         <div class="zbar"><i style="width:${Math.max(0, Math.min(100, pwr || 0))}%"></i></div></div>`; }).join("")}</div></div>`;
     // --- котельная
     const pumps = [["binary_sensor/Насос: тёплый пол 1", "насос пола"], ["binary_sensor/Насос: бойлер 2", "насос бойлера"], ["binary_sensor/Насос: рециркуляция ГВС 3", "рециркуляция"], ["binary_sensor/Бойлер: приоритет активен 4", "приоритет бойлера"]];
@@ -3110,6 +3233,8 @@ let FL = {};
 function flReset(dev, from) { FL = {dev: dev || "", how: "", st: "", kind: "", busy: false, done: false, port: "", ports: null, salt: "", from: from || ""}; }
 flReset();
 const FDEV = {
+  w2:{k:"os",t:"Tanix W2",d:"S905W2 · USB и установка на eMMC",ic:"🖥️"},
+  opi3lts:{k:"os",t:"Orange Pi 3 LTS",d:"Allwinner H6 · microSD",ic:"🖥️"},
   vent: {k: "esphome", role: "ventilation", t: "Контроллер вентиляции", d: "ESP32-S3 N16R8 · два USB-C", ic: "🌀"},
   classic: {k: "rp", t: "Контроллер отопления", d: "плата RP2040 «один контроллер»: датчики, насосы, котёл", ic: "🔥"},
   esp: {k: "esphome", role: "heating", t: "Связь с Home Assistant", d: "плата ESP32 котельной — общая для обеих систем", ic: "📡"},
@@ -3120,7 +3245,7 @@ const FDEV = {
   thermo: {k: "s3", t: "Термостат комнаты", d: "экран 4 дюйма в комнате (ESP32-S3)", ic: "🎛️"},
   wfilter: {k: "esphome", role: "water-filter", t: "Обезжелезивание", d: "плата ESP32 у клапана без соли", ic: "💧"},
   wsoft: {k: "esphome", role: "water-softener", t: "Умягчитель", d: "плата ESP32 у клапана с солью", ic: "🧂"}};
-const FGROUPS = [["Отопление: один контроллер", ["classic", "esp"]], ["Отопление: модули на шине", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]], ["Вентиляция", ["vent"]]];
+const FGROUPS = [["Отопление: один контроллер", ["classic", "esp"]], ["Отопление: модули на шине", ["logic", "temps", "ot", "esp", "screen", "thermo"]], ["Водоочистка", ["wfilter", "wsoft"]], ["Вентиляция", ["vent"]], ["Сенсорные экраны · Мой дом OS", ["w2", "opi3lts"]]];
 const FHOW = {ha: ["🏠", "К компьютеру с Home Assistant", "мини-ПК или Raspberry Pi, где работает HA. Подходит любой браузер, даже телефон"],
   browser: ["💻", "К этому компьютеру", "прошьёт браузер Chrome, Edge, Opera или Яндекс"]};
 function flRole() { const d = FDEV[FL.dev] || {}; return d.role === "water-softener" && FL.salt === "one" ? "water-filter" : d.role; }
@@ -3169,6 +3294,7 @@ function flDone() {
     <button type="button" class="secondary" data-flexit>${S.ha?.entry ? "Закончить" : "К настройке системы"}</button></div>`;
 }
 function flPage() {
+  if (FDEV[FL.dev]?.k==="os") return MoyScreens.flash(FL.dev);
   const d = FDEV[FL.dev];
   if (!d) {   // 1. какая плата
     return `<div class="wzhead"><h2>Какую плату прошиваем?</h2><div class="hint">Подойдёт новая плата, заменённая или та, что сейчас на старой прошивке. Остальные устройства и настройки не меняются.</div></div>
@@ -3217,7 +3343,10 @@ function flPage() {
       }
       const current = FL.ventilation;
       const choice = (key, title, opts) => `<label class="field"><span>${title}</span><select data-vent-field="${key}">${opts.map(([v,t]) => `<option value="${v}" ${current[key] === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
-      h += `<div class="crow"><b>Вытяжной вентилятор · одно реле</b><div class="hint">Рекуператор и вытяжка с тепловым насосом пока недоступны.</div></div>`;
+      h += `<div class="crow"><b>Вытяжной вентилятор · одно реле</b><div class="hint">Реле управляет только вытяжкой. Нагреватель и приводы рекуператора остаются под управлением штатной автоматики.</div></div>`;
+      h += choice("vent_rtu", "Передача запроса в отопление · RS-485", [["0","Без RS-485"],["214","Адрес 214"],["215","Адрес 215"],["216","Адрес 216"]]);
+      h += choice("vent_contact", "Источник запроса воды", [["false","Датчики и сигналы HA"],["true","Два сухих контакта установки"]]);
+      h += `<div class="hint">Для RTU нужен изолированный адаптер на GPIO17/18 и свободный адрес. Укажите его также в отоплении. Для контактного режима нужны изолированные выходы установки «запрос» на GPIO8 и «исправно» на GPIO9. Входы без внешнего напряжения.</div>`;
       h += choice("vent_pin", "Выход реле (по умолчанию GPIO4)", [4,5,6,7,15,16].map(n => ["GPIO"+n,"GPIO"+n]));
       h += choice("vent_inverted", "Активный уровень реле", [["false","Высокий"],["true","Низкий"]]);
       h += `<div class="crow"><b>Источники Home Assistant</b><div class="hint">Можно выбрать любую сущность HA. Ищите по названию или entity_id; для влажности нужны проценты, для температур — °C, для скорости — м/с, для расхода — м³/ч.</div></div>`;
@@ -3350,11 +3479,42 @@ function flWizard() {
 }
 
 // ---------- мастер ----------
+function secHydraulics(){
+  return '<div id="hydraulic-setup"></div>';
+}
+function hydraulicSetup(){
+  const slot=$("#hydraulic-setup");
+  if(!slot)return;
+  const setup=!S.ha.entry||rewiz;
+  const state=S.ha.info?.hydraulics||{revision:"initial",status:"empty"};
+  const opts=setup?draft.options:S.ha.options;
+  const inactive=new Set((opts.inactive_zones||[]).map(String));
+  const names=Object.fromEntries(ZONE_DEF.map(([,name],i)=>[i+1,opts.zone_names?.[i+1]||name]));
+  const zones=Object.keys(names).filter(k=>!inactive.has(k)).map(Number);
+  const ot=opts.system==="modular"&&!!opts.modules?.ot?.on;
+  const call=msg=>api("api/hydraulics",msg);
+  if(!setup&&!state.connected){
+    slot.textContent="Откройте мастер подключения контроллера или обновите компонент «Бойлерная».";
+    return;
+  }
+  const changed=setup&&state.plan&&(S.ha.data?.heating_device!==draft.devices.heating_device||
+    String(zones)!==String(state.zones)||ot!==state.ot);
+  const context=JSON.stringify([draft.devices.heating_device,zones,ot]);
+  if(setup&&draft.project?.context!==context)draft.project=null;
+  slot.editor=HydraulicWizard.mount(slot,{
+    state:{...(changed?{status:"stale",revision:state.revision}:state),zones,ot,fuel:opts.boiler_fuel},names,setup,staged:setup?draft.project:null,
+    call:msg=>call(setup?{...msg,setup:{system:opts.system,modules:opts.modules,inactive_zones:[...inactive]}}:msg),
+    onSaved:result=>{
+      if(setup)draft.project=result?{...result,context}:null;
+      else{S.ha.info.hydraulics=result;toast(result.plan?"Проект сохранён":"Проект удалён");}
+    }
+  });
+}
 function skipStep(i) {
-  if (i === 2 || i === 4 || i === 5) return !draft.devices.heating_device;   // зоны, энергия, погода - только с отоплением
+  if (i === 2 || i === 3 || i === 5 || i === 6) return !draft.devices.heating_device;   // зоны, контуры, энергия, погода - только с отоплением
   return false;
 }
-const STEPS = [["Что есть в доме", secHave], ["Поиск плат", secLink], ["Зоны", secZones], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
+const STEPS = [["Что есть в доме", secHave], ["Поиск плат", secLink], ["Зоны", secZones], ["Контуры", secHydraulics], ["Уведомления", secNotify], ["Энергия", secEnergy], ["Погода", secWeather], ["Алиса", secExtras], ["Панели", secDashboards]];
 function wizard() {
   if (WZ.mode === "flash") return flWizard();
   const s = STEPS[step];
@@ -3367,7 +3527,9 @@ function wizard() {
 async function saveAll(withDash) {
   if (busy) return; busy = true; render();
   try {
-    await api("api/settings", {devices: draft.devices, options: draft.options, hide_old: draft.hide_old, ...(draft.use && schemeOf() ? {water_scheme: schemeOf()} : {})});
+    const project=withDash&&draft.devices.heating_device&&draft.project;
+    await api("api/settings", {devices: draft.devices, options: draft.options,
+      ...(project?{hydraulic_change:{revision:project.revision,plan:project.plan}}:{}), hide_old: draft.hide_old, ...(draft.use && schemeOf() ? {water_scheme: schemeOf()} : {})});
     rewiz = false; WZ.mode = ""; flReset();
     if (withDash) await api("api/dashboards", {action: "apply", names: null, hide_old: draft.hide_old});
     toast(withDash ? "Готово: настройки применены, панели созданы" : "Сохранено");
@@ -3941,6 +4103,7 @@ function secConnect() {
 
 // Service tiles share the add-on pages and their validation, save and live-control handlers.
 const serviceSections={
+  hydraulics:["Контуры","Проект котельной","#e0834f","M4 5H20V11H4ZM12 11V15M4 20V15H20V20M12 15V20"],
   ctrlH:["Отопление","Контроллер и выходы","#ec8350","M13 2C14 9 6 8 6 15a6 6 0 1 0 12 0c0-3-1-5-2-6l-2 2c1-3 1-6-1-9Z"],
   ctrlW:["Водоочистка","Фильтры и клапаны","#529cea","M12 2Q5 11 5 15a7 7 0 1 0 14 0Q19 11 12 2ZM9 15q0 3 3 3"],
   ctrlV:["Вентиляция","Датчики и режимы","#39ab99","M3 8h11a3 3 0 1 0-3-3M2 12h17a2.5 2.5 0 1 0-2-4M5 16h9a3 3 0 1 1-3 3"],
@@ -3991,18 +4154,18 @@ function render() {
   else if (!onlyHome && ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
     if (!ha.entry || rewiz) h += wizard();
     else {
-      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["connect","Подписка"], ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
+      const T = [["overview","Обзор"], ...(hasH() ? [["zones","Зоны"],["hydraulics","Контуры"]] : []), ["notify","Уведомления"], ...(hasH() ? [["weather","Погода"]] : []), ["extras", "Алиса"], ...(hasH() ? [["energy","Энергия"]] : []), ...(hasH() ? [["ctrlH","Настройки отопления"]] : []), ...(hasW() ? [["ctrlW","Настройки водоочистки"]] : []), ...(hasV() ? [["ctrlV","Настройки вентиляции"]] : []), ["connect","Подписка"], ["upd","Обновления"], ["dash","Панели"], ["devices","Устройства"]];
       if (S.app?.channel === "developer") T.push(["tpp06Entities", "Настройки TPP06"]);
       if(serviceView && tab!=="service" && !T.some(t=>t[0]===tab))tab="service";
       if(serviceView && tab==="service")h+=serviceTiles(T);
       else {
       if (!T.some(t => t[0] === tab)) tab = "overview";
       if(serviceView)h+='<button hidden data-service-back data-tab="service"></button>';
-      const body = {overview, zones: secZones, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, connect: secConnect, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
+      const body = {overview, zones: secZones, hydraulics: secHydraulics, notify: secNotify, energy: secEnergy, weather: secWeather, extras: secExtras, connect: secConnect, dash: secDashboards, devices: secDevicesTab, ctrlH: secCtrlH, ctrlW: secCtrlW, ctrlV: secCtrlV, upd: secUpdates, tpp06Entities: secTpp06Entities}[tab];
       h += `<div class="chips"><span class="chip"><span class="dot ${ha.entry.state === "loaded" ? "ok" : "bad"}"></span>Компонент ${esc(f.installed)}: ${ha.entry.state === "loaded" ? "работает" : esc(ha.entry.state)}</span></div>`;
       if(!serviceView && !updatesView)h += dashBanner();
       h += `<div class="tabs">${T.map(([k, t]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}" ${componentBatchActive || switchingChannel ? "disabled" : ""}>${t}</button>`).join("")}</div>`;
-      const noSave = ["ctrlH", "ctrlW", "ctrlV", "connect", "upd", "dash", "devices", "tpp06Entities"].includes(tab);
+      const noSave = ["hydraulics", "ctrlH", "ctrlW", "ctrlV", "connect", "upd", "dash", "devices", "tpp06Entities"].includes(tab);
       h += tab === "overview" ? overview() : `<div class="card"><div id="sec">${body()}</div>${noSave ? "" : `<div class="footer"><span></span><div class="row">${tab === "dash" ? `<button id="dash">Пересобрать панели</button>` : `<button id="save">Сохранить</button>`}</div></div>`}</div>`;
       }
     }
@@ -4020,6 +4183,8 @@ function render() {
     if (expanded.has(el.dataset.notes)) el.open = expanded.get(el.dataset.notes);
   });
   bindInputs(app);
+  MoyScreens.bind(app);
+  hydraulicSetup();
   const panelAccess = app.querySelector("[data-tpp06-access]");
   if (panelAccess) {
     const id = panelAccess.dataset.tpp06Access;
@@ -4249,7 +4414,7 @@ function render() {
       setTimeout(refresh, 20000);
     } catch (e) { toast(e.message, true); button.disabled = false; }
   });
-  on("back", () => { step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
+  on("back", () => { if($("#hydraulic-setup")?.editor?.back())return; step = Math.max(0, step - 1); while (step > 0 && skipStep(step)) step--; render(); window.scrollTo(0, 0); });
   on("next", () => {
     if (step === 0) { const u = draft.use || {}; if (!rolesAll().some(([k]) => u[k])) return toast("Нажмите хотя бы на одно устройство", true); }
     if (step === 1) { const panel = draft.use?.tpp06_device && draft.devices.tpp06_device;
@@ -4257,7 +4422,8 @@ function render() {
         return toast("Проверьте разрешение TPP06 или выберите «Продолжить без управления»", true);
       const miss = rolesAll().filter(([k]) => draft.use?.[k] && !draft.devices[slot(k)]);
       if (miss.length && !confirm(`Не нашлась плата: ${miss.map(m => m[2]).join(", ")}. Продолжить без неё? Когда она появится в сети, запустите мастер ещё раз.`)) return; }
-    if (step === 4 && energyBad()) return toast(energyBad(), true);
+    if ($("#hydraulic-setup")?.editor?.editing()) return toast("Примите схему или отмените её редактирование", true);
+    if (step === 5 && energyBad()) return toast(energyBad(), true);
     step++; while (skipStep(step)) step++; render(); window.scrollTo(0, 0); });
   on("finish", () => saveAll(true));
   on("cancelwiz", () => { rewiz = false; WZ.mode = ""; flReset(); draft = null; initDraft(); tab = "devices"; render(); });
@@ -4313,7 +4479,7 @@ setInterval(async () => {
     if (!LOADED_VER) LOADED_VER = v;
     else if (v !== LOADED_VER && !document.querySelector(".modal") && !busy) location.reload(); } catch (e) {}
 }, 60000);
-setInterval(() => { if (!busy && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state?light=1").then(s => { s.plan = S.plan; S = s; render(); }).catch(() => {}); }, 30000);
+setInterval(() => { if (!busy && !rewiz && tab === "overview" && S?.ha?.entry && !document.hidden) api("api/state?light=1").then(s => { s.plan = S.plan; S = s; render(); }).catch(() => {}); }, 30000);
 // вкладка «Обновления»: ход обновления виден сразу, без выхода из приложения
 let UPD_T = 0;
 const updRunning = () => (S?.ha?.updates || []).some(e => S.ha.states[e]?.attr?.in_progress);

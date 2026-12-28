@@ -12,7 +12,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
     CONF_ALICE_VOICE, CONF_FORECAST, CONF_LOCK_MINUTES, CONF_NOTIFY_ALERTS, CONF_NOTIFY_FAULTS,
-    CONF_NOTIFY_LOAD, CONF_NOTIFY_WATER,
+    CONF_NOTIFY_LOAD, CONF_NOTIFY_PHONES, CONF_NOTIFY_WATER,
 )
 from .hub import Hub
 from .settings_base import OptionEntity
@@ -83,6 +83,8 @@ class LockSwitch(SwitchEntity, RestoreEntity):
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
+    from .screens import attach
+    attach(entry, "switch", add)
     hub: Hub = entry.runtime_data
     ents = [LockSwitch(hub)]
     if hub.has_heating:
@@ -93,12 +95,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
                          icon="mdi:alarm-light-outline"),
             OptionSwitch(hub, CONF_NOTIFY_LOAD, "notify_load", "Уведомление: пора увеличить мощность котла",
                          icon="mdi:fire-alert"),
+            OptionSwitch(hub, "forecast_auto", "forecast_auto", "Прогноз погоды: горизонт по комнатам",
+                         icon="mdi:home-clock-outline"),
             OptionSwitch(hub, CONF_FORECAST, "forecast_enabled", "Прогноз погоды: передача в контроллер",
                          icon="mdi:weather-partly-cloudy"),
         ]
     if hub.has_water:
         ents.append(OptionSwitch(hub, CONF_NOTIFY_WATER, "notify_water", "Уведомления: водоочистка",
                                  icon="mdi:water-alert"))
+    ents.append(OptionSwitch(hub, CONF_NOTIFY_PHONES, "notify_phones", "Отправлять уведомления на телефоны",
+                             icon="mdi:cellphone-message"))
     ents.append(OptionSwitch(hub, CONF_ALICE_VOICE, "alice_voice", "Озвучивать уведомления Алисой",
                              icon="mdi:account-voice"))
     add(ents)

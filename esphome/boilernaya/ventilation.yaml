@@ -16,7 +16,7 @@ esphome:
         - lambda: 'ventilation_history().setup();'
   project:
     name: "V01 nekrasovtn.boilernaya_ventilation"
-    version: 0.1.7
+    version: 0.2.0
 
 logger:
   hardware_uart: UART0
@@ -81,6 +81,27 @@ time:
 
 select:
   - platform: template
+    name: "R01 Преднагрев"
+    id: hrv_heater
+    optimistic: true
+    restore_value: true
+    options: ['Выключено', 'Без нагревателя', 'Электрический', 'Водяной с насосом и клапаном', 'Водяной с насосом', 'Водяной без насоса и клапана', 'Водяной с клапаном']
+    initial_option: "Выключено"
+  - platform: template
+    name: "R02 Интерфейс притока"
+    id: hrv_sf
+    optimistic: true
+    restore_value: true
+    options: ['Штатный', '0–10 В', 'PWM', 'Ступени', 'Modbus']
+    initial_option: "Штатный"
+  - platform: template
+    name: "R03 Интерфейс вытяжки"
+    id: hrv_ef
+    optimistic: true
+    restore_value: true
+    options: ['Штатный', '0–10 В', 'PWM', 'Ступени', 'Modbus']
+    initial_option: "Штатный"
+  - platform: template
     name: "V02 Режим вентиляции"
     id: vent_mode
     optimistic: true
@@ -138,6 +159,50 @@ globals:
   - {id: vent_humidity_latched, type: bool, initial_value: 'false', restore_value: true}
 
 number:
+  - platform: template
+    name: "R04 Цель перед ядром"
+    id: hrv_target
+    optimistic: true
+    restore_value: true
+    min_value: -15
+    max_value: 15
+    initial_value: 0
+    unit_of_measurement: "°C"
+    step: 1
+    mode: box
+  - platform: template
+    name: "R05 Порог обратки"
+    id: hrv_min_return
+    optimistic: true
+    restore_value: true
+    min_value: 5
+    max_value: 40
+    initial_value: 12
+    unit_of_measurement: "°C"
+    step: 1
+    mode: box
+  - platform: template
+    name: "R06 Задание притока"
+    id: hrv_speed_s
+    optimistic: true
+    restore_value: true
+    min_value: 0
+    max_value: 100
+    initial_value: 0
+    unit_of_measurement: "%"
+    step: 1
+    mode: box
+  - platform: template
+    name: "R07 Задание вытяжки"
+    id: hrv_speed_e
+    optimistic: true
+    restore_value: true
+    min_value: 0
+    max_value: 100
+    initial_value: 0
+    unit_of_measurement: "%"
+    step: 1
+    mode: box
   - platform: template
     name: "V03 Свободное сечение воздуховода"
     id: vent_area
@@ -249,6 +314,11 @@ number:
     optimistic: true
     mode: box
 interval:
+  - interval: 2s
+    then:
+      - lambda: |-
+          ventilation::hrv().update(millis(), std::string(id(hrv_heater).current_option()),
+                                    id(hrv_target).state, id(hrv_min_return).state);
   - interval: 60s
     then:
       - lambda: |-
@@ -290,6 +360,72 @@ binary_sensor:
 
 sensor:
   - platform: template
+    name: "R10 КПД притока"
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: 'return ventilation::hrv().metrics.supply_eff;'
+  - platform: template
+    name: "R11 КПД вытяжки"
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: 'return ventilation::hrv().metrics.exhaust_eff;'
+  - platform: template
+    name: "R12 Возвращено"
+    unit_of_measurement: "Вт"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: 'return ventilation::hrv().metrics.recovered;'
+  - platform: template
+    name: "R13 Остаточная нагрузка"
+    unit_of_measurement: "Вт"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: 'return ventilation::hrv().metrics.residual;'
+  - platform: template
+    name: "R14 Преднагрев воздуха"
+    unit_of_measurement: "Вт"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: 'return ventilation::hrv().metrics.preheat;'
+  - platform: template
+    name: "R15 Дисбаланс"
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: 'return ventilation::hrv().metrics.imbalance;'
+  - platform: template
+    name: "R16 Без рекуперации"
+    unit_of_measurement: "Вт"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: 'return ventilation::hrv().metrics.gross;'
+  - platform: template
+    name: "R17 Снято с вытяжки"
+    unit_of_measurement: "Вт"
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: 'return ventilation::hrv().metrics.exhaust_power;'
+  - platform: template
+    name: "R18 Запрос тепла"
+    force_update: true
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: 'return (float)ventilation::hrv().signal;'
+  - platform: template
+    name: "R19 Фильтр притока"
+    unit_of_measurement: "Па"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: 'auto &r = ventilation::hrv(); return r.fresh ? r.v[ventilation::Hrv::SupplyFilter] : NAN;'
+  - platform: template
+    name: "R20 Фильтр вытяжки"
+    unit_of_measurement: "Па"
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: 'auto &r = ventilation::hrv(); return r.fresh ? r.v[ventilation::Hrv::ExtractFilter] : NAN;'
+  - platform: template
     id: vent_design_flow
     name: "V12 Расход вытяжки"
     unit_of_measurement: "м³/ч"
@@ -319,3 +455,32 @@ sensor:
     lambda: |-
       return ventilation::heating_loss_w(id(vent_design_flow).state,
           id(vent_inside), id(vent_outside));
+
+# Independent diagnostic profile. Does not switch the existing exhaust relay.
+text:
+  - platform: template
+    name: "R08 Датчики установки"
+    id: hrv_input
+    mode: text
+    max_length: 150
+    optimistic: true
+    restore_value: false
+    entity_category: config
+    set_action:
+      - lambda: |-
+          auto now = id(vent_clock).now();
+          if (now.is_valid()) ventilation::hrv().read(x, now.timestamp, millis());
+
+text_sensor:
+  - platform: template
+    name: "R09 Рекуператор"
+    update_interval: 5s
+    lambda: 'return std::string(ventilation::hrv().status);'
+  - platform: template
+    name: "R21 Расчёт заданий"
+    update_interval: 10s
+    lambda: |-
+      auto sf = std::string(id(hrv_sf).current_option());
+      auto ef = std::string(id(hrv_ef).current_option());
+      return sf + " " + ventilation::fan_reference(sf, id(hrv_speed_s).state)
+        + " · " + ef + " " + ventilation::fan_reference(ef, id(hrv_speed_e).state);

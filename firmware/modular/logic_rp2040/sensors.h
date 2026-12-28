@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <BnTemperatureSample.h>
 #include "heating_bus.h"
 #include "config.h"
 
@@ -64,6 +65,11 @@ public:
 
     float getTemp(int8_t idx) const;   // NAN если idx<0 или датчик не отвечает
     bool  isSensorOk(int8_t idx) const;
+    SampleState sampleState(int8_t idx) const;
+    uint32_t outdoorSampleToken() const { return _samples[OUTDOOR_SENSOR_IDX].token(); }
+    bool isAssigned(int8_t idx) const {
+        return idx >= 0 && idx < SENSOR_COUNT && !isEmptyAddr(_addr[idx]);
+    }
 
     // ---- НОВОЕ: обнаружение и назначение ----
     // Один шаг неблокирующего поиска датчиков на шине (~15-25 мс, не
@@ -98,6 +104,9 @@ private:
         uint8_t  count = 0;           // датчиков на модуле
         uint16_t gen = 0xFFFF;        // номер прохода поиска, для которого прочитаны адреса
         bool     needRom = true;
+        bool     timed = false, probed = false;
+        uint32_t probeAt = 0, sampledAt = 0, token = 0;
+        bool     expired = false;
         bool     legacy = false;      // модуль прежней прошивки (без списка адресов)
         uint8_t  rom[TEMPS_MODULE_DEV_MAX][8];
         uint8_t  line[TEMPS_MODULE_DEV_MAX];   // линия 1-Wire датчика (новая прошивка модуля)
@@ -106,14 +115,14 @@ private:
     HeatingBus* _mb = nullptr;
     Mod     _mod[TEMPS_MODULES_MAX];
     uint8_t _modCount = 0;
+    uint8_t _romCursor = 0;
     unsigned long _lastRomCheckMs = 0;
-    bool lookup(const uint8_t* a, float& t) const;   // температура датчика по адресу (со всех модулей)
+    bool lookup(const uint8_t* a, float& t, const Mod** source = nullptr) const;   // температура датчика по адресу (со всех модулей)
     bool readModule(Mod& m);
     bool migrateLegacy(const Mod& m);                // v7.3: модуль перешёл с прошивки примера - псевдоадреса -> настоящие
     bool readRoms(Mod& m);
     void rebuildFound();
-    float _cache[SENSOR_COUNT];
-    bool  _ok[SENSOR_COUNT];
+    BnTemperatureSample _samples[SENSOR_COUNT];
     unsigned long _requestedAt = 0;
 
     // --- поиск ---

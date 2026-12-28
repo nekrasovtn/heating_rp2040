@@ -172,7 +172,7 @@ void syncGateway(unsigned long now) {
 
   if (fastDue && (!lastWasFast || (!sensorsDue && !slowDue))) {
     bool okPull = haLink.pullSetpoints(state);
-    bool okPush = haLink.pushStatus(state);
+    bool okPush = haLink.pushStatus(state, sensors);
     if (!okPull || !okPush || !haLink.isLinkHealthy())
          state.faultBits |= FAULT_BIT_ESP_COMM;
     else state.faultBits &= ~FAULT_BIT_ESP_COMM;
@@ -226,8 +226,14 @@ void syncGateway(unsigned long now) {
     case 5:
       OUT.poll(modbus, HW.espAddr(), ioBoard);
       break;
+    case 6:
+      haLink.response(state, now);
+      break;
+    case 7:
+      if (state.espSynced) haLink.pushSensorHealth(sensors, now);
+      break;
   }
-  if (++slowStep == 6) {
+  if (++slowStep == 8) {
     slowStep = 0;
     lastClimSync = millis();
   }
@@ -245,8 +251,6 @@ void loop() {
   }
   if (sensorsPending && sensors.conversionReady()) {
     sensors.readAll();
-    state.supplyTemp = sensors.getTemp(SUPPLY_SENSOR_IDX);
-    state.returnTemp  = sensors.getTemp(RETURN_SENSOR_IDX);
     sensorsPending = false;
     // НОВОЕ: один неблокирующий шаг поиска новых датчиков на шине (между
     // чтением и следующим запросом конвертации, чтобы не мешать ей).
@@ -263,6 +267,9 @@ void loop() {
   float dtSec = (now - lastControlMs) / 1000.0f;
   if (dtSec > 0) {
     sysModeCtrl.update(state, now);
+    state.supplyTemp = sensors.getTemp(SUPPLY_SENSOR_IDX);
+    state.returnTemp  = sensors.getTemp(RETURN_SENSOR_IDX);
+    state.boilerTemp = sensors.getTemp(BOILER_SENSOR_IDX);  // current sample before counting hot minutes
     sterilCtrl.update(state, now);     // v6.3: до климата и бойлера
     // v6: уличная температура, индекс солнца, теплопотери, сохранение обучения
     climate.update(state, sensors, now);

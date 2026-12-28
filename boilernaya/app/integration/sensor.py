@@ -314,7 +314,10 @@ def _heating_sensors(hub: Hub) -> list[SensorEntity]:
                                    [wf.listeners], unit=unit, device_class=dc, precision=prec, icon=icon,
                                    attrs_fn=(lambda: {"обновлено": wf.v.get("updated"),
                                                       "погода": wf.v.get("condition")}) if key == "outdoor" else
-                                   (lambda: {"через_часов": wf.v.get("hours")}) if key in ("outdoor_ahead", "delta", "wind_ahead")
+                                   (lambda: {"через_часов": wf.v.get("hours"),
+                                             "по_комнатам": wf.v.get("automatic"),
+                                             "получен": wf.v.get("received"), "выпущен": wf.v.get("issued"),
+                                             "на_момент": wf.v.get("valid_at"), "возраст_с": wf.v.get("age_sec")}) if key in ("outdoor_ahead", "delta", "wind_ahead")
                                    else None,
                                    fixed_unit=key.startswith("wind")))
     gc = s.get("gas")
@@ -415,6 +418,8 @@ def _water_sensors(hub: Hub) -> list[SensorEntity]:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
+    from .screens import attach
+    attach(entry, "sensor", add)
     hub: Hub = entry.runtime_data
     notifier = hub.services["notifier"]
     panel_notices = ValueSensor(

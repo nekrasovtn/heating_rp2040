@@ -189,10 +189,42 @@ const androidPlant=(()=>{
       };
       const controls=modeRow(l.scenario,"Сценарий","scene");
       if(controls)body+=`<div class="pl-list">${controls}</div>`;
+      const project=cfg.hydraulics;
+      if(project?.connected){
+        const g=project.graph;
+        const names=new Map((cfg.zones||[]).map(z=>[z.n,z.name]));
+        const rows=g?g.groups.map(x=>`<div class="pl-response"><b>${esc(x.title)} · ${esc(x.note)}</b><span>${x.zones.map(n=>esc(names.get(n)||"Зона "+n)).join(" · ")}</span></div>`).join("")+
+          `<div class="pl-response"><b>${esc(g.source)}</b><span>${esc([g.pump,g.dhw,g.coil&&"Калорифер · "+g.coil].filter(Boolean).join(" · "))}</span></div>`:"";
+        const edit=app.h.user?.is_admin?line('data-ui="hydraulics"',"plant",g?"Изменить проект":"Мастер настройки",project.status==="stale"?"Сверьте зоны":""):"";
+        body+=group("Проект контуров",rows||edit?`<div class="pl-list">${rows}${edit}</div>`:"");
+      }
       body+=group("Комнаты",zones.map(m=>zone(m)).join(""),heading("zones","Все зоны"));
       if(states[l.dhw])body+=group("Горячая вода",zone(["Бойлер",l.dhw,"°"],true)+modeRow(l.recMode,"Рециркуляция","cycle"),heading("boiler","Контур"));
       const balance=charts([["На улице",outdoor,"°"],["Дом теряет",loss,"кВт"],["Мощность котла",l.power,"кВт"],["Горячая вода",l.tank,"°"]]);
       body+=group("Тепловой баланс",balance,heading("climate","Климат"));
+      const diag=(cfg.zones?.length?cfg.zones:Array.from({length:7},(_,i)=>({n:i+1})))
+        .filter(z=>!z.inactive).map(z=>{
+          const n=Number(z.n)||Number(z.code?.slice(1));
+          return [z.name||"Зона "+n,lookup(H,"text_sensor/A"+n+" ")];
+        });
+      const tips=new Map([
+        ["Приток тепла","Воздух быстро нагревается выше цели. Регулятор сохраняет прежнюю оценку потребности комнаты."],
+        ["Восстановление","После пика температура снижается. При подходе к цели регулятор учитывает скорость остывания."],
+        ["Резкое охлаждение","Показания быстро падают. Отопление продолжает работать по температуре."],
+        ["Скачок показаний","Если это повторяется, проверьте, не нагревается ли сам датчик."],
+        ["Предел пола","Нагрев ограничен для защиты пола."]
+      ]);
+      const rows=items(diag.filter(m=>!states[m[1]]?.state?.includes("Зона отключена")),m=>{
+        const text=available(states[m[1]])?states[m[1]].state:"Нет данных";
+        const tip=tips.get(text.split(" · ")[1]);
+        return `<div class="pl-response"><b>${esc(m[0])}</b><span>${esc(text)}</span>${tip?`<small>${tip}</small>`:""}</div>`;
+      });
+      const vent=lookup(H,"text_sensor/A10 "),horizon=lookup(H,"sensor/A8 "),calls=lookup(H,"sensor/A9 ");
+      watch(vent);
+      const model=charts([["Горизонт дома",horizon,"ч"],["Запросы с запуска",calls,""]]);
+      const pending=horizon && !numeric(states[horizon])?`<div class="pl-response"><b>Горизонт дома</b><span>${numeric(states[calls])?"Сбор данных. Нужна оценка нагрева и остывания хотя бы одной комнаты с R² от 45%.":"Нет данных. Проверьте связь с контроллером."}</span></div>`:"";
+      body+=group("Отклик комнат",model+(pending||rows?`<div class="pl-list">${pending}${rows}</div>`:"")+
+        (available(states[vent])?`<div class="pl-response"><b>Запрос вентиляции</b><span>${esc(states[vent].state)}${states[vent].state==="Нет сигнала"?" · Проверьте связь, если подключён водяной контур.":""}</span></div>`:""),heading("climate","Подробнее"));
       headline=zones.length?`Греются зоны · ${liveCount(zones)} из ${zones.length}`:"Тепловой контур";
       shortcuts=sectionLinks([["scheme","Схема","plant"],["overview","Сводка","sensor"],["diag","Диагностика","service"]]);
       advanced=sectionLinks([...(!zones.length?[["zones","Зоны отопления","rooms"]]:[]),
@@ -241,6 +273,15 @@ const androidPlant=(()=>{
       const schedule=items([["Работа","V07"],["Пауза","V08"],["Начало","V09"],["Окончание","V10"],["Порог влажности","V19"]].map(([label,code])=>[label,lookup(V,"number/"+code+" ")]),
         m=>line('data-details="'+esc(m[1])+'"',"clock",m[0],reading(m)));
       if(schedule)body+=group("Автоматика",`<div class="pl-list">${schedule}</div>`);
+      const profile=lookup(V,"select/R01 "),health=lookup(V,"text_sensor/R09 "),refs=lookup(V,"text_sensor/R21 ");
+      [profile,health,refs].forEach(watch);
+      if(available(states[profile]) && states[profile].state!=="Выключено"){
+        const balance=charts([["КПД притока",10,"%"],["КПД вытяжки",11,"%"],["Возвращено",12,"Вт"],["Остаток",13,"Вт"],
+          ["Преднагрев",14,"Вт"],["Дисбаланс",15,"%"],["Без рекуперации",16,"Вт"],["Снято с вытяжки",17,"Вт"],["Фильтр притока",19,"Па"],["Фильтр вытяжки",20,"Па"]]
+          .map(([label,n,u])=>[label,lookup(V,"sensor/R"+n+" "),u]));
+        body+=group("Рекуперация",`<div class="pl-list"><div class="pl-response"><b>${esc(states[profile].state)}</b><span>${esc(states[health]?.state||"Нет данных")}</span></div>
+          <div class="pl-response"><b>Расчёт заданий</b><span>${esc(states[refs]?.state||"—")}</span></div></div>`+balance,heading("v_controls","Настроить"));
+      }
       headline="Вентиляция";
       shortcuts=sectionLinks([["v_overview","Почасовые графики","sensor"],["v_controls","Настройки вентиляции","tune"]]);
     }else{

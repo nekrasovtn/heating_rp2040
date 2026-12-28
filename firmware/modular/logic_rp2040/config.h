@@ -159,7 +159,7 @@ static const ZoneConfig ZONES[ZONE_COUNT] = {
 
 // Еженедельная стерилизация (защита от легионеллы)
 #define BOILER_WEEKLY_STERILIZE_INTERVAL_MS  (7UL * 24UL * 3600UL * 1000UL)
-#define BOILER_STERILIZE_HOLD_MIN            60     // сколько минут (суммарно) держать >= BOILER_STERILIZE_MIN_HOLD_C
+#define BOILER_STERILIZE_HOLD_MIN            60     // сколько минут подряд держать >= BOILER_STERILIZE_MIN_HOLD_C
 #define BOILER_STERILIZE_MIN_HOLD_C          60.0f  // температура, при которой идёт отсчёт выдержки
 #define STERIL_START_WINDOW_MIN              180    // v6.8.1: автозапуск только в течение 3 ч после заданного времени
 #define STERIL_BOOT_GRACE_MS                 600000UL // v6.8.1: и не раньше 10 мин после включения RP
@@ -432,7 +432,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #ifndef CLIMATE_TEFF_MAX_SHIFT_C
 #define CLIMATE_TEFF_MAX_SHIFT_C    10.0f
 #endif
-// v6.5: обучение доверия к прогнозу: сравниваем ожидаемое изменение с фактическим через ~3.5 ч
+// F1 берёт горизонт из HA. 210 мин оставлены только для старого ESP.
 #ifndef FC_LEARN_SAMPLE_MIN
 #define FC_LEARN_SAMPLE_MIN         30
 #endif
@@ -453,7 +453,7 @@ static const float BOILER_POWER_LEVELS_KW[3] = { 3.0f, 6.0f, 9.0f };
 #endif
 
 // v6.6: версия прошивки (передаётся в HA) и обновление по воздуху через ESP
-#define FW_VERSION_CODE 779     // isolated N4D3E16 mirror transactions
+#define FW_VERSION_CODE 785     // Air temperature transients
 // v6.7: зона без датчиков повторяет среднюю мощность зон с датчиками (иначе с термоголовками она бы не грелась никогда)
 #ifndef ZONE_NOSENSOR_FOLLOW
 #define ZONE_NOSENSOR_FOLLOW        1

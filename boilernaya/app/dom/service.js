@@ -44,7 +44,7 @@ function serviceDesk(app,frame,active){
   const desk=document.createElement("div");
   desk.className="service-desk";slot.prepend(desk);
   const items={
-    ctrlH:"Котёл и контуры",ctrlW:"Фильтры и промывка",ctrlV:"Приток и вытяжка",
+    hydraulics:"Проект котельной",ctrlH:"Котёл и контуры",ctrlW:"Фильтры и промывка",ctrlV:"Приток и вытяжка",
     tpp06Entities:"Экран и кнопки",zones:"Климат комнат",weather:"Датчики и прогноз",
     energy:"Тарифы и счётчики",notify:"Правила и события",extras:"Голосовые команды",
     connect:"Удалённый доступ",devices:"Состав оборудования"
@@ -89,11 +89,17 @@ function serviceDesk(app,frame,active){
       const tiles=tabs.map((b,i)=>{
         const id=b.dataset.tab,hint=items[id]||"Настройки";
         const name=b.querySelector("strong")?.textContent||b.textContent;
-        const art=tilePicture(({ctrlH:"heat",ctrlW:"soft",ctrlV:"vent"})[id]||id,"desk");
+        const art=tilePicture(({hydraulics:"plant",ctrlH:"heat",ctrlW:"soft",ctrlV:"vent"})[id]||id,"desk");
         return `<button data-index="${i}" data-query="${esc(name+" "+hint)}"><i>${art}</i><strong>${esc(name)}</strong><small>${hint}</small></button>`;
       });
       show(`<div class="desk-grid">${tiles.join("")}</div>`);
       desk.querySelector("input").placeholder="Найти раздел";
+    }else if(choose && section==="ctrlH"){
+      const tiles=groups.map(g=>{
+        const art=/бойлер|ГВС|вод/i.test(g.name)?"water":/энерг|счёт/i.test(g.name)?"energy":/вентил/i.test(g.name)?"vent":"heat";
+        return `<button data-group="${g.i}" data-query="${esc([g.name,...g.labels].join(" "))}"><i>${tilePicture(art,"topic"+g.i)}</i><strong>${esc(g.name)}</strong><small>${esc(g.labels.slice(0,2).join(" · "))}</small></button>`;
+      });
+      show(`<div class="desk-grid">${tiles.join("")}</div><button data-all>Все параметры и подключение</button>`);
     }else if(choose){
       show(`<div class="desk-list">${groups.map(g=>`<button data-group="${g.i}" data-query="${esc([g.name,...g.labels].join(" "))}"><span>${esc(g.name)}<small>${esc(g.labels.slice(0,3).join(" · "))}</small></span>${icon("right")}</button>`).join("")}</div>
         <button data-all>Все параметры и подключение</button>`);

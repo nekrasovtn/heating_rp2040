@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <cmath>
 #include <string>
 
@@ -98,3 +99,141 @@ inline bool mode_request(const std::string &selected, bool presence, bool activi
 }
 
 }  // namespace ventilation
+
+// Sensible power only. Air temperatures around the core exclude both heaters.
+namespace ventilation {
+struct Recovery {
+  float supply_eff = NAN, exhaust_eff = NAN, recovered = NAN, residual = NAN;
+  float preheat = NAN, imbalance = NAN, gross = NAN, exhaust_power = NAN;
+};
+inline Recovery recovery(float outdoor, float inlet, float supply, float extract,
+                         float discharge, float qs, float qe) {
+  Recovery r;
+  if (!(qs > 0 && qe > 0 && qs <= 5000 && qe <= 5000)) return r;
+  r.imbalance = 100.f*(qs-qe)/fmaxf(qs,qe);
+  constexpr float k = 0.335f; // rho * cp / 3600, W/(m³/h K)
+  const float span = extract-inlet;
+  if (fabsf(span) >= 3) {
+    r.supply_eff = 100*(supply-inlet)/span;
+    r.exhaust_eff = 100*(extract-discharge)/span;
+  }
+  r.recovered = k*qs*(supply-inlet);
+  r.exhaust_power = k*qe*(extract-discharge);
+  r.preheat = k*qs*(inlet-outdoor);
+  // Approximate unbalanced extra extract as infiltration at outdoor T.
+  r.gross = k*fmaxf(qs,qe)*(extract-outdoor);
+  r.residual = r.gross-r.recovered-r.preheat;
+  return r;
+}
+
+// Monitor and demand interface only. Interlocks, run-on and frost protection
+// belong to the local certified controller, not to an HA state or an ESP relay.
+struct Hrv {
+  enum { Outdoor, Inlet, Supply, Extract, Discharge, Qs, Qe, Return, Permit,
+         Frost, Contact, SupplyFilter, ExtractFilter, Count };
+  float v[Count]{};
+  uint32_t received = 0, stamp = 0;
+  bool water = false, fresh = false;
+  bool wired = false, healthy = false, call = false;
+  Recovery metrics;
+  uint8_t signal = 0;
+  const char *status = "Нет данных";
+
+  bool read(const std::string &x, uint32_t epoch, uint32_t now) {
+    if (x.compare(0,3,"R1,") != 0 || !epoch) return false;
+    size_t pos = 3;
+    uint32_t ts = 0;
+    float values[Count];
+    for (int i = -1; i < Count; ++i) {
+      bool neg = pos < x.size() && x[pos]=='-';
+      if (neg) ++pos;
+      size_t first = pos;
+      uint32_t n = 0;
+      while (pos < x.size() && x[pos]>='0' && x[pos]<='9') {
+        uint32_t digit = x[pos++]-'0';
+        if (n > (UINT32_MAX-digit)/10) return false;
+        n = n*10+digit;
+      }
+      if (pos == first || (i+1 == Count ? pos != x.size() : pos >= x.size() || x[pos++]!=',')) return false;
+      if (i < 0) {
+        if (neg || n <= stamp || n > epoch+3 || epoch > n+20) return false;
+        ts = n;
+      } else {
+        if (n == 999999 && !neg) { values[i] = NAN; continue; }
+        if (i == Qs || i == Qe || i >= SupplyFilter) {
+          if (neg || n > 50000) return false;
+        } else if (i >= Permit && i <= Contact) {
+          if (neg || (n != 0 && n != 10)) return false;
+        } else if (n > (neg ? 600u : 1200u)) return false;
+        values[i] = (neg ? -1.f : 1.f)*n/10;
+      }
+    }
+    for (int i=0; i<Count; ++i) v[i] = values[i];
+    stamp = ts;
+    received = now;
+    return true;
+  }
+  void update(uint32_t now, const std::string &heater, float target, float minReturn) {
+    fresh = stamp && uint32_t(now-received) < 40000;
+    if (!fresh) stamp = 0;
+    metrics = Recovery{};
+    signal = 0;
+    status = "Нет свежих данных";
+    const bool local = wired && heater.find("Водяной") == 0;
+    if ((!fresh && !local) || heater == "Выключено") {
+      water = false;
+      if (heater == "Выключено") status = "Выключено";
+      return;
+    }
+    const bool bare = heater == "Без нагревателя";
+    float inlet = bare ? v[Outdoor] : v[Inlet];
+    if (fresh) metrics = recovery(v[Outdoor], inlet, v[Supply], v[Extract], v[Discharge], v[Qs], v[Qe]);
+    if (bare) { signal = 1; status = "Только рекуперация"; water = false; return; }
+    const bool electric = heater == "Электрический";
+    if ((local && !healthy) || (fresh && (v[Frost] == 1 ||
+        (!electric && std::isfinite(v[Return]) && v[Return] <= minReturn)))) {
+      status = local && !healthy ? "Нет разрешения установки" : "Риск замерзания";
+      signal = 3;
+      water = false;
+      return;
+    }
+    if (local) {
+      water = call;
+      signal = call ? 2 : 1;
+      status = call ? "Запрос по контакту" : "Контакт · ожидание";
+      return;
+    }
+    if (v[Permit] != 1 || v[Frost] != 0 || (!electric && !std::isfinite(v[Return]))) {
+      status = "Проверьте защиты и датчики";
+      water = false;
+      return;
+    }
+    if (electric) {
+      water = false;
+      status = v[Qs] > 0 ? "Электронагрев · штатный регулятор" : "Нет подтверждения расхода";
+      signal = 1;
+      return;
+    }
+    if (std::isfinite(v[Contact])) water = v[Contact] == 1;
+    else if (std::isfinite(inlet) && std::isfinite(target) && v[Qs] > 0) {
+      if (inlet <= target-0.5f) water = true;
+      if (inlet >= target+0.5f) water = false;
+    } else {
+      water = false;
+      status = "Нет расхода или температуры";
+      return;
+    }
+    signal = water ? 2 : 1;
+    status = water ? "Запрос тепла" : "Ожидание";
+  }
+};
+inline Hrv &hrv() { static Hrv v; return v; }
+
+// Display only. Percentages are setpoints, never measurements of flow.
+inline std::string fan_reference(const std::string &mode, float pct) {
+  if (!(pct >= 0 && pct <= 100)) return "—";
+  if (mode == "Ступени") return std::to_string(pct == 0 ? 0 : pct <= 33 ? 1 : pct <= 66 ? 2 : 3);
+  if (mode == "0–10 В") return std::to_string(int(pct)/10) + "," + std::to_string(int(pct)%10) + " В";
+  return std::to_string(int(pct)) + "%";
+}
+} // namespace ventilation

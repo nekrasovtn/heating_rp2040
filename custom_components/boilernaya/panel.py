@@ -22,7 +22,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, ZONES
+from .const import DOMAIN, TEMPERATURE_SLOTS, ZONES
 from .hub import device_entity_map, find_device_with
 
 _LOGGER = logging.getLogger(__name__)
@@ -140,6 +140,7 @@ async def ws_ui(hass: HomeAssistant, connection, msg) -> None:
     if hub is None:
         connection.send_error(msg["id"], "not_ready", "Бойлерная не настроена")
         return
+    from .hydraulics import snapshot
     opts = hub.opts
     inactive = {str(z) for z in (opts.get("inactive_zones") or [])}
     names = opts.get("zone_names") or {}
@@ -147,7 +148,8 @@ async def ws_ui(hass: HomeAssistant, connection, msg) -> None:
               "inactive": str(i + 1) in inactive} for i, (code, base) in enumerate(ZONES)]
     connection.send_result(msg["id"], {
         "maps": {"V": device_entity_map(hass, ventilation_device(hass, entry)), "H": hub.heat, "W": hub.water, "S": hub.soft, "B": _own_map(hass, entry)},
-        "zones": zones, "ui": await load_ui(hass), "admin": connection.user.is_admin,
+        "hydraulics": snapshot(entry.data.get("heating_device"), opts),
+        "zones": zones, "temperatureSlots": TEMPERATURE_SLOTS, "ui": await load_ui(hass), "admin": connection.user.is_admin,
         "forecast_hours": opts.get("forecast_hours") or 3,
         "weather": opts.get("weather_entity"),
     })

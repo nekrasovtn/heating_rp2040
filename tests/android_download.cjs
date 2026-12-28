@@ -27,7 +27,7 @@ const http = require("node:http");
         res.end(fs.readFileSync(path.join(root,file)));
       };
       if (!url) return send("static/index.html","text/html; charset=utf-8");
-      if (url === "static/appearance.js") return send(url,"text/javascript");
+      if (url === "static/appearance.js" || url === "static/hydraulics.js") return send(url,"text/javascript");
       if (url === "api/android/apk") {
         res.setHeader("Content-Disposition",'attachment; filename="moy-dom-'+android.version+'.apk"');
         return send("android/moy-dom.apk","application/vnd.android.package-archive");

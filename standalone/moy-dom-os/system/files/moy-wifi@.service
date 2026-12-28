@@ -1,0 +1,8 @@
+[Unit]
+Description=Moy Dom Wi-Fi for %I
+After=sys-subsystem-net-devices-%i.device
+BindsTo=sys-subsystem-net-devices-%i.device
+ConditionPathExists=/mnt/medium/moy/state/wifi.conf
+[Service]
+ExecStart=/usr/sbin/wpa_supplicant -i %I -c /mnt/medium/moy/state/wifi.conf
+Restart=on-failure

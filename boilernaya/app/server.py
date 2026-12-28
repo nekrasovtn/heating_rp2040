@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import runpy
 import shutil
 import uuid
 import zipfile
@@ -49,6 +50,9 @@ CORE_API = "http://supervisor/core/api"
 CORE_WS = "ws://supervisor/core/websocket"
 HERE = os.path.dirname(os.path.abspath(__file__))
 INTEG_SRC = os.path.join(HERE, "integration")
+# On a fresh HA installation there may be no registered integration WS commands
+# until the first entry exists. Load only the dependency-free planning module.
+_compile_hydraulics = runpy.run_path(os.path.join(INTEG_SRC, "hydraulics.py"))["compile_plan"]
 INTEG_DST = "/homeassistant/custom_components/boilernaya"
 DATA = "/data/settings.json"
 DOMAIN = "boilernaya"
@@ -354,6 +358,12 @@ async def collect() -> dict:
                     groups[name] = salt_relabel(groups[name])
             except Exception:  # noqa: BLE001
                 LOG.exception("settings groups %s", name)
+    adaptive = [{"label": label, "entity_id": maps["H"][key]} for key, label in (
+        ("switch/A11 Отопление: длинный цикл", "Объединять запросы · цикл 40 мин"),
+        ("number/A12 Вентиляция: адрес RTU", "Адрес RTU · 214–216 или 0 для Wi-Fi"),
+    ) if maps["H"].get(key)]
+    if adaptive:
+        groups.setdefault("heating", []).append({"title": "Цикл отопления и вентиляция", "items": adaptive})
     vent = build_vent_groups(maps.get("V") or {})   # у вентиляции нет шаблона Lovelace - группы строим по карте
     if vent:
         groups["vent"] = vent
@@ -382,7 +392,7 @@ async def collect() -> dict:
     want |= {s["entity_id"] for s in states if s["entity_id"].startswith("weather.") or s["entity_id"] == "sun.sun"}
     for mk in ("H", "W", "S", "V"):   # для «Обзора»: все показания контроллеров
         want |= {e for k, e in maps[mk].items() if k.split("/", 1)[0] in ("sensor", "binary_sensor", "text_sensor", "climate")}
-    ATTRS = ("friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
+    ATTRS = ("через_часов", "по_комнатам", "friendly_name", "unit_of_measurement", "min", "max", "step", "mode", "options",
              "installed_version", "latest_version", "in_progress", "update_percentage", "title", "release_summary",
              "device_class", "release_url", "temperature", "humidity", "cloud_coverage", "wind_speed",
              "wind_speed_unit", "pressure", "pressure_unit", "temperature_unit", "elevation", "attribution",
@@ -489,7 +499,8 @@ async def apply_settings(body: dict) -> dict:
     data = {k: v for k, v in devices.items() if k in FLOW_DEVICE_KEYS}
     for _ in range(10):
         try:
-            return await ha.call({"type": "boilernaya/configure", "data": data, "options": options})
+            return await ha.call({"type": "boilernaya/configure", "data": data, "options": options,
+                                  **({"hydraulic_change": body["hydraulic_change"]} if "hydraulic_change" in body else {})})
         except HAError as err:
             if err.code != "unknown_command":
                 raise
@@ -581,14 +592,16 @@ def salt_relabel(obj):
 
 def build_vent_groups(vmap: dict) -> list:
     """Настройки вентиляции для вкладки в приложении: режим, метод и параметры ESP."""
-    mode, method, params = [], [], []
+    mode, method, params, recovery = [], [], [], []
     for key, eid in vmap.items():
         dom, _, name = key.partition("/")
         label = _vent_label(name)
         if not label or not eid:
             continue
         item = {"entity_id": eid, "label": label}
-        if dom == "select" and name.startswith("V18 "):
+        if name.startswith("R") and dom in ("number", "select"):
+            recovery.append(item)
+        elif dom == "select" and name.startswith("V18 "):
             method.append(item)
         elif dom in ("select", "switch"):
             mode.append(item)
@@ -597,6 +610,8 @@ def build_vent_groups(vmap: dict) -> list:
     out = []
     if mode:
         out.append({"title": "Режим работы", "items": sorted(mode, key=lambda i: i["label"])})
+    if recovery:
+        out.append({"title": "Рекуператор · расчёт без управления реле", "items": sorted(recovery, key=lambda i: i["label"])})
     if method:
         out.append({"title": "Метод расчёта расхода", "items": sorted(method, key=lambda i: i["label"])})
     if params:
@@ -1092,7 +1107,7 @@ VENT_PROXY_KEYS = {
     "vent_speed": "ventilation_air_velocity", "vent_measured": "ventilation_measured_flow",
     "vent_humidity": "ventilation_humidity",
 }
-VENT_KEYS = ("vent_pin", "vent_inverted")
+VENT_KEYS = ("vent_pin", "vent_inverted", "vent_rtu", "vent_contact")
 PIN_KEYS = VENT_KEYS + ("rs485_tx", "rs485_rx", "runxin_pin", "key_probe1", "key_probe2", "key_probe3", "valve_model") + BRINE_KEYS
 D1_PINS = {"D0": 16, "D1": 5, "D2": 4, "D3": 0, "D4": 2, "D5": 14, "D6": 12, "D7": 13, "D8": 15, "RX": 3, "TX": 1}
 
@@ -1246,6 +1261,10 @@ def wrapper_text(role: str, ver: dict, device_name: str, friendly_name: str, boa
             f"  board: !include boilernaya/boards/{board}.yaml\n"
             f"  boilernaya: !include boilernaya/{ver[role]['file']}\n"
             + ("".join(brine_packages(pins or {})) if role == "water-softener" else "")
+            + ("  hrv_rtu: !include {file: boilernaya/ventilation-rtu.yaml, vars: {hrv_tx: GPIO17, hrv_rx: GPIO18, hrv_slave: '"
+               + pins["vent_rtu"] + "'}}\n" if role == "ventilation" and (pins or {}).get("vent_rtu") in ("214", "215", "216") else "")
+            + ("  hrv_contact: !include boilernaya/ventilation-contact.yaml\n"
+               if role == "ventilation" and (pins or {}).get("vent_contact") == "true" else "")
             + (vent_inputs(pins or {}, proxy_entities) if role == "ventilation" else ""))
 
 
@@ -1606,6 +1625,10 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         for key, value in ventilation.items():
             if key not in VENT_KEYS or not isinstance(value, str):
                 raise HAError("config", "Неизвестный параметр вентиляции")
+            if key == "vent_rtu" and value not in ("0", "214", "215", "216"):
+                raise HAError("config", "Проверьте адрес узла вентиляции")
+            if key == "vent_contact" and value not in ("true", "false"):
+                raise HAError("config", "Проверьте тип входа запроса")
             if key == "vent_pin" and value not in ("GPIO4", "GPIO5", "GPIO6", "GPIO7", "GPIO15", "GPIO16"):
                 raise HAError("config", "Выберите свободный вывод ESP32")
             if key == "vent_inverted" and value not in ("true", "false"):
@@ -1841,6 +1864,28 @@ async def api_restart(_req):
     return ok()
 
 
+@routes.post("/api/hydraulics")
+async def api_hydraulics(req):
+    if req.content_type != "application/json":
+        return fail("Ожидается JSON", 400)
+    body = await req.json()
+    if not isinstance(body, dict):
+        return fail("Ожидаются параметры проекта.", 400)
+    try:
+        if body.get("action") == "preview" and "setup" in body:
+            setup, change = body["setup"], body.get("change")
+            if not isinstance(setup, dict) or not isinstance(change, dict):
+                return fail("Проверьте параметры проекта.", 400)
+            return ok(_compile_hydraulics(change.get("plan"), setup))
+        result = await ha.call({"type": "boilernaya/hydraulics",
+                                **{k: body[k] for k in ("action", "change", "setup") if k in body}})
+    except ValueError as err:
+        return fail(str(err))
+    except HAError as err:
+        return fail("Обновите компонент «Бойлерная» в HA." if err.code == "unknown_command" else err.message)
+    return ok(result)
+
+
 @routes.post("/api/settings")
 async def api_settings(req):
     body = await req.json()
@@ -1859,6 +1904,20 @@ async def api_settings(req):
 
 
 VENT_SOURCE_OPTIONS = {
+    "hrv_outside_entity": "vent_entities",
+    "hrv_inlet_entity": "vent_entities",
+    "hrv_supply_entity": "vent_entities",
+    "hrv_extract_entity": "vent_entities",
+    "hrv_discharge_entity": "vent_entities",
+    "hrv_qs_entity": "vent_entities",
+    "hrv_qe_entity": "vent_entities",
+    "hrv_return_entity": "vent_entities",
+    "hrv_permit_entity": "vent_entities",
+    "hrv_frost_entity": "vent_entities",
+    "hrv_contact_entity": "vent_entities",
+    "hrv_filter_s_entity": "vent_entities",
+    "hrv_filter_e_entity": "vent_entities",
+
     "vent_activity_entity": "vent_entities",
     "vent_presence_entity": "vent_entities",
     "vent_inside_entity": "vent_entities",
@@ -1880,6 +1939,9 @@ def validate_vent_sources(sources: dict, candidates: dict) -> dict:
         raise ValueError("Не выбраны источники вентиляции")
     checked = {}
     for key, entity_id in sources.items():
+        if key == "hrv_share" and isinstance(entity_id, bool):
+            checked[key] = entity_id
+            continue
         candidate_type = VENT_SOURCE_OPTIONS.get(key)
         if not candidate_type or not isinstance(entity_id, str):
             raise ValueError("Неизвестный источник вентиляции")
@@ -3591,7 +3653,7 @@ async def _install_resource(url: str, prefix: str) -> None:
 
 DOM_DIR = os.path.join(HERE, "dom")
 DOM_KEY = "boilernaya_dom"
-DOM_PUBLIC = ("haws.js", "HAWS-LICENSE.md", "inter.woff2", "INTER-LICENSE.txt", "THIRD-PARTY.txt",
+DOM_PUBLIC = ("BOILERNAYA-NOTICE.txt", "haws.js", "HAWS-LICENSE.md", "inter.woff2", "INTER-LICENSE.txt", "THIRD-PARTY.txt",
               "mark.svg", "icon-192.png", "icon-512.png", "manifest.webmanifest", "connect.js",
               "worker.js", "index.html")
 
@@ -3605,6 +3667,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
     # One UI, two entry points. The phone build contains no dashboard adapter.
     with open(os.path.join(HERE, "static", "appearance.js"), "rb") as fh:
         source = [b"(() => {", fh.read()]
+    with open(os.path.join(HERE, "static", "hydraulics.js"), "rb") as fh:
+        source.append(fh.read())
     css = _dom_file("house.css")
     css += b"\n" + _dom_file("android-plant.css")
     source.append(b"const STYLE = " + json.dumps(css.decode()).encode() + b";")
@@ -3617,6 +3681,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
     source.extend([b"(() => {", views.replace(b"import.meta.url", b"location.href"),
                    _dom_file("mobile-panel.js"), b"})();"])
     source.extend(_dom_file(name) for name in ("art.js", "family.js", "equipment.js", "vacuum-maps.js", "vacuum.js", "systems.js", "devices.js", "service.js", "app.js"))
+    if android:
+        source.append(_dom_file("android-widgets.js"))
     if embedded:
         source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
         with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
@@ -3626,8 +3692,8 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
 
 
 ANDROID_APK = os.path.join(HERE, "android", "moy-dom.apk")
-ANDROID_VERSION = "0.6.26"
-ANDROID_SHA256 = "cefe8fe3be51adb0b6bdd8534cf8b67089adc6d132c4856b958420ff014f608c"
+ANDROID_VERSION = "0.6.30"
+ANDROID_SHA256 = "21e922ce6b7a1a26da29cdd6fcc74b84eb05794f9f08d5099fbc54a6e6e31b45"
 
 
 @routes.get("/api/android/apk")
@@ -3651,7 +3717,9 @@ def dom_status() -> dict:
     android = None
     if os.path.isfile(ANDROID_APK):
         android = {"version": ANDROID_VERSION, "sha256": ANDROID_SHA256}
-    return {"android": android, "installed": all(os.path.isfile(os.path.join(folder, f)) for f in (*DOM_PUBLIC, "house.js")),
+    # Older installs predate the bundled notice. Keep their live dashboard linked.
+    required = (f for f in (*DOM_PUBLIC, "house.js") if f != "BOILERNAYA-NOTICE.txt")
+    return {"android": android, "installed": all(os.path.isfile(os.path.join(folder, f)) for f in required),
             "url": "/local/boilernaya/dom/index.html", "backups": list_backups("dom")}
 
 
@@ -3846,6 +3914,25 @@ async def ha_lan_host() -> str:
     except Exception as err:  # noqa: BLE001
         LOG.debug("network/info: %s", err)
     return ""
+
+
+@routes.post("/api/screens")
+async def api_screens(req):
+    # This bridge operates with Supervisor credentials. Carry the actual Ingress actor.
+    actor = req.headers.get("X-Remote-User-Id") if req.remote == "172.30.32.2" else None
+    if not actor or req.content_type != "application/json":
+        return fail("Откройте «Бойлерную» в Home Assistant от имени администратора", 403)
+    body = await req.json()
+    if not isinstance(body, dict) or set(body) - {"action", "uid", "value", "name", "pin"}:
+        return fail("Проверьте параметры экрана")
+    try:
+        return ok(await ha.call({"type": "boilernaya/screens", "actor": actor, **body}, timeout=10))
+    except HAError as exc:
+        if exc.code in ("invalid", "unauthorized"):
+            return fail(exc.message)
+        return fail("Обновите компонент «Бойлерная» до 0.13.34 или новее и перезапустите HA", 409)
+    except (TimeoutError, ConnectionError):
+        return fail("Нет связи с Home Assistant", 503)
 
 
 @routes.get("/api/screen/netcfg")

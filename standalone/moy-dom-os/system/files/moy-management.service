@@ -1,0 +1,12 @@
+[Unit]
+Description=Moy Dom panel management
+After=network.target
+[Service]
+ExecStart=/usr/bin/python3 -I -u /opt/moy/manage.py
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full

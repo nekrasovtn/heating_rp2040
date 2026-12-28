@@ -28,7 +28,7 @@ private:
   bool _dirty = false;                       // изменился lastDay/lastResult
   uint16_t _forceBase = 0, _cancelBase = 0; bool _haveBase = false;
   unsigned long _phaseStartMs = 0, _lastTickMs = 0;
-  float _holdMin = 0;
+  uint32_t _holdStartMs = 0;
   uint16_t _attemptDay = 0xFFFF;             // в какой день уже пробовали (чтобы не зациклиться при неудаче)
   unsigned long _lastDueCheckMs = 0;
 

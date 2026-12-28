@@ -125,6 +125,7 @@ void ZoneController::begin(const ZoneConfig& cfg) {
 
 void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_t zoneIdx, float dtSec,
                             ZoneClimate& zc) {
+  _pid.groupWindow(_cfg.pidWindowSec, state.response.group);
   float air   = sensors.getTemp(_cfg.airSensorIdx);
   float floor = sensors.getTemp(_cfg.floorSensorIdx);
   state.zoneAirTemp[zoneIdx]   = air;
@@ -143,10 +144,15 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
   else                    effMode = reqMode;
   state.zoneEffectiveMode[zoneIdx] = effMode;
 
-    // v6.8: неактивная зона - клапан закрыт, в расчётах (тревоги, средние, ГВС) не участвует
-    if (state.zoneModeRequested[zoneIdx] & ZONE_INACTIVE_BIT) {
-      state.zoneFloorLimited[zoneIdx] = false;
-      state.zoneControlTemp[zoneIdx] = NAN;
+  // An unassigned slot may follow other zones. A failed floor limiter must
+  // block both PID and the physical thermostat, including in air mode.
+  const bool lostFloor = sensors.isAssigned(_cfg.floorSensorIdx) && !floorOk;
+  const bool lostAll = !floorOk && !airOk && sensors.isAssigned(_cfg.airSensorIdx);
+  state.zoneSensorBlocked[zoneIdx] = lostFloor || lostAll;
+  if ((state.zoneModeRequested[zoneIdx] & ZONE_INACTIVE_BIT) || state.zoneSensorBlocked[zoneIdx]) {
+    state.zoneFloorLimited[zoneIdx] = false;
+    state.zoneControlTemp[zoneIdx] = NAN;
+    _tRealFilt = NAN;
     state.zoneDutyRawPct[zoneIdx] = 0;
     state.zoneDutyPct[zoneIdx] = 0;
     state.zoneValveOn[zoneIdx] = false;
@@ -156,28 +162,14 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
     return;
   }
 
-    if (!state.heatingEnabled || state.floorHeatingBlocked) {
-      state.zoneFloorLimited[zoneIdx] = false;
-      state.zoneDutyPct[zoneIdx] = 0;
-    state.zoneValveOn[zoneIdx] = false;
-    _valve = false; _tFilt = NAN;
-    state.zoneNextOnSec[zoneIdx] = 65535;
-    // v6: ВАЖНО - зона не греет, но наблюдать (наклон, обучение) продолжаем,
-    // с пометкой "нагрева нет". Управляющую температуру считаем так же.
-    zc.idle(state, zoneIdx);
-    return;
-  }
-
-  float setpoint = state.zoneEffectiveSetpoint[zoneIdx];
   float controlTemp;
-  bool floorLimitHit = false;
+  const bool floorLimitHit = floorOk && floor >= _cfg.floorSafetyMax;
   switch (effMode) {
     case ZONE_MODE_AIR:
       controlTemp = air;
       break;
     case ZONE_MODE_FLOOR:
       controlTemp = floor;
-      if (!isnan(floor) && floor >= _cfg.floorSafetyMax) floorLimitHit = true;
       break;
     case ZONE_MODE_COMBO:
     default:
@@ -188,13 +180,24 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
       } else {
         controlTemp = floor;
       }
-      if (!isnan(floor) && floor >= _cfg.floorSafetyMax) floorLimitHit = true;
       break;
   }
-    state.zoneControlTemp[zoneIdx] = controlTemp;
-    // Публикуем срабатывание предела пола: applyZoneInputs (термостаты на
-    // входах платы) не должен переоткрыть закрытый по limit клапан.
-    state.zoneFloorLimited[zoneIdx] = floorLimitHit;
+  state.zoneControlTemp[zoneIdx] = controlTemp;
+
+  // При паузе в нагреве продолжаем обновлять измерение для диагностики и обучения.
+  if (!state.heatingEnabled || state.floorHeatingBlocked) {
+    state.zoneFloorLimited[zoneIdx] = false;
+    state.zoneDutyPct[zoneIdx] = 0;
+    state.zoneValveOn[zoneIdx] = false;
+    _valve = false; _tFilt = NAN;
+    state.zoneNextOnSec[zoneIdx] = 65535;
+    zc.idle(state, zoneIdx);
+    return;
+  }
+
+  float setpoint = state.zoneEffectiveSetpoint[zoneIdx];
+  // Термостат на входе платы не должен переоткрыть клапан при перегреве пола.
+  state.zoneFloorLimited[zoneIdx] = floorLimitHit;
 
   // v6: упреждение. predTemp - температура, "какой она станет через
   // lookahead минут" (по измеренной скорости роста и по обученной модели
@@ -238,7 +241,9 @@ void ZoneController::update(SystemState& state, const SensorHub& sensors, uint8_
   float duty = _pid.compute(tIn, setpoint, dtSec,
                              state.pidKp, state.pidKi, state.pidKd, state.pidMinDutyPct, co.ffPct,
                              state.climateMode >= CLIMATE_MODE_PREDICT ? CLIMATE_TAPER_BAND_C : 0.0f,
-                             DHW_COMP_MODE >= 1 && state.climateMode >= CLIMATE_MODE_PREDICT && state.dhwBlocked,
+                             (DHW_COMP_MODE >= 1 && state.climateMode >= CLIMATE_MODE_PREDICT && state.dhwBlocked) ||
+                             (state.response.transient[zoneIdx].limitI(setpoint - _tRealFilt) &&
+                              !state.response.transient[zoneIdx].solarGain(state)),
                              _tRealFilt);
   state.zoneDutyRawPct[zoneIdx] = duty;     // "на доступное время" - по нему учимся
   // v6.1: пока бойлер забирает часть времени, скважность считается от
@@ -279,18 +284,10 @@ void SystemModeController::update(SystemState& state, unsigned long nowMs) {
 
     case SYS_MODE_AWAY:
       setback = AWAY_SETBACK_C;
-      if (state.boilerMode != BOILER_MODE_STERILIZE) {
-        state.boilerMode = BOILER_MODE_ECO;
-      }
       break;
 
     case SYS_MODE_VACATION:
       setback = VACATION_SETBACK_C;
-      state.recircMode = RECIRC_MODE_OFF;
-
-      // v6.3: стерилизация теперь ведётся SterilizationController по расписанию
-      // в ЛЮБОМ режиме (раньше она была только здесь и не работала в режиме "Дом").
-      state.boilerMode = BOILER_MODE_ECO;
       break;
 
     case SYS_MODE_SUMMER:
@@ -314,9 +311,13 @@ void BoilerController::update(SystemState& state, const SensorHub& sensors, floa
   float t = sensors.getTemp(BOILER_SENSOR_IDX);
   state.boilerTemp = t;
 
-  if (isnan(t)) {
-    if (state.diagnosticsEnabled) state.faultBits |= FAULT_BIT_BOILER_SENSOR;
-    else                          state.faultBits &= ~FAULT_BIT_BOILER_SENSOR;
+  if (!isfinite(t)) {
+    if (sensors.isAssigned(BOILER_SENSOR_IDX)) state.faultBits |= FAULT_BIT_BOILER_SENSOR;
+    else state.faultBits &= ~FAULT_BIT_BOILER_SENSOR;
+    if (_heating) {
+      _lastOffMs = millis();
+      _everOff = true;
+    }
     _heating = false;
     state.boilerHeating = false;
     state.boilerPriority = false;
@@ -326,7 +327,7 @@ void BoilerController::update(SystemState& state, const SensorHub& sensors, floa
 
   float sp, hyst;
   // v6.3: идущая по расписанию/кнопке стерилизация важнее выбранного режима
-  const uint8_t effMode = state.sterilizationActive ? BOILER_MODE_STERILIZE : state.boilerMode;
+  const uint8_t effMode = state.effectiveBoilerMode();
   switch (effMode) {
     case BOILER_MODE_STERILIZE:
       sp   = BOILER_STERILIZE_TEMP_C;
@@ -493,12 +494,18 @@ void applyHeatingOutputs(SystemState& state, IoBoard& io, OtLink* ot) {
   }
   ok &= io.setOutput(CH_PUMP_RECIRC, state.pumpRecircOn);
   io.pollOutputs();
-  if (ot && (flowReady || (ok && demandReady())))
-    ok &= ot->update(ok && demandReady(), millis());
+  // A poll can invalidate a pump or the demand relay after the initial check.
+  bool heatReady = ok && demandReady() && io.outputApplied(CH_BOILER_DEMAND, true);
+  if (ot && (flowReady || heatReady)) {
+    if (!ot->update(heatReady, millis())) {
+      ok = false;
+      heatReady = false;
+    }
+  }
+  if (!heatReady && !io.outputApplied(CH_BOILER_DEMAND, false))
+    ok &= io.setOutput(CH_BOILER_DEMAND, false);
 
-  // Факт применения запроса к выходам (насос подтверждён, команда ушла) -
-  // по нему считается энергия, блокировки не должны начислять кВт·ч.
-  state.boilerDemandApplied = ok && demandReady();
+  state.boilerDemandApplied = heatReady;
 
   if (!ok || !io.isLinkHealthy()) state.faultBits |= FAULT_BIT_IO_BOARD_COMM;
   else state.faultBits &= ~FAULT_BIT_IO_BOARD_COMM;
@@ -584,7 +591,7 @@ void PumpController::update(SystemState& state, bool anyTrustedZoneOpen, unsigne
 void RecircScheduler::begin() { _cycleStartMs = millis(); }
 
 void RecircScheduler::update(SystemState& state, int currentMinuteOfDay, unsigned long nowMs) {
-  if (state.recircMode == RECIRC_MODE_OFF) {
+  if (state.systemMode == SYS_MODE_VACATION || state.recircMode == RECIRC_MODE_OFF) {
     state.pumpRecircOn = false;
     return;
   }
@@ -665,13 +672,16 @@ void BoilerDemandController::update(SystemState& state, bool anyTrustedZoneOpen,
   }
 
   if (want != _lastState) {
-    if (!_everChanged ||
+    // Do not hold a heat request after losing its path or sensor. Limit restarts.
+    if (!want || !_everChanged ||
         nowMs - _lastChangeMs >= (unsigned long)BOILER_DEMAND_MIN_CYCLE_SEC * 1000UL) {
       _lastState = want;
       _lastChangeMs = nowMs;
       _everChanged = true;
     }
   }
+  if (_lastState && !state.boilerDemandOn && state.response.starts < 65535)
+    ++state.response.starts;
   state.boilerDemandOn = _lastState;
 }
 
@@ -693,8 +703,8 @@ void Diagnostics::update(SystemState& state, unsigned long nowMs) {
   }
 
   for (uint8_t i = 0; i < ZONE_COUNT; i++) {
-    float ctrlTemp = (ZONES[i].mode == ZONE_MODE_FLOOR)
-                     ? state.zoneFloorTemp[i] : state.zoneAirTemp[i];
+    // Сравниваем ту же температуру, что и регулятор, включая смешанный режим.
+    const float ctrlTemp = state.zoneControlTemp[i];
     uint32_t bit = FAULT_BIT_ZONE_BASE << i;
 
     if (!state.zoneValveOn[i] || isnan(ctrlTemp)) {
@@ -702,7 +712,9 @@ void Diagnostics::update(SystemState& state, unsigned long nowMs) {
       if (!state.zoneValveOn[i]) state.faultBits &= ~bit;
       continue;
     }
-    if (!_zoneTrack[i].tracking) {
+    if (!_zoneTrack[i].tracking || _zoneTrack[i].mode != state.zoneEffectiveMode[i]) {
+      _zoneTrack[i].mode = state.zoneEffectiveMode[i];
+      state.faultBits &= ~bit;
       _zoneTrack[i].tracking = true;
       _zoneTrack[i].startMs  = nowMs;
       _zoneTrack[i].startTemp = ctrlTemp;

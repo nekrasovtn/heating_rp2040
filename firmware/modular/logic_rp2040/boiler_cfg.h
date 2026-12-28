@@ -69,7 +69,7 @@ private:
   BoilerSettings _s{};
   uint8_t  _result = BOIL_RES_NONE;
   uint16_t _lastSeq = 0xFFFF;
-  bool     _on = false, _prevFlame = false;
+  bool     _on = false, _prevFlame = false, _prevKnown = false;
   uint8_t  _prevValve = 2;
   float    _kw = 0, _mod = NAN;
   double   _secHeat = 0, _secDhw = 0;

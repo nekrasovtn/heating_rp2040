@@ -1,0 +1,20 @@
+[Unit]
+Description=Separate Orange Pi display seat
+PartOf=moy-opi.service
+After=moy-opi-boot.service
+ConditionPathExists=/run/moy-opi-selected
+
+[Service]
+RootDirectory=/opt/moy-opi/runtime
+MountAPIVFS=yes
+RuntimeDirectory=moy-opi-seat
+RuntimeDirectoryMode=0755
+BindPaths=/run/moy-opi-seat:/run
+ExecStart=/usr/sbin/seatd -g moy-opi -l info
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX

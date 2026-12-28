@@ -18,7 +18,11 @@ uint8_t IoBoard::readChannelRaw(uint8_t channel, bool& outOn) {
     return _modbus.readCoils(HW.v().ioAddr, channel - 1, &outOn, 1);
   uint16_t value = 0;
   const uint8_t error = _modbus.readHoldingRegisters(HW.v().ioAddr, channel, &value, 1);
-  if (!error) outOn = value == 0x0100 || value == 1;
+  if (!error) {
+    if (value != 0 && value != 1 && value != 0x0100 && value != 0x0200)
+      return 0xFF;  // unknown register encoding is not proof of OFF
+    outOn = value == 0x0100 || value == 1;
+  }
   return error;
 }
 
@@ -81,44 +85,30 @@ bool IoBoard::writeVerifiedChannel(uint8_t channel, bool on) {
   if (IO_BOARD_SUPPORTS_READBACK && !(_withoutReadback & mask)) {
     bool observed = false;
     const uint8_t error = readChannelRaw(channel, observed);
-    if (readbackUnsupported(error)) {
+    // A legacy board can explicitly reject its first read. Once a channel
+    // has answered (or faulted), never reinterpret a failure as confirmation.
+    if (!(_requireReadback & mask) && readbackUnsupported(error)) {
       _withoutReadback |= mask;
-    } else if (error != 0 || observed != on) {
-      // A write may have reached the board even if the response was lost.
-      // v7.3.6: если плата стабильно не подтверждает сверку при прошедшей записи -
-      // после 3 попыток отключаем сверку для канала, чтобы она не роняла связь.
-      if (++_readFails[channel - 1] >= 3) {
-        _withoutReadback |= mask;
-        _readFails[channel - 1] = 0;
-        ioLog("канал: сверка не подтверждается - отключена", channel, error);
+    } else {
+      _requireReadback |= mask;
+      if (error || observed != on) {
+        markFailure(mask);
+        ioLog("канал: состояние не подтверждено", channel, error);
+        return false;
       }
-      markFailure(mask);
-      return false;
     }
   }
 
   markResponse();
-  _readFails[channel - 1] = 0;
   if (on) _knownMask |= mask;
   else _knownMask &= ~mask;
   _knownValid |= mask;
   return true;
 }
 
-// v7.3.6: подтверждённая сдача выхода перед сменой карты. Верифицированная запись,
-// при отказе сверки/ответа - одна сырая доводка; false только когда шина не отвечает.
 bool IoBoard::releaseChannel(uint8_t channel) {
   if (!channel || channel > OUT_MAX_CHANNEL) return true;
-  if (writeVerifiedChannel(channel, false)) return true;
-  const bool ok = writeChannelRaw(channel, false);
-  if (ok) {
-    markResponse();
-    _knownMask &= ~(1ul << (channel - 1));
-    _knownValid |= (1ul << (channel - 1));    // состояние известно: выключен
-  } else {
-    ioLog("канал: не подтвердить выключение", channel);
-  }
-  return ok;
+  return writeVerifiedChannel(channel, false);
 }
 
 void IoBoard::pollOutputs() {
@@ -144,25 +134,14 @@ void IoBoard::pollOutputs() {
     }
     bool observed = false;
     const uint8_t error = readChannelRaw(channel, observed);
-    if (error == 0) {
-      markResponse();
-      _readFails[channel - 1] = 0;
-      if (getKnownState(channel) != observed) {
-        // A board restart or changed valve relay invalidates the previous output.
-        _knownValid &= ~mask;
-      }
-    } else if (readbackUnsupported(error)) {
+    if (!(_requireReadback & mask) && readbackUnsupported(error)) {
       markResponse();
       _withoutReadback |= mask;
       _knownValid &= ~mask;
     } else {
-      // v7.3.6: стабильно нечитаемый канал (при живых записях) - отключаем сверку
-      if (++_readFails[channel - 1] >= 3) {
-        _withoutReadback |= mask;
-        _readFails[channel - 1] = 0;
-        ioLog("канал: чтение состояния не проходит - сверка отключена", channel, error);
-      }
-      markFailure(mask);
+      _requireReadback |= mask;
+      if (error || getKnownState(channel) != observed) markFailure(mask);
+      else markResponse();
     }
     return;
   }

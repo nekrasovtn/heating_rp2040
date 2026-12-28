@@ -1,0 +1,12 @@
+{
+  "w2": {
+    "version": "0.5.0-dev.1",
+    "sha256": "6e908ffc940f09ba273c8bbdb61c4e68b8fe5f6d155a9733c01bcd450864138b",
+    "size": 502444784
+  },
+  "opi3lts": {
+    "version": "0.5.0-dev.1",
+    "sha256": "a3b3f46cea391847f90f79fec7b905cd2e836d1873011e354119c461aa4dc228",
+    "size": 495387776
+  }
+}

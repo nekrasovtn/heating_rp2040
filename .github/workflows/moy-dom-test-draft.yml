@@ -1,0 +1,94 @@
+name: Moy Dom OS - test images for the existing draft
+on:
+  push:
+    branches: [developer]
+    paths: [.github/workflows/moy-dom-test-draft.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: moy-dom-os-draft-050-dev1
+  cancel-in-progress: false
+
+jobs:
+  images:
+    if: github.repository == 'nekrasovtn/heating_rp2040' && github.actor == 'nekrasovtn'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SOURCE_REV: '489346ebe1f2a738575d2dcdaf21d7b937a99f55'
+      RELEASE_ID: '499714387'
+    steps:
+      - name: Require the original empty draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" |
+            jq -e '.draft and .prerelease and .target_commitish == env.SOURCE_REV and (.assets | length == 0)' >/dev/null
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.SOURCE_REV }}
+          persist-credentials: false
+          sparse-checkout: |
+            standalone/moy-dom-os/system
+            standalone/moy-dom-os/orangepi
+            custom_components/boilernaya
+
+      - name: Build unsigned ARM64 test media and verify both disk images
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/moy"
+          docker run --rm -i -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/moy:/job" \
+            -e RUN_UID="$(id -u)" -e RUN_GID="$(id -g)" debian:trixie-slim bash -euo pipefail -s <<'CONTAINER'
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl python3 python3-pytest python3-voluptuous \
+            openssl systemd udev squashfs-tools e2fsprogs kmod xz-utils fakeroot mtools qemu-user util-linux
+          cd /src/standalone/moy-dom-os/system
+          export HOME=/job QEMU=/usr/bin/qemu-aarch64 PYTHONDONTWRITEBYTECODE=1
+          setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups --no-new-privs bash -euo pipefail -s <<'BUILD'
+          python3 -m pytest -q -p no:cacheprovider tests
+          mkdir /job/out
+          python3 prepare.py /job/work /job/cache
+          python3 build.py all /job/work /job/out
+          python3 package.py /job/out
+          python3 tests/check_install.py /job/out/w2-install.pyz
+          python3 - <<'PY'
+          from pathlib import Path
+          from build import sha
+          from verify import inspect
+          out = Path('/job/out')
+          system = sha(out / 'system.sqfs')
+          for board in ('w2', 'opi3lts'):
+              inspect(out / (board + '.img'), board, system)
+          PY
+          cd /job/out
+          for image in w2.img opi3lts.img; do
+            xz -T4 -0 -k "$image"
+            xz -dc "$image.xz" | cmp - "$image"
+          done
+          sha256sum w2-install.pyz w2.img.xz opi3lts.img.xz > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          BUILD
+          CONTAINER
+
+      - name: Attach verified files only to the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/moy/out"
+          for file in w2-install.pyz w2.img.xz opi3lts.img.xz SHA256SUMS; do
+            test -f "$file" && test ! -L "$file" || exit 1
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" |
+              jq -e '.draft and .prerelease and .target_commitish == env.SOURCE_REV' >/dev/null
+            curl -fsS -X POST -T "$file" -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Content-Type: application/octet-stream' -o "$RUNNER_TEMP/receipt.json" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$file"
+            jq -e --arg file "$file" --arg digest "$digest" \
+              '.name == $file and .state == "uploaded" and .digest == $digest' "$RUNNER_TEMP/receipt.json" >/dev/null
+          done

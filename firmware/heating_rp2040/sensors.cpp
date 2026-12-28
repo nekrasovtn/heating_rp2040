@@ -76,8 +76,9 @@ void SensorHub::printAddr(const uint8_t* a) {
 }
 
 void SensorHub::resetSlotCache(uint8_t slot) {
-    _cache[slot] = NAN;
-    _ok[slot] = false;
+    _samples[slot] = {};
+    _stats[slot] = {};
+    _display[slot] = {};
 }
 
 // ---------------------------------------------------------------------
@@ -153,8 +154,7 @@ void SensorHub::begin() {
     _sensors.begin();
     _sensors.setWaitForConversion(false);   // неблокирующий режим - критично для RP2040 real-time цикла
     for (int i = 0; i < SENSOR_COUNT; i++) {
-        _cache[i] = NAN;
-        _ok[i] = false;
+        resetSlotCache(i);
         memcpy(_addr[i], SENSOR_ADDRESSES[i], 8);    // заводское зерно
     }
     for (int j = 0; j < SENSOR_MAX_NEW; j++) _newTemp[j] = NAN;
@@ -184,48 +184,96 @@ void SensorHub::begin() {
 void SensorHub::requestConversion() {
     _sensors.requestTemperatures();
     _requestedAt = millis();
+    _pending = true;
 }
 
 bool SensorHub::conversionReady() {
     // 12-bit разрешение DS18B20 требует ~750мс, берём с запасом
-    return millis() - _requestedAt >= 800;
+    return _pending && uint32_t(millis() - _requestedAt) >= 800;
+}
+
+// Re-read the same scratchpad once, without starting another conversion.
+// DallasTemperature reports CRC, power-up and communication errors as
+// negative sentinels. Never retry a valid high temperature.
+float SensorHub::readSensor(const uint8_t* addr, bool& retried) {
+    for (uint8_t attempt = 0; attempt < 2; ++attempt) {
+        retried = attempt != 0;
+        const float t = _sensors.getTempC(addr);
+        if (isfinite(t) && t >= -55.0f && t <= 125.0f) return t;
+    }
+    return NAN;
 }
 
 void SensorHub::readAll() {
+    if (!conversionReady()) return;
+    _pending = false;
+    const uint32_t at = _requestedAt;
     for (int i = 0; i < SENSOR_COUNT; i++) {
         // "пустой" адрес (все нули) = датчик не настроен - пропускаем молча
-        if (isEmptyAddr(_addr[i])) { _ok[i] = false; _cache[i] = NAN; continue; }
+        if (isEmptyAddr(_addr[i])) { resetSlotCache(i); continue; }
 
-        float t = _sensors.getTempC(_addr[i]);
-        if (t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f) {
-            _ok[i] = false;
-            // не затираем последнее валидное значение сразу - пусть diagnostics
-            // само решает, сколько неудачных чтений подряд считать обрывом
+        bool retried;
+        const float t = readSensor(_addr[i], retried);
+        const uint32_t now = millis();
+        auto& stats = _stats[i];
+        stats.errors = (stats.errors << 1) | retried;
+        if (stats.window < 32) ++stats.window;
+        if (_display[i].expired(now)) _display[i].value = NAN;
+        if (!isfinite(t)) {
+            if (stats.failed < UINT32_MAX) ++stats.failed;
+            if (stats.consecutive < UINT16_MAX) ++stats.consecutive;
+            _samples[i].reject();
         } else {
-            _cache[i] = t;
-            _ok[i] = true;
+            if (retried && stats.retriesOk < UINT32_MAX) ++stats.retriesOk;
+            stats.consecutive = 0;
+            _samples[i].accept(t, at, at, now);
+            if (_samples[i].state(now) == SampleState::Valid)
+                _display[i] = {t, at};
         }
     }
 
     // НОВОЕ: температуры НЕназначенных датчиков (чтобы в HA можно было
     // понять, какой из них какой - например, подержав его в руке).
     for (uint8_t j = 0; j < _newCount; j++) {
-        float t = _sensors.getTempC(_new[j]);
+        bool retried;
+        float t = readSensor(_new[j], retried);
         // 85.0 - значение регистра DS18B20 сразу после включения, до
         // первой конвертации: для списка "новых" показываем как "нет данных".
-        if (t == DEVICE_DISCONNECTED_C || t < -55.0f || t > 125.0f || t == 85.0f) _newTemp[j] = NAN;
-        else _newTemp[j] = t;
+        _newTemp[j] = t == 85.0f ? NAN : t;
     }
 }
 
 float SensorHub::getTemp(int8_t idx) const {
-    if (idx < 0 || idx >= SENSOR_COUNT) return NAN;
-    return _cache[idx];
+    return isAssigned(idx) ? _samples[idx].temperature(millis()) : NAN;
+}
+
+float SensorHub::displayTemp(int8_t idx) const {
+    if (!isAssigned(idx) || _display[idx].expired(millis())) return NAN;
+    return _display[idx].value;
+}
+
+SensorHealth SensorHub::health(int8_t idx) const {
+    switch (sampleState(idx)) {
+        case SampleState::Unassigned: return SensorHealth::Unassigned;
+        case SampleState::Waiting: return SensorHealth::Waiting;
+        case SampleState::Expired: return SensorHealth::Expired;
+        case SampleState::Invalid:
+            return isfinite(displayTemp(idx)) ? SensorHealth::Held : SensorHealth::Failed;
+        case SampleState::Recovering: return SensorHealth::Recovering;
+        case SampleState::Valid: {
+            const uint8_t n = _stats[idx].recentErrors();
+            return n >= 4 ? SensorHealth::Unstable : n ? SensorHealth::Occasional : SensorHealth::Good;
+        }
+    }
+    return SensorHealth::Failed;
+}
+
+SampleState SensorHub::sampleState(int8_t idx) const {
+    return isAssigned(idx) ? _samples[idx].state(millis()) : SampleState::Unassigned;
 }
 
 bool SensorHub::isSensorOk(int8_t idx) const {
-    if (idx < 0 || idx >= SENSOR_COUNT) return false;
-    return _ok[idx];
+    return sampleState(idx) == SampleState::Valid;
 }
 
 // ---------------------------------------------------------------------

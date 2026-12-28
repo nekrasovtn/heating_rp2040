@@ -121,3 +121,9 @@ header .row .plant-style{padding:0 12px;border-radius:22px;font-size:13px;font-w
 .pl-lead .pl-route:not(:only-child)>.icon:last-child{display:none}
 .pl-sub>[data-ui=plant-back]{position:sticky;top:3px;z-index:5;backdrop-filter:blur(var(--surface-blur));background:var(--surface);padding:10px 15px;border-radius:20px}
 @media(max-width:365px){.pl-stack .pl-routes{grid-template-columns:1fr}}
+
+.pl-response{display:grid;gap:4px;padding:13px 16px;min-width:0;line-height:1.45}
+.pl-response+.pl-response{border-top:1px solid var(--line)}
+.pl-response small{font-size:13px;border-inline-start:2px solid var(--pl);padding-inline-start:10px;margin-top:3px;color:var(--ink)}
+.pl-response b{font-size:14px;font-weight:600}
+.pl-response span{color:var(--muted);font-size:13px;overflow-wrap:anywhere}

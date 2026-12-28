@@ -56,6 +56,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub.services["notifier"] = notifier
     starts = []
     if hub.has_ventilation:
+        from .hrv import RecoveryBridge
+        hub.services["hrv"] = RecoveryBridge(hub)
+        starts.append("hrv")
         from .vent_history import VentilationHistory
         hub.services["vent_history"] = VentilationHistory(hub)
         starts.append("vent_history")
@@ -101,6 +104,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.http.register_view(AliceSkillView(hass))
         hass.data[_VIEW_KEY] = True
 
+    from .screens import Screens
+    if entry == hass.config_entries.async_entries(DOMAIN)[0]:
+        screens = Screens(hass, entry)
+        await screens.start(entry)
+        hub.services["moy_screens"] = screens
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # после обновления прошивки ESP появляются новые сущности - сразу находим их (без перезапуска)

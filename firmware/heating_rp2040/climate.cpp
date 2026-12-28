@@ -114,7 +114,10 @@ void ZoneClimate::learnTick(const SystemState& st, uint8_t z, float T, float sp,
   bool steady = fabsf(sp - T) < 0.35f && fabsf(_slope) < 0.3f &&
                 (nowMs - _lastSpChangeMs) > 3600000UL &&
                 (isnan(S) || S < 15.0f) &&
-                st.heatingEnabled && !st.floorHeatingBlocked;
+                st.heatingEnabled && !st.floorHeatingBlocked &&
+                !st.dhwBlocked && !st.boilerHeating && st.valve3wPosition == 0 &&
+                !st.zoneSensorBlocked[z] && !st.zoneFloorLimited[z] &&
+                isfinite(st.zoneDutyRawPct[z]);
   if (steady && !isnan(outdoor)) {
     uint8_t bin = binFor(outdoor);
     float duty = st.zoneDutyRawPct[z];
@@ -128,6 +131,20 @@ void ZoneClimate::learnTick(const SystemState& st, uint8_t z, float T, float sp,
 
 ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, float dtSec, unsigned long nowMs) {
   ClimateOut co;
+  st.response.weatherDelta[z] = 0;
+  const bool path = !st.zoneSensorBlocked[z] && !st.zoneFloorLimited[z] &&
+      !st.dhwBlocked && !st.boilerHeating && st.valve3wPosition == 0;
+  auto &event = st.response.transient[z];
+  const bool wasPaused = event.paused();
+  event.update(st.zoneAirTemp[z], sp, dtSec, nowMs,
+      st.climateMode == CLIMATE_MODE_FULL && st.zoneEffectiveMode[z] == ZONE_MODE_AIR &&
+      st.zoneAirSensorOk[z] && path && isfinite(T), st.climateLookaheadMin, event.solarGain(st));
+  // Do not feed an anomalous slope into the next training interval.
+  if (wasPaused && !event.paused()) { _ringN = 0; _slopeValid = false; }
+  st.response.room[z].observe(st.zoneAirTemp[z], st.outdoorTemp,
+      st.boilerDemandApplied && (!st.headsInstalled || st.zoneValveOn[z]), dtSec, nowMs,
+      st.zoneAirSensorOk[z] && path,
+      !event.paused() && (!isfinite(st.solarIdx) || st.solarIdx < 15));
   co.predTemp = T;
   if (isnan(T)) { _ringN = 0; _slopeValid = false; return co; }
 
@@ -141,7 +158,8 @@ ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, floa
   if (heatingNow) _lastHeatingMs = nowMs;
   if (isnan(_prevSp) || fabsf(sp - _prevSp) > 0.05f) { _prevSp = sp; _lastSpChangeMs = nowMs; }
 
-  _learnAccMs += (unsigned long)(dtSec * 1000.0f);
+  if (!path || event.paused()) _learnAccMs = 0;
+  else _learnAccMs += (unsigned long)(dtSec * 1000.0f);
   if (_learnAccMs >= CLIMATE_LEARN_TICK_MS) { _learnAccMs = 0; learnTick(st, z, T, sp, nowMs); }
 
   uint8_t mode = st.climateMode;
@@ -169,24 +187,37 @@ ClimateOut ZoneClimate::step(SystemState& st, uint8_t z, float T, float sp, floa
   }
   float rise = fminf(lookH * slopeUse, CLIMATE_MAX_PRED_RISE_C);
   co.predTemp = T + rise;
+  if (event.lead > 0 && !event.solarGain(st) && T > sp && T < sp+CLIMATE_TAPER_BAND_C)
+    co.predTemp = fmaxf(sp,T-event.lead);
 
   if (mode == CLIMATE_MODE_FULL && !isnan(st.outdoorTemp)) {
     float c = 0;
-    // v6.5: упреждение по прогнозу - считаем базу для "уличная сейчас + вес * ожидаемое изменение"
-    float tBase = st.outdoorTemp + st.climateTeffShift;
-    float base = baseDuty(tBase, &c);
-    if (c <= 0 && tBase != st.outdoorTemp) base = baseDuty(st.outdoorTemp, &c);   // не обучено для прогнозной температуры
+    // Оценка для фактической улицы остаётся опорой. Разная заполненность
+    // соседних диапазонов не должна превращать потепление в команду греть сильнее.
+    const float current = baseDuty(st.outdoorTemp, &c);
     if (c > 0) {
+      float base = current * c;
+      const float neutral = base;
+      const float shift = st.climateTeffShift;
+      if (shift != 0) {
+        float confidence = 0;
+        const float delta = baseDuty(st.outdoorTemp + shift, &confidence) - current;
+        if (delta * shift < 0) base += delta * fminf(c, confidence);
+      }
       // Если по прогнозу уже "перебор" - базовую подпитку плавно убираем.
       float ePred = sp - co.predTemp;
       float scale = clampf((ePred + 0.5f) / 0.6f, 0.0f, 1.0f);
-      co.ffPct = base * (st.ffWeightPct / 100.0f) * c * scale;
+      co.ffPct = base * (st.ffWeightPct / 100.0f) * scale;
+      st.response.weatherDelta[z] = (base-neutral) * (st.ffWeightPct / 100.0f) * scale;
     }
   }
   return co;
 }
 
 void ZoneClimate::idle(SystemState& st, uint8_t z) {
+  st.response.transient[z].clear();
+  _ringN = 0; _slopeValid = false; _learnAccMs = 0;
+  st.response.room[z].interrupt();
   st.zoneFfPct[z] = 0; st.zonePredTemp[z] = NAN; st.zoneSunSlope[z] = 0;
 }
 
@@ -491,20 +522,34 @@ void ClimateManager::begin(SystemState& st, unsigned long nowMs) {
 }
 
 void ClimateManager::updateOutdoor(SystemState& st, const SensorHub& sensors, unsigned long nowMs) {
-  float raw = sensors.isSensorOk(OUTDOOR_SENSOR_IDX) ? sensors.getTemp(OUTDOOR_SENSOR_IDX) : NAN;
-  float dt = _outLastMs ? (nowMs - _outLastMs) / 1000.0f : 0;
-  _outLastMs = nowMs;
-  if (!isnan(raw)) {
-    bool take = true;
-    if (_outHave && fabsf(raw - _outF) > OUTDOOR_JUMP_REJECT_C && _outOutliers < 5) { _outOutliers++; take = false; }
+  const float raw = sensors.getTemp(OUTDOOR_SENSOR_IDX);
+  const uint32_t token = sensors.outdoorSampleToken();
+  const uint32_t elapsed = uint32_t(nowMs - _outLastGoodMs);
+  if (_outHave && elapsed > OUTDOOR_SENSOR_LOST_MS) _outHave = false;
+  if (!isfinite(raw)) {
+    _outOutliers = 0;
+  } else if (!_outHave || token != _outToken) {
+    _outToken = token;
+    // Повторные вызовы регулятора не подтверждают скачок. Сравнение с
+    // последним принятым измерением не зависит от инерции фильтра.
+    bool take = !_outHave || fabsf(raw - _outAccepted) <= OUTDOOR_JUMP_REJECT_C;
+    if (!take) {
+      if (!_outOutliers || fabsf(raw - _outCandidate) > OUTDOOR_JUMP_REJECT_C) {
+        _outCandidate = raw;
+        _outOutliers = 0;
+      }
+      take = ++_outOutliers > 5;
+    }
     if (take) {
       _outOutliers = 0;
-      if (!_outHave || (nowMs - _outLastGoodMs) > OUTDOOR_SENSOR_LOST_MS) _outF = raw;
-      else _outF += (1.0f - expf(-dt / OUTDOOR_FILTER_TAU_SEC)) * (raw - _outF);
-      _outHave = true; _outLastGoodMs = nowMs;
+      _outAccepted = raw;
+      if (!_outHave) _outF = raw;
+      else _outF += (1.0f - expf(-float(elapsed) / (1000.0f * OUTDOOR_FILTER_TAU_SEC))) * (raw - _outF);
+      _outHave = true;
+      _outLastGoodMs = nowMs;
     }
   }
-  bool sensorFresh = _outHave && (nowMs - _outLastGoodMs) <= OUTDOOR_SENSOR_LOST_MS;
+  const bool sensorFresh = _outHave;
   if (sensorFresh) { st.outdoorTemp = _outF; st.outdoorSource = 1; }
   else if (!isnan(st.haOutdoorTemp)) { st.outdoorTemp = st.haOutdoorTemp; st.outdoorSource = 2; }
   else { st.outdoorTemp = NAN; st.outdoorSource = 0; }
@@ -518,6 +563,7 @@ void ClimateManager::updateStore(SystemState& st, unsigned long nowMs) {
     else if (ctr != _resetBaseline) {
       if (ctr > _resetBaseline) {
         for (uint8_t z = 0; z < ZONE_COUNT; z++) _learn[z].clear();
+        _forecastLearning.reset(st);
         Serial.println(F("[Climate] обучение сброшено по команде из HA"));
         _tablesDirty = true;
         _lastSaveMs = nowMs - CLIMATE_MIN_SAVE_GAP_MS;   // сохранить сразу
@@ -572,7 +618,7 @@ void ClimateManager::updateDhwAvail(SystemState& st, unsigned long nowMs) {
 // вода не остынет до минимума, выключат ограничение/начнётся стерилизация).
 void ClimateManager::updateDhwLimit(SystemState& st, unsigned long nowMs) {
   const unsigned long MIN = 60000UL;
-  bool active = st.dhwLimitEnabled && !st.sterilizationActive && st.boilerMode != BOILER_MODE_STERILIZE &&
+  bool active = st.dhwLimitEnabled && st.effectiveBoilerMode() != BOILER_MODE_STERILIZE &&
                 !isnan(st.boilerTemp);
 
   float worst = -99.0f, worstSlope = NAN;
@@ -614,7 +660,7 @@ void ClimateManager::updateDhwLimit(SystemState& st, unsigned long nowMs) {
 
 // v6.5: сдвиг "эффективной" уличной температуры от прогноза и ветра (только вычисление, ничего не обучает)
 float climateTeffShift(const SystemState& st) {
-  float w = st.fcWeight * clampf(st.fcTrust, 0.0f, 1.0f);
+  float w = st.fcWeight * clampf(st.fcTrust, 0.0f, 1.0f) * st.forecast.forecastWeight;
   float shift = 0;
   if (!isnan(st.haOutdoorDelta))
     shift += w * clampf(st.haOutdoorDelta, -st.fcMaxDelta, st.fcMaxDelta);
@@ -623,7 +669,7 @@ float climateTeffShift(const SystemState& st) {
     if (!isnan(st.haWindAheadMs)) wind += w * (st.haWindAheadMs - st.haWindNowMs);
     shift -= st.windCoef * clampf(wind - st.windRefMs, -CLIMATE_WIND_MAX_DEV_MS, CLIMATE_WIND_MAX_DEV_MS);
   }
-  return clampf(shift, -CLIMATE_TEFF_MAX_SHIFT_C, CLIMATE_TEFF_MAX_SHIFT_C);
+  return clampf(shift * st.forecast.liveWeight, -CLIMATE_TEFF_MAX_SHIFT_C, CLIMATE_TEFF_MAX_SHIFT_C);
 }
 
 void ClimateManager::alertStep(AlertState& a, bool cond, bool recovered, unsigned long nowMs, unsigned long onMs,
@@ -666,6 +712,11 @@ void ClimateManager::updateAlerts(SystemState& st, unsigned long nowMs) {
 
 // v6.5: ветер ("обычный" ветер), обучение доверия к прогнозу, общая мощность, итоговый сдвиг температуры
 void ClimateManager::updateForecast(SystemState& st, unsigned long nowMs) {
+  // Удержанное значение после обрыва датчика пригодно для краткого
+  // продолжения работы, но не как наблюдение для обучения.
+  bool observed = st.outdoorSource == 1 ? uint32_t(nowMs - _outLastGoodMs) < 60000U
+                                        : st.outdoorSource == 2;
+  _forecastLearning.update(st, nowMs, observed);
   // обычный ветер: медленное среднее, шаг раз в минуту
   if (!isnan(st.haWindNowMs)) {
     if (isnan(st.windRefMs)) { st.windRefMs = st.haWindNowMs; _windLastMs = nowMs; }
@@ -674,32 +725,6 @@ void ClimateManager::updateForecast(SystemState& st, unsigned long nowMs) {
       st.windRefMs += (st.haWindNowMs - st.windRefMs) * (1.0f / (CLIMATE_WIND_REF_TAU_H * 60.0f));
     }
   }
-  // обучение: раз в FC_LEARN_SAMPLE_MIN минут запоминаем (ожидаемое изменение, уличная сейчас)
-  const unsigned long SMP = FC_LEARN_SAMPLE_MIN * 60000UL, HOR = FC_LEARN_HORIZON_MIN * 60000UL;
-  if (!isnan(st.haOutdoorDelta) && !isnan(st.outdoorTemp) && (!_fcHave || nowMs - _fcLastSampleMs >= SMP)) {
-    _fcHave = true; _fcLastSampleMs = nowMs;
-    if (_fcN >= 12) { for (uint8_t i = 1; i < 12; i++) _fcS[i - 1] = _fcS[i]; _fcN = 11; }
-    _fcS[_fcN++] = { nowMs, st.haOutdoorDelta, st.outdoorTemp, false };
-  }
-  // созревшие записи: сравниваем с фактическим изменением улицы
-  if (!isnan(st.outdoorTemp)) {
-    uint8_t w = 0;
-    for (uint8_t i = 0; i < _fcN; i++) {
-      unsigned long age = nowMs - _fcS[i].ms;
-      if (age >= HOR) {
-        if (age < HOR + SMP * 2 && fabsf(_fcS[i].pred) >= FC_LEARN_MIN_PRED_C) {   // слишком старые (был перерыв) не берём
-          float actual = st.outdoorTemp - _fcS[i].out;
-          _fcSxy = _fcSxy * FC_LEARN_FORGET + _fcS[i].pred * actual;
-          _fcSxx = _fcSxx * FC_LEARN_FORGET + _fcS[i].pred * _fcS[i].pred;
-          if (st.fcLearnN < 65000) st.fcLearnN++;
-        }
-      } else _fcS[w++] = _fcS[i];
-    }
-    _fcN = w;
-  }
-  // доверие: регрессия "факт ~ прогноз" со стартовым предположением
-  float t = (_fcSxy + FC_LEARN_PRIOR_WEIGHT * FC_LEARN_PRIOR_TRUST) / (_fcSxx + FC_LEARN_PRIOR_WEIGHT);
-  st.fcTrust = clampf(t, 0.0f, 1.0f);
   // общая мощность отопления - среднее по зонам
   float d = 0; uint8_t na = 0;
   for (uint8_t z = 0; z < ZONE_COUNT; z++) {
@@ -714,8 +739,8 @@ void ClimateManager::update(SystemState& st, const SensorHub& sensors, unsigned 
   updateDhwAvail(st, nowMs);
   updateDhwLimit(st, nowMs);
   updateAlerts(st, nowMs);
-  updateForecast(st, nowMs);
   updateOutdoor(st, sensors, nowMs);
+  updateForecast(st, nowMs);
   _solar.update(st, nowMs);
   _house.update(st, nowMs);
   float prog = 0; uint8_t np = 0;

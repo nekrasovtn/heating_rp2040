@@ -1,5 +1,7 @@
 # Документация «Бойлерной»
 
+**27 декабря 2026 · отопление на проверке у владельца.** [Состояние на 39b81a7](heating-context.md) · [Журнал проверки](heating-field-test.md) · [Дальнейший план](heating-next.md) · [Настенный экран](moy-dom-screen-context.md)
+
 [Галерея](../boilernaya/README.md) · [Презентация в PDF](boilernaya.pdf) · [Руководство пользователя](../boilernaya/DOCS.md) · [Android](../android/README.md)
 
 Здесь описано, как устроены все части системы и где в коде что лежит.

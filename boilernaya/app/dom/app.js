@@ -445,6 +445,7 @@ class DomApplication extends HTMLElement {
   set model(h){
     const prev=this.h;
     this.h=h;
+    this.queueWidgets?.();
     if(this.view==="plant" && prev?.user?.id===h?.user?.id && h?.states)this.main.querySelector("dom-home-systems")?.bind(this);
     if(!prev || h?.user?.id!==prev.user?.id){
       if(prev){
@@ -507,6 +508,7 @@ class DomApplication extends HTMLElement {
           this.shared=data?.ui||{};
           this.weather=data?.weather;
           this.plantConfig=data;
+          this.queueWidgets?.();
         }
         else if(key==="entities" && Array.isArray(data?.entities)){
           this.fallback.entities=Object.fromEntries(data.entities.map(e=>[e.ei,{area_id:e.ai,device_id:e.di,platform:e.pl,hidden:e.hb,entity_category:e.ec}]));
@@ -1017,6 +1019,7 @@ class DomApplication extends HTMLElement {
         <section><h3>Тема приложения</h3><div class="display-options" role="group" aria-label="Цветовая тема">
           ${modes.map(([key,symbol,title])=>`<button data-ui="display" data-mode="${key}" aria-pressed="${mode===key}">${icon(symbol)}${title}</button>`).join("")}</div></section>
         <section class="more-extra"><div>
+          ${this.widgetGallery?'<button data-ui="widgets"><i>'+icon("home")+'</i><span>Виджеты<small>Рабочий стол Android</small></span><b>›</b></button>':""}
           <button data-ui="advanced" aria-haspopup="dialog"><i>${icon("service")}</i><span>Дополнительно<small>Жильцы, приложение и выход</small></span><b>›</b></button>
         </div></section>
       </div>`;
@@ -1567,6 +1570,7 @@ class DomApplication extends HTMLElement {
     return this.ui.anim!=="off" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
   dismiss(exit=false){
+    if(this.modal==="hydraulics" && !exit && this.hydraulicEditor?.back())return;
     if(this.modal==="compose" && this.composer?.busy)return;
     if(this.saving)return;
     if(this.quickLook && this.modal==="facts")return this.appearanceSheet();
@@ -1614,13 +1618,13 @@ class DomApplication extends HTMLElement {
   }
   showSheet(kind,title,html){
     this.stopPrinter?.();
-    const more=nativeHome && (this.view==="settings" || ["service","updates","support","mail","promo","advanced","about","logout"].includes(kind));
+    const more=nativeHome && (this.view==="settings" || ["hydraulics","service","updates","support","mail","promo","advanced","about","logout"].includes(kind));
     const nested=more && this.sheet.open && this.modal!==kind;
     this.fromAdvanced=nested && this.modal==="advanced" && ["updates","about","logout"].includes(kind);
     this.sheet.toggleAttribute("data-more",more);
     this.modal=kind;
     const up=this.fromAdvanced?btn("close","back","Назад"):"";
-    const close=btn(this.fromAdvanced || (more && kind==="service")?"exit-sheet":"close","close","Закрыть");
+    const close=btn(this.fromAdvanced || (more && ["service","hydraulics"].includes(kind))?"exit-sheet":"close","close","Закрыть");
     const content=more && !["service","updates"].includes(kind)?`<div class="more-scroll">${html}</div>`:html;
     this.sheet.innerHTML=`<section><div class="row spread">${up}<h2>${esc(title)}</h2>${close}</div>${content}</section>`;
     if(!this.sheet.open)this.sheet.showModal();
@@ -2209,6 +2213,30 @@ class DomApplication extends HTMLElement {
     }catch(e){status.textContent=e.message||"Нет связи с Connect.";}
     finally{delete slot.dataset.busy;}
   }
+  async hydraulicSheet(){
+    if(!this.h.user?.is_admin)return;
+    const user=this.h.user.id;
+    this.showSheet("hydraulics","Проект котельной",'<div data-hydraulic>Загружаем схему…</div>');
+    const slot=this.sheet.querySelector("[data-hydraulic]");
+    const active=()=>slot.isConnected&&this.sheet.open&&this.h.user?.is_admin&&this.h.user.id===user;
+    const call=msg=>{
+      if(!active())throw new Error("Сеанс закрыт");
+      return this.h.callWS({type:"boilernaya/hydraulics",...msg});
+    };
+    this.hydraulicEditor=null;
+    try{
+      const data=await this.h.callWS({type:"boilernaya/ui"});
+      if(!active())return;
+      if(!data.hydraulics?.connected)throw new Error("Проверьте подключение контроллера и версию компонента HA.");
+      this.plantConfig=data;
+      const names=Object.fromEntries(data.zones.map(z=>[z.n,z.name]));
+      this.hydraulicEditor=HydraulicWizard.mount(slot,{state:data.hydraulics,names,call,onSaved:state=>{
+        if(!active())return;
+        this.plantConfig.hydraulics=state;
+        this.refresh();
+      }});
+    }catch(err){if(active())slot.textContent=err.message||"Нет связи с компонентом «Бойлерная».";}
+  }
   async componentPage(view){
     if(!this.h.user?.is_admin)return;
     const title=view==="service"?"Сервисные настройки":"Обновление компонентов";
@@ -2573,6 +2601,8 @@ class DomApplication extends HTMLElement {
     if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
     if(nativeHome){
+      if(ui==="widgets")return this.widgetGallery?.();
+      if(ui==="pin-widget" || ui==="rear")return this.widgetAction?.(ui,button.dataset.key);
       if(ui==="advanced")return this.extraSettings();
       if(ui==="support")return this.supportSheet();
       if(ui==="kind"){
@@ -2593,12 +2623,12 @@ class DomApplication extends HTMLElement {
     if(nativeHome && ["subscribe","app-version","family","server"].includes(ui))
       return location.assign(this.phoneSettingsPath({"app-version":"updates",server:"settings"}[ui]||ui));
     if(ui==="licenses" && nativeHome){
-      const files=["THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt","ZXING-LICENSE.txt"];
+      const files=["BOILERNAYA-NOTICE.txt","THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt","ZXING-LICENSE.txt"];
       this.showSheet("about","Мой дом",`<p>Бойлерная · Android ${esc(navigator.userAgent.split("BoilernayaAndroid/").pop())}</p>
         <small>Независимый клиент для Home Assistant. Интерфейс работает в Android System WebView.</small>
         <p>Подключение · ${esc(location.origin)}</p>
-        <h3>Сторонние компоненты</h3>
-        ${["Список библиотек","Home Assistant WebSocket","Шрифт Inter","Kotlin · Apache 2.0","Kotlin · авторы","ZXing Core 3.5.3 · Apache 2.0"].map((n,i)=>
+        <h3>Лицензии и авторские права</h3>
+        ${["Бойлерная · PolyForm Noncommercial 1.0.0","Список библиотек","Home Assistant WebSocket","Шрифт Inter","Kotlin · Apache 2.0","Kotlin · авторы","ZXing Core 3.5.3 · Apache 2.0"].map((n,i)=>
           `<details><summary>${n}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere" data-license="${i}"></pre></details>`).join("")}`);
       for(const field of this.sheet.querySelectorAll("[data-license]")){
         fetch(files[field.dataset.license]).then(r=>r.text()).then(t=>field.textContent=t)
@@ -2613,6 +2643,7 @@ class DomApplication extends HTMLElement {
     if(ui==="choose" && !this.draft)return this.inspect(entity);
     if(ui==="more")return this.search(this.limit+60);
     if(ui==="dismiss-install"){this.installDismissed=true;return this.render();}
+    if(ui==="hydraulics")return this.hydraulicSheet();
     if(ui==="updates" || ui==="service")return this.componentPage(ui);
     if(ui==="install")return this.installApp();
     if(ui==="companion-settings"){

@@ -26,6 +26,9 @@ main{max-width:1320px;margin:0 auto;padding:14px 20px 60px}
 .anim-off *,.anim-off *:before,.anim-off *:after{animation:none!important;transition:none!important}
 .grid{display:grid;gap:14px}
 .g-hero{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.g-overview{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(min-width:1350px){.g-overview{grid-template-columns:repeat(6,minmax(0,1fr))}}
+.g-hero .val{overflow-wrap:anywhere}
 .g-z{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
 .g-2{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
 .g-3{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
@@ -236,17 +239,20 @@ function tileHtml(ctx, hist, o) {
   </div>`;
 }
 function zoneCardHtml(ctx, hist, z, {big = false, pend = null} = {}) {
-  const t = z.airV != null ? z.air : z.floor;
+  const byFloor = z.floorV != null && (z.airV == null || /^(по )?пол(у)?$/i.test(z.applied || z.preset || ""));
+  const t = byFloor ? z.floor : z.air;
+  const reading = Number.isFinite(z.cur) ? z.cur : byFloor ? z.floorV : z.airV;
+  const fallback = reading != null && !Number.isFinite(z.cur);
   hist.need(t); if (z.heatEid) hist.need(z.heatEid);
   const setv = pend != null ? pend : z.set, off = z.mode === "off";
   const state = off ? "off" : z.real ? "on" : "idle";
-  const diff = z.cur != null && z.set != null ? z.cur - z.set : null;
+  const diff = Number.isFinite(z.cur) && z.set != null ? z.cur - z.set : null;
   return `<div class="card zc ${state}" data-k="z${z.n}">
     <div class="zt"><b>${esc(z.name)}</b><span class="sp"></span>
       ${z.fault ? `<span class="badge bad">неисправность</span>` : ""}
       <span class="badge ${state === "on" ? "on" : ""}">${off ? "выключена" : z.real ? "греет" : "ожидание"}</span></div>
-    <div class="zm"><div class="zn"><div class="now">${fmt(z.cur, 1)}<small>°</small></div>
-      <div class="muted zd">${diff == null || off ? "&nbsp;" : Math.abs(diff) < 0.15 ? "в норме" : diff > 0 ? `+${fmt(diff, 1)}° к цели` : `${fmt(diff, 1)}° к цели`}</div></div>
+    <div class="zm"><div class="zn"><div class="now">${reading == null ? "—" : fmt(reading, 1)+"<small>°</small>"}</div>
+      <div class="muted zd">${fallback ? (byFloor ? "датчик пола" : "датчик воздуха") : diff == null || off ? "&nbsp;" : Math.abs(diff) < 0.15 ? "в норме" : diff > 0 ? `+${fmt(diff, 1)}° к цели` : `${fmt(diff, 1)}° к цели`}</div></div>
       <span class="sp"></span>
       ${off ? `<button class="btn" data-act="hvac" data-eid="${z.clim}" data-mode="heat">${ico("power")}Включить</button>` :
         `<div class="stepper"><button data-act="step" data-eid="${z.clim}" data-d="-1">${ico("minus")}</button><div class="sv ${pend != null ? "pend" : ""}">${fmt(setv, 1)}°</div><button data-act="step" data-eid="${z.clim}" data-d="1">${ico("plus")}</button></div>`}
@@ -254,7 +260,7 @@ function zoneCardHtml(ctx, hist, z, {big = false, pend = null} = {}) {
     <div class="chartable" data-chart="${t || ""}" data-color="heat" data-title="${esc(z.name)}" data-ref="${z.set ?? ""}" data-spans="${z.heatEid || ""}">
       ${spark(hist.series(t, ctx.hass), {h: big ? 100 : 42, color: "heat", ref: z.set, spans: z.heatEid ? hist.onSpans(z.heatEid, ctx.hass) : null})}</div>
     <div class="bar"><i style="width:${clamp(z.pow || 0, 0, 100)}%"></i></div>
-    <div class="zfoot">${z.airV != null ? `<span>воздух ${fmt(z.airV, 1)}°</span>` : ""}${z.floorV != null ? `<span>пол ${fmt(z.floorV, 1)}°</span>` : ""}
+    <div class="zfoot">${z.airV != null ? `<span>воздух ${fmt(z.airV, 1)}°${z.airHeld ? " (последнее)" : ""}</span>` : ""}${z.floorV != null ? `<span>пол ${fmt(z.floorV, 1)}°${z.floorHeld ? " (последнее)" : ""}</span>` : ""}
       <span>мощность ${fmt(z.pow, 0)} %</span>${z.preset ? `<span>по: ${esc(z.preset.toLowerCase())}</span>` : ""}</div>
     ${big ? `<div class="zt" style="margin-top:4px"><div class="pills">${z.presets.map(p => `<button class="pill ${p === z.preset ? "on" : ""}" data-act="preset" data-eid="${z.clim}" data-v="${esc(p)}">${esc(p)}</button>`).join("")}</div><span class="sp"></span>
       <label class="tg" title="Вкл/выкл"><input type="checkbox" data-act="hvacT" data-eid="${z.clim}" ${off ? "" : "checked"}><i></i></label></div>` : ""}

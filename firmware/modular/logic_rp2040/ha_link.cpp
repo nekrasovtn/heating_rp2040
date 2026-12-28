@@ -310,19 +310,11 @@ bool HaLink::pullClimate2(SystemState& state) {
   uint16_t buf[REG_CSET2_COUNT];
   uint8_t err = _modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET2_BASE, buf, REG_CSET2_COUNT);
   if (err != 0) return false;
-  state.haClim2RxMs = millis();             // v6.7: свежесть прогноза/ветра
   uint16_t valid = 0;
   uint8_t e2 = _modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET_VALID, &valid, 1);
   if (e2 != 0 || valid == 0) return true;     // настройки применяем только после подтверждения эха
   uint16_t v = buf[0];
   if (v <= 1) state.dhwLimitEnabled = (v != 0);
-  // v6.5: прогноз погоды из HA - отдельной транзакцией (старый ESP ответит ошибкой -> прогноза нет)
-  uint16_t fc = 0x7FFF;
-  if (_modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET2_HA_FORECAST, &fc, 1) == 0 && fc != 0x7FFF &&
-      (int16_t)fc > -200 && (int16_t)fc < 200)
-    state.haOutdoorDelta = (int16_t)fc / 10.0f;
-  else
-    state.haOutdoorDelta = NAN;
   // v6.5: настройки из HA (диапазоны проверяем, мусор игнорируем)
   uint16_t c4[REG_CSET4_COUNT];
   if (_modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET4_BASE, c4, REG_CSET4_COUNT) == 0) {
@@ -333,14 +325,27 @@ bool HaLink::pullClimate2(SystemState& state) {
     if (c4[4] >= 5 && c4[4] <= 100)  state.alHouseColdC  = c4[4] / 10.0f;
     if (c4[5] >= 10 && c4[5] <= 1440) state.alHouseMin   = c4[5];
   }
-  // v6.5: ветер (старый ESP ответит ошибкой -> ветра нет)
-  uint16_t c5[REG_CSET5_COUNT];
-  if (_modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET5_BASE, c5, REG_CSET5_COUNT) == 0) {
-    int16_t wn = (int16_t)c5[0], wa = (int16_t)c5[1];
-    state.haWindNowMs   = (c5[0] != 0x7FFF && wn >= 0 && wn <= 600) ? wn / 10.0f : NAN;
-    state.haWindAheadMs = (c5[1] != 0x7FFF && wa >= 0 && wa <= 600) ? wa / 10.0f : NAN;
-    if (c5[2] <= 200) state.windCoef = c5[2] / 100.0f;
-  } else { state.haWindNowMs = NAN; state.haWindAheadMs = NAN; }
+  // Echo flag doubles as capability negotiation. Old bridges receive no
+  // unsupported queries. A failed F1 read must never fall back to legacy data.
+  if (valid == BnForecast::Magic) {
+    uint16_t frame[BnForecast::Words];
+    if (_modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET5_BASE, frame, BnForecast::Words) == 0 &&
+        state.forecast.read(state, frame, millis())) {
+      state.haClim2RxMs = millis();
+    } else {
+      state.haOutdoorDelta = state.haWindNowMs = state.haWindAheadMs = NAN;
+    }
+  } else if (valid == 1) {
+    state.forecast = BnForecast{};
+    uint16_t fc = BnForecast::Missing, c5[REG_CSET5_COUNT];
+    bool gotDelta = _modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET2_HA_FORECAST, &fc, 1) == 0;
+    bool gotWind = _modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_CSET5_BASE, c5, REG_CSET5_COUNT) == 0;
+    state.haOutdoorDelta = gotDelta ? BnForecast::delta(fc) : NAN;
+    state.haWindNowMs = gotWind ? BnForecast::wind(c5[0]) : NAN;
+    state.haWindAheadMs = gotWind ? BnForecast::wind(c5[1]) : NAN;
+    if (gotWind && c5[2] <= 200) state.windCoef = c5[2] / 100.0f;
+    if (gotDelta || gotWind) state.haClim2RxMs = millis();
+  }
   // v7.7: фазы сети для экрана схемы (старый ESP ответит ошибкой -> «—»)
   uint16_t el[REG_ELEC_COUNT];
   if (_modbus.readHoldingRegisters(ESP32_HA_ADDR, REG_ELEC_BASE, el, REG_ELEC_COUNT) == 0) {
@@ -411,7 +416,39 @@ bool HaLink::pushSterilize(const SystemState& s) {
 }
 
 // v6.7: часы RP (продолжают идти без ESP/HA) и устаревание входов из HA.
+// Independent, low-priority telemetry slot. Legacy gateways get one
+// capability probe per minute. This input cannot bypass hydraulic permits.
+void HaLink::response(SystemState& s, uint32_t now) {
+  if (!s.espSynced || (!_a1 && _probeMs && uint32_t(now-_probeMs) < 60000)) return;
+  _probeMs = now;
+  uint16_t in[4]{};
+  _a1 = !_modbus.readAuxInputs(ESP32_HA_ADDR, 0x0700, in, 4)
+      && in[0] == 0xA201 && in[1] <= 1 && in[2] <= 3 && in[3] <= 247;
+  if (!_a1) return;
+  auto &a = s.response;
+  a.configMs = now;
+  a.group = in[1];
+  if (_ventAddr != in[3]) a.vent = 0;
+  _ventAddr = in[3];
+  if (_ventAddr) {
+    uint16_t v[2]{};
+    if (_ventAddr >= 214 && _ventAddr <= 216 &&
+        !_modbus.readAuxInputs(_ventAddr, 0x0710, v, 2) &&
+        v[0] == 0xB701 && v[1] <= 3) {
+      a.vent = v[1];
+      a.ventMs = now;
+    } else a.vent = 0;
+  } else {
+    a.vent = in[2];
+    a.ventMs = now;
+  }
+  uint16_t data[5*ZONE_COUNT+4];
+  a.encode(s, data);
+  _modbus.writeMultipleHoldingRegisters(ESP32_HA_ADDR, 0x0720, data, 5*ZONE_COUNT+4);
+}
+
 void HaLink::tick(SystemState& s, unsigned long now) {
+  s.response.expire(now);
   // v7.0.1: отметки времени ставятся через millis() внутри обмена с ESP - они могут быть
   // ПОЗЖЕ, чем now этого прохода цикла. Простое now - t тогда переполнялось (~49 дней):
   // входы из HA (солнце, прогноз, ветер) каждый раз признавались устаревшими, а часы

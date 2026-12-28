@@ -17,7 +17,7 @@ class NoticeJob : JobService() {
         var visible=false
         private fun target(context: Context):String? {
             val p=context.getSharedPreferences("home",MODE_PRIVATE)
-            if(!ConnectJob.fallback(context) && (!p.getBoolean("notifications",true) || !p.getBoolean("background",true)))return null
+            if(!Widgets.background(context) && !ConnectJob.fallback(context) && (!p.getBoolean("notifications",true) || !p.getBoolean("background",true)))return null
             return https(context)
         }
         fun https(context:Context):String? {
@@ -50,7 +50,8 @@ class NoticeJob : JobService() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onStartJob(params:JobParameters):Boolean {
         val origin=target(this)?:return false
-        if(visible || getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()!=true)return false
+        val notifications=getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()==true
+        if(visible || !notifications && !Widgets.background(this))return false
         val web=runCatching{WebView(this)}.getOrNull()?:return false
         browser=web
         fun finish(){
@@ -70,7 +71,7 @@ class NoticeJob : JobService() {
         val mode=ConnectJob.fallback(this)
         val session=SessionVault(this,origin,routed)
         vault=session
-        val html="""<html data-vault><meta charset="utf-8"><script src="session.js"></script><script src="haws.js"></script><script src="house.js"></script><script src="notices.js"></script>"""
+        val html="""<html data-vault><script>window.domNoAlerts=${!notifications}</script><meta charset="utf-8"><script src="session.js"></script><script src="haws.js"></script><script src="house.js"></script><script src="notices.js"></script>"""
         web.webViewClient=object:WebViewClient(){
             override fun onPageFinished(view:WebView,url:String){
                 if(browser===view)session.attach(view,url)
@@ -103,7 +104,7 @@ class NoticeJob : JobService() {
                     if(web!==browser)return@evaluateJavascript
                     if(result?.startsWith("[")!=true)handler.postDelayed(this,600)
                     else {
-                        if(target(this@NoticeJob)==origin && mode==ConnectJob.fallback(this@NoticeJob))runCatching{
+                        if(notifications && !visible && target(this@NoticeJob)==origin && mode==ConnectJob.fallback(this@NoticeJob))runCatching{
                             val batch=JSONArray(result)
                             for(i in 0 until batch.length())notifyHome(batch.getString(i))
                         }

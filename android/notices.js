@@ -17,7 +17,8 @@
       }});
     connection=await HAWS.createConnection({auth});
     const read=type=>connection.sendMessagePromise({type});
-    const persistent=new Promise(resolve=>{
+    const alerts=!window.domNoAlerts && (!window.domOnlyConnect || window.domFallbackSince);
+    const persistent=alerts && new Promise(resolve=>{
       const timer=setTimeout(()=>resolve(null),3000);
       connection.subscribeMessage(event=>{
         if(event.type==="current"){clearTimeout(timer);resolve(Object.values(event.notifications||{}));}
@@ -25,10 +26,15 @@
     });
     const [user,list,config,devices,notices]=await Promise.all([
       HAWS.getUser(connection),read("get_states"),read("boilernaya/ui").catch(()=>null),
-      read("config/device_registry/list").catch(()=>null),persistent]);
+      alerts && read("config/device_registry/list").catch(()=>null),persistent]);
     if(readSaved()!==active || !user?.id)return [];
+    const states=Object.fromEntries(list.map(s=>[s.entity_id,s]));
+    if(window.domWidgets && vault){
+      try{await window.domBackgroundWidgets(vault,user,states,config);}catch{}
+    }
+    if(!alerts)return [];
     const app=document.createElement("dom-application");
-    const batch=app.backgroundAlerts(user,Object.fromEntries(list.map(s=>[s.entity_id,s])),config,devices,notices);
+    const batch=app.backgroundAlerts(user,states,config,devices,notices);
     // Older Connect versions expose answers through the authenticated HA add-on only.
     if(window.domFallbackSince){
       app.h.callWS=msg=>connection.sendMessagePromise(msg);

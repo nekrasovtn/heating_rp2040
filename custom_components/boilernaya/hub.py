@@ -213,12 +213,6 @@ class Hub:
         message = (own.get("message") or "").strip() or base["message"]
         return fill(title, vals), fill(message, vals)
 
-    def water_text(self, title: str, message: str) -> tuple[str, str]:
-        """Сообщение платы водоочистки: определить вид события и взять свой или заводской текст."""
-        from .logic import parse_water_alert
-        key, vals = parse_water_alert(title, message)
-        return self.text(key, **vals)
-
     def state(self, entity_id: str | None) -> State | None:
         return self.hass.states.get(entity_id) if entity_id else None
 

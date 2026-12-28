@@ -1,0 +1,11 @@
+[Unit]
+Description=Choose the Orange Pi panel before tty1 login
+After=local-fs.target
+Before=getty@tty1.service
+ConditionPathExists=/opt/moy-opi/orange-quick2.pyz
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I /opt/moy-opi/orange-quick2.pyz boot
+TimeoutStartSec=45

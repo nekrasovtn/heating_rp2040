@@ -101,9 +101,11 @@ class Ctx {
   hfind(prefix) { const k = Object.keys((this.cfg.maps || {}).H || {}).find(x => x.startsWith(prefix)); return k ? this.H(k) : null; }
   zone(z) {
     const clim = this.H(this.zkey(z, "climate")), c = this.st(clim);
+    const held = (this.txt(this.H("text_sensor/SN Удержание температуры")) || "").split(", ");
     const air = this.H(this.zkey(z, "sensor", "температура воздуха")), floor = this.H(this.zkey(z, "sensor", "температура пола"));
     const heatEid = this.hfind(`binary_sensor/${z.code} ${z.base}: реально греет`), powEid = this.hfind(`sensor/${z.code} ${z.base}: мощность нагрева`);
     return {
+      airHeld: held.includes(`Z${z.n} воздух`), floorHeld: held.includes(`Z${z.n} пол`),
       ...z, clim, c, air, floor, airV: this.num(air), floorV: this.num(floor),
       cur: c && c.attributes.current_temperature != null ? +c.attributes.current_temperature : null,
       set: c && c.attributes.temperature != null ? +c.attributes.temperature : null,

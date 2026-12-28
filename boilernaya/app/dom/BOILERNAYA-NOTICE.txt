@@ -1,0 +1,7 @@
+Required Notice: Copyright (c) 2026 nekrasovtn.
+
+The original Boilernaya application code identified in LICENSING.md is
+available under the PolyForm Noncommercial License 1.0.0 (see LICENSE).
+https://polyformproject.org/licenses/noncommercial/1.0.0
+Uses outside this grant require separate permission unless allowed by law.
+This notice does not relicense firmware, third-party code or third-party assets.

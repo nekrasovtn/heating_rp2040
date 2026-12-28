@@ -36,13 +36,14 @@ public:
   uint8_t writeSingleHoldingRegister(uint8_t id, uint16_t address, uint16_t value) {
     return writeSingle(id, 6, address, value);
   }
-  uint8_t writeMultipleHoldingRegisters(uint8_t id, uint16_t address, const uint16_t* values, uint16_t count) {
+  uint8_t writeMultipleHoldingRegisters(uint8_t id, uint16_t address, const uint16_t* values, uint16_t count,
+                                         bool auxiliary = false) {
     if (!values) return InvalidBuffer;
     if (count == 0 || count > 123) return InvalidCount;
     Frame frame(id, 16, address, count);
     frame.bytes[6] = uint8_t(2 * count);
     for (uint16_t i = 0; i < count; ++i) putWord(frame.bytes + 7 + 2 * i, values[i]);
-    return exchange(frame, uint16_t(7 + 2 * count), 8, 0);
+    return exchange(frame, uint16_t(7 + 2 * count), 8, 0, auxiliary);
   }
   // Auxiliary N4D3E16 commands respect heating backoff but never set or clear it.
   uint8_t readAuxHolding(uint8_t id, uint16_t address, uint16_t& value) {

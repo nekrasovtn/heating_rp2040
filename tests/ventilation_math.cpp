@@ -83,4 +83,51 @@ int main() {
   assert(request("Импульсный + По времени", false, 50.0f, false));
   assert(request("Непрерывно + По времени", false, 50.0f, false));
   assert(!request("Выключено", true, 65.0f, true));
+
+  auto core = ventilation::recovery(-10,0,16,20,4,150,150);
+  assert(core.supply_eff == 80 && core.exhaust_eff == 80);
+  assert(fabsf(core.recovered-804) < 0.1 && fabsf(core.preheat-502.5) < 0.1);
+  assert(fabsf(core.residual-201) < 0.1 && fabsf(core.gross-1507.5) < 0.1);
+  assert(std::isnan(ventilation::recovery(20,20,21,22,21,100,100).supply_eff));
+  assert(std::isnan(ventilation::recovery(-20,0,16,20,4,0,150).recovered));
+  auto uneven = ventilation::recovery(-10,0,16,20,4,100,150);
+  assert(uneven.imbalance < -33 && fabsf(uneven.residual-636.5) < 0.1);
+  assert(ventilation::recovery(32,32,24,22,30,120,120).recovered < 0);
+  assert(ventilation::fan_reference("0–10 В",55) == "5,5 В");
+  assert(ventilation::fan_reference("Ступени",78) == "3");
+  for (auto mode : {"Водяной с насосом", "Водяной с насосом и клапаном",
+                    "Водяной с клапаном", "Водяной без насоса и клапана"}) {
+    ventilation::Hrv h;
+    const char *packet = "R1,1800000000,-100,-10,160,200,40,1500,1500,350,10,0,999999,600,700";
+    assert(!h.read(packet,1800000030,100));
+    assert(!h.read(std::string(packet)+",1",1800000001,100));
+    assert(h.read(packet,1800000001,100));
+    assert(!h.read(packet,1800000002,200));
+    h.update(101,mode,0,12);
+    assert(h.signal==2 && h.water);
+    h.v[h.Inlet] = 0.1;
+    h.update(102,mode,0,12);
+    assert(h.signal==2);
+    h.v[h.Inlet] = 1;
+    h.update(103,mode,0,12);
+    assert(h.signal==1);
+    h.v[h.Contact]=1;
+    h.update(105,mode,0,12);
+    assert(h.signal==2);
+    h.v[h.Return] = 7;
+    h.update(110,mode,0,12);
+    assert(h.signal==3 && !h.water);
+    h.update(111,"Электрический",0,12);
+    assert(h.signal==1 && !h.water);
+    h.update(41000,mode,0,12);
+    assert(!h.signal && std::isnan(h.metrics.recovered));
+    h.wired = h.call = true;
+    h.update(42000,mode,0,12);
+    assert(h.signal==3);
+    h.healthy=true;
+    h.update(42500,mode,0,12);
+    assert(h.signal==2);
+    h.update(43000,"Выключено",0,12);
+    assert(!h.signal);
+  }
 }

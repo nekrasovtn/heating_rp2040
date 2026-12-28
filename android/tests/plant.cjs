@@ -29,7 +29,19 @@ const path=require("node:path");
         set(H,"sensor/"+key,"sensor."+name,n,"°C");
       set(H,"sensor/K4 Дом: теряет сейчас","sensor.loss",3.7,"kW");
       set(H,"binary_sensor/Котёл: запрос тепла 6","binary_sensor.demand","on");
-      const zones=["Гостиная","Спальня","Кабинет"].map((name,i)=>({name,code:"Z"+(i+1),base:name}));
+      set(H,"sensor/A8 Горизонт по комнатам","sensor.horizon",4,"ч");
+      set(H,"sensor/A9 Запросы котлу с запуска","sensor.calls",32,"");
+      set(H,"text_sensor/A10 Контур вентиляции","sensor.water_request","Нужно тепло");
+      set(H,"text_sensor/A1 Отклик зоны 1","sensor.response","42% · По улице · +1° 83 мин · −1° 130 мин");
+      set(H,"text_sensor/A2 Отклик зоны 2","sensor.response2","0% · Предел пола");
+      set(H,"text_sensor/A3 Отклик зоны 3","sensor.response3","19% · Восстановление · обучение на паузе");
+      set(H,"binary_sensor/Зона 2: неисправность 14","binary_sensor.fault","off");
+      set(H,"switch/A11 Отопление: длинный цикл","switch.long","off");
+      set(V,"select/R01 Преднагрев","select.preheat","Водяной с насосом");
+      set(V,"text_sensor/R09 Рекуператор","sensor.recovery","Запрос тепла");
+      set(V,"sensor/R10 КПД притока","sensor.eff",80,"%");
+      set(V,"sensor/R12 Возвращено","sensor.saved",804,"Вт");
+      const zones=["Гостиная","Спальня","Кабинет"].map((name,i)=>({name,n:i+1,code:"Z"+(i+1),base:name}));
       for(const {code,name} of [...zones,{code:"Boiler",name:"Бойлер"}]){
         const temp=code==="Boiler"?53.1:22.3;
         set(H,"climate/"+code+" "+name,"climate."+code.toLowerCase(),"heat",null,{current_temperature:temp,temperature:Math.ceil(temp),supported_features:1,hvac_action:code==="Z1"?"heating":"idle"});
@@ -53,8 +65,17 @@ const path=require("node:path");
       set(V,"binary_sensor/V11 Запрос","binary_sensor.fan","on");
       set(V,"select/V02 Режим вентиляции","select.mode","Непрерывно",null,{options:["Непрерывно","Выключено"]});
       set(V,"select/V18 Метод расчёта расхода","select.method","По мощности");
-      d.saved={widgets:[]};d.houseReady=true;d.plantConfig={maps:{H,B,W,S,V},zones};
-      const callWS=async m=>m.entity_ids?Object.fromEntries(m.entity_ids.map(id=>[id,Array.from({length:64},(_,i)=>({
+      d.saved={widgets:[]};d.houseReady=true;d.plantConfig={maps:{H,B,W,S,V},zones,
+        hydraulics:{status:"empty",connected:true,zones:[1,2,3],revision:"rev"}};
+      window.hydroCalls=[];
+      const graph={source:"Газовый котёл",pump:"В котле",dhw:"Без ГВС",checks:["Проток"],
+        groups:[{title:"Радиаторы",zones:[1,3],note:"Прямая подача"},{title:"Тёплый пол",zones:[2],note:"до 40 °C"}]};
+      const hydro=msg=>{
+        hydroCalls.push(msg);
+        return msg.action==="preview"?graph:{...d.plantConfig.hydraulics,status:"saved",plan:msg.change.plan,graph};
+      };
+      const callWS=async m=>m.type==="boilernaya/hydraulics"?hydro(m):
+        m.type==="boilernaya/ui"?d.plantConfig:m.entity_ids?Object.fromEntries(m.entity_ids.map(id=>[id,Array.from({length:64},(_,i)=>({
         lu:Date.now()/1000-(64-i)*1350,s:String(id==="sensor.water_ox_day"?Math.round(451*Math.floor(i/4)/15):
           +states[id].state+Math.sin(i/4)*.64+.24*Math.sin(i/1.2))}))])):new Promise(()=>{});
       d.model={user:{id:"local",is_admin:true},states,themes:{darkMode:true},callWS,callService:async(...a)=>window.last=a};
@@ -65,12 +86,37 @@ const path=require("node:path");
       await page.waitForTimeout(360);
       if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,name+".png")});
     };
+    await tap("[data-system-tab=heat]");
+    await tap("[data-ui=hydraulics]");
+    await tap("[data-hy=start]");
+    await tap("[data-hy-key=layout][data-value=mixed]");
+    await shot("hydraulics");
+    await tap("[data-hy=next]");
+    await tap("[data-hy=next]");
+    assert.match(await page.locator(".hy-error").innerText(),/хотя бы/);
+    await tap('[data-hy-zone="2"]');
+    await tap("[data-hy=next]");
+    await page.evaluate(()=>dom.dismiss());
+    assert.equal(await page.locator('[data-hy-zone="2"]').getAttribute("aria-pressed"),"true");
+    await tap("[data-hy=next]");
+    await tap("[data-hy=next]");
+    await page.locator(".hy-map").waitFor();
+    assert.deepEqual(await page.evaluate(()=>hydroCalls.map(c=>c.action)),["preview"]);
+    await shot("hydraulic-map");
+    await tap("[data-hy=next]");
+    assert.deepEqual(await page.evaluate(()=>hydroCalls.map(c=>c.action)),["preview","save"]);
+    assert.deepEqual(await page.evaluate(()=>hydroCalls[1].change.plan.floor),[2]);
+    await tap("dialog [data-ui=exit-sheet]");
+    await page.locator("dialog").first().waitFor({state:"hidden"});
+    assert.match(await page.locator(".pl-screen").innerText(),/Тёплый пол/);
     const routes=new Set();
     for(const key of ["heat","water","energy","vent"]){
       await tap("[data-system-tab="+key+"]");
       await page.locator(".pl-"+key+" .pl-graph .chart").waitFor();
       const links=await page.locator(".pl-screen [data-plant-page]").evaluateAll(els=>els.map(e=>e.dataset.plantPage));
       assert.equal(links.includes("energy"),key==="energy");
+      if(key==="heat")assert.match(await page.locator(".pl-screen").innerText(),/83 мин/);
+      if(key==="vent")assert.match(await page.locator(".pl-screen").innerText(),/804/);
       for(const id of links)routes.add(id);
       await shot(key);
       assert.equal(await page.locator("dom-home-systems").count(),0);
@@ -85,6 +131,31 @@ const path=require("node:path");
     await page.locator('dom-home-systems [data-k="pg-v_overview"]').waitFor();
     await tap("[data-ui=plant-back]");
     await tap("[data-system-tab=heat]");
+    const heatText=()=>page.locator(".pl-screen").innerText();
+    assert.match(await heatText(),/скорость остывания/);
+    assert.match(await heatText(),/для защиты пола/);
+    for(const [cause,hint] of [["Приток тепла","быстро нагревается"],["Скачок показаний","сам датчик"],["Резкое охлаждение","продолжает работать"]]){
+      await page.evaluate(cause=>{
+        dom.h.states["sensor.response3"].state="14% · "+cause+" · обучение на паузе";
+        dom.h.states["sensor.horizon"].state="unknown";
+        dom.render();
+      },cause);
+      assert.ok((await heatText()).includes(hint));
+      assert.match(await heatText(),/Сбор данных/);
+    }
+    await tap("[data-plant-page=diag]");
+    await page.getByText("Предел пола",{exact:true}).first().waitFor();
+    await tap("[data-ui=plant-back]");
+    await tap("[data-plant-page=climate]");
+    await page.getByText("Почему меняется нагрев",{exact:true}).waitFor();
+    await page.getByText("Сбор данных",{exact:true}).first().waitFor();
+    await page.getByText("Улица · контроллер",{exact:true}).first().waitFor();
+    await tap("[data-ui=plant-back]");
+    await tap("[data-plant-page=settings]");
+    await tap('dom-home-systems [data-act="heat-topic"][data-v="4"]');
+    await page.getByText("‹ Все темы",{exact:true}).waitFor();
+    await tap('dom-home-systems [data-act="heat-topic"][data-v="-1"]');
+    await tap("[data-ui=plant-back]");
     await tap(".pl-zone [data-service=set_temperature]");
     assert.equal(await page.evaluate(()=>last[2].temperature),22.5);
     await tap("[data-plant-hours='6']");

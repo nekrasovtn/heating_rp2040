@@ -1,0 +1,6 @@
+[Unit]
+Description=Poll signed Android UI releases for the Orange Pi panel
+[Timer]
+OnActiveSec=90s
+OnUnitInactiveSec=30min
+Unit=moy-opi-update.service

@@ -13,6 +13,10 @@ CONF_TPP06_DEVICE = "tpp06_device"          # Linux-панель TPP06 (толь
 
 # --- опции ---
 CONF_NOTIFY_TARGETS = "notify_targets"     # список notify-сервисов (без "notify.")
+CONF_NOTIFY_PHONES = "notify_phones"
+# Исключения по ключам шаблонов. Новые события по умолчанию разрешены.
+CONF_NOTIFY_PHONES_MUTED = "notify_phones_muted"
+CONF_ALICE_VOICE_MUTED = "alice_voice_muted"
 CONF_NOTIFY_PERSISTENT = "notify_persistent"
 CONF_ALICE_SPEAKER = "alice_speaker"       # media_player Яндекс.Станции (озвучка)
 CONF_ALICE_FROM = "alice_from"
@@ -75,8 +79,20 @@ BOILER_MODELS = {   # тепловая мощность мин/макс, кВт;
 }
 
 DEFAULT_FW_URL = "https://raw.githubusercontent.com/nekrasovtn/heating_rp2040/main/ota/"
+HRV_INPUTS = (
+    "hrv_outside_entity", "hrv_inlet_entity", "hrv_supply_entity", "hrv_extract_entity",
+    "hrv_discharge_entity", "hrv_qs_entity", "hrv_qe_entity", "hrv_return_entity",
+    "hrv_permit_entity", "hrv_frost_entity", "hrv_contact_entity",
+    "hrv_filter_s_entity", "hrv_filter_e_entity",
+)
 DEFAULT_OPTIONS = {
+    **dict.fromkeys(HRV_INPUTS, ""),
+    "forecast_auto": False,
+    "hrv_share": False,
     CONF_NOTIFY_TARGETS: [],
+    CONF_NOTIFY_PHONES: True,
+    CONF_NOTIFY_PHONES_MUTED: [],
+    CONF_ALICE_VOICE_MUTED: [],
     CONF_NOTIFY_PERSISTENT: True,
     CONF_ALICE_SPEAKER: "",
     CONF_ALICE_FROM: "08:00:00",
@@ -133,8 +149,10 @@ DEFAULT_OPTIONS = {
     "alice_answers": {},
 }
 # опции, которые меняются переключателями на панелях: без перезапуска интеграции
-LIVE_OPTIONS = {CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
-                CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE,
+LIVE_OPTIONS = {"hydraulic_project", *HRV_INPUTS, "forecast_auto", "hrv_share", CONF_NOTIFY_FAULTS, CONF_NOTIFY_ALERTS, CONF_NOTIFY_WATER, CONF_NOTIFY_LOAD,
+                CONF_NOTIFY_TARGETS, CONF_NOTIFY_PHONES, CONF_NOTIFY_PHONES_MUTED, CONF_NOTIFY_PERSISTENT,
+                CONF_LOAD_THRESHOLD, CONF_ALICE_FROM, CONF_ALICE_TO, CONF_ALICE_VOICE, CONF_ALICE_VOICE_MUTED,
+                CONF_ALICE_SPEAKER,
                 CONF_FORECAST, CONF_TARIFF, CONF_LOCK_MINUTES, CONF_WEATHER, CONF_WEATHER_INTERVAL, CONF_FORECAST_HOURS,
                 CONF_WIND_SENSOR, CONF_OUTDOOR_HA, CONF_SOLAR_SOURCE, CONF_SOLAR_SENSOR, CONF_SOLAR_LUX_FULL,
                 CONF_VENT_ACTIVITY_ENTITY, CONF_VENT_PRESENCE_ENTITY, CONF_VENT_INSIDE_ENTITY,
@@ -155,6 +173,7 @@ H = {  # отопление (termo2)
     "energy_dhw": "sensor/Энергия: ГВС, кВт·ч 28",
     "price": "number/Счётчик энергии: цена за кВт·ч",
     "power_level": "select/Счётчик энергии: мощность котла",
+    "fc_frame": "text/Погода F1",
     "fc_delta": "number/Прогноз dT улицы",
     "wind_now": "number/Ветер 1: сейчас",
     "wind_ahead": "number/Ветер 2: через 2–5 ч",
@@ -203,6 +222,13 @@ ZONES = [
     ("Z1", "Гостиная"), ("Z2", "Спальня 1"), ("Z3", "Спальня 2"), ("Z4", "Кухня"),
     ("Z5", "Санузел 1"), ("Z6", "Санузел 2"), ("Z7", "Прихожая"),
 ]
+# Порядок слотов DS18B20 моноблока. Системные датчики не относятся к зонам.
+TEMPERATURE_SLOTS = (
+    (1, "воздух"), (1, "пол"), (2, "воздух"), (3, "воздух"), (4, "пол"),
+    (5, "пол"), (6, "пол"), (7, "воздух"), (7, "пол"), (0, "Бойлер"),
+    (0, "Подача"), (0, "Обратка"), (0, "Улица"), (2, "пол"), (3, "пол"),
+    (4, "воздух"), (5, "воздух"), (6, "воздух"),
+)
 ZONE_OF_FAULT: dict[str, int] = {}
 for _i, (_z, _n) in enumerate(ZONES):
     FAULTS[f"binary_sensor/Зона {_i + 1}: неисправность {13 + _i}"] = f"{_n}: неисправность зоны"
@@ -263,6 +289,16 @@ NOTIFY_TEXTS: dict[str, dict[str, str]] = {
               "title": "Отопление: неисправность",
               "message": "{name} — держится уже {minutes} мин.",
               "vars": "{name} — что неисправно, {minutes} — сколько минут"},
+    "temperature_fault": {
+        "group": "heating", "label": "Сбои датчика температуры",
+        "title": "{name} · {level}",
+        "message": "{detail} Проверьте датчик и соединения линии 1-Wire.",
+        "vars": "{name} — место, {level} — степень сбоя, {detail} — статистика"},
+    "temperature_ok": {
+        "group": "heating", "label": "Восстановление датчика температуры",
+        "title": "{name} · связь восстановлена",
+        "message": "Датчик снова стабильно передаёт температуру.",
+        "vars": "{name} — место"},
     "offline": {"group": "heating" if "offline" != "test" else "all", "label": "Контроллер отопления не на связи",
                 "title": "Отопление: контроллер не на связи",
                 "message": "ESP недоступен в Home Assistant более 10 минут. "
@@ -394,6 +430,10 @@ ALICE_VARS = ("{answer} — стандартный ответ; {outdoor}, {boile
 NOTIFY_VARS: dict[str, list[tuple[str, str, str]]] = {
     "fault": [("name", "Что неисправно", "Насос тёплого пола: неисправность"),
               ("minutes", "Сколько минут", "2")],
+    "temperature_fault": [("name", "Датчик", "Прихожая · пол (SL8)"),
+                          ("level", "Степень сбоя", "Нет показаний"),
+                          ("detail", "Статистика", "Сбои 32/32 · потери 96 · подряд 72.")],
+    "temperature_ok": [("name", "Датчик", "Прихожая · пол (SL8)")],
     "offline": [],
     "no_hot_water": [("temp", "Температура бойлера, °C", "38,5")],
     "house_cold": [("avg", "Средняя температура дома, °C", "19,8")],

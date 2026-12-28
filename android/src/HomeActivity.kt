@@ -89,7 +89,7 @@ class HomeActivity : Activity() {
         super.onRestart()
         // Returning from the background, not just closing a dialog.
         browser?.takeIf{it.url?.substringBefore('?')?.substringBefore('#')==currentServer+Server.START}
-            ?.evaluateJavascript("window.dispatchEvent(new Event('boilernaya-foreground'))",null)
+            ?.evaluateJavascript("window.domWidgets=${Widgets.installed(this)};window.dispatchEvent(new Event('boilernaya-foreground'))",null)
     }
 
     override fun onResume(){
@@ -103,6 +103,7 @@ class HomeActivity : Activity() {
     override fun onPause(){
         updates.pause()
         foreground=false
+        Widgets.stop()
         NoticeJob.visible=false
         if(listening)connectivity.unregisterNetworkCallback(changes)
         root.removeCallbacks(monitor)
@@ -380,6 +381,11 @@ class HomeActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        Widgets.destination(intent)?.let { kind->
+            browser?.evaluateJavascript("window.domWidgets=true;if(window.domVisitWidget)window.domVisitWidget('$kind');else window.domWidgetOpen='$kind'",null)
+            if(browser!=null)intent.action=null
+            return
+        }
         if(intent.action==ConnectJob.OPEN){
             browser?.evaluateJavascript("window.domShowSupport?.() || (window.domOpenSupport=true)",null)
             if(browser!=null)intent.action=null
@@ -534,6 +540,7 @@ class HomeActivity : Activity() {
                 val home=if(saved.isEmpty() || plainLink || replace || saved==oldRemote || saved==server)dest.origin else saved
                 fun finishBinding(){
                     if(ticket!=routingId || isDestroyed || isFinishing)return
+                    if(previousId!=id || oldRemote!=dest.origin)Widgets.clear(this)
                     if(previousId!=id)ConnectJob.clear(this)
                     val edit=prefs.edit().putString("external",dest.origin).putString("connectHome",id)
                         .putString("connectServer",server).putString("origin",home).putBoolean("onboardingDone",true)
@@ -811,7 +818,7 @@ class HomeActivity : Activity() {
         }
         if(mode=="updates"){
             if(!overlay)label("Обновление приложения",28,ink,8,true)
-            label("Мой дом · 0.6.26 · developer",15,muted,8)
+            label("Мой дом · 0.6.30 · developer",15,muted,8)
             section("УСТАНОВКА")
             updateOptions(column)
             button("Готово",true){back()}
@@ -924,7 +931,7 @@ class HomeActivity : Activity() {
                 if(invited)edit.putString("inviteTarget",server)
                 if(remoteOnly)edit.putString("alternate",server)
                 val primary=if(remoteOnly && previous.isNotBlank())previous else server
-                if(primary!=prefs.getString("origin","") || outside.orEmpty()!=prefs.getString("external",""))ConnectJob.clear(this)
+                if(primary!=prefs.getString("origin","") || outside.orEmpty()!=prefs.getString("external","")){Widgets.clear(this);ConnectJob.clear(this)}
                 edit.putString("origin",primary).putString("external",outside.orEmpty())
                     .putString("ssid",ssid).putBoolean("away",away.isChecked)
                     .putBoolean("onboardingDone",true).apply()
@@ -992,6 +999,7 @@ class HomeActivity : Activity() {
                     .setMessage("Сеансы на этом телефоне будут удалены. Для отзыва токена на сервере сначала выйдите из профиля в «Ещё».")
                     .setNegativeButton("Отмена",null).setPositiveButton("Удалить") { _,_ ->
                         ConnectJob.clear(this@HomeActivity)
+                        Widgets.clear(this@HomeActivity)
                         prefs.edit().clear().apply()
                         NoticeJob.sync(this@HomeActivity)
                         WebStorage.getInstance().deleteAllData()
@@ -1000,7 +1008,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.26",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.30",11,muted,26,true).letterSpacing=.10f
     }
 
     private var onMailPermission:((Boolean)->Unit)?=null
@@ -1101,7 +1109,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.26"
+            userAgentString += " BoilernayaAndroid/0.6.30"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
@@ -1251,6 +1259,7 @@ class HomeActivity : Activity() {
             "inter.woff2" to "font/woff2", "icon-192.png" to "image/png", "icon-512.png" to "image/png",
             "manifest.webmanifest" to "application/manifest+json", "splash.html" to "text/html", "THIRD-PARTY.txt" to "text/plain",
             "HAWS-LICENSE.md" to "text/plain", "INTER-LICENSE.txt" to "text/plain",
+            "BOILERNAYA-NOTICE.txt" to "text/plain",
             "ZXING-LICENSE.txt" to "text/plain", "LICENSE.txt" to "text/plain", "NOTICE.txt" to "text/plain")
     }
 }

@@ -193,5 +193,44 @@ def test_forecast_ahead_fixed_hours():
     now = datetime(2026, 12, 4, 10, 5, tzinfo=timezone.utc)
     fc = [{"datetime": f"2026-12-04T{h:02d}:00:00+00:00", "temperature": -2 - (h - 10), "wind_speed": 18} for h in range(10, 17)]
     t, d, w = L.forecast_ahead(fc, now, 3, "km/h")
-    assert t == -5 and d == -3 and w == 5.0
+    assert t == -5.1 and d == -3 and w == 5.0  # 13:05, not 13:00
     assert L.forecast_ahead([], now, 3) == (None, None, None)
+
+
+def test_forecast_units_and_broken_rows():
+    now = datetime(2026, 12, 4, 10, tzinfo=timezone.utc)
+    fc = [None, {"datetime": "2026-12-04T10:00:00", "temperature": 100},
+          {"datetime": now.isoformat(), "temperature": float("nan")},
+          {"datetime": now.isoformat(), "temperature": 32},
+          {"datetime": (now + timedelta(hours=3)).isoformat(), "temperature": 50, "wind_speed": 18}]
+    assert L.forecast_ahead(fc, now, 3, "km/h", "°F") == (10, 10, 5)
+    assert L.forecast_ahead(fc, now, 3, "unknown", "unknown") == (None, None, None)
+    assert L.temperature_c(273.15, "K") == 0
+    assert L.temperature_c(-40, "°F") == -40
+    assert L.temperature_c(float("inf"), "°C") is None
+    assert L.wind_ms(-2, "m/s") is None
+    assert L.wind_ms(10, "mph") == 4.5
+
+
+def test_forecast_respects_timezone_and_elapsed_time():
+    from zoneinfo import ZoneInfo
+    now = datetime(2026, 10, 25, 1, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+    fc = [{"datetime": "2026-10-25T02:00:00+02:00", "temperature": 20},
+          {"datetime": "2026-10-25T02:00:00+01:00", "temperature": 19}]
+    assert L.forecast_at(fc, now, 1, "temperature") == 20
+    assert L.forecast_at(fc, now, 2, "temperature") == 19
+
+
+def test_forecast_exact_time_and_missing_hours():
+    from zoneinfo import ZoneInfo
+    # The repeated 02:30 represents two distinct instants during the DST transition.
+    now = datetime(2026, 10, 25, 2, 30, tzinfo=ZoneInfo("Europe/Berlin"), fold=0)
+    rows = [{"datetime": f"2026-10-25T{h:02d}:00:00Z", "temperature": 2 * h, "wind_speed": 3.6 * h}
+            for h in range(8)]
+    for h in range(1, 7):
+        assert L.forecast_ahead(rows[::-1], now, h) == (1 + 2*h, 2*h, h + 0.5)
+    assert L.forecast_ahead(rows[1:], now, 1) == (3, None, 1.5)
+    assert L.forecast_ahead(rows[1:], now, 1, current=0) == (3, 3, 1.5)
+    assert L.forecast_ahead(rows[:1] + rows[2:], now, 1) == (None, None, None)
+    assert L.forecast_ahead(rows[:2], now, 1) == (None, None, None)
+    assert L.forecast_ahead(rows, now.replace(tzinfo=None), 3) == (None, None, None)

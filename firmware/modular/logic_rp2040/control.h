@@ -1,12 +1,15 @@
 #pragma once
 #include <Arduino.h>
 #include "config.h"
+#include <BnForecast.h>
+#include <BnResponse.h>
 #include "sensors.h"
 #include "io_board.h"
 
 class ZoneClimate;   // v6: см. climate.h
 
 struct SystemState {
+  BnResponse response;
   // --- уставки (из HA, но реально хранятся и применяются ТОЛЬКО тут -
   // персистентность обеспечивает SettingsStore/EEPROM, см. settings_store.h) ---
   float    zoneSetpoint[ZONE_COUNT]   = {21,21,21,21,21,21,21};
@@ -21,6 +24,16 @@ struct SystemState {
   uint8_t  systemMode                 = SYS_MODE_HOME;
   bool     diagnosticsEnabled         = true;
   uint8_t  boilerMode                 = BOILER_MODE_NORMAL;
+
+  // The HA echo and settings store must keep the user's choices.
+  uint8_t effectiveBoilerMode() const {
+    if (sterilizationActive) return BOILER_MODE_STERILIZE;
+    if (systemMode == SYS_MODE_VACATION ||
+        (systemMode == SYS_MODE_AWAY && boilerMode != BOILER_MODE_STERILIZE))
+      return BOILER_MODE_ECO;
+    return boilerMode;
+  }
+
   unsigned long lastSterilizationMs   = 0;
   bool     sterilizationActive        = false;
   unsigned long sterilizationStartMs  = 0;
@@ -81,7 +94,9 @@ struct SystemState {
   // Регулятор зоны закрыл клапан по пределу температуры пола (floorSafetyMax):
   // обработчик входов термостатов (applyZoneInputs) не должен его переоткрыть.
   bool     zoneFloorLimited[ZONE_COUNT] = {};
-  float    haOutdoorDelta   = NAN;     // v6.5: ожидаемое изменение уличной температуры через ~2-5 ч (из HA прогноза), °C
+  bool zoneSensorBlocked[ZONE_COUNT] = {};
+  BnForecast forecast;       // необязательный пакет F1, только в ОЗУ
+  float    haOutdoorDelta   = NAN;     // v6.5: ожидаемое изменение уличной температуры на горизонте HA, °C
   // v6.5: параметры, регулируемые из HA (хранит ESP; пока не пришли - значения по умолчанию из config.h)
   float    fcWeight         = CLIMATE_FORECAST_WEIGHT;      // доля учитываемого изменения прогноза, 0..1
   float    fcMaxDelta       = CLIMATE_FORECAST_MAX_DELTA_C; // предел учитываемого изменения, °C
@@ -90,7 +105,7 @@ struct SystemState {
   float    alHouseColdC     = ALERT_HOUSE_COLD_C;
   uint16_t alHouseMin       = ALERT_HOUSE_ON_MIN;
   float    haWindNowMs      = NAN;     // v6.5: ветер сейчас из HA, м/с
-  float    haWindAheadMs    = NAN;     // v6.5: ожидаемый ветер через ~2-5 ч, м/с
+  float    haWindAheadMs    = NAN;     // v6.5: ожидаемый ветер на горизонте HA, м/с
   float    windCoef         = CLIMATE_WIND_COEF_DEFAULT;   // °C на м/с отклонения от обычного ветра
   float    windRefMs        = NAN;     // обычный ветер (медленное среднее)
   float    fcTrust          = FC_LEARN_PRIOR_TRUST;        // 0..1, обученное доверие к прогнозу
@@ -189,6 +204,9 @@ struct SystemState {
 class ZonePid {
 public:
   void begin(uint16_t windowSec);
+  void groupWindow(uint16_t base, bool group) {
+    _windowSec = group && base == 1800 ? 2400 : base;
+  }
   // ИЗМЕНЕНО: коэффициенты теперь передаются параметрами (runtime,
   // из SystemState), а не берутся из #define - позволяет крутить их
   // из HA без перепрошивки.
@@ -310,6 +328,7 @@ public:
   void update(SystemState& state, unsigned long nowMs);
 private:
   struct ZoneTrack {
+    uint8_t mode = 0;
     bool tracking = false;
     unsigned long startMs = 0;
     float startTemp = NAN;

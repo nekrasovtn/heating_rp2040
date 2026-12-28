@@ -231,7 +231,7 @@ void BnSlave::handleFrame(uint8_t* f, uint16_t n) {
       reply(out, 3 + q * 2); return;
     }
     case 0x05: {                                               // одна катушка
-      if (!(q == 0xFF00 || q == 0x0000)) { exception(fc, 3); return; }
+      if (n != 6 || !(q == 0xFF00 || q == 0x0000)) { exception(fc, 3); return; }
       if (!_regs || !_regs->writeCoil(a, q == 0xFF00)) { exception(fc, 2); return; }
       _regs->writeDone(a, 1);
       reply(f, 6); return;
@@ -242,7 +242,11 @@ void BnSlave::handleFrame(uint8_t* f, uint16_t n) {
       reply(f, 6); return;
     }
     case 0x0F: {                                               // много катушек
-      if (n < 7 || q == 0 || n < 7 + f[6]) { exception(fc, 3); return; }
+      if (n < 7 || q == 0 || q > 1968 || f[6] != (q + 7) / 8 || n != 7 + f[6]) {
+        exception(fc, 3); return;
+      }
+      // Never partially apply a rejected multi-coil command to the OT permit.
+      if (_info.type == BN_TYPE_OPENTHERM && (a != 0 || q != 1)) { exception(fc, 2); return; }
       for (uint16_t i = 0; i < q; i++) {
         bool v = f[7 + i / 8] & (1 << (i % 8));
         if (!_regs || !_regs->writeCoil(a + i, v)) { exception(fc, 2); return; }

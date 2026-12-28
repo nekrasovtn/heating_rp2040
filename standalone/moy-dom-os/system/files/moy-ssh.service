@@ -1,0 +1,9 @@
+[Unit]
+Description=Optional maintenance by preinstalled public key
+ConditionFileNotEmpty=/mnt/medium/moy/authorized_keys
+After=network.target
+[Service]
+RuntimeDirectory=sshd
+ExecStartPre=/bin/sh -ec 'test -s /mnt/medium/moy/state/host || ssh-keygen -q -t ed25519 -N "" -f /mnt/medium/moy/state/host'
+ExecStart=/usr/sbin/sshd -D -e -f /dev/null -h /mnt/medium/moy/state/host -o AuthorizedKeysFile=/mnt/medium/moy/authorized_keys -o AuthenticationMethods=publickey -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o UsePAM=yes
+Restart=on-failure

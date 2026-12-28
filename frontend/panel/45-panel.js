@@ -394,6 +394,7 @@ class BoilernayaPanel extends HTMLElement {
     if (d.chart && !d.act) return this._openChart(el);
     switch (d.act) {
       case "menu": this.dispatchEvent(new Event("hass-toggle-menu", {bubbles: true, composed: true})); break;
+      case "heat-topic": this._heatTopic=Number(d.v); this._render(); break;
       case "drawer": this._drawer = true; this._render(); break;
       case "close": if (path[0] !== el) return; this._drawer = false; this._render(); break;
       case "close2": this._drawer = false; this._render(); break;
@@ -535,6 +536,11 @@ class BoilernayaPanel extends HTMLElement {
         ${method && method !== "Не выбран" ? `<span class="chip"><i class="d"></i>Расход <b>${esc(method)}</b></span>` : ""}
       </div><div class="muted">Запрос показывает команду реле, но не подтверждает вращение вентилятора.</div></div>
       ${loss && lossNow == null ? `<div class="card"><b>Теплопотери пока не рассчитаны</b><div class="muted">Выберите датчики температуры внутри помещения и на улице, а также подходящий источник расхода в приложении «Бойлерная» → «Настройки вентиляции».</div></div>` : ""}
+      ${ctx.vfind("select/R01 ") && ctx.st(ctx.vfind("select/R01 "))?.state!=="Выключено" ? `
+        <div class="sec">Рекуператор · явное тепло</div>
+        <div class="card"><div class="muted">Расчёт отдельно от вытяжного реле. Нагрузка после теплообменника учитывает преднагрев.</div>
+        <div class="rows">${Object.entries(ctx.cfg.maps.V).filter(([k])=>/^(text_sensor|sensor)\/R(09|1[0-7]|19|2[01]) /.test(k))
+          .sort(([a],[b])=>a.split("/")[1].localeCompare(b.split("/")[1])).map(([k,e])=>this._row(ctx,e,k.split("/")[1].slice(4))).join("")}</div></div>`:""}
       <div class="sec">Мгновенные значения · история за 24 часа</div>
       <div class="grid g-hero" data-vent-charts="instant">${metrics.map(metric => chartCard(metric, false)).join("")}</div>
       <div class="sec">Средние по часам · история за 24 часа</div>
@@ -556,6 +562,8 @@ class BoilernayaPanel extends HTMLElement {
     }).join("");
     const vkey = prefix => { const k = Object.keys(maps).find(x => x.startsWith(prefix)); return k ? "V:" + k : null; };
     const sections = [
+      ["Рекуператор · расчёт без управления реле", ["select/R01 ", "number/R04 ", "number/R05 "].map(vkey).filter(Boolean)],
+      ["Вентиляторы · расчёт заданий", ["select/R02 ", "number/R06 ", "select/R03 ", "number/R07 "].map(vkey).filter(Boolean)],
       ["Расход и помещение", ["select/V18 ", "number/V03 ", "number/V04 ", "number/V05 ", "number/V06 "].map(vkey).filter(Boolean)],
       ["Расписание и влажность", ["number/V07 ", "number/V08 ", "number/V09 ", "number/V10 ", "number/V19 ", "number/V20 "].map(vkey).filter(Boolean)],
     ];
