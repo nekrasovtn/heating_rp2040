@@ -897,6 +897,18 @@ if RUNNING_BETA:
             RUNNING_BETA_VERSION = fh.read().strip() or None
 
 
+_ota = runpy.run_path(os.path.join(HERE, "ota_bundle.py"))["Bundle"]("/homeassistant/.storage")
+
+
+def private_channel(ch: str | None = None) -> bool:
+    return (ch or update_channel()) == "developer"
+
+
+async def ota_files(names, *, fresh=False):
+    _, files = await asyncio.to_thread(_ota.files, names, fresh=fresh)
+    return files
+
+
 def update_channel() -> str:
     ch = load_settings().get("channel")
     return ch if ch in ("beta", "developer") else "stable"
@@ -980,6 +992,15 @@ async def esp_versions(force: bool = False) -> dict | None:
     ch = update_channel()
     if not force and _versions_cache["data"] and _versions_cache.get("ch") == ch and _t.time() - _versions_cache["t"] < 3600:
         return _versions_cache["data"]
+    if private_channel(ch):
+        try:
+            path = "esphome/boilernaya/versions.json"
+            data = json.loads((await ota_files([path]))[path])
+            _versions_cache.update(t=_t.time(), data=data, ch=ch)
+            return data
+        except Exception as err:
+            LOG.warning("OTA ESPHome недоступно (%s)", type(err).__name__)
+            return None
     try:
         async with ha.session.get(f"{await esp_repo_base(ch)}versions.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
             if r.status == 200:
@@ -993,6 +1014,20 @@ async def channel_info(ch: str) -> dict:
     """Что лежит в канале: версия приложения и прошивок (для «Обновлений» и уведомлений)."""
     import re as _re
     out: dict = {"app": None, "integration": None, "fw": {}}
+    if private_channel(ch):
+        if update_channel() != "developer":
+            return out
+        app, integration, esp = "boilernaya/config.yaml", "custom_components/boilernaya/manifest.json", "esphome/boilernaya/versions.json"
+        try:
+            rid, files = await asyncio.to_thread(_ota.files, [app, integration, esp])
+            out["ota_id"] = rid
+            out["app"] = _re.search(rb'(?m)^version: *"?([0-9.]+)', files[app])[1].decode()
+            out["integration"] = json.loads(files[integration])["version"]
+            v = json.loads(files[esp])
+            out["fw"] = {k: v[k]["version"] for k in ROLE_KEYS if isinstance(v.get(k), dict) and "version" in v[k]}
+        except Exception as err:
+            LOG.warning("Версии OTA недоступны (%s)", type(err).__name__)
+        return out
     base = await esp_repo_base(ch)
     try:
         async with ha.session.get(base.replace("esphome/boilernaya/", "boilernaya/config.yaml"),
@@ -1520,12 +1555,20 @@ async def download_esp_package(ver: dict) -> None:
     """Атомарно обновить файлы пакета выбранного канала, сохранив прежнюю копию."""
     import time as _t
     files = {}
-    base = await esp_repo_base()
-    for rel in ver.get("files", []):
-        async with ha.session.get(f"{base}{rel}", timeout=aiohttp.ClientTimeout(total=60)) as r:
-            if r.status != 200:
-                raise HAError("github", f"Не удалось скачать {rel} (HTTP {r.status})")
-            files[rel] = await r.read()
+    if private_channel():
+        prefix = "esphome/boilernaya/"
+        paths = ver.get("files", [])
+        bundle = await ota_files([prefix + "versions.json", *(prefix + name for name in paths)], fresh=True)
+        if json.loads(bundle[prefix + "versions.json"]) != ver:
+            raise HAError("ota", "Комплект ESPHome изменился. Проверьте обновления заново.")
+        files = {name: bundle[prefix + name] for name in paths}
+    else:
+        base = await esp_repo_base()
+        for rel in ver.get("files", []):
+            async with ha.session.get(f"{base}{rel}", timeout=aiohttp.ClientTimeout(total=60)) as r:
+                if r.status != 200:
+                    raise HAError("github", f"Не удалось скачать {rel} (HTTP {r.status})")
+                files[rel] = await r.read()
     ts = _t.strftime("%Y%m%d-%H%M%S")
 
     def write_pkg() -> None:
@@ -1555,7 +1598,7 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
         raise HAError("role", "неизвестный контроллер")
     ver = await esp_versions(force=True)
     if not ver:
-        raise HAError("github", "Не удалось скачать описание прошивок с GitHub")
+        raise HAError("github", "Не удалось получить описание прошивок из выбранного канала")
     if role not in ver:
         raise HAError("role", "В выбранном канале нет прошивки этого контроллера")
     await download_esp_package(ver)
@@ -1714,6 +1757,8 @@ async def app_info() -> dict | None:
                 "channel": update_channel(), "running_beta": RUNNING_BETA,
                 "beta_version": RUNNING_BETA_VERSION if RUNNING_BETA else beta_ver,
                 "run_id": APP_RUN_ID,
+                "ota_enabled": private_channel(),
+                "ota_code": await ota_code() if private_channel() else None,
                 "beta_failed": os.path.exists(os.path.join(BETA_DIR, "failed")),
                 "rollback": os.path.exists(os.path.join(BETA_DIR, "rollback")),
                 "channels": _chan_cache.get("data")}
@@ -2169,6 +2214,14 @@ async def changelog(force: bool = False) -> dict:
     ch = update_channel()
     if not force and _changelog_cache.get("ch") == ch and _changelog_cache["data"] is not None and _t.time() - _changelog_cache["t"] < 3600:
         return _changelog_cache["data"]
+    if private_channel(ch):
+        try:
+            data = json.loads((await ota_files(["changelog.json"]))["changelog.json"])
+            _changelog_cache.update(t=_t.time(), ch=ch, data=data)
+            return data
+        except Exception as err:
+            LOG.warning("История OTA недоступна (%s)", type(err).__name__)
+            return {}
     try:
         base = (await esp_repo_base(ch)).replace("esphome/boilernaya/", "")
         async with ha.session.get(base + "changelog.json", timeout=aiohttp.ClientTimeout(total=20)) as r:
@@ -2210,10 +2263,10 @@ async def api_esp(_req):
     ver = await esp_versions()
     return ok({"versions": ver, "addon": await esphome_addon(), "wrappers": esp_wrappers(ver),
                "wifi_ok": bool(read_secrets().get("wifi_ssid")), "wifi_ssid": read_secrets().get("wifi_ssid", ""),
-               "uf2": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/firmware.uf2",
-               "uf2_modular": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/firmware.uf2",
-               "uf2_temps": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/temps/firmware.uf2",
-               "uf2_ot": "https://github.com/nekrasovtn/heating_rp2040/raw/main/ota/modular/ot/firmware.uf2",
+               "uf2": "api/rp/uf2/classic",
+               "uf2_modular": "api/rp/uf2/logic",
+               "uf2_temps": "api/rp/uf2/temps",
+               "uf2_ot": "api/rp/uf2/ot",
                "rp_modules": RP_MODULES})
 
 
@@ -2238,6 +2291,9 @@ async def rp_uf2(module: str, backup_id: str | None = None) -> bytes:
         return await firmware_from_backup(backup_id, module, "firmware.uf2")
     if module not in RP_MODULES:
         raise HAError("bad_module", "Неизвестный модуль")
+    if private_channel():
+        path = RP_MODULES[module][0]
+        return (await ota_files([path], fresh=True))[path]
     # Ревизия (SHA ветки канала) - часть ключа и URL: после смены канала или
     # нового коммита кеш не отдаёт прошивку прежней ветки/ревизии.
     rev = await repo_rev()
@@ -2260,6 +2316,9 @@ async def esp_part(module: str, name: str, backup_id: str | None = None) -> byte
         return await firmware_from_backup(backup_id, module, name)
     if module not in ESP_MODULES or name not in ESP_PARTS:
         raise HAError("bad_module", "Неизвестный файл")
+    if private_channel():
+        path = ESP_MODULES[module] + name
+        return (await ota_files([path], fresh=True))[path]
     rev = await repo_rev()
     key = f"{rev}/{module}/{name}"
     hit = _uf2_cache.get(key)
@@ -2294,6 +2353,8 @@ _FW_BACKUP_MAX_BYTES = 64 * 1024 * 1024
 
 async def list_firmware_backups(force: bool = False) -> list[dict]:
     """Список неизменяемых архивов предыдущих версий из опубликованных GitHub Releases."""
+    if private_channel():
+        return []
     import time as _time
     if not force and _time.monotonic() - _FW_BACKUPS_CACHE["time"] < _FW_BACKUP_CACHE_SECONDS:
         return _FW_BACKUPS_CACHE["items"]
@@ -2391,6 +2452,8 @@ async def list_firmware_backups(force: bool = False) -> list[dict]:
 
 
 async def _firmware_backup_blob(backup_id: str) -> tuple[bytes, dict]:
+    if private_channel():
+        raise HAError("ota", "Для возврата версии нужен новый подписанный выпуск в Центре OTA")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", str(backup_id or "")):
         raise HAError("backup", "Некорректный идентификатор архива")
     if backup_id not in FW_BACKUP_ASSETS:
@@ -2625,7 +2688,12 @@ async def _espjob(module: str, port: str, net: dict, backup_id: str | None = Non
         ESPJOB.update(text=text, pct=pct)
     try:
         ESPJOB.update(state="run", text="скачиваю прошивку…", pct=0)
-        parts = [(addr, await esp_part(module, name, backup_id)) for name, addr in ESP_PARTS.items()]
+        if private_channel() and not backup_id:
+            base = ESP_MODULES[module]
+            files = await ota_files([base + name for name in ESP_PARTS], fresh=True)
+            parts = [(addr, files[base + name]) for name, addr in ESP_PARTS.items()]
+        else:
+            parts = [(addr, await esp_part(module, name, backup_id)) for name, addr in ESP_PARTS.items()]
         await loop.run_in_executor(None, espflash.flash, parts, port, progress)
         if net.get("ssid"):
             ESPJOB.update(text="передаю WiFi на плату…", pct=100)
@@ -3000,10 +3068,59 @@ async def refresh_ha_updates():
             pass
 
 
+async def ota_code():
+    try:
+        return await asyncio.to_thread(_ota.code)
+    except (OSError, ValueError) as err:
+        LOG.warning("Ключ OTA недоступен (%s)", type(err).__name__)
+        return None
+
+
+@routes.post("/api/ota/source")
+async def api_ota_source(req):
+    from urllib.error import HTTPError
+
+    if not private_channel():
+        return fail("Выберите канал для разработчиков")
+    if any(not job.task.done() for job in _component_jobs.values()):
+        return fail("Дождитесь завершения установки")
+    _chan_cache.update(t=0, data=None)
+    _versions_cache.update(t=0, data=None)
+    _changelog_cache.update(t=0, data=None)
+    code = await ota_code()
+    if not code:
+        return fail("Проверьте доступ к ключу в .storage/boilernaya-ota")
+    try:
+        await asyncio.to_thread(_ota.snapshot, fresh=True)
+        await channels_state(force=True)
+        release = (_chan_cache["data"] or {}).get("developer") or {}
+        if not release.get("app"):
+            raise ValueError("Нет описания выпуска")
+        return ok({"code": code, "ready": True, "message":
+                   f"Подпись проверена. Доступна «Бойлерная» {release['app']}. Выберите компоненты для установки."})
+    except PermissionError:
+        message = "Подтвердите заявку в Центре OTA, затем проверьте снова."
+    except HTTPError as err:
+        message = {403: "Регистрация отключена или доступ отозван.",
+                   404: "Откройте доступ к комплекту Бойлерной в Центре OTA."}.get(err.code, "Центр OTA пока недоступен.")
+        err.close()
+    except LookupError:
+        message = "Нет открытых выпусков для этой модели."
+    except Exception as err:
+        LOG.warning("Проверка комплекта OTA (%s)", type(err).__name__)
+        message = "Не удалось получить или проверить подписанный комплект."
+    return ok({"code": code, "message": message, "ready": False})
+
+
 @routes.post("/api/check_updates")
 async def api_check_updates(_req):
     if not await sync_channel_to_integration():
         return fail("Не удалось передать канал обновлений в Home Assistant")
+    if private_channel():
+        try:
+            await asyncio.to_thread(_ota.snapshot, fresh=True)
+        except Exception:
+            return fail("Проверьте доступ устройства в Центре OTA и подпись выпуска")
     _SHA_CACHE.pop(channel_branch(), None)
     await refresh_ha_updates()
     await esp_versions(force=True)
@@ -3012,6 +3129,8 @@ async def api_check_updates(_req):
         await channels_state(force=True)
     except Exception:  # noqa: BLE001
         pass
+    if private_channel():
+        return ok(await app_info())
     try:
         await supervisor("POST", "/store/reload")
         await asyncio.sleep(2)      # магазин перечитывается не мгновенно - иначе новую версию видно только со второго раза
@@ -3026,12 +3145,15 @@ _chan_cache: dict = {"t": 0, "data": None}
 async def channels_state(force: bool = False) -> dict:
     import time as _t
     if force or not _chan_cache["data"] or _t.time() - _chan_cache["t"] > 3600:
-        st, bt, dev = await asyncio.gather(channel_info("stable"), channel_info("beta"), channel_info("developer"))
+        if private_channel():
+            st, bt, dev = {}, {}, await channel_info("developer")
+        else:
+            st, bt, dev = await asyncio.gather(channel_info("stable"), channel_info("beta"), channel_info("developer"))
         _chan_cache.update(t=_t.time(), data={"stable": st, "beta": bt, "developer": dev})
     return _chan_cache["data"]
 
 
-def _extract_beta(blob: bytes) -> str:
+def _extract_beta(blob: bytes, release_id: str | None = None) -> str:
     """Распаковать boilernaya/app из архива ветки beta в /data/beta/app; вернуть версию."""
     import io
     import re as _re
@@ -3050,9 +3172,14 @@ def _extract_beta(blob: bytes) -> str:
                 mm = _re.search(r'(?m)^version:\s*"?([0-9][0-9.]*)"?', tf.extractfile(m).read().decode("utf-8", "replace"))
                 ver = mm.group(1) if mm else None
                 continue
-            if not rel.startswith("boilernaya/app/") or ".." in rel.split("/"):
+            if not rel.startswith("boilernaya/app/"):
                 continue
-            dst = os.path.join(tmp, rel[len("boilernaya/app/"):])
+            name = rel[len("boilernaya/app/"):].rstrip("/")
+            if not name and m.isdir():
+                continue
+            if any(part in ("", ".", "..") for part in name.split("/")) or "\\" in name:
+                raise ValueError("Недопустимый путь в архиве")
+            dst = os.path.join(tmp, name)
             if m.isdir():
                 os.makedirs(dst, exist_ok=True)
             elif m.isfile():
@@ -3061,12 +3188,27 @@ def _extract_beta(blob: bytes) -> str:
                     shutil.copyfileobj(src, out)
     if not os.path.exists(os.path.join(tmp, "server.py")) or not ver:
         raise ValueError("в ветке beta нет приложения")
+    if release_id:
+        for folder, _, names in os.walk(tmp):
+            for name in names:
+                if name.endswith(".py"):
+                    path = os.path.join(folder, name)
+                    with open(path, "rb") as source:
+                        compile(source.read(), path, "exec")
+        with open(os.path.join(tmp, ".ota-pending"), "x", encoding="ascii") as fh:
+            json.dump([release_id, ver], fh)
     dst = os.path.join(BETA_DIR, "app")
     shutil.rmtree(dst + ".old", ignore_errors=True)
     if os.path.exists(dst):
         os.replace(dst, dst + ".old")
-    os.replace(tmp, dst)
-    shutil.rmtree(dst + ".old", ignore_errors=True)
+    try:
+        os.replace(tmp, dst)
+    except OSError:
+        if os.path.isdir(dst + ".old"):
+            os.replace(dst + ".old", dst)
+        raise
+    if not release_id:
+        shutil.rmtree(dst + ".old", ignore_errors=True)
     with open(os.path.join(BETA_DIR, "version"), "w", encoding="utf-8") as fh:
         fh.write(ver)
     open(os.path.join(BETA_DIR, "enabled"), "w").close()
@@ -3082,9 +3224,17 @@ def _extract_beta(blob: bytes) -> str:
     return ver
 
 
-async def download_channel_archive(ch: str, report) -> bytes:
+async def download_channel_archive(ch: str, report, expected=None) -> tuple[str | None, bytes]:
     stage = "Скачиваю архив выбранного канала"
     report(stage)
+    if private_channel(ch):
+        report("Проверяю подписанный комплект в Центре OTA")
+        rid, data = await asyncio.to_thread(_ota.snapshot, fresh=True)
+        if expected and rid != expected:
+            raise ValueError("Выпуск изменился. Обновите список версий и выберите пакет заново.")
+        return rid, data
+    if expected:
+        raise ValueError("Источник изменился. Повторите проверку обновлений.")
     url = f"https://codeload.github.com/{GH_REPO}/tar.gz/refs/heads/{channel_branch(ch)}"
     async with ha.session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as response:
         response.raise_for_status()
@@ -3096,13 +3246,19 @@ async def download_channel_archive(ch: str, report) -> bytes:
             downloaded += len(chunk)
             if size:
                 report(stage, min(100, downloaded * 100 // size))
-    return b"".join(chunks)
+    return None, b"".join(chunks)
 
 
-async def install_beta(ch: str, report) -> str:
-    blob = await download_channel_archive(ch, report)
+async def install_beta(ch: str, report, expected=None) -> str:
+    rid, blob = await download_channel_archive(ch, report, expected)
     report("Распаковываю и устанавливаю приложение")
-    ver = await asyncio.get_running_loop().run_in_executor(None, _extract_beta, blob)
+    try:
+        ver = await asyncio.to_thread(_extract_beta, blob, rid)
+    except Exception:
+        if rid:
+            with suppress(Exception):
+                await asyncio.to_thread(_ota.report, rid, "failed")
+        raise
     with open(os.path.join(BETA_DIR, "channel"), "w", encoding="utf-8") as fh:
         fh.write(ch)
     return ver
@@ -3220,7 +3376,8 @@ async def notify_updates_loop() -> None:
         # раз в час: перечитать магазин приложений (Supervisor сам делает это редко - новую версию
         # приложения не видно часами) и проверить прошивки (manifest.txt) у сущностей обновлений
         try:
-            await supervisor("POST", "/store/reload")
+            if not private_channel():
+                await supervisor("POST", "/store/reload")
         except Exception as err:  # noqa: BLE001
             LOG.debug("store reload: %s", err)
         info = None
@@ -3280,7 +3437,8 @@ async def check_and_notify_updates() -> None:
             cur_fw[role_of[k]] = m.group(1)
     sent = s.setdefault("notified_versions", {})
     lines = []
-    for ch, title in (("stable", "стабильная"), ("beta", "бета")):
+    sources = (("developer", "Центр OTA"),) if private_channel() else (("stable", "стабильная"), ("beta", "бета"))
+    for ch, title in sources:
         if ch == "beta" and not s.get("notify_beta", update_channel() == "beta"):
             continue
         c = (chans or {}).get(ch) or {}
@@ -3324,11 +3482,15 @@ async def api_water_meters(_req):
 
 @routes.post("/api/app/apply-channel")
 async def api_apply_channel(req):
-    background = req.can_read_body and (await req.json()).get("background", False)
+    body = await req.json() if req.can_read_body else {}
+    background = body.get("background", False)
     channel = update_channel()
+    expected = body.get("ota_id")
+    if private_channel(channel) and not expected:
+        return fail("Заново проверьте версии в Центре OTA")
 
     async def install(report):
-        ver = await install_beta(channel, report)
+        ver = await install_beta(channel, report, expected)
         open(os.path.join(BETA_DIR, "rollback"), "w").close()
         info = await app_info() or {}
         with open(os.path.join(BETA_DIR, "rollback_store_version"), "w", encoding="utf-8") as fh:
@@ -3344,11 +3506,15 @@ async def api_integration_channel(req):
     import tarfile
     import tempfile
 
-    background = req.can_read_body and (await req.json()).get("background", False)
+    body = await req.json() if req.can_read_body else {}
+    background = body.get("background", False)
     channel = update_channel()
+    expected = body.get("ota_id")
+    if private_channel(channel) and not expected:
+        return fail("Заново проверьте версии в Центре OTA")
 
     async def install(report):
-        blob = await download_channel_archive(channel, report)
+        _, blob = await download_channel_archive(channel, report, expected)
         report("Проверяю и устанавливаю компонент")
 
         def replace_integration():

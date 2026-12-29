@@ -65,6 +65,12 @@ select,input[type=text],input[type=password],input[type=number],input[type=time]
 .radio{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0;cursor:pointer}
 .radio.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
 .radio small{display:block;color:var(--muted)}
+.ota-box{margin-top:14px;padding:14px;border:1px solid var(--line);border-radius:14px;display:grid;gap:10px;overflow-wrap:anywhere}
+.ota-label{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.ota-state{background:var(--chip);padding:4px 9px;border-radius:20px;font-size:12px;font-weight:600}
+.ota-state.ready{color:var(--ok)}
+.ota-box .ota-code{font-size:20px;letter-spacing:1px;font-weight:650;user-select:all;line-height:1.6}
+.ota-box .row{flex-wrap:wrap;gap:8px}.ota-box button{min-height:42px}
 .channel-options .radio.locked{cursor:default}
 .channel-feedback{display:grid;gap:6px;margin:10px 0;color:var(--muted);font-size:13px}
 .channel-feedback:empty{display:none}.channel-feedback.bad{color:var(--bad)}
@@ -1798,7 +1804,7 @@ let CL = null, notesRequest = null, notesKey = "";
 function releaseKey(){
   const channel = S.app?.channel;
   const versions = S.app?.channels?.[channel];
-  return JSON.stringify([channel, versions?.app, versions?.integration, versions?.fw]);
+  return JSON.stringify([channel, versions?.ota_id, versions?.app, versions?.integration, versions?.fw]);
 }
 function loadChangelog() {
   const key = releaseKey();
@@ -1845,7 +1851,7 @@ function whatsNew(kind, installed, latest) {
 }
 const UPD_STATUS = new Map();
 let componentBatchActive = false;
-let switchingChannel = null, channelLoadError = false, channelNotice = "";
+let switchingChannel = null, channelLoadError = false, channelNotice = "", checkingOta = false;
 const CHANNEL_NAMES = {stable:"Стабильный", beta:"Бета", developer:"Для разработчиков"};
 
 function progressBar(percent, label = "Ход установки") {
@@ -1982,7 +1988,7 @@ function secUpdates() {
   ${updatesView && firmware?`<div class="version-heading">Прошивки устройств</div>${firmware}`:""}
   ${updatesView?checkButton:""}
   ${app ? secChannel(app) : ""}
-  ${fwBackupBlock()}`;
+  ${app?.ota_enabled ? "" : fwBackupBlock()}`;
 
 }
 let developerClicks = 0, developerClickTime = 0;
@@ -2049,6 +2055,7 @@ async function waitForAppStart(target, previousRun, report) {
 
 async function applyComponent(component, report) {
   const {component:kind, role, haname, entity, target, deviceid} = component;
+  const ota_id = S.app?.ota_enabled ? S.app?.channels?.developer?.ota_id : undefined;
   if (kind === "esp") {
     const ok = await flashEsp(role, {port:"OTA", haName:haname, device_id:deviceid, onProgress:report});
     if (!ok) throw new Error("Установка ESPHome не завершена. Подробности в журнале прошивки");
@@ -2061,13 +2068,13 @@ async function applyComponent(component, report) {
     return "Установка завершена";
   }
   if (kind === "integration") {
-    const start = await api("api/integration/apply-channel", {background:true});
+    const start = await api("api/integration/apply-channel", {background:true, ota_id});
     const result = await waitComponentJob(start, report);
     return `Интеграция ${result?.version || target} установлена. Перезапустите Home Assistant.`;
   }
 
   const previousRun = S.app?.run_id;
-  const start = await api("api/app/apply-channel", {background:true});
+  const start = await api("api/app/apply-channel", {background:true, ota_id});
   const result = await waitComponentJob(start, report, true);
   await waitForAppStart(result?.version || target, previousRun, report);
   return `Приложение ${result?.version || target} запущено`;
@@ -2163,6 +2170,21 @@ async function selectUpdateChannel(target) {
   }
 }
 
+function otaSourceCard(app, locked) {
+  const version = app.channels?.developer?.app;
+  const ready = version && !channelLoadError;
+  const status = checkingOta ? "Проверка…" : ready ? "Доступ открыт" : "Developer";
+  const hint = ready ? `Подписанный комплект ${esc(version)}. Установка запускается отдельно.` :
+    "Нажмите «Проверить доступ». В админке Connect откройте «Центр OTA» → «Устройства», сверьте код и разрешите заявку. Затем повторите проверку.";
+  return `<div class="ota-box" aria-busy="${checkingOta}">
+    <div class="ota-label"><b>Центр OTA</b><span role="status" class="ota-state${ready ? " ready" : ""}">${status}</span></div>
+    ${app.ota_code ? `<div><div class="muted">Код устройства</div><code class="ota-code">${esc(app.ota_code)}</code></div>` : ""}
+    <div class="muted">${hint}</div>
+    <div class="row"><button data-ota-source="on" ${locked ? "disabled" : ""}>Проверить доступ</button></div>
+    <small>Для обновлений подписка не нужна.</small>
+  </div>`;
+}
+
 function secChannel(app) {
   const ch = switchingChannel || app.channel || "stable", C = app.channels || {};
   const s = S.settings || {};
@@ -2182,13 +2204,14 @@ function secChannel(app) {
     ${radio("beta", "Ранний доступ к новым функциям. Возможны ошибки.")}
     ${(ch === "developer" || localStorage.getItem("developerChannel") === "1") ? radio("developer", "Экспериментальные версии для тестирования.") : ""}
     </div>
+    ${ch === "developer" && !switchingChannel ? otaSourceCard(app, locked) : ""}
     <div class="channel-feedback${channelLoadError ? " bad" : ""}" role="status">${switchingChannel
       ? `<span>Переключаюсь на «${CHANNEL_NAMES[ch]}». Загружаю список версий…</span>${progressBar(null, "Загрузка списка версий")}`
       : esc(channelNotice)}</div>
     <div class="row" style="margin-top:8px"><button data-all-direction="Обновить">Обновить всё</button><button data-all-direction="Откатить">Откатить всё</button></div>
-    <div class="hint">Смена канала только обновляет список версий. Для установки выберите отдельный компонент или нажмите «Обновить всё». Для возврата к предыдущим версиям выберите «Откатить всё».</div>
+    <div class="hint">${app.ota_enabled ? "Комплект Developer поступает из Центра OTA. Для установки выберите нужный компонент." : "Смена канала только обновляет список версий. Для установки выберите отдельный компонент или нажмите «Обновить всё». Для возврата к предыдущим версиям выберите «Откатить всё»."}</div>
     ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "Проверять обновления приложения и прошивок каждые 6 часов")}
-    ${toggleRaw("notifbeta", s.notify_beta ?? ch === "beta", "Уведомлять о бета-версиях", "В том числе при выборе стабильного канала")}</div>`;
+    ${app.ota_enabled ? "" : toggleRaw("notifbeta", s.notify_beta ?? ch === "beta", "Уведомлять о бета-версиях", "В том числе при выборе стабильного канала")}</div>`;
 }
 function vcmp(a, b) {   // сравнение версий «1.6.10» > «1.6.9»
   const A = String(a || "").split(".").map(Number), B = String(b || "").split(".").map(Number);
@@ -4151,7 +4174,7 @@ function render() {
   }
   if (!onlyHome && !f.installed) h += `<div class="card banner info"><div><b>Шаг 0. Установить компонент «Бойлерная» в Home Assistant</b><div class="hint">Приложение скопирует его в custom_components и попросит перезапустить HA.</div></div><button id="install" ${busy ? "disabled" : ""}>Установить</button></div>`;
   else if (!onlyHome && S.settings.restart_needed) h += `<div class="card banner"><div><b>Нужен перезапуск Home Assistant</b><div class="hint">Компонент «Бойлерная» установлен или обновлён до ${esc(f.installed)}.</div></div><button id="restart" ${busy ? "disabled" : ""}>Перезапустить</button></div>`;
-  if (busy && !componentBatchActive && !switchingChannel) h += `<div class="spinner"></div>`;
+  if (busy && !componentBatchActive && !switchingChannel && !checkingOta) h += `<div class="spinner"></div>`;
   else if (!onlyHome && ha && f.installed && (!S.settings.restart_needed || tab === "upd")) {
     if (!ha.entry || rewiz) h += wizard();
     else {
@@ -4442,8 +4465,10 @@ function render() {
       ESP = null;
       channelLoadError = false; channelNotice = "";
       toast("Проверка обновлений завершена");
-    } catch (e) { toast(e.message, true); }
-    finally { busy = false; await refresh(); }
+    } catch (e) {
+      if (S.app?.ota_enabled) { channelLoadError = true; channelNotice = e.message; }
+      toast(e.message, true);
+    } finally { busy = false; await refresh(); }
   });
   on("appupd", async () => { try { await api("api/app", {update: true}); toast("Приложение обновляется — через минуту откройте его снова"); } catch (e) { toast(e.message, true); } });
   app.querySelectorAll("[data-chan]").forEach(row => {
@@ -4451,6 +4476,22 @@ function render() {
     row.querySelector("input").onchange = () => {
       if (!busy && row.dataset.chan !== S.app?.channel) selectUpdateChannel(row.dataset.chan);
     };
+  });
+  document.querySelectorAll("[data-ota-source]").forEach(b=>b.onclick=async()=>{
+    if (busy || FWB.busy) return;
+    busy = checkingOta = true;
+    channelNotice = "Проверяю источник обновлений…";
+    render();
+    try {
+      const result = await api("api/ota/source", {});
+      notesRequest = CL = null;
+      FWB.backups = []; FWB.selected = null; FWB.loaded = false;
+      ESP = null;
+      channelNotice = result.message;
+      channelLoadError = !result.ready;
+      await refresh();
+    } catch (e) { channelNotice = e.message; channelLoadError = true; }
+    finally { busy = checkingOta = false; render(); }
   });
   document.querySelectorAll("[data-component]").forEach(b=>b.onclick=()=>applyComponents([b]));
   document.querySelectorAll("[data-all-direction]").forEach(b=>{
