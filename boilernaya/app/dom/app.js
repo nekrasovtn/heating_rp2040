@@ -24,6 +24,7 @@ const STATE = {
 };
 const ALL = "*";
 const nativeHome=location.pathname==="/boilernaya-android/index.html" && /BoilernayaAndroid\//.test(navigator.userAgent);
+const carCard=()=>nativeHome?customElements.get("dom-li9"):null;
 const androidWebView=!nativeHome && /Android/i.test(navigator.userAgent) &&
   (!!window.externalApp || !!window.externalAppV2 || /; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent));
 const iosCompanion=(/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1)) &&
@@ -476,6 +477,7 @@ class DomApplication extends HTMLElement {
       }
       this.loadInbox(h?.user?.id);
       androidPlant?.init(this,h?.user?.id);
+      carCard()?.reset(this);
       this.zoneKey="boilernaya.home.zones."+(h?.user?.id||"local");
       this.zoneChoice={};
       try{
@@ -545,6 +547,7 @@ class DomApplication extends HTMLElement {
     if(this.defaults)return this.defaults;
     const states=this.h.states, groups=new Map();
     const covered=new Set(Object.values(this.plants).flatMap(p=>p.ids));
+    const cars=carCard()?.defaults(this,covered)||[];
     // Controller switches configure equipment. Leave them available in the manual picker.
     const maps=this.plantConfig?.maps||{};
     const controllers=new Set();
@@ -576,7 +579,7 @@ class DomApplication extends HTMLElement {
       }
       for(const id of [...chosen,...more].slice(0,room?10:8))widgets.push(makeWidget(id,room,this.h));
     }
-    if(extra.length)widgets.unshift(...extra);
+    widgets.unshift(...extra,...cars);
     if(system.length)widgets.splice(4,0,{id:"systems",room:"",width:"wide",title:"Бойлерная",mode:"normal",height:Math.max(2,system.length+1),entities:system.map(id=>({id}))});
     return this.defaults={theme:"boilernaya",widgets};
   }
@@ -707,6 +710,7 @@ class DomApplication extends HTMLElement {
     this.devices=registry(this.h.devices||this.fallback.devices,"id");
     if(this.sensorRegistry!==this.entities){
       this.sensorRegistry=this.entities;
+      carCard()?.discover(this);
       this.siblings=new Map();
       this.deviceIndex=new Map();
       for(const [id,e] of Object.entries(this.entities)){
@@ -819,9 +823,11 @@ class DomApplication extends HTMLElement {
     if(this.dockMarkup!==dock){this.dock.innerHTML=dock;this.dockMarkup=dock;}
     if(this.modal==="equipment")this.showEquipment(this.currentPlant,true);
     if(this.modal==="device")this.inspect(this.inspectId,true);
+    carCard()?.refresh(this);
     void this.loadHistory();
   }
   widgetIds(w){
+    if(w.li9 && carCard())return carCard().ids(this,w.li9);
     return w.equipment?this.plants[w.equipment]?.ids||[]:w.entities.map(e=>e.id);
   }
   roomCards(rooms,widgets){
@@ -1329,6 +1335,7 @@ class DomApplication extends HTMLElement {
       ${btn("drag","drag","Переместить",'data-handle="move"')}
       ${btn("widget","edit","Изменить карточку")}
       ${btn("size","resize","Изменить размер",'class="size" data-handle="size"')}</div>`:"";
+    if(w.li9 && carCard())return carCard().tile(this,w,style,handles,preview);
     if(w.equipment){
       const p=this.plants[kind];
       const face=p?plantFace(p,this.h.states,this.offline,(preview?"preview":"plant")+this.uid++,w.title,mode):
@@ -1585,6 +1592,7 @@ class DomApplication extends HTMLElement {
   }
   dismiss(exit=false){
     if(this.modal==="hydraulics" && !exit && this.hydraulicEditor?.back())return;
+    if(!exit && this.modal==="li9" && this.sheet.querySelector("dom-li9")?.back())return;
     if(this.modal==="compose" && this.composer?.busy)return;
     if(this.saving)return;
     if(this.quickLook && this.modal==="facts")return this.appearanceSheet();
@@ -1705,6 +1713,7 @@ class DomApplication extends HTMLElement {
     const pos=this.placed.get(w.id);
     const opt=(key,label,values,current)=>`<label>${label}<select data-prop="${key}">${options(values,String(current))}</select></label>`;
     const spans=n=>Array.from({length:n},(_,i)=>[String(i+1),String(i+1)]);
+    if(w.li9 && carCard())return carCard().editor(this,w,rooms,opt,pos);
     const sensor=w.entities.some(e=>cardKind(this,e.id)==="sensor");
     this.showSheet("widget","Карточка",`<div class="preview">${this.tile(w,true)}</div>
       <label>Название<input data-prop="title" maxlength="64" placeholder="${esc(w.equipment?PLANT_NAMES[w.equipment]:this.nameOf(w.entities[0].id))}" value="${esc(w.title)}"></label>
@@ -1752,6 +1761,12 @@ class DomApplication extends HTMLElement {
     }
     const group=this.modal==="add" && this.cardCategory && this.catalog?.get(this.cardCategory);
     const list=[];
+    if(this.modal==="add" && !group && !domain && catalog && carCard()){
+      for(const option of catalog.querySelectorAll("[data-car]")){
+        const words=(option.innerText+" "+option.textContent+" li9 l9 ли 9 ли9 автомобиль lixiang").toLowerCase();
+        if(query.every(q=>words.includes(q)))list.push(option.outerHTML);
+      }
+    }
     if(this.modal==="add" && !group && !domain)for(const key of Object.keys(this.plants)){
       const title=PLANT_NAMES[key];
       if(query.every(q=>(title+" Бойлерная").toLowerCase().includes(q)))
@@ -1823,6 +1838,10 @@ class DomApplication extends HTMLElement {
     const p=d.orig;
     d.pos=d.mode==="size"?{...p,width:clamp(p.width+dx,1,this.cols-p.x),height:clamp(p.height+dy,1,10)}:
       {...p,x:clamp(p.x+dx,0,this.cols-p.width),y:clamp(p.y+dy,0,500)};
+    if(d.mode==="size" && d.tile.dataset.kind==="li9"){
+      d.pos.width=Math.min(2,d.pos.width);
+      d.pos.height=Math.min(d.pos.width*2,d.pos.height);
+    }
     d.layout=this.packedDrag(d,d.pos);
     d.tile.classList.add("target");
     const cards=Array.from(d.grid.children);
@@ -1952,6 +1971,12 @@ class DomApplication extends HTMLElement {
     }
     if(!prop || event.type!=="change")return;
     const w=this.selected,i=el.closest("[data-idx]")?.dataset.idx;
+    if(w.li9 && prop==="carSize"){
+      const [width,height]=val.split("x").map(Number);
+      this.position(w,{width,height});
+      this.render();
+      return this.widgetSheet(w);
+    }
     if(i!=null && prop==="displayClass"){
       for(const widget of this.draft.widgets)for(const e of widget.entities)if(e.id===w.entities[i].id)e.displayClass=val;
     }else if(i!=null)w.entities[i][prop]=prop==="action"?(val?"auto":"info"):val;
@@ -2913,7 +2938,7 @@ class DomApplication extends HTMLElement {
     if(button.dataset.move)return moveRobot(this,button.dataset.move,button.dataset.direction);
     if(service)return this.command(entity,service,JSON.parse(args||"{}"),button.hasAttribute("data-speed"));
     if(ui==="exit-sheet")return this.dismiss(true);
-    if(ui==="close")return this.dismiss();
+    if(ui==="close")return this.dismiss(this.modal==="li9");
     if(ui==="retry"){this.enrich();return this.render();}
     if(ui==="alerts")return this.showAlerts();
     if(ui==="menu" && this.personal){
@@ -2986,7 +3011,9 @@ class DomApplication extends HTMLElement {
       }
       if(ui==="clone" || ui==="choose" && this.modal==="add"){
         this.remember();
-        const item=ui==="clone"?copy(w):button.dataset.equipment?plantWidget(button.dataset.equipment):makeWidget(entity,this.roomOf(entity),this.h);
+        const item=ui==="clone"?copy(w):
+          button.dataset.car && carCard()?carCard().widget(this,button.dataset.car):
+          button.dataset.equipment?plantWidget(button.dataset.equipment):makeWidget(entity,this.roomOf(entity),this.h);
         if(ui==="choose" && entity){
           const kind=cardKind(this,entity);
           if(["printer","ac","humidifier"].includes(kind)){

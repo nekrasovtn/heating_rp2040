@@ -925,7 +925,7 @@ class HomeActivity : Activity() {
         }
         if(mode=="updates"){
             if(!overlay)label("Обновление приложения",28,ink,8,true)
-            label("Мой дом · 0.6.32 · developer",15,muted,8)
+            label("Мой дом · 0.6.33 · developer",15,muted,8)
             section("УСТАНОВКА")
             updateOptions(column)
             button("Готово",true){back()}
@@ -1116,7 +1116,7 @@ class HomeActivity : Activity() {
                     }.show()
             }
         }
-        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.32",11,muted,26,true).letterSpacing=.10f
+        label("БОЙЛЕРНАЯ   /   ANDROID   ·   0.6.33",11,muted,26,true).letterSpacing=.10f
     }
 
     private var onMailPermission:((Boolean)->Unit)?=null
@@ -1231,7 +1231,7 @@ class HomeActivity : Activity() {
             allowFileAccess=false
             allowContentAccess=false
             mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString += " BoilernayaAndroid/0.6.32"
+            userAgentString += " BoilernayaAndroid/0.6.33"
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
         web.webChromeClient=object:WebChromeClient(){
@@ -1384,6 +1384,21 @@ class HomeActivity : Activity() {
 
     companion object {
         private val assetsByName=mapOf("index.html" to "text/html", "house.js" to "text/javascript",
+            "li9-pearl.png" to "image/png",
+            "li9-satin.png" to "image/png",
+            "li9-battery.png" to "image/png",
+            "li9-gloss.png" to "image/png",
+            "li9-cabin.png" to "image/png",
+            "li9-look-0.webp" to "image/webp",
+            "li9-look-1.webp" to "image/webp",
+            "li9-look-2.webp" to "image/webp",
+            "li9-look-3.webp" to "image/webp",
+            "li9-look-4.webp" to "image/webp",
+            "li9-look-5.webp" to "image/webp",
+            "li9-look-6.webp" to "image/webp",
+            "li9-look-7.webp" to "image/webp",
+            "li9-look-8.webp" to "image/webp",
+            "li9-wheel.jpg" to "image/jpeg",
             "session.js" to "text/javascript", "haws.js" to "text/javascript", "connect.js" to "text/javascript", "mark.svg" to "image/svg+xml",
             "inter.woff2" to "font/woff2", "icon-192.png" to "image/png", "icon-512.png" to "image/png",
             "manifest.webmanifest" to "application/manifest+json", "splash.html" to "text/html", "THIRD-PARTY.txt" to "text/plain",

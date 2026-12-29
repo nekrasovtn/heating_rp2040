@@ -1,9 +1,10 @@
 # Мой дом для Android
 
-Тестовая версия 0.6.32, пакет `ru.boilernaya.home.dev`. Нужны Android 8 (API 26)
+Тестовая версия 0.6.33, пакет `ru.boilernaya.home.dev`. Нужны Android 8 (API 26)
 или новее и актуальный Android System WebView. Приложение совместимо с установленным
 HA Companion и не заменяет его. Инструкция по установке — в [документации](../boilernaya/DOCS.md).
 
+С версии 0.6.32 можно обновиться поверх установленного приложения.
 **В версии 0.6.32 сменился сертификат подписи.** При переходе с 0.6.30 или более ранней
 версии скачайте новый APK, запишите адреса HA и проверьте доступ к учётной записи.
 Удалите прежний «Мой дом», установите APK и войдите заново. Локальные настройки,
@@ -44,6 +45,32 @@ SHA-256 сертификата сборки developer начиная с 0.6.32
 
 Для обновления рисунков из исходных SVG запустите `CHROMIUM_PATH=/usr/bin/chromium node android/widget-art.cjs` из корня проекта.
 После сборки выполните `node android/tests/widgets.cjs` и `node android/tests/client.cjs`.
+
+## Карточка Li 9
+
+После входа в Home Assistant откройте **карандаш → + Карточка → Автомобиль**.
+Выберите нужную машину или **Li 9 · Демо**, задайте размер, нажмите **Готово → Сохранить**.
+Демо хранит показания в памяти и не посылает команды машине. Для перехода к реальной
+машине добавьте её отдельно. Демо никогда не переключается на неё автоматически.
+
+Поддерживается [C3H3-AI/ha-lixiang](https://github.com/C3H3-AI/ha-lixiang) версии 1.8.14.
+Карточка связывает сущности по устройству и уникальным идентификаторам платформы
+`lixiang_auto`. Разрешения на управление задаются в интеграции и Home Assistant.
+Для изменения лимита на L9 нужны LiMesh и поддержка заданий зарядки прошивкой.
+При доступе только для чтения текущий лимит остаётся виден. История за 90 минут
+берётся из Recorder. Если показания отсутствуют, на графике будут пропуски.
+
+Первое касание сиденья выбирает его. Повторные касания перебирают три уровня
+и выключение. Смахните вверх для подогрева, вниз для вентиляции. В третьем ряду
+доступен только подогрев. Анимация подсветки и ручек следует за состоянием замка.
+Оформление сохраняется на телефоне отдельно для каждого профиля и автомобиля.
+
+Для проверки собранного APK без машины выполните
+`CHROMIUM_PATH=/usr/bin/chromium node android/tests/li9.cjs android/build/unsigned.apk`.
+Тест загружает файлы APK с исходной политикой безопасности, имитирует WebSocket HA,
+включая два автомобиля с переименованными сущностями, и проверяет жесты,
+команды, недоступные сущности, отказ в управлении и восстановление настроек.
+Переменная `SHOTS` задаёт каталог для снимков экрана.
 
 ## Сообщения и поддержка
 
@@ -174,6 +201,7 @@ CHROMIUM_PATH=/usr/bin/chromium node android/tests/client.cjs android/build/moy-
 CHROMIUM_PATH=/usr/bin/chromium node android/tests/settings.cjs android/build/moy-dom.apk
 CHROMIUM_PATH=/usr/bin/chromium node android/tests/interactions.cjs android/build/moy-dom.apk
 CHROMIUM_PATH=/usr/bin/chromium node android/tests/welcome.cjs android/build/moy-dom.apk
+CHROMIUM_PATH=/usr/bin/chromium node android/tests/li9.cjs android/build/moy-dom.apk
 node android/tests/widgets.cjs android/build/moy-dom.apk
 adb install -r android/build/moy-dom.apk
 ```

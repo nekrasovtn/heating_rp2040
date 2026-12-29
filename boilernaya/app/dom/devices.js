@@ -53,7 +53,7 @@ function cardCatalog(app){
     `data-ui="choose" data-equipment="${key}"`,app.draft.widgets.some(w=>w.equipment===key)?"Уже на экране":"Добавить",p.accent)).join("");
   const types=catalogTypes.filter(([k])=>sets.has(k)).map(([key,label],i)=>tile(key,label,
     `data-ui="category" data-category="${key}"`,"Доступно · "+sets.get(key).length,["#5abda3","#6eaaed","#b996e5","#fa9461"][i%4])).join("");
-  return `<div class="catalog">${plantTiles?`<h3>Бойлерная</h3><div>${plantTiles}</div>`:""}<h3>Устройства дома</h3><div>${types}</div>
+  return `<div class="catalog">${carCard()?.catalog(app)||""}${plantTiles?`<h3>Бойлерная</h3><div>${plantTiles}</div>`:""}<h3>Устройства дома</h3><div>${types}</div>
     <button data-ui="category" data-category="all">${icon("search")} Все сущности HA</button></div>`;
 }
 function applianceArt(kind,active){
