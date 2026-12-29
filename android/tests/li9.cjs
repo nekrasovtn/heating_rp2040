@@ -29,6 +29,7 @@ async function run(browser, real, web) {
   });
   const errors = [],
     commands = [],
+    reads = [],
     registry = {},
     states = {},
     keys = {};
@@ -42,6 +43,7 @@ async function run(browser, real, web) {
   page.setDefaultTimeout(4800);
   let profile = { layout: { widgets: [], hero: false, theme: "boilernaya" } },
     emit,
+    stale = false,
     fail = false;
   for (const device_id of real ? ["one", "two"] : []) {
     function add(domain, key, state, attrs = {}) {
@@ -170,11 +172,21 @@ async function run(browser, real, web) {
         );
       }
       if (m.type === "call_service") {
-        commands.push(m);
         const a = m.service_data,
           id = a.entity_id;
         assert.equal(registry[id].device_id, "one");
+        if (m.domain === "homeassistant") {
+          assert.equal(m.service, "update_entity");
+          assert([keys.lock_central, keys.climate_front].includes(id));
+          reads.push(id);
+          if (stale && id === keys.lock_central) emit(id, "unlocked");
+          if (stale && id === keys.climate_front)
+            return send({ id: m.id, type: "result", success: false, error: { code: "unauthorized", message: "test" } });
+          return result({ context: {} });
+        }
+        commands.push(m);
         assert.equal(id.split(".")[0], m.domain);
+        if (stale) return result({ context: {} });
         if (fail)
           return send({
             id: m.id,
@@ -226,7 +238,8 @@ async function run(browser, real, web) {
     if (web && !web.dashboard) await tap("#enter");
     if (web) {
       await locate("[data-ui=edit]").waitFor();
-      assert.equal(web.images.size, 0);
+      // Discovery can briefly render a real L9 before the saved layout arrives.
+      if (!real) assert.equal(web.images.size, 0);
     }
     await tap("[data-ui=edit]");
     await tap("[data-ui=add]");
@@ -251,13 +264,28 @@ async function run(browser, real, web) {
       assert(await page.evaluate(() => [...document.fonts].some(f => f.family==="BoilernayaLi9" && f.status==="loaded")));
     }
     assert.equal(await locate(sheet + ".view0 .caption b").textContent(), real ? "71 %" : "68 %");
+    if (real) {
+      assert.deepEqual(reads, [keys.lock_central]);
+      // External changes arrive through HA without a call_service response.
+      emit(keys.lock_central, "unlocked");
+      emit(keys.climate_front, "off");
+      await locate(sheet + '.keyBtn[title="Машина открыта"]').waitFor();
+      await locate(sheet + '.clim [aria-checked="false"]').waitFor();
+      await locate(card + '.keyBtn[title="Машина открыта"]').waitFor();
+      emit(keys.lock_central, "locked");
+      emit(keys.climate_front, "heat");
+      await locate(sheet + '.keyBtn[title="Машина закрыта"]').waitFor();
+      await locate(sheet + '.clim [aria-checked="true"]').waitFor();
+      await locate(card + '.keyBtn[title="Машина закрыта"]').waitFor();
+      await locate(sheet + '#welcomeGlow[opacity="0"]').waitFor({ state: "attached" });
+    }
     assert.equal(commands.length, 0);
     const light = locate(sheet + "#welcomeGlow");
     assert.equal(await light.getAttribute("opacity"), "0");
     await press(".keyBtn");
     const grip = locate(sheet + ".grip");
     if (!real) assert((await grip.getAttribute("transform")) !== null);
-    await page.waitForTimeout(675);
+    await locate(sheet + '#welcomeGlow[opacity="1"]').waitFor({ state: "attached" });
     assert.equal(await locate(sheet + ".keyBtn").textContent(), "Закрыть");
     assert.equal(await locate(sheet + ".grip").getAttribute("opacity"), "1");
     assert.equal(await light.getAttribute("opacity"), "1");
@@ -275,7 +303,7 @@ async function run(browser, real, web) {
     }
     await shot("unlock");
     await press(".keyBtn");
-    await page.waitForTimeout(675);
+    await locate(sheet + '#welcomeGlow[opacity="0"]').waitFor({ state: "attached" });
     assert.equal(await light.getAttribute("opacity"), "0");
     for (const n of [90, 100, 80]) {
       await press('.limit button:has-text("' + n + ' %")');
@@ -385,8 +413,44 @@ async function run(browser, real, web) {
       for (const percentage of [33, 66, 100])
         includes("set_percentage", { entity_id: keys.fan_seat_fl_heat, percentage });
       includes("turn_off", { entity_id: keys.fan_seat_fl_vent });
+      // The WebView and document can both report a single foreground transition.
+      assert.deepEqual(reads, [keys.lock_central]);
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("boilernaya-foreground"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.waitForTimeout(250);
+      assert.deepEqual(reads, [keys.lock_central, keys.lock_central]);
+      // The service can succeed before any telemetry arrives. A targeted
+      // read can resolve a stale lock, or we may have to wait for a later poll.
+      const count = commands.length;
+      stale = true;
+      await press(".keyBtn");
+      assert.equal(await locate(sheet + ".keyBtn").textContent(), "Проверяем…");
+      assert(await locate(sheet + ".keyBtn").isDisabled());
+      await locate(sheet + '.keyBtn[title="Машина открыта"]:enabled').waitFor({ timeout: 9500 });
+      assert.equal(reads.at(-1), keys.lock_central);
+      emit(keys.lock_central, "locked");
+      await locate(sheet + '.keyBtn[title="Машина закрыта"]').waitFor();
+      emit(keys.climate_front, "off");
+      await locate(sheet + '.clim [aria-checked="false"]').waitFor();
+      await press(".clim .switcher");
+      await page.waitForTimeout(13000);
+      assert(await locate(sheet + '.clim [aria-checked="false"]').isDisabled());
+      assert.equal(reads.at(-1), keys.climate_front);
+      emit(keys.climate_front, "cool");
+      await locate(sheet + '.clim [aria-checked="true"]:enabled').waitFor();
+      stale = false;
+      assert.deepEqual(commands.slice(count).map(m => m.service), ["unlock", "set_hvac_mode"]);
+      assert.deepEqual(reads.slice(2), [keys.lock_central, keys.climate_front]);
+      emit(keys.num_charge_limit, "95", { "只读原因": "请启用 LiMesh" });
+      await press(".li-readonly");
+      assert.match(await locate(sheet + ".limit-help").textContent(), /LiMesh/);
+      assert.match(await locate(sheet + ".limit").textContent(), /95%/);
+      await shot("limit-help");
+      await press(".li-readonly");
       emit(keys.num_charge_limit, "80", { "只读原因": "JOB" });
-      await locate(sheet + ".li-readonly").waitFor();
+      await locate(sheet + ".limit button.on").waitFor();
       assert.equal(await page.locator(sheet + ".limit button:disabled").count(), 3);
       assert.equal(await locate(sheet + ".limit button.on").textContent(), "80 %");
       await shot("readonly");
@@ -403,6 +467,7 @@ async function run(browser, real, web) {
       assert(await locate(sheet + ".quickSeats button").isDisabled());
     } else {
       assert.equal(commands.length, 0);
+      assert.equal(reads.length, 0);
       await page.reload();
       await tap(card + ".toCard");
       await press('[aria-label="Настройки внешнего вида"]');

@@ -82,8 +82,17 @@ class Li9Card extends HTMLElement {
   connectedCallback() {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this.update();
+    if (!this.dataset.size && !this.view.car.demo) {
+      this.onReturn = () => {
+        if (this.closest("dialog")?.open) void this.view.car.requestStatus();
+      };
+      document.addEventListener("visibilitychange", this.onReturn);
+      window.addEventListener("boilernaya-foreground", this.onReturn);
+    }
   }
   disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this.onReturn);
+    window.removeEventListener("boilernaya-foreground", this.onReturn);
     this.view?.dispose();
     this.view = null;
   }
@@ -134,6 +143,7 @@ function li9View(host, app, car, sharedIcons) {
     last = "",
     lastCabin = "",
     look = "",
+    limitHelp = false,
     initial = true;
   let position = 18,
     test = false,
@@ -208,6 +218,7 @@ function li9View(host, app, car, sharedIcons) {
       .page.home-client dialog:has(dom-li9[data-tab]) .spread button{min-height:36px;width:36px}
       </style><dom-li9 data-car="${esc(car.id)}" data-tab="${k}"></dom-li9>`
       );
+      void car.requestStatus();
       return;
     }
     screenId = k;
@@ -684,6 +695,7 @@ ${handlePositions
   }
 
   function lockText() {
+    if (car.pending.has("locked")) return "Проверяем…";
     if (!live.canLock) return "Замок · —";
     return icon(locked ? "lock" : "open") + (locked ? "Открыть" : "Закрыть");
   }
@@ -887,8 +899,16 @@ ${handlePositions
       event.stopPropagation();
       toggleLock();
     })} data-lock-icon aria-label="${!live.canLock ? "Нет данных" : locked ? "Открыть" : "Закрыть"}">${live.canLock ? icon(locked ? "lock" : "open") : "—"}</button>`;
+  function limitNote() {
+    if (!live.readOnlyLimit) return "";
+    if (size || !live.needsMesh) return '<small class="li-readonly">Только чтение</small>';
+    return `<button class="li-readonly" aria-expanded="${limitHelp}" ${on("click", () => {
+      limitHelp = !limitHelp;
+      sync(true);
+    })}>Только чтение ${icon("info")}</button>`;
+  }
   const targets = () =>
-    `<div class="limit split"><span>Лимит заряда${limit != null && ![80, 90, 100].includes(limit) ? " · " + limit + "%" : ""}${live.readOnlyLimit ? '<small class="li-readonly">Нужен LiMesh</small>' : ""}</span><div class="segment">${[
+    `<div class="limit split"><span>Лимит заряда${limit != null && ![80, 90, 100].includes(limit) ? " · " + limit + "%" : ""}${limitNote()}</span><div class="segment">${[
       80, 90, 100
     ]
       .map(
@@ -899,6 +919,7 @@ ${handlePositions
       )
       .join("")}</div></div>`;
   function thermostat(detail = false) {
+    const pending = car.pending.has("ac");
     return `<div class="split clim"><div class="r"><button ${allowed("ac", live.canClimate)} role="switch" aria-label="Климат" aria-checked="${ac}" class="switcher ${ac ? "" : "off"}" ${on(
       "click",
       (event) => {
@@ -906,7 +927,7 @@ ${handlePositions
       }
     )}></button><button class="climDetail" ${on("click", (event) => {
       go(4);
-    })} ${detail ? "disabled" : ""}><span>${detail ? (!live.canClimate ? "Недоступен" : ac ? "Включён" : "Выключен") : "Климат" + icon("right")}</span><small>В салоне ${fmt(live.inside)} °C</small></button></div><div class="r"><button aria-label="Уменьшить температуру" class="ico" ${on(
+    })} ${detail ? "disabled" : ""}><span>${detail ? (!live.canClimate ? "Недоступен" : ac ? "Включён" : "Выключен") : "Климат" + icon("right")}</span><small>${pending ? "Проверяем…" : !live.canClimate ? "Нет данных" : "В салоне " + fmt(live.inside) + " °C"}</small></button></div><div class="r"><button aria-label="Уменьшить температуру" class="ico" ${on(
       "click",
       (event) => {
         setTemperature(-1);
@@ -1178,6 +1199,7 @@ ${photo()}
 <div class="pair" style="gap:21px">${meter("battery", "Заряд", live.soc, "mint")}${meter("fuel", "Бензин", live.fuel, "orange")}</div>
 <div class="box charge"><div class="split"><h3 class="r">${icon("energy")}${live.status}</h3><small ${eta() ? "" : "hidden"}>${chargeText()}</small></div>
 ${nums()}${targets()}
+${live.needsMesh && limitHelp ? '<small class="limit-help">Чтобы менять лимит, выберите LiMesh в настройках интеграции Li Auto в Home Assistant. Для просмотра заряда LiMesh не требуется.</small>' : ""}
 <button class="history" ${on("click", (event) => {
       go(1);
     })}><span class="r">${icon("plot")}Графики зарядки</span>${icon("right")}</button></div>

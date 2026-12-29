@@ -2129,5 +2129,22 @@ button.lockDot:after {
   }
 }
 
-.limit .li-readonly { display: block; font-size: 11px; color: var(--muted); }
+.limit .li-readonly {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  min-height: 18px;
+  background: none;
+  padding: 0;
+}
+.limit .li-readonly .icon { width: 14px; height: 14px; }
+.limit-help {
+  display: block;
+  margin-top: 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
 .limit .segment button.on:disabled { opacity: .8; }

@@ -38,10 +38,11 @@ const list=await callWS({type:"config/entity_registry/list_for_display"});
 const entities=Object.fromEntries(list.entities.map(e=>[e.ei,{entity_id:e.ei,device_id:e.di,platform:e.pl}]));
 const devices=Object.fromEntries((await callWS({type:"config/device_registry/list"})).map(d=>[d.id,d]));
 const callService=(...args)=>HAWS.callService(connection,...args);
+const themes={darkMode:true};
 const settings={type:"custom:boilernaya-home",dashboard:"boilernaya-home"};
 host.setConfig(location.search ? settings : (await callWS({type:"lovelace/config"})).views[0].cards[0]);
 HAWS.subscribeEntityStates(connection,states=>{
-  host.hass={connection,user,entities,devices,states,callWS,callService,themes:{darkMode:true}};
+  host.hass={connection,user,entities,devices,states,callWS,callService,themes};
 });
 </script>`;
 

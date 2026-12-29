@@ -317,6 +317,7 @@ const LiVehicle = (() => {
         eta: plug ? minutes(remaining * ({ h: 60, s: 1 / 60 }[unit("charge_remain_time")] || 1)) : "",
         limit: pct(val("num_charge_limit") ?? val("charge_limit")),
         readOnlyLimit,
+        needsMesh: /LiMesh|LiNdn|\bJOB\b/i.test(a["只读原因"] || ""),
         targets,
         locked: lock !== "unlocked",
         canLock: ["locked", "unlocked"].includes(lock),
@@ -363,6 +364,27 @@ const LiVehicle = (() => {
     refresh() {
       for (const view of this.views) view.sync();
     }
+    // Both entities share one ha-lixiang coordinator. update_entity requests
+    // a read for this vehicle only, even when the device name has changed.
+    async requestStatus(key) {
+      const { app } = this;
+      if (this.demo || app.draft || app.liCars?.get(this.id) !== this || this.readingStatus) return;
+      if (!key) {
+        // Android may dispatch both foreground events for a single return.
+        if (document.hidden || this.pending.size || Date.now() - (this.lastRead || 0) < 15000) return;
+        key = this.entity("lock_central") ? "lock_central" : "climate_front";
+      }
+      if (!this.entity(key)) return;
+      this.lastRead = Date.now();
+      this.readingStatus = true;
+      try {
+        await app.h.callService("homeassistant", "update_entity", { entity_id: this.ids[key] });
+      } catch {
+        // HA may deny manual reads. Keep listening for the regular poll.
+      } finally {
+        this.readingStatus = false;
+      }
+    }
     async change(key, value) {
       const app = this.app;
       if (app.draft || this.pending.has(key) || this.user !== app.h.user?.id) return;
@@ -406,9 +428,13 @@ const LiVehicle = (() => {
           if (prev * value < 0) await fan(seatKey(i, prev), 0);
           await fan(seatKey(i, value || prev), value);
         } else return;
-        // A service response alone is not confirmation from the vehicle.
-        const end = Date.now() + 12000;
-        while (this.user === app.h.user?.id && !app.offline) {
+        // ha-lixiang can read old telemetry immediately after a successful
+        // command. Allow one normal poll (~60s) and request one extra read.
+        const status = { locked: "lock_central", ac: "climate_front" }[key];
+        const start = Date.now();
+        let requested = false;
+        while (this.user === app.h.user?.id && !app.offline && app.liCars?.get(this.id) === this) {
+          if (status && this.ids[status] !== original[status]) return;
           const live = this.read();
           const actual = key.startsWith("seat") ? live.levels[+key.slice(4)] : live[key];
           const valid = key.startsWith("seat")
@@ -421,8 +447,13 @@ const LiVehicle = (() => {
                 temp: live.canTemp
               }[key];
           if (valid && actual === value) return;
-          if (Date.now() > end) throw Error();
-          await new Promise((resolve) => setTimeout(resolve, 200));
+          const elapsed = Date.now() - start;
+          if (elapsed >= (status ? 75000 : 12000)) throw Error();
+          if (status && !requested && elapsed >= 5000) {
+            requested = true;
+            void this.requestStatus(status);
+          }
+          await new Promise((resolve) => setTimeout(resolve, elapsed < 5000 ? 200 : 1000));
         }
       } catch {
         if (this.user === app.h.user?.id) {
