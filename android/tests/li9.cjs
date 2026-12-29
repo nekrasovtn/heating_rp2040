@@ -6,8 +6,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const apk = process.argv[2] || path.join(__dirname, "../build/unsigned.apk");
 const get = (name) => execFileSync("unzip", ["-p", apk, "assets/" + name], { maxBuffer: 4 * 1024 * 1024 });
-const origin = "http://192.168.9.9:8123",
-  start = origin + "/boilernaya-android/index.html";
+const origin = "http://192.168.9.9:8123";
 const types = {
   html: "text/html; charset=utf-8",
   js: "text/javascript",
@@ -18,12 +17,14 @@ const types = {
   webp: "image/webp"
 };
 const browserOptions = { executablePath: process.env.CHROMIUM_PATH };
-async function run(browser, real) {
+async function run(browser, real, web) {
+  const start = origin + (web?.entry || "/boilernaya-android/index.html");
+  const host = web?.dashboard ? "boilernaya-home" : "dom-application";
   const page = await browser.newPage({
-    userAgent: "Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/dev",
+    userAgent: web ? undefined : "Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/dev",
     hasTouch: true,
     isMobile: true,
-    viewport: { width: 390, height: 844 },
+    viewport: web?.dashboard ? { width: 1280, height: 800 } : { width: 390, height: 844 },
     colorScheme: "dark"
   });
   const errors = [],
@@ -101,6 +102,7 @@ async function run(browser, real) {
       return route.fulfill({ json: { access_token: "test-only", refresh_token: "mock", expires_in: 1800 } });
     if (url.pathname === "/.well-known/oauth-authorization-server")
       return route.fulfill({ json: { code_challenge_methods_supported: ["S256"] } });
+    if (web) return web.serve(route, url);
     if (url.pathname.startsWith("/boilernaya-android/")) {
       const name = url.pathname.split("/").pop();
       return route.fulfill({ body: get(name), contentType: types[name.split(".").pop()] || "text/plain" });
@@ -127,10 +129,23 @@ async function run(browser, real) {
         return send({ id: m.id, type: "event", event: { a: states } });
       }
       if (m.type === "auth/current_user") return result({ id: "tester", name: "Дом", is_admin: true });
+      if (m.type === "lovelace/config") {
+        assert(web?.dashboard && !web.linked);
+        const card = { type: "custom:boilernaya-home", dashboard: "boilernaya-home", layout: profile.layout };
+        return result({ views: [{ cards: [card] }] });
+      }
+      if (m.type === "lovelace/config/save") {
+        assert(web?.dashboard && !web.linked);
+        profile.layout = m.config.views[0].cards[0].layout;
+        return result(null);
+      }
       if (m.type === "frontend/get_user_data")
         return result({ value: m.key.includes("dom_profile") ? profile : null });
       if (m.type === "frontend/set_user_data") {
-        if (m.key.includes("dom_profile")) profile = m.value;
+        if (m.key.includes("dom_profile")) {
+          assert(!web?.dashboard || web.linked);
+          profile = m.value;
+        }
         return result(null);
       }
       if (m.type === "config/entity_registry/list_for_display")
@@ -204,14 +219,20 @@ async function run(browser, real) {
   const shot = async (label) => {
     if (!process.env.SHOTS) return;
     await page.waitForTimeout(410);
-    await page.screenshot({ path: path.join(process.env.SHOTS, (real ? "ha-" : "demo-") + label + ".png") });
+    await page.screenshot({ path: path.join(process.env.SHOTS, (web?.prefix || "") + (real ? "ha-" : "demo-") + label + ".png") });
   };
   try {
     await page.goto(start, { waitUntil: "commit" });
+    if (web && !web.dashboard) await tap("#enter");
+    if (web) {
+      await locate("[data-ui=edit]").waitFor();
+      assert.equal(web.images.size, 0);
+    }
     await tap("[data-ui=edit]");
     await tap("[data-ui=add]");
     await shot("catalog");
-    await tap("dialog [data-car=" + (real ? "one" : "demo") + "]");
+    if (web && !real) await locate("[data-find]").fill("ли 9");
+    await tap("dialog [data-car=" + (real ? "one" : "demo") + "]:visible");
     for (const size of ["1x1", "1x2", "2x1", "2x2", "2x3", "2x4"]) {
       await locate("dialog [data-prop=carSize]").selectOption(size);
       await locate('dialog dom-li9[data-size="' + size + '"] article').waitFor();
@@ -225,6 +246,10 @@ async function run(browser, real) {
     await shot("tile");
     await tap(card + ".toCard");
     await shot("main");
+    if (web?.dashboard) {
+      await page.evaluate(() => document.fonts.ready);
+      assert(await page.evaluate(() => [...document.fonts].some(f => f.family==="BoilernayaLi9" && f.status==="loaded")));
+    }
     assert.equal(await locate(sheet + ".view0 .caption b").textContent(), real ? "71 %" : "68 %");
     assert.equal(commands.length, 0);
     const light = locate(sheet + "#welcomeGlow");
@@ -374,7 +399,7 @@ async function run(browser, real) {
       await page.waitForTimeout(250);
       assert(await locate(sheet + ".keyBtn").isDisabled());
       assert(await locate(sheet + ".limit button").isDisabled());
-      await page.evaluate(() => document.querySelector("dom-application").setOnline(false));
+      await page.evaluate((host) => document.querySelector(host).setOnline(false), host);
       assert(await locate(sheet + ".quickSeats button").isDisabled());
     } else {
       assert.equal(commands.length, 0);
@@ -393,18 +418,20 @@ async function run(browser, real) {
       await page.setViewportSize({ width: 390, height: 844 });
       await shot("light");
       await press(".history");
-      await page.evaluate(() => window.domBack());
+      if (web) await page.keyboard.press("Escape");
+      else await page.evaluate(() => window.domBack());
       await locate(sheet + ".view0").waitFor();
       await tap("dialog [data-ui=close]");
       await locate(card + ".toCard").waitFor();
     }
+    web?.checkImages();
     assert.deepEqual(errors, []);
-    console.log(real ? "HA" : "demo", "passed,", commands.length, "commands");
+    console.log(web?.prefix || "Android", real ? "HA" : "demo", "passed,", commands.length, "commands");
   } catch (e) {
     await shot("error");
     console.error(
       await page
-        .locator("dom-application")
+        .locator(host)
         .evaluate((el) => el.shadowRoot?.querySelector(".page")?.innerText.slice(-410))
         .catch(() => "")
     );
@@ -413,7 +440,8 @@ async function run(browser, real) {
     await page.close();
   }
 }
-(async () => {
+module.exports = run;
+if (require.main === module) (async () => {
   const browser = await chromium.launch(browserOptions);
   try {
     for (const real of [true, false]) await run(browser, real);

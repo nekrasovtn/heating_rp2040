@@ -17,4 +17,12 @@ class DashboardHost extends DomApplication {
     await this.h.callWS({type:"lovelace/config/save",url_path,config});
   }
 }
-if(!customElements.get("boilernaya-home"))customElements.define("boilernaya-home",DashboardHost);
+if(!customElements.get("boilernaya-home")){
+  // Lovelace does not load the standalone index.html with its Inter font.
+  // Register a private family, downloaded only when the Li 9 card uses it.
+  if(document.fonts && window.FontFace)document.fonts.add(new FontFace(
+    "BoilernayaLi9",'url("/local/boilernaya/dom/inter.woff2") format("woff2")',
+    {weight:"100 900",display:"swap"}
+  ));
+  customElements.define("boilernaya-home",DashboardHost);
+}

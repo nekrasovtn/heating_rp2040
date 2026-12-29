@@ -24,7 +24,7 @@ const STATE = {
 };
 const ALL = "*";
 const nativeHome=location.pathname==="/boilernaya-android/index.html" && /BoilernayaAndroid\//.test(navigator.userAgent);
-const carCard=()=>nativeHome?customElements.get("dom-li9"):null;
+const carCard=()=>customElements.get("dom-li9");
 const androidWebView=!nativeHome && /Android/i.test(navigator.userAgent) &&
   (!!window.externalApp || !!window.externalAppV2 || /; wv\)|Home Assistant|HomeAssistant/i.test(navigator.userAgent));
 const iosCompanion=(/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1)) &&

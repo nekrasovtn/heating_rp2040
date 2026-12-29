@@ -2007,6 +2007,7 @@ button.lockDot:after {
 
 :host {
   color: inherit;
+  font-family: BoilernayaLi9, Dom, Inter, system-ui, sans-serif;
   min-width: 0;
 }
 .page {

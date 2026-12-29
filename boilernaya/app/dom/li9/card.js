@@ -201,11 +201,11 @@ function li9View(host, app, car, sharedIcons) {
         "li9",
         car.demo ? "Li 9 · Демо" : "Li 9",
         `<style>
-      .page.native dialog:has(dom-li9[data-tab]){padding:0;border:0;width:min(470px,100vw);height:100dvh;max-height:100dvh;border-radius:0;background:linear-gradient(145deg,var(--g1),var(--bg) 49%,var(--g3))!important;background-color:var(--bg)!important;backdrop-filter:none}
-      .page.native dialog:has(dom-li9[data-tab]) section{gap:0}
-      .page.native dialog:has(dom-li9[data-tab]) .spread{padding:4px 15px 0}
-      .page.native dialog:has(dom-li9[data-tab]) .spread h2{font-size:15px;color:var(--muted)}
-      .page.native dialog:has(dom-li9[data-tab]) .spread button{min-height:36px;width:36px}
+      .page.home-client dialog:has(dom-li9[data-tab]){padding:0;border:0;width:min(470px,100vw);height:100dvh;max-height:100dvh;border-radius:0;background:linear-gradient(145deg,var(--g1),var(--bg) 49%,var(--g3))!important;background-color:var(--bg)!important;backdrop-filter:none}
+      .page.home-client dialog:has(dom-li9[data-tab]) section{gap:0}
+      .page.home-client dialog:has(dom-li9[data-tab]) .spread{padding:4px 15px 0}
+      .page.home-client dialog:has(dom-li9[data-tab]) .spread h2{font-family:BoilernayaLi9,Dom,Inter,system-ui,sans-serif;font-size:15px;color:var(--muted)}
+      .page.home-client dialog:has(dom-li9[data-tab]) .spread button{min-height:36px;width:36px}
       </style><dom-li9 data-car="${esc(car.id)}" data-tab="${k}"></dom-li9>`
       );
       return;
@@ -252,10 +252,10 @@ function li9View(host, app, car, sharedIcons) {
     "Голубой",
     "Тёплый серый"
   ];
-  const photos = ["li9-pearl.png", "li9-satin.png", "li9-battery.png", "li9-gloss.png"];
-  const catalogs = Array.from({ length: 9 }, (_, i) => "li9-look-" + i + ".webp");
+  const photos = ["li9-pearl.png", "li9-satin.png", "li9-battery.png", "li9-gloss.png"].map(li9Image);
+  const catalogs = Array.from({ length: 9 }, (_, i) => li9Image("li9-look-" + i + ".webp"));
   function rim(design, finish) {
-    const url = design ? "li9-wheel.jpg" : catalogs[0];
+    const url = design ? li9Image("li9-wheel.jpg") : catalogs[0];
     const coords = design ? [-1062, -662, 55, 76, 0] : [-355.6, -364, 37.9, 54, 0];
     const [x, y, w, h, t] = coords;
     return `<g id="rim${design}"><clipPath id="crop${design}"><circle r="99"/></clipPath><circle r="103" fill="#141414"/><g clip-path="url(#crop${design})"><image width="${design ? 1920 : 807}" height="${design ? 998 : 538}" href="${url}" transform="rotate(${t}) scale(${99 / w} ${99 / h}) translate(${x} ${y})" style="filter:grayscale(1) brightness(${finish ? 0.55 : 1.13})"/></g><circle r="98" stroke="${finish ? "#737373" : "#c6c6c6"}" stroke-width="2.1" fill="none"/></g>`;
@@ -852,7 +852,7 @@ ${handlePositions
 <p class="box" id="testnote" hidden>Передвигайте ползунок, чтобы проверить заполнение батареи. Оранжевая метка показывает лимит зарядки.</p>`;
   }
 
-  const cabinShot = "li9-cabin.png";
+  const cabinShot = li9Image("li9-cabin.png");
   Object.assign(symbols, {
     open: "M7 10V7a5 5 0 0 1 10 0M5 10h14v11H5zM12 14v3",
     waves: "M6 20c4-5-5-8 0-15M12 20c4-5-5-8 0-15M18 20c4-5-5-8 0-15",

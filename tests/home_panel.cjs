@@ -62,15 +62,16 @@ const path = require("node:path");
     await ui("close");
     await ui("add");
     await page.locator("[data-find]").fill("лампа");
-    await ui("choose");
+    await page.locator('.results [data-ui="choose"][data-entity="light.lamp"]').click();
     await ui("pair");
     await page.locator("[data-find]").fill("робот");
-    await ui("choose");
+    await page.locator('.results [data-ui="choose"][data-entity="vacuum.robot"]').click();
     await ui("close");
     await ui("save");
     const layout = await page.evaluate(() => dashboard.views[0].cards[0].layout);
     assert.equal(layout.widgets.find(w => w.id === "vacuum.robot").mode, "compact");
     assert.equal(layout.widgets.at(-1).entities.length, 2);
+    assert.deepEqual(layout.widgets.at(-1).entities.map(e=>e.id), ["light.lamp","vacuum.robot"]);
     await page.evaluate(() => {
       card.hass = { ...ha, user: { is_admin: false } };
       card.setConfig(dashboard.views[0].cards[0]);

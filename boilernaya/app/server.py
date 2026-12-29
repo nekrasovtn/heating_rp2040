@@ -3653,6 +3653,8 @@ async def _install_resource(url: str, prefix: str) -> None:
 
 DOM_DIR = os.path.join(HERE, "dom")
 DOM_KEY = "boilernaya_dom"
+LI9_IMAGES = ("li9-pearl.png", "li9-satin.png", "li9-gloss.png", "li9-cabin.png",
+              "li9-battery.png", "li9-wheel.jpg", *(f"li9-look-{i}.webp" for i in range(9)))
 DOM_PUBLIC = ("BOILERNAYA-NOTICE.txt", "haws.js", "HAWS-LICENSE.md", "inter.woff2", "INTER-LICENSE.txt", "THIRD-PARTY.txt",
               "mark.svg", "icon-192.png", "icon-512.png", "manifest.webmanifest", "connect.js",
               "worker.js", "index.html")
@@ -3661,6 +3663,31 @@ DOM_PUBLIC = ("BOILERNAYA-NOTICE.txt", "haws.js", "HAWS-LICENSE.md", "inter.woff
 def _dom_file(name: str) -> bytes:
     with open(os.path.join(DOM_DIR, name), "rb") as fh:
         return fh.read()
+
+
+def _li9_urls(*, embedded=False) -> dict[str, str]:
+    # The Lovelace document URL points at a dashboard, not the resource directory.
+    prefix = "/local/boilernaya/dom/li9/" if embedded else "li9/"
+    return {name: prefix + name + "?v=" + hashlib.sha256(_dom_file("li9/assets/" + name)).hexdigest()[:16]
+            for name in LI9_IMAGES}
+
+
+def _deploy_li9_assets() -> None:
+    # A dashboard can be installed without the standalone app or its index.html.
+    folder = os.path.join(CARDS_DIR, "dom")
+    os.makedirs(os.path.join(folder, "li9"), exist_ok=True)
+
+    def publish(source, target):
+        src = os.path.join(DOM_DIR, source)
+        dest = os.path.join(folder, target)
+        if not os.path.isfile(dest) or not filecmp.cmp(src, dest, shallow=False):
+            shutil.copyfile(src, dest + ".tmp")
+            os.replace(dest + ".tmp", dest)
+
+    for name in LI9_IMAGES:
+        publish("li9/assets/" + name, "li9/" + name)
+    for name in ("inter.woff2", "INTER-LICENSE.txt"):
+        publish(name, name)
 
 
 def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
@@ -3683,6 +3710,10 @@ def dom_bundle(*, embedded=False, linked=False, android=False) -> bytes:
     source.extend(_dom_file(name) for name in ("art.js", "family.js", "equipment.js", "vacuum-maps.js", "vacuum.js", "systems.js", "devices.js", "service.js", "app.js"))
     if android:
         source.append(_dom_file("android-widgets.js"))
+    images = {} if android else _li9_urls(embedded=embedded)
+    source.append(b"const LI9_IMAGES = " + json.dumps(images).encode() + b";")
+    source.append(b"const LI9_STYLE = " + json.dumps(_dom_file("li9/card.css").decode(), ensure_ascii=False).encode() + b";")
+    source.extend((_dom_file("li9/vehicle.js"), _dom_file("li9/card.js")))
     if embedded:
         source.append(b"const standaloneInstalled = " + (b"true;" if linked else b"false;"))
         with open(os.path.join(HERE, "www", HOME_JS), "rb") as fh:
@@ -3725,8 +3756,9 @@ def dom_status() -> dict:
 
 def deploy_dom() -> None:
     folder = os.path.join(CARDS_DIR, "dom")
-    os.makedirs(folder, exist_ok=True)
+    _deploy_li9_assets()
     files = {"house.js": dom_bundle(), **{name: _dom_file(name) for name in DOM_PUBLIC}}
+    files["worker.js"] = files["worker.js"].replace(b"/*__LI9_IMAGES__*/[]", json.dumps(list(_li9_urls().values())).encode())
     revision = hashlib.sha256(b"".join(files.values())).hexdigest()[:16].encode()
     for name, data in files.items():
         dest = os.path.join(folder, name)
@@ -3787,6 +3819,7 @@ async def api_dom(req):
 
 
 async def install_home_resource() -> None:
+    _deploy_li9_assets()
     data = dom_bundle(embedded=True, linked=dom_status()["installed"])
     os.makedirs(CARDS_DIR, exist_ok=True)
     file = os.path.join(CARDS_DIR, HOME_JS)

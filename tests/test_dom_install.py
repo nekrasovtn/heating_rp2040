@@ -40,6 +40,39 @@ class DomInstall(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(server.web.HTTPNotFound):
                 await server.android_download(None)
 
+    async def test_li9_dashboard_assets_without_standalone(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(server, "CARDS_DIR", str(root)))
+        self.enterContext(patch.object(server, "BACKUP_DIR", str(root / "backups")))
+        register = self.enterContext(patch.object(server, "_install_resource", new_callable=AsyncMock))
+        await server.install_home_resource()
+        self.assertFalse(server.dom_status()["installed"])
+        self.assertFalse((root / "dom/index.html").exists())
+        bundle = (root / server.HOME_JS).read_bytes()
+        url = "/local/boilernaya/" + server.HOME_JS
+        register.assert_awaited_once_with(url + "?v=" + hashlib.sha256(bundle).hexdigest()[:16], url)
+        self.assertIn(b'customElements.define("dom-li9"', bundle)
+        self.assertIn(b'const standaloneInstalled = false;', bundle)
+        for name in ("inter.woff2", "INTER-LICENSE.txt"):
+            self.assertEqual((root / "dom" / name).read_bytes(), server._dom_file(name))
+        for name in server.LI9_IMAGES:
+            data = (root / "dom/li9" / name).read_bytes()
+            self.assertEqual(data, server._dom_file("li9/assets/" + name))
+            version = hashlib.sha256(data).hexdigest()[:16]
+            self.assertIn(f"/local/boilernaya/dom/li9/{name}?v={version}".encode(), bundle)
+        # A partial previous install is repaired even when no standalone app exists.
+        cabin = root / "dom/li9/li9-cabin.png"
+        cabin.write_bytes(b"old")
+        await server.install_home_resource()
+        self.assertEqual(cabin.read_bytes(), server._dom_file("li9/assets/li9-cabin.png"))
+        server.deploy_dom()
+        self.assertTrue(server.dom_status()["installed"])
+        for name in ("house.js", "worker.js"):
+            code = (root / "dom" / name).read_text()
+            self.assertNotIn("__LI9_IMAGES__", code)
+            for url in server._li9_urls().values():
+                self.assertIn(url, code)
+
     async def test_home_only_without_integration(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(server, "CARDS_DIR", str(root)))

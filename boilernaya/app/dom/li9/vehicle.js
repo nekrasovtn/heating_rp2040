@@ -1,5 +1,7 @@
 // HA contract for C3H3-AI/ha-lixiang 1.8.14. Only bind an exact, registered
 // platform, device, route and domain. Titles and entity_ids can be renamed.
+// Android reads local APK assets. HA serves versioned images alongside the web app.
+const li9Image = name => LI9_IMAGES[name] || name;
 const LiVehicle = (() => {
   const seats = ["fl", "fr", "sl", "sr", "tl", "tr"];
   const seatKey = (i, sign) => "fan_seat_" + seats[i] + (sign < 0 ? "_vent" : "_heat");
@@ -136,7 +138,7 @@ const LiVehicle = (() => {
         caption
       ) => `<button class="catalog-tile" data-ui="choose" data-car="${esc(device)}" style="--tile:#67b4a1">
         <i><svg aria-hidden="true" viewBox="0 0 807 538">
-          <image href="li9-look-0.webp" width="807" height="538"/>
+          <image href="${li9Image("li9-look-0.webp")}" width="807" height="538"/>
         </svg></i>
         <strong>Li 9</strong><small>${esc(caption)}</small></button>`;
       list.innerHTML =
