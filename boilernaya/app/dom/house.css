@@ -202,18 +202,17 @@ dialog button{min-height:44px}
   .active .bar{transform-origin:bottom;transform-box:fill-box;animation:sound .85s ease-in-out infinite alternate}
   .active .sweep{animation:sweep 3s ease-in-out infinite alternate}
 
-  .drops{animation:rain .95s linear infinite}
-  .drops.snow{animation-duration:4s}
+
   .moving article,.moving .room-card,.moving .scenes button{animation:arrive .32s cubic-bezier(.2,.8,.24,1) both;animation-delay:calc(min(var(--n,0),7) * 28ms)}
   .page:not([data-motion=off]) dialog[open]::backdrop{animation:dim .24s ease-out}
   .page:not([data-motion=off]) dialog.leaving::backdrop{animation:undim .155s ease-in both}
   dialog[open]{animation:enter .29s cubic-bezier(.17,.8,.28,1)}
   .dock button[aria-current=true] svg{animation:pop .35s ease-out}
-  .moving .chart path[vector-effect]{animation:trace .72s ease-out both;stroke-dasharray:520}
+  .moving .chart{animation:chart-in .35s ease-out}
 }
 @keyframes dim{from{opacity:0}to{opacity:1}}
 @keyframes undim{from{opacity:1}to{opacity:0}}
-@keyframes trace{from{stroke-dashoffset:520}to{stroke-dashoffset:0}}
+@keyframes chart-in{from{opacity:.25}}
 @keyframes arrive{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
 @keyframes enter{from{opacity:.2;transform:translateY(45px)}to{opacity:1;transform:none}}
 @keyframes pop{50%{transform:translateY(-2px) scale(1.13)}}
@@ -222,11 +221,11 @@ dialog button{min-height:44px}
 @keyframes sound{from{transform:scaleY(.28)}to{transform:scaleY(1.1)}}
 @keyframes sweep{from{transform:translateX(-6px) rotate(-4deg);transform-origin:center}to{transform:translateX(6px) rotate(4deg);transform-origin:center}}
 
-@keyframes rain{to{transform:translate(-15px,54px)}}
+.family-film canvas.drops{top:0;height:100%}
 @media(hover:hover){button:hover:not(:disabled){filter:brightness(.96)}}
 
 .page[data-motion=off] *{animation:none!important;transition:none!important}
-.page[data-motion=soft] :is(.wind,.sweep,.breeze,.rotor,.bar,.drops){animation:none}
+.page[data-motion=soft] :is(.wind,.sweep,.breeze,.rotor,.bar){animation:none}
 .toggle[aria-pressed=true]:has(>.icon){color:var(--solid);background:var(--ink)}
 @container(max-width:274px){
   .body{padding-block:12px}
@@ -254,7 +253,7 @@ dialog button{min-height:44px}
 .dial svg{width:100%;overflow:visible}
 .dial>div{text-align:center;margin-top:14px}
 .dial strong{display:block;font-size:clamp(39px,14cqw,52px);font-weight:550;letter-spacing:-.06em}
-.dial .arc{transition:stroke-dasharray .35s ease}
+.dial{touch-action:none;user-select:none;cursor:pointer}.dial>div{pointer-events:none}
 .segments{display:flex;flex-wrap:wrap;gap:6px}
 .segments button{flex:auto;font-size:13px}
 .segments button[aria-pressed=true]{background:var(--ink);color:var(--solid)}
@@ -1060,3 +1059,44 @@ dialog:has(.print-watch){width:min(980px,100vw)}
 .private-offer p{white-space:pre-wrap;margin:0;line-height:1.45}
 .private-offer code{color:var(--ink);font-size:13px}
 .promo-request,.discounts{overflow-wrap:anywhere}
+
+[data-simulation]:empty{display:none}
+[data-simulation]{padding:14px;border:1px solid var(--ok);border-radius:16px;overflow-wrap:anywhere}
+[data-simulation] p{margin:8px 0}
+.rule-title{display:flex;align-items:center;gap:8px;font-size:17px;margin:6px 0 0}
+.rule-title .icon{color:var(--pop);width:20px}
+.rule-card{display:grid;min-width:0;gap:10px;padding:14px;border:1px solid var(--line);border-radius:20px;background:linear-gradient(130deg,color-mix(in srgb,var(--pop) 11%,transparent),var(--chip))}
+.rule-card :is(select,label,input){min-width:0;width:100%;max-width:100%}
+.rule-kind,.rule-pair{display:flex;align-items:end;gap:8px}
+.rule-kind button{flex:none;padding:0;width:42px}
+.rule-pair>*{flex:1}
+.rule-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
+.rule-week label{position:relative}
+.rule-week input{position:absolute;inset:0;opacity:0}
+.rule-week span{text-align:center;padding:11px 0;border-radius:12px;background:var(--solid)}
+.rule-week input:checked+span{background:var(--ink);color:var(--solid)}
+.rule-week input:focus-visible+span{outline:2px solid var(--pop)}
+.house-lamps>div:not([hidden]){display:grid;gap:12px;max-height:34vh;overflow:auto;margin-top:12px}
+.house-lamps label{overflow-wrap:anywhere}
+
+:host,*{-webkit-tap-highlight-color:transparent}
+.page dialog.choices[open]{
+  display:flex;flex-direction:column;gap:14px;max-height:min(80dvh,670px);overflow:hidden;
+  width:min(94vw,440px);padding:18px;border:1px solid color-mix(in srgb,var(--ink) 12%,#ffffff38);
+  margin:auto auto max(12px,var(--bottom,0px));border-radius:29px;
+  background:linear-gradient(145deg,#ffffff18,transparent 55%),color-mix(in srgb,var(--solid) 82%,transparent);
+  backdrop-filter:blur(28px) saturate(1.35);box-shadow:0 12px 55px #08182b2e}
+.page dialog.choices::backdrop{background:#0715264a;backdrop-filter:blur(5px)}
+.choices h2{margin:0;font-size:21px;letter-spacing:-.03em}
+.choices [data-close]{border-radius:50%;width:44px;flex:none;padding:0}
+.choices>input{width:100%;border-radius:15px;background:var(--chip);padding:14px;flex:none}
+.choices .choice-types{display:flex;gap:6px;overflow:auto;scrollbar-width:none;flex:none}
+.choices .choice-types button{white-space:nowrap;min-height:38px;border-radius:22px;font-size:14px}
+.choices .choice-list{min-height:0;overflow:auto;overscroll-behavior:contain}
+.choices .choice-list button{display:flex;width:100%;justify-content:space-between;text-align:left;background:transparent;
+  padding:13px 15px;min-height:51px;gap:10px;font-size:16px;line-height:1.35;border-radius:17px;overflow-wrap:anywhere;box-shadow:none}
+.choices .choice-list small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.choices .choice-list b{color:var(--pop);align-self:center}
+.choices .choice-types [aria-pressed=true],.choices .choice-list [aria-pressed=true]{color:var(--ink);background:color-mix(in srgb,var(--pop) 18%,transparent)}
+.choices .choice-list button:active{background:var(--chip)}
+@media(min-width:650px){.page dialog.choices[open]{margin:auto}}

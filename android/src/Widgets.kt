@@ -54,12 +54,15 @@ object Widgets {
         val room=params.optString("room")
         require(room.isEmpty()||room.matches(Regex("climate\\.[a-z0-9_]{1,250}")))
         prefs(c).edit().putString("room",room).putBoolean("sync",params.getBoolean("sync"))
+            .putString("surface",params.optString("surface").takeIf{it in setOf("clear","glass","solid")}?:"glass")
+            .putBoolean("people",params.optBoolean("people",true))
             .putBoolean("motion",params.getBoolean("motion")).apply()
         NoticeJob.sync(c)
         refresh(c)
     }
     fun info(c:Context,reply:JSONObject):JSONObject {
         val p=prefs(c)
+        reply.put("surface",p.getString("surface","glass")).put("people",p.getBoolean("people",true))
         reply.put("sync",p.getBoolean("sync",true)).put("motion",p.getBoolean("motion",true))
         if(isXiaomi())reply.put("rear",org.json.JSONArray(displays(c).map{
             JSONObject().put("name",it.name).put("id",it.displayId)
@@ -70,7 +73,7 @@ object Widgets {
         val p=prefs(c)
         val active=if(c is NoticeJob)background(c) else installed(c)
         return "window.domWidgets=$active;window.domWidgetRoom="+JSONObject.quote(p.getString("room",""))+
-            ";window.domWidgetLights="+p.getString("lights","[]")+";"
+            ";window.domWidgetLights="+p.getString("lights","null")+";"
     }
     fun clear(c:Context){
         stop()
@@ -90,8 +93,8 @@ object Widgets {
         val edit=p.edit()
         if(c is HomeActivity){
             val extra=data.optJSONArray("extra")
-            val valid=Regex("switch[.][a-z0-9_]{1,250}")
-            if(extra!=null && extra.length()<=100 && (0 until extra.length()).all{extra.getString(it).matches(valid)})
+            val valid=Regex("(?:light|switch|input_boolean)[.][a-z0-9_]{1,250}")
+            if(extra!=null && extra.length()<=200 && (0 until extra.length()).all{extra.getString(it).matches(valid)})
                 edit.putString("lights",extra.toString())
         }
         val raw=cards.toString()
@@ -101,7 +104,7 @@ object Widgets {
         if(changed)refresh(c)
         return true
     }
-    private fun refresh(c:Context){
+    fun refresh(c:Context){
         val manager=AppWidgetManager.getInstance(c)
         for(w in types.values)for(id in ids(c,w))draw(c,manager,id,w.kind)
         presentation?.let{ if(it.isShowing)it.setContentView(view(it.context,"home",true).apply(it.context,null)) }
@@ -116,6 +119,8 @@ object Widgets {
         val home=key=="home"
         val rv=RemoteViews(c.packageName,res("layout",if(home)"widget_home" else "widget_card"))
         val p=prefs(c)
+        val surface=p.getString("surface","glass")
+        rv.setInt(id("widget_root"),"setBackgroundResource",res("drawable","widget_$surface"))
         val row=JSONObject(p.getString("cards","{}")!!).optJSONObject(key)
         fun text(name:String,value:String)=rv.setTextViewText(id(name),value.take(52))
         fun image(name:String,asset:String)=rv.setImageViewResource(id(name),res("drawable","w_$asset"))
@@ -143,19 +148,24 @@ object Widgets {
             image("sky","sky_${season}_$time")
             image("house","${season}_$time$lit")
             val motion=p.getBoolean("motion",true) && android.animation.ValueAnimator.areAnimatorsEnabled()
-            // A GONE ViewFlipper still posts callbacks. Only attach the layers in use.
-            rv.removeAllViews(id("clouds"))
-            rv.removeAllViews(id("precipitation"))
-            if(motion){
-                val clouds=RemoteViews(c.packageName,res("layout","widget_drift"))
-                for(i in 0..5){
-                    val suffix=if(i==0)"" else i.toString()
-                    clouds.setImageViewResource(id("cloud_$i"),res("drawable","w_clouds_$time$suffix"))
-                }
-                rv.addView(id("clouds"),clouds)
-                val rain=weather in setOf("rainy","pouring","lightning-rainy","hail")
-                if(!stale && (rain || snow))rv.addView(id("precipitation"),
-                    RemoteViews(c.packageName,res("layout",if(snow)"widget_snow" else "widget_rain")))
+            // Keep the animated layers attached across updates so a temperature
+            // change doesn't restart the sky or the falling snow.
+            val rain=weather in setOf("rainy","pouring","lightning-rainy","hail")
+            show("clouds",motion)
+            show("rain",motion && !stale && rain)
+            show("snow",motion && !stale && snow)
+            show("frost",surface=="glass")
+            if(surface=="glass")image("frost","glass_${season}_$time")
+            val family=c.getSharedPreferences("home",Context.MODE_PRIVATE)
+            val total=family.getInt("residents",0)
+            val residents=if(p.getBoolean("people",true))total.coerceIn(0,3) else 0
+            val children=family.getInt("kids",0)
+            val kids=children.coerceIn(0,if(total>children)maxOf(0,residents-1) else residents)
+            val outfit=if(snow || season=="winter")"cold" else "warm"
+            repeat(3){ i->
+                show("person$i",i<residents)
+                val who=if(i<residents-kids)"adult" else "kid"
+                if(i<residents)image("person$i","person_${outfit}_$who$i")
             }
         }else{
             val progress=row?.optInt("progress",-1)?:-1
@@ -164,8 +174,12 @@ object Widgets {
             image("machine",if(key=="heat" && row?.optBoolean("flame")==true && !stale)"flame" else key)
             rv.setTextColor(id("title"),Color.parseColor(if(row?.optBoolean("warn")==true)"#FF987F" else colors.getValue(key)))
         }
-        val launch=Intent(c,HomeActivity::class.java).setAction("widget.$key")
-        rv.setOnClickPendingIntent(id("widget_root"),PendingIntent.getActivity(c,0,launch,PendingIntent.FLAG_IMMUTABLE))
+        fun launch(target:String):PendingIntent {
+            val intent=Intent(c,HomeActivity::class.java).setAction("widget.$target")
+            return PendingIntent.getActivity(c,0,intent,PendingIntent.FLAG_IMMUTABLE)
+        }
+        rv.setOnClickPendingIntent(id("widget_root"),launch(key))
+        if(home)rv.setOnClickPendingIntent(id("value"),launch(if(row?.optBoolean("hasRoom")==true)"room" else "home"))
         return rv
     }
     fun destination(intent:Intent)=intent.action?.removePrefix("widget.")?.takeIf{it in types && intent.action=="widget.$it"}

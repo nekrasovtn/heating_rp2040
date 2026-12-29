@@ -10,7 +10,7 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   try {
     for(const origin of ["http://192.168.9.9:8123","https://home.test:8443"]){
-      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.30",hasTouch:true,viewport:{width:384,height:812}});
+      const page=await browser.newPage({userAgent:"Mozilla/5.0 (Linux; Android 15; wv) BoilernayaAndroid/0.6.32",hasTouch:true,viewport:{width:384,height:812}});
       page.setDefaultTimeout(5000);
       const errors=[], commands=[];
       page.on("pageerror",err=>errors.push(err.message));
@@ -29,6 +29,11 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
             channel.port1.onmessage=e=>{
               if(!e.data.startsWith("dom-mail:"))return sessionStorage.setItem("mock-vault",e.data);
               const {action,id,data}=JSON.parse(e.data.slice(9));
+              if(action==="ready"){
+                const app=document.querySelector("dom-application");
+                window.arrived={authenticated:!!app.h?.user?.id,states:!!app.h?.states,visible:!app.hidden};
+              }
+              if(action==="widgetPrefs")window.widgetPreferences=data;
               if(action==="snapshot")window.widgetSnapshot=data;
               if(action==="pin-widget")window.pinned=data.key;
               if(action==="enable" && data.token==="read-only")enabled=true;
@@ -144,6 +149,8 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
       assert.deepEqual(await page.evaluate(()=>window.domTakeAlerts()),[]);
       if(origin.startsWith("https:")){
         assert.equal(await page.evaluate(()=>localStorage.getItem("boilernaya.dom.session")),null);
+        await page.waitForFunction(()=>window.arrived);
+        assert.deepEqual(await page.evaluate(()=>window.arrived),{authenticated:true,states:true,visible:true});
         background=true;
         for(const expected of [["Промывка · Готово"],[]]){
           await page.evaluate(()=>delete window.noticeResult);
@@ -215,6 +222,14 @@ const types={html:"text/html; charset=utf-8",css:"text/css",js:"text/javascript"
         await tap(".more-page [data-ui=widgets]");
         await verifySheet("widgets");
         assert.equal(await page.locator(".wg-grid button").count(),8);
+        await tap("#wg-surface");
+        await page.locator("dialog.choices[open]").waitFor();
+        await back();
+        await page.locator("dialog.choices").waitFor({state:"detached"});
+        assert(await page.locator(".wg-grid").isVisible());
+        await tap("#wg-surface");
+        await page.locator(".choice-list button").filter({hasText:"Полупрозрачный"}).tap();
+        await page.waitForFunction(()=>window.widgetPreferences?.surface==="clear");
         await tap('.wg-grid button[data-key=home]');
         await page.waitForFunction(()=>window.pinned==="home");
         await back();await checkMore();

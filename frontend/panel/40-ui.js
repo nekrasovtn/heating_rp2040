@@ -1,7 +1,7 @@
 /* ================================================================== стили */
 const STYLE = `
 :host{display:block;min-height:100vh;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
-*{box-sizing:border-box}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 .wrap{--glass2:color-mix(in srgb,var(--solid) 62%,transparent);min-height:100vh;background:var(--bgimg);background-attachment:fixed;color:var(--ink)}
 .i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:12px 20px;backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 55%,transparent);border-bottom:1px solid var(--line)}
@@ -128,8 +128,8 @@ button.sw:disabled{opacity:.5;cursor:default;transform:none}
 .cmb svg.big{width:100%;height:auto;display:block;touch-action:pan-y}
 .cmb .gl{stroke:var(--line);stroke-width:1}.cmb .ax{font-size:11px;fill:var(--muted)}
 .cmb{transition:opacity .2s}.cmb.busy{opacity:.45}
-.cmb .line{animation:drawln .7s ease-out both}.cmb .area{animation:ovin .6s both;animation-name:fadein}
-@keyframes drawln{from{stroke-dasharray:3000;stroke-dashoffset:3000}to{stroke-dasharray:3000;stroke-dashoffset:0}}
+.cmb .line{animation:fadein .42s ease-out both}.cmb .area{animation:ovin .6s both;animation-name:fadein}
+
 @keyframes fadein{from{opacity:0}}
 .tip{position:absolute;left:0;top:0;pointer-events:none;background:color-mix(in srgb,var(--ink) 82%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:var(--solid);padding:6px 10px;border-radius:10px;font-size:12px;opacity:0;transition:opacity .15s;width:120px;text-align:center}
 .tip b{display:block;font-size:14px}.tip span{opacity:.8}

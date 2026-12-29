@@ -3,7 +3,7 @@
 // Durations include the walk out and back. Keep the longest outing well
 // inside the shortest gap (302 s) so the next start never moves.
 const outingSeconds={
-  decorate:72,packTree:65,pile:52,shape:57,slide:54,plant:48,assemble:64,bounce:44,
+  repair:40,decorate:72,packTree:65,pile:52,shape:57,slide:54,plant:48,assemble:64,bounce:44,
   inflate:54,swim:60,bike:20,ski:21,sled:17,forest:25,
   clear:34,photo:36,birds:40,rain:42,tea:45,snowballs:46,ball:48,
   water:50,rake:51,sculpt:54,lantern:55,lawn:58,scope:46,grill:105,dinner:120
@@ -23,6 +23,40 @@ class GardenFamily {
     this.canvas=canvas;
     this.c=canvas.getContext("2d");
     this.moves=new Map();
+    this.fall=now=>{
+      this.weatherFrame=0;
+      const canvas=this.drops;
+      if(!canvas?.isConnected || !this.visible || document.hidden || canvas.closest(".in-scroll"))return;
+      const dt=this.weatherAt?clamp((now-this.weatherAt)/1000,0,.06):0;
+      this.weatherAt=now;
+      const c=canvas.getContext("2d");
+      c.setTransform(canvas.width/720,0,0,canvas.height/338,0,0);
+      c.clearRect(0,0,720,338);
+      c.lineCap="round";
+      c.strokeStyle=c.fillStyle="#f5fbff";
+      const speed=this.soft?.75:1;
+      const gust=1+.09*Math.sin(now*.0014)+.05*Math.sin(now*.003);
+      this.drift+=(this.crossWind-this.drift)*(1-Math.exp(-dt*1.6));
+      for(const p of this.particles){
+        const vx=(this.drift*gust*(p.flake?15:21)+(p.flake?11*Math.sin(p.phase+now*.0016):0))*p.z;
+        const vy=p.speed*(1+Math.min(this.wind,20)*.012);
+        p.x=(p.x+vx*dt*speed+784)%784;
+        p.y=(p.y+vy*dt*speed)%390;
+        const x=p.x-32,y=p.y-26;
+        c.globalAlpha=p.z*.68;
+        c.beginPath();
+        if(p.flake){
+          c.arc(x,y,2.25*p.z,0,2*Math.PI);
+          c.fill();
+        }else{
+          c.lineWidth=1.65*p.z;
+          c.moveTo(x,y);
+          c.lineTo(x+vx*.031,y+vy*.031);
+          c.stroke();
+        }
+      }
+      if(!this.still && !this.motion.matches)this.weatherFrame=requestAnimationFrame(this.fall);
+    };
     this.tick=now=>{
       this.frame=0;
       if(!canvas.isConnected)return this.stop();
@@ -87,6 +121,18 @@ class GardenFamily {
     this.weather=d.weather;
     this.depth=+d.depth;
     this.wind=+d.wind;
+    this.crossWind=this.wind*(+d.cross||0);
+    this.drift??=this.crossWind;
+    this.drops=this.canvas.parentElement.querySelector(".drops");
+    if(this.drops && this.precipitation!==this.weather){
+      this.precipitation=this.weather;
+      this.particles=Array.from({length:this.weather==="pouring"?150:96},(_,i)=>{
+        const flake=this.weather.startsWith("snow") && (this.weather!=="snowy-rainy" || i%2);
+        const z=.5+Math.random()*.76;
+        return {flake,z,phase:Math.random()*6.28,x:Math.random()*784,y:Math.random()*390,
+          speed:z*(flake?30+Math.random()*25:this.weather==="pouring"?590:405)};
+      });
+    }
     this.pool=+d.water;
     this.night=d.night==="true";
     this.lit=d.lit==="true";
@@ -120,7 +166,7 @@ class GardenFamily {
       this.run.start=now-(now-this.run.start)*this.rate/rate;
     }
     this.rate=rate;
-    const next=[household,this.day,this.run.storage,motion,this.activity,this.clear,this.grill,this.cold,this.sticky,this.lit,this.depth,garden.snowman].join("/");
+    const next=[household,this.weather,this.day,this.run.storage,motion,this.activity,this.clear,this.grill,this.cold,this.sticky,this.lit,this.depth,garden.snowman].join("/");
     if(next!==this.state){
       this.state=next;
       this.schedule();
@@ -128,9 +174,12 @@ class GardenFamily {
   }
   schedule(){
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.weatherFrame);
+    this.weatherAt=0;
     clearTimeout(this.sleep);
     this.sleep=this.frame=this.last=0;
     if(!this.visible || this.canvas.closest(".in-scroll") || document.hidden || !this.canvas.isConnected || !this.activity)return;
+    if(this.drops)this.weatherFrame=requestAnimationFrame(this.fall);
     if(this.still || this.motion.matches || !this.count || this.activity==="rest")this.draw(0,0,true);
     else{
       if(this.run.start==null)this.begin();
@@ -139,6 +188,8 @@ class GardenFamily {
   }
   stop(){
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.weatherFrame);
+    this.weatherAt=0;
     clearTimeout(this.sleep);
     this.frame=this.sleep=0;
     this.observer.disconnect();
@@ -399,7 +450,7 @@ class GardenFamily {
     }else this.stroke("#fff6e51a",3,center+7,176,center-5,219);
     c.restore();
   }
-  snowman(x,y,progress,size=1){
+  snowman(x,y,progress,size=1,missing=""){
     const c=this.c;
     if(progress<=0)return;
     c.save();c.translate(x,y);c.scale(size,size);
@@ -411,7 +462,7 @@ class GardenFamily {
     snow(-15,17*Math.min(1,progress*3));
     if(progress>.32){
       snow(-35,13*Math.min(1,(progress-.32)*3.2));
-      for(const sign of [-1,1])this.stroke("#624631",2.5,sign*11,-33,sign*25,-43);
+      for(const sign of [-1,1])if(sign===1 || missing!=="arm")this.stroke("#624631",2.5,sign*11,-33,sign*25,-43);
       this.oval(0,-32,2,2,"#334456");this.oval(0,-24,2,2,"#334456");
     }
     if(progress>.65){
@@ -420,9 +471,11 @@ class GardenFamily {
     }
     if(progress>.91){
       this.oval(-5,-55,1.8,2,"#263749");this.oval(3,-55,1.8,2,"#263749");
-      this.stroke("#f0882c",3,-2,-51,-12,-50);
-      this.stroke("#20354a",8,-4,-65,5,-65);
-      this.stroke("#20354a",4,-11,-62,10,-62);
+      if(missing!=="nose")this.stroke("#f0882c",3,-2,-51,-12,-50);
+      if(missing!=="hat"){
+        this.stroke("#20354a",8,-4,-65,5,-65);
+        this.stroke("#20354a",4,-11,-62,10,-62);
+      }
     }
     c.restore();
   }
@@ -589,7 +642,7 @@ class GardenFamily {
   }
   outing(visit){
     const key=[visit,this.count,this.children,this.activity,this.run.storage].join("/");
-    if(this.run.plan?.key===key)return this.plan=this.run.plan;
+    if(this.run.plan?.key===key && (this.run.plan.story!=="repair" || this.garden.snowman))return this.plan=this.run.plan;
     const l=this.life;
     const plan=this.routine(visit,key);
     const night=this.activity==="evening";
@@ -610,12 +663,14 @@ class GardenFamily {
       l.projectDay=this.day;
     }
     else if(trip && nextTrip)task=nextTrip;
+    else if(!night && this.garden.snowman && this.depth>=.2 && visit%3===1 && l.last!=="repair")task="repair";
     else if(!night && this.activity!=="splash" && fresh.length && (visit%2 || !l.last || l.last==="return"))
       task=fresh[Math.floor(visit/2)%fresh.length];
     if(task){
       plan.story=task;
       plan.project=task===project;
       plan.cast=night?plan.cast:this.residents(visit).slice(0,3);
+      if(task==="repair")plan.cast=plan.cast.slice(0,1);
       if(["bike","ski","sled","forest"].includes(task)){
         plan.cast=plan.cast.filter(Boolean).slice(0,task==="sled"?1:2);
         plan.travel=true;
@@ -1247,7 +1302,38 @@ class GardenFamily {
       plan.completed=true;
       this.finishTask(story);
     }
-    if(story==="decorate" || story==="packTree"){
+    if(story==="repair"){
+      // A loose carrot, then a twig. Sometimes a gust takes the hat instead.
+      const hat=visit%2===0;
+      const size=Math.sqrt(Math.min(1,this.depth/(this.garden.snowman||1)));
+      const part=hat?"hat":t<17?"nose":"arm";
+      const [dx,dy]=hat?[0,-64]:part==="nose"?[-7,-51]:[-18,-38];
+      const originX=580+dx*size,originY=310+dy*size;
+      const start=part==="arm"?17:0,grab=hat?18:start?23:11;
+      const fall=arrive(start,start+1.25),lift=ease(grab,grab+2.6);
+      const x=originX+(552-originX)*fall*(1-lift)-Math.sin(fall*Math.PI)*(hat?32:4);
+      const y=originY+(306-originY)*fall*fall*(1-lift)-Math.sin(lift*Math.PI)*4;
+      this.snowman(580,310,1,size,part);
+      const think=pulse(5,9)+pulse(19,22);
+      const angry=visit%4===1?t>17:!hat && t<17;
+      work(first,535+15*lift,1,think && angry?"angry":t>28?"wave":"watch");
+      first.y=310;
+      const bend=pulse(grab-1.6,grab+1.6);
+      first.pose={crouch:13*bend,bend:.82*bend,pitch:.42*(bend+think)-.2*lift,
+        hand:[x,y,pulse(grab-1,grab+3.6)]};
+      foreground=()=>{
+        c.save();c.translate(x,y);c.rotate(fall*(1-lift)*(hat?5.8:3.6));c.scale(size,size);
+        if(hat){
+          this.stroke("#20354a",8,-4,-1,5,-1);
+          this.stroke("#20354a",4,-11,2,10,2);
+        }else if(part==="nose")this.stroke("#f0882c",3,5,-1,-5,0);
+        else this.stroke("#624631",2.5,7,5,-7,-5);
+        c.restore();
+        if(think && !angry){
+          for(let j=0;j<3;j++)this.oval(518-j*6,242-j*6,(2+j)*think,(2+j)*think,"#fff");
+        }
+      };
+    }else if(story==="decorate" || story==="packTree"){
       const pack=story==="packTree",rise=pack?1-ease(9,21):ease(9,24);
       const turn=(elapsed-8)/3.45;
       for(const [j,p] of [first,second].entries())if(p){
@@ -1458,6 +1544,19 @@ class GardenFamily {
       const scatter=(t-9)%4;
       work(first,x,1,"feed",scatter<0?0:Math.sin(Math.PI*clamp(scatter/1.3,0,1)));
       this.birds(t,x,304);
+      // One cheeky bird ignores the crumbs and lands on the feeder's head.
+      if(visit%2 && t>11 && t<25){
+        const perch=ease(11,15)-ease(21,25);
+        const bx=x+136*(1-perch),by=(this.cold?209:218)+74*(1-perch)-42*Math.sin(Math.PI*perch);
+        if(t>16 && t<21){work(first,x,1,"watch");first.pose={pitch:-.48};}
+        foreground=()=>{
+          this.oval(bx,by,9,6,"#314963");
+          this.oval(bx-5,by+2,5,4,"#ed9236");
+          this.oval(bx-6,by-2,1.5,1.5,"white");
+          this.stroke("#d9993a",2,bx-9,by,bx-13,by+1);
+          this.stroke("#6786a8",5,bx,by,bx+9,by-3+10*(1-perch)*Math.sin(22*elapsed));
+        };
+      }
       if(second)work(second,634-27*pulse(11,26),-1,"photo",pulse(12,16)+pulse(20,25));
       if(third){
         const step=ease(11,16)-ease(23,27);
@@ -1689,13 +1788,13 @@ class GardenFamily {
     c.lineJoin="round";c.lineCap="round";
     this.time=t;
     this.next=0;
-    if(this.garden.snowman && this.depth>=.12){
-      const size=Math.sqrt(Math.min(1,this.depth/this.garden.snowman));
-      this.snowman(580,310,1,size);
-    }
-    if(still || !this.count || this.activity==="rest"){this.yardProps();return;}
+    const snowman=()=>{
+      if(this.garden.snowman && this.depth>=.12)
+        this.snowman(580,310,1,Math.sqrt(Math.min(1,this.depth/this.garden.snowman)));
+    };
+    if(still || !this.count || this.activity==="rest"){snowman();this.yardProps();return;}
     if(this.run.trip || this.life.away){
-      this.yardProps();
+      snowman();this.yardProps();
       if(this.journey(t))return;
     }
     // Three outings per 18 minutes with different breaks. During the gaps,
@@ -1708,6 +1807,7 @@ class GardenFamily {
     const outside=this.activity!=="inside";
     const plan=outside && local<=120?this.outing(visit):null;
     const duration=plan?this.duration(plan):0;
+    if(local>=duration || plan.story!=="repair")snowman();
     if(local<duration){
       if(plan.travel){
         this.run.trip={kind:plan.story,cast:plan.cast,start:t-local};

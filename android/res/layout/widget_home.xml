@@ -1,10 +1,17 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@drawable/widget_home" android:clipToOutline="true">
-    <ImageView android:id="@+id/sky" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"/>
-    <FrameLayout android:id="@+id/clouds" android:layout_width="match_parent" android:layout_height="match_parent"/>
+    <ImageView android:id="@+id/sky" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:alpha="0.84"/>
+    <ProgressBar android:id="@+id/clouds" style="@style/WeatherLayer"
+        android:indeterminateDrawable="@drawable/widget_clouds"/>
     <ImageView android:id="@+id/house" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/w_preview_home"/>
-    <FrameLayout android:id="@+id/precipitation" android:layout_width="match_parent" android:layout_height="match_parent"/>
-
+    <ImageView android:id="@+id/person0" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+    <ImageView android:id="@+id/person1" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+    <ImageView android:id="@+id/person2" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+    <ProgressBar android:id="@+id/snow" style="@style/WeatherLayer"
+        android:indeterminateDrawable="@drawable/widget_snow"/>
+    <ProgressBar android:id="@+id/rain" style="@style/WeatherLayer"
+        android:indeterminateDrawable="@drawable/widget_rain"/>
+    <ImageView android:id="@+id/frost" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
     <LinearLayout android:layout_width="160dp" android:layout_height="match_parent" android:orientation="vertical"
         android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingVertical="10dp" android:background="@drawable/widget_shade">
         <TextView android:id="@+id/title" style="@style/WidgetLine" android:text="Мой дом"/>

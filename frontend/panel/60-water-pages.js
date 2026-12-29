@@ -65,7 +65,7 @@ Object.assign(BoilernayaPanel.prototype, {
           <div class="r"><div class="k">Следующая регенерация</div><div class="v">${esc(when(ctx.txt(E(v.next))))}</div></div>
           <div class="r chartable" data-chart="${E(v.day) || ""}" data-title="${v.name}: вода за сутки"><div class="k">Сегодня</div><div class="v">${day != null ? fmtAuto(day * (ctx.unit(E(v.day)) === "м³" || ctx.unit(E(v.day)) === "m³" ? 1000 : 1)) + " л" : "—"}</div></div>
         </div></div>
-      ${reg ? `<div style="margin-top:12px"><div class="zt"><b style="font-size:13px">${esc(stage || "регенерация")}</b><span class="sp"></span><span class="muted">${left != null ? `осталось ${fmt(left, 0)} мин` : ""}</span></div>
+      ${reg ? `<div style="margin-top:12px"><div class="zt"><b style="font-size:13px">${esc(stage || "регенерация")}</b><span class="sp"></span><span class="muted">${left != null ? `осталось ${rinseTime(left)}` : ""}</span></div>
         <div class="bar big" style="margin-top:6px"><i style="width:${clamp(prog || 0, 0, 100)}%;background:var(--cold)"></i></div></div>` : ""}
       <div class="chartable" style="margin-top:8px" data-chart="${flow || ""}" data-color="cold" data-title="${v.name}: расход">${spark(this._hist.series(flow, this._hass), {color: "cold", h: 36})}</div>
       <div class="zfoot"><span>расход сейчас ${fmtAuto(ctx.num(flow))} ${esc(ctx.unit(flow))}</span>${ctx.num(E(v.regen30)) != null ? `<span>регенераций за 30 дней: ${fmt(ctx.num(E(v.regen30)), 0)}</span>` : ""}</div>

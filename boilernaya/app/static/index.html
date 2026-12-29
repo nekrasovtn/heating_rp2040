@@ -2452,6 +2452,7 @@ function domAndroid(d) {
     <div class="row"><svg viewBox="0 0 52 52" class="app-icon" aria-hidden="true"><circle cx="32" cy="18" r="7" fill="#ff8758"/><path d="M9 26 23 14 37 26M12 24v13h8v-9h6v9h10v-8" stroke="#fff9ed" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
     <div><b>Мой дом для Android</b><div class="hint">Версия ${esc(d.android.version)} · Android 8+</div></div></div>
     <p class="hint">Для входа по домашней сети подписка не нужна. Тестовая сборка получает обновления из developer.</p>
+    <p class="hint"><b>Переход с 0.6.30 и более ранних версий.</b> Подпись изменилась. Сначала скачайте APK, сохраните адрес HA и проверьте данные входа. Затем удалите прежний «Мой дом», установите APK и войдите заново. Местные настройки и виджеты сбросятся. Подписка сохранится.</p>
     <div class="row actions"><a class="pill apk" href="api/android/apk" download="moy-dom-${esc(d.android.version)}.apk">Скачать APK</a>
       ${phone?`<a class="pill" href="${esc(connect)}" target="_top">Открыть в приложении</a>`:""}</div>
     <details style="margin-top:12px"><summary>Подключение и проверка файла</summary>

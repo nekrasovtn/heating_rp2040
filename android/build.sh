@@ -12,6 +12,12 @@ if [[ ! -f "$zxing" ]]; then
     mv "$zxing.tmp" "$zxing"
 fi
 echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $zxing" | sha256sum -c -
+cpp=build/deps/android-2.3.0.aar
+if [[ ! -f "$cpp" ]]; then
+    curl -fsS --proto '=https' --max-time 60 https://repo.maven.apache.org/maven2/io/github/zxing-cpp/android/2.3.0/android-2.3.0.aar -o "$cpp.tmp"
+    mv "$cpp.tmp" "$cpp"
+fi
+echo "1d7ca3d9f8227ca20455a6d9f748df477d5adda2e1e7696944fdb8152b93db94  $cpp" | sha256sum -c -
 work=$(mktemp -d /tmp/boiler.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 export PYTHONDONTWRITEBYTECODE=1
@@ -24,13 +30,29 @@ if command -v cygpath >/dev/null; then
 fi
 node prepare.js "$assets"
 cp ZXING-LICENSE.txt "$work/assets/"
+cat >> "$work/assets/THIRD-PARTY.txt" <<'NOTICE'
+
+ZXing Core 3.5.3 (https://github.com/zxing/zxing)
+ZXing-C++ 2.3.0 (https://github.com/zxing-cpp/zxing-cpp)
+BarcodeReader.kt © 2021 Axel Waggershauser. Modified for packed luminance input.
+Apache-2.0, see ZXING-LICENSE.txt
+NOTICE
 cp "$KOTLIN_HOME/license/"{LICENSE,NOTICE}.txt "$work/assets/"
 "$tools/aapt2" compile --dir res -o "$work/res.zip"
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -A "$work/assets" -o "$work/base.apk" "$work/res.zip"
 "$KOTLIN_HOME/bin/kotlinc" src/*.kt -jvm-target 1.8 -cp "$platform${CLASSPATH_SEPARATOR:-:}$zxing" -d "$work/app.jar"
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$platform" \
     --pg-conf rules.pro --output "$work" "$work/app.jar" "$zxing" "$KOTLIN_HOME/lib/kotlin-stdlib.jar"
-(cd "$work" && python3 -c 'import zipfile; zipfile.ZipFile("base.apk","a").write("classes.dex")')
+python3 - "$cpp" "$work" <<'PYTHON'
+import sys, zipfile
+from pathlib import Path
+src, out = sys.argv[1], Path(sys.argv[2])
+with zipfile.ZipFile(src) as aar, zipfile.ZipFile(out/"base.apk","a") as apk:
+    apk.write(out/"classes.dex","classes.dex")
+    for arch in ("arm64-v8a","armeabi-v7a","x86","x86_64"):
+        path = arch+"/libzxingcpp_android.so"
+        apk.writestr("lib/"+path, aar.read("jni/"+path), zipfile.ZIP_DEFLATED)
+PYTHON
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/unsigned.apk"
 if [[ -z "${DOM_KEYSTORE:-}" ]]; then
     cp "$work/unsigned.apk" build/unsigned.apk

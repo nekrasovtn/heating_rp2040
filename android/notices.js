@@ -30,7 +30,11 @@
     if(readSaved()!==active || !user?.id)return [];
     const states=Object.fromEntries(list.map(s=>[s.entity_id,s]));
     if(window.domWidgets && vault){
-      try{await window.domBackgroundWidgets(vault,user,states,config);}catch{}
+      try{
+        const profile=await connection.sendMessagePromise({type:"frontend/get_user_data",key:"boilernaya_dom_profile"}).catch(()=>null);
+        const layout=profile?.value?.layout || (await connection.sendMessagePromise({type:"frontend/get_system_data",key:"boilernaya_dom"}).catch(()=>null))?.value?.layout;
+        await window.domBackgroundWidgets(vault,user,states,config,layout);
+      }catch{}
     }
     if(!alerts)return [];
     const app=document.createElement("dom-application");
@@ -50,5 +54,9 @@
       }catch{ /* HA events still work when support is unavailable. */ }
     }
     return batch;
+  }catch(error){
+    // A revoked refresh token must not trigger invalid logins every 15 minutes.
+    if(vault && readSaved()===active && error===HAWS.ERR_INVALID_AUTH)void vault.mail("expired").catch(()=>{});
+    return [];
   }finally{connection?.close();}
 })().then(items=>window.noticeResult=items,()=>window.noticeResult=[]);

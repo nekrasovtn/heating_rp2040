@@ -119,7 +119,45 @@ class Ctx {
   }
 }
 
-/* История за сутки для мини-графиков: один запрос на все сущности, обновление раз в 5 минут. */
+// Shared recorder reader for the HA panels and the mobile dashboard.
+// Preserve on/off samples for binary spans. Only numeric sensors have a statistics fallback.
+async function recorderBatch(hass, ids, hours) {
+  const start_time = new Date(Date.now() - hours * 3600e3).toISOString();
+  const read = async msg => {
+    let timer;
+    try {
+      return await Promise.race([hass.callWS(msg), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("История не ответила")), 15000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
+  const time = v => Number.isFinite(+v) ? +v * (+v < 1e11 ? 1000 : 1) : Date.parse(v);
+  const history = await read({type: "history/history_during_period", start_time, entity_ids: ids,
+    minimal_response: true, no_attributes: true, significant_changes_only: false}).catch(() => null);
+  const series = {};
+  for (const id of ids) {
+    const rows = history?.[id];
+    series[id] = (Array.isArray(rows) ? rows : []).map(p =>
+      [time(p.lu ?? p.lc ?? p.last_updated ?? p.last_changed), p.s ?? p.state])
+      .filter(p => Number.isFinite(p[0])).sort((a,b) => a[0] - b[0]);
+  }
+  const missing = ids.filter(id => hours >= 24 && id.startsWith("sensor.") &&
+    !series[id].some(p => Number.isFinite(parseFloat(p[1]))));
+  const stats = missing.length && await read({type: "recorder/statistics_during_period", start_time,
+    statistic_ids: missing, period: hours === 24 ? "5minute" : "hour", types: ["mean","state"], units: {}}).catch(() => null);
+  const estimated = new Set();
+  for (const id of missing) {
+    if (!Array.isArray(stats?.[id])) continue;
+    const points = stats[id].map(p => [time(p.start), p.mean ?? p.state]).filter(p => p.every(Number.isFinite));
+    if (points.length) {
+      series[id] = points.sort((a,b) => a[0] - b[0]);
+      estimated.add(id);
+    }
+  }
+  return {series, estimated, failed: !history};
+}
+
+/* История за сутки для мини-графиков. */
 class History {
   constructor() { this.data = {}; this.t = 0; this.busy = false; this.want = new Set(); }
   need(eid) { if (eid) this.want.add(eid); }
@@ -130,15 +168,22 @@ class History {
     if (!force && !missing && Date.now() - this.t < 300000) return false;
     this.busy = true;
     try {
-      const r = await hass.callWS({type: "history/history_during_period", start_time: new Date(Date.now() - 24 * 3600e3).toISOString(),
-        entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false});
-      for (const id of ids) this.data[id] = (r[id] || []).map(p => [((p.lu ?? p.lc) || 0) * 1000, p.s]);
+      for (let i = 0; i < ids.length; i += 12) {
+        const {series} = await recorderBatch(hass, ids.slice(i, i + 12), 24);
+        for (const [id, rows] of Object.entries(series)) {
+          if (rows.length || !this.data[id]) this.data[id] = rows;
+        }
+      }
       this.t = Date.now();
       return true;
     } catch (e) { console.warn("Бойлерная: история", e); return false; } finally { this.busy = false; }
   }
   series(eid, hass) { return toSeries(this.data[eid] || [], eid && hass.states[eid]); }
   onSpans(eid, hass) { return toSpans(this.data[eid] || [], eid && hass.states[eid]); }
+}
+function rinseTime(minutes) {
+  const sec = Math.max(0, Math.round(minutes * 60));
+  return Math.floor(sec / 60) + " мин" + (sec % 60 ? " " + sec % 60 + " с" : "");
 }
 function toSeries(raw, st) {
   const out = [];
@@ -174,8 +219,8 @@ async function chartData(hass, eid, hours, hourly = false) {
       }
     } catch (e) { /* нет статистики - берём историю */ }
   }
-  const r = await hass.callWS({type: "history/history_during_period", start_time: start, entity_ids: [eid],
-    minimal_response: true, no_attributes: true, significant_changes_only: false});
-  const raw = (r[eid] || []).map(p => [((p.lu ?? p.lc) || 0) * 1000, p.s]);
-  return isBin ? {spans: toSpans(raw, hass.states[eid]), kind: "bin"} : {pts: toSeries(raw, hass.states[eid]), kind: "hist"};
+  const {series, estimated} = await recorderBatch(hass, [eid], hours);
+  const raw = series[eid];
+  return isBin ? {spans: toSpans(raw, hass.states[eid]), kind: "bin"} :
+    {pts: toSeries(raw, hass.states[eid]), kind: estimated.has(eid) ? "stat" : "hist"};
 }

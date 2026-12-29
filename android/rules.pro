@@ -7,3 +7,6 @@
 -keep class ru.boilernaya.home.ConnectJob extends android.app.job.JobService { public <init>(); }
 -keep class ru.boilernaya.home.QrActivity extends android.app.Activity { public <init>(); }
 -keep class ru.boilernaya.home.**Widget extends android.appwidget.AppWidgetProvider { public <init>(); }
+
+# Native zxing-cpp reads the Kotlin options and result types by name.
+-keep class zxingcpp.** { *; }

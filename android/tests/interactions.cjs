@@ -1,0 +1,163 @@
+// Exercise interactions against packaged assets with a synthetic HA profile.
+const {chromium}=require("playwright");
+const assert=require("node:assert/strict");
+const {execFileSync}=require("node:child_process");
+const apk=process.argv[2]||"android/build/unsigned.apk";
+const js=execFileSync("unzip",["-p",apk,"assets/house.js"],{encoding:"utf8",maxBuffer:8e6});
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+  try{
+    const page=await browser.newPage({viewport:{width:360,height:800},hasTouch:true,userAgent:"Android BoilernayaAndroid/dev"});
+    page.setDefaultTimeout(4500);
+    const errors=[];
+    page.on("pageerror",e=>{errors.push(e.message);console.error(e.message);});
+    await page.route("https://home.test/**",r=>r.fulfill({contentType:"text/html",body:'<html data-household="2,1" data-bound="true"><style>body{margin:0}</style><dom-application></dom-application>'}));
+    await page.goto("https://home.test/boilernaya-android/index.html");
+    await page.addScriptTag({type:"module",content:js});
+    await page.evaluate(async()=>{
+      await customElements.whenDefined("dom-application");
+      const d=window.dom=document.querySelector("dom-application");
+      d.configure({standalone:true});
+      const states={};
+      const set=(entity_id,state,attributes)=>states[entity_id]={entity_id,state,attributes};
+      set("light.desk","off",{friendly_name:"Настольная лампа",brightness:20});
+      set("light.street","on",{friendly_name:"Крыльцо"});
+      set("switch.pump","on",{friendly_name:"Насос отопления"});
+      set("switch.hall","off",{friendly_name:"Прихожая"});
+      set("climate.floor","heat",{friendly_name:"Детская",temperature:21,min_temp:10,max_temp:30,target_temp_step:.5,supported_features:1});
+      set("weather.yard","snowy",{temperature:-1,wind_speed:36,wind_speed_unit:"km/h",wind_bearing:90});
+      set("sensor.room","22",{unit_of_measurement:"°C"});
+      set("automation.test","on",{friendly_name:"Правило"});
+      window.commands=[];
+      d.model={user:{id:"local",name:"Тест",is_admin:true},states,themes:{darkMode:false},
+        callWS:async m=>{
+          if(m.type==="get_config")return {time_zone:"Europe/Moscow"};
+          if(m.type==="frontend/set_user_data")window.profile=m.value;
+          if(m.type==="recorder/statistics_during_period")return {"sensor.room":Array.from({length:220},(_,i)=>({start:Date.now()-(220-i)*300000,mean:i%2?19:22}))};
+          return {};
+        },callService:async(...a)=>commands.push(a),fetchWithAuth:async(path,opts)=>{
+          if(opts.method!=="POST")return {status:404};
+          window.saved={path,body:JSON.parse(opts.body)};
+          return {ok:true,json:async()=>({result:"ok"})};
+        }};
+    });
+    const tap=s=>page.locator(s).first().tap();
+    const choose=(s,v)=>page.locator(s).selectOption(v);
+    const close=async()=>{await tap("dialog [data-ui=close]");await page.locator("dialog").waitFor({state:"hidden"});};
+    const shot=async n=>{
+      await page.waitForTimeout(300);
+      assert(await page.locator("dialog").evaluate(e=>e.scrollWidth<=e.clientWidth+1),n);
+      if(process.env.OUTPUT)await page.screenshot({path:process.env.OUTPUT+"/"+n+".png"});
+    };
+    await page.locator(".drops").waitFor();
+    assert.equal(await page.evaluate(()=>dom.family.crossWind),-10);
+    await page.evaluate(()=>{
+      dom.h.states["weather.yard"]={state:"rainy",attributes:{wind_bearing:270,wind_speed:6,wind_speed_unit:"m/s"}};
+      dom.render();
+    });
+    assert.deepEqual(await page.evaluate(()=>[dom.family.crossWind,dom.family.particles.some(p=>!!p.flake)]),[6,false]);
+    await tap(".fact-settings");
+    await tap(".house-lamps summary");
+    await tap("[data-auto-lights]");
+    assert.equal(await page.locator('[data-lamp="switch.pump"]').count(),0);
+    await tap('[data-lamp="switch.hall"]');
+    await shot("lights");
+    await tap("[data-ui=apply-facts]");
+    await page.locator(".sky[data-lit=false]").waitFor();
+    assert.deepEqual(await page.evaluate(()=>profile.layout.houseLights),["switch.hall"]);
+    await page.evaluate(()=>{dom.h.states["switch.hall"].state="on";dom.render();});
+    await page.locator(".sky[data-lit=true]").waitFor();
+    await page.evaluate(()=>dom.inspect("climate.floor"));
+    await shot("dial");
+    const box=await page.locator(".dial svg").boundingBox();
+    const move=(x,y)=>page.mouse.move(box.x+x*box.width/220,box.y+y*box.height/186,{steps:6});
+    // Grabbing the current thumb and wobbling a few pixels must not send a command.
+    await move(126,36);
+    await page.mouse.down();
+    await move(131,36);
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(()=>commands),[]);
+    await move(34,110);
+    await page.mouse.down();
+    await move(110,34);
+    assert.deepEqual(await page.evaluate(()=>commands),[]);
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(()=>commands),[["climate","set_temperature",{entity_id:"climate.floor",temperature:20}]]);
+    await close();
+    await page.evaluate(()=>dom.inspect("sensor.room"));
+    await tap("[data-period='24']");
+    const line=page.locator(".inspect path[vector-effect]");
+    await line.waitFor();
+    assert(await line.evaluate(p=>p.getTotalLength()>520 && getComputedStyle(p).strokeDasharray==="none"));
+    await close();
+    await tap("[data-page=scenes]");
+    await tap("[data-ui=new-script]");
+    await page.locator("[data-script-title]").fill("Свет в непогоду");
+    const rule=(i,k)=>`[data-rule="${i}"] [data-rule-field="${k}"]`;
+    await tap(rule(-1,"kind"));
+    await page.locator(".choices[open]").waitFor();
+    await page.waitForTimeout(330);
+    if(process.env.OUTPUT)await page.screenshot({path:process.env.OUTPUT+"/picker.png"});
+    await page.locator(".choice-list button").filter({hasText:"Погода"}).tap();
+    await choose(rule(-1,"value"),"rainy");
+    await tap("[data-ui=add-rule]");
+    await choose(rule(0,"kind"),"number");
+    await tap(rule(0,"id"));
+    await page.locator(".choice-types button").filter({hasText:"Погода"}).tap();
+    await page.locator(".choices input").fill("yard");
+    assert.equal(await page.locator(".choice-list button").count(),1);
+    if(process.env.OUTPUT)await page.screenshot({path:process.env.OUTPUT+"/search-devices.png"});
+    await tap(".choice-list button");
+    await choose(rule(0,"attribute"),"wind_speed");
+    await page.locator(rule(0,"value")).fill("4.5");
+    await tap("[data-ui=add-rule]");
+    await choose(rule(1,"kind"),"days");
+    await tap('[data-day=mon]');
+    await choose("[data-combine]","or");
+    await shot("rules");
+    await choose('[data-branch=steps] [data-part=id]',"light.desk");
+    await tap('[data-branch=otherwise] [data-ui=add-step]');
+    await choose('[data-branch=otherwise] [data-part=id]',"light.street");
+    await choose('[data-branch=otherwise] [data-part=action]',"turn_off");
+    await shot("otherwise");
+    await tap("[data-ui=test-rules]");
+    await page.locator("[data-simulation]").getByText(/Тогда ·/).waitFor();
+    assert.equal(await page.evaluate(()=>commands.length),1);
+    await shot("simulation");
+    await tap("[data-ui=save-script]");
+    await page.waitForFunction(()=>window.saved);
+    const {path,body}=await page.evaluate(()=>saved);
+    assert.match(path,/^\/api\/config\/automation\/config\/moy_dom_/);
+    assert.deepEqual(body.trigger,[{platform:"state",entity_id:"weather.yard",to:"rainy"}]);
+    assert.deepEqual(body.action[0].if,[{condition:"or",conditions:[
+      {entity_id:"weather.yard",condition:"numeric_state",attribute:"wind_speed",above:4.5},
+      {condition:"time",weekday:["mon"]}]}]);
+    assert.equal(body.action[0].then[0].action,"light.turn_on");
+    assert.equal(body.action[0].else[0].action,"light.turn_off");
+    await tap("[data-ui=toggle-rule]");
+    await tap("dialog [data-service=turn_off]");
+    assert.deepEqual(await page.evaluate(()=>commands[1]),["automation","turn_off",{entity_id:"automation.test",stop_actions:false}]);
+    await tap("[data-page=settings]");
+    await page.evaluate(()=>{dom.contact=async()=>({enabled:true,subscription_active:true,plan:"Дом",subscription_until:"2030-01-01"});});
+    await tap("[data-ui=subscribe]");
+    await page.getByText("Подписка активна").waitFor();
+    await close();
+    await page.evaluate(async()=>{
+      window.domSession={mail:async(action,data)=>{
+        if(action==="backgroundLogin")window.entry=data.entry;
+        return {ok:true,ha:true,https:false,backgroundReady:false,permission:true};
+      }};
+      dom.contact=async()=>({enabled:true,subscription_active:true,external_url:"https://connect.test/connect/home/00000000-0000-4000-8000-000000000001"});
+      await dom.mailSheet();
+    });
+    const bg=page.locator("[data-option=background]");
+    assert(await bg.isEnabled());
+    assert.equal(await bg.getAttribute("aria-checked"),"false");
+    await bg.tap();
+    await page.waitForFunction(()=>window.entry);
+    assert.equal(await page.evaluate(()=>window.entry),"https://connect.test/connect/home/00000000-0000-4000-8000-000000000001");
+    await close();
+    assert.deepEqual(errors,[]);
+    console.log("Wind, lamps, dial, daily fallback, rules, subscription and background sign-in passed");
+  }finally{await browser.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

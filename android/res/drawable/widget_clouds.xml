@@ -1,0 +1,35 @@
+<!-- Each group repeats exactly one viewport. No timer or bitmap updates in the app. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="360dp" android:height="169dp" android:viewportWidth="720" android:viewportHeight="338">
+            <group android:name="layer0">
+                <group android:translateX="-635" android:translateY="39" android:scaleX="0.63" android:scaleY="0.63"><path android:fillColor="#2AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="85" android:translateY="39" android:scaleX="0.63" android:scaleY="0.63"><path android:fillColor="#2AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="805" android:translateY="39" android:scaleX="0.63" android:scaleY="0.63"><path android:fillColor="#2AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="-290" android:translateY="74" android:scaleX="0.47" android:scaleY="0.47"><path android:fillColor="#2AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="430" android:translateY="74" android:scaleX="0.47" android:scaleY="0.47"><path android:fillColor="#2AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="1150" android:translateY="74" android:scaleX="0.47" android:scaleY="0.47"><path android:fillColor="#2AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+            </group>
+            <group android:name="layer1">
+                <group android:translateX="-474" android:translateY="84" android:scaleX="0.8" android:scaleY="0.8"><path android:fillColor="#3AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="246" android:translateY="84" android:scaleX="0.8" android:scaleY="0.8"><path android:fillColor="#3AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="966" android:translateY="84" android:scaleX="0.8" android:scaleY="0.8"><path android:fillColor="#3AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="-114" android:translateY="43" android:scaleX="0.77" android:scaleY="0.77"><path android:fillColor="#3AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="606" android:translateY="43" android:scaleX="0.77" android:scaleY="0.77"><path android:fillColor="#3AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+                <group android:translateX="1326" android:translateY="43" android:scaleX="0.77" android:scaleY="0.77"><path android:fillColor="#3AFBF9FB" android:pathData="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10"/></group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="layer0">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="translateX" android:valueFrom="0" android:valueTo="720" android:valueType="floatType"
+                android:interpolator="@android:anim/linear_interpolator" android:duration="71000" android:repeatCount="-1"/>
+        </aapt:attr>
+    </target>
+    <target android:name="layer1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="translateX" android:valueFrom="0" android:valueTo="720" android:valueType="floatType"
+                android:interpolator="@android:anim/linear_interpolator" android:duration="47000" android:repeatCount="-1"/>
+        </aapt:attr>
+    </target>
+</animated-vector>

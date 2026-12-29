@@ -16,7 +16,7 @@ if(document.documentElement.hasAttribute("data-vault")){
       const mail=(action,data)=>new Promise((done,fail)=>{
         const number=++id;
         const timer=setTimeout(()=>{pending.delete(number);fail(new Error("Телефон не ответил. Повторите попытку."));},action==="permission"?90000:6000);
-        pending.set(number,reply=>{clearTimeout(timer);pending.delete(number);done(reply);});
+        pending.set(number,reply=>{clearTimeout(timer);pending.delete(number);if(reply.stale)fail(new Error("Сеанс изменился. Откройте дом заново."));else done(reply);});
         port.postMessage("dom-mail:"+JSON.stringify({id:number,action,data}));
       });
       resolve({mail,read:()=>value,save:raw=>{value=raw;port.postMessage(raw);}});

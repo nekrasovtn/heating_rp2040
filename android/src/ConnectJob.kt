@@ -28,6 +28,7 @@ class ConnectJob : JobService() {
             return JSONObject().put("installation",id).put("enabled",enabled(c))
                 .put("until",p.getLong("mailUntil",0)).put("checked",p.getLong("mailChecked",0))
                 .put("wanted",wanted(c)).put("fallback",fallback(c)).put("https",NoticeJob.https(c)!=null)
+                .put("backgroundReady",NoticeJob.signedIn(c)!=null)
                 .put("ha",p.getBoolean("notifications",true)).put("background",p.getBoolean("background",true))
                 .put("asked",p.getBoolean("askedNotices",false))
                 .put("permission",c.getSystemService(NotificationManager::class.java).areNotificationsEnabled())

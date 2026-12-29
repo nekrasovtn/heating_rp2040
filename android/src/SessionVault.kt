@@ -52,13 +52,33 @@ class SessionVault(private val context:Context, private val origin:String, homeI
     fun close(){port?.close();port=null}
     fun attach(web:WebView,url:String){
         if(url.substringBefore('?').substringBefore('#')!=origin+Server.START || url!=web.url)return
-        close()
+        // WebView can repeat onPageFinished for redirects and history.replaceState.
+        // The document takes its port only once. Retire it on a real navigation.
+        if(port!=null)return
         val pair=web.createWebMessageChannel()
         port=pair[0]
         var current=prefs.getString(slot,null)
+        var tokens=read()
+        fun refreshId(raw:String)=runCatching { org.json.JSONObject(raw).getString("refresh_token") }.getOrNull()
         pair[0].setWebMessageCallback(object:WebMessagePort.WebMessageCallback(){
             override fun onMessage(sender:WebMessagePort,msg:WebMessage){
-                if(port!==pair[0] || current!=prefs.getString(slot,null))return
+                if(port!==pair[0])return
+                val persisted=prefs.getString(slot,null)
+                if(current!=persisted){
+                    // The background job can refresh the same session while the activity sleeps.
+                    val next=read()
+                    val id=refreshId(tokens)
+                    if(id.isNullOrBlank() || id!=refreshId(next)){
+                        val request=msg.data.orEmpty()
+                        if(request.startsWith("dom-mail:"))runCatching {
+                            val number=org.json.JSONObject(request.substring(9)).getInt("id")
+                            sender.postMessage(WebMessage(org.json.JSONObject().put("id",number).put("stale",true).toString()))
+                        }
+                        return
+                    }
+                    tokens=next
+                    current=persisted
+                }
                 val raw=msg.data?:return
                 if(raw.length>65536)return
                 if(raw.startsWith("dom-mail:")){
@@ -68,7 +88,20 @@ class SessionVault(private val context:Context, private val origin:String, homeI
                         sender.postMessage(WebMessage(org.json.JSONObject().put("ok",ok).put("id",req.optInt("id")).toString()))
                         return
                     }
+                    if(context is NoticeJob && req.optString("action")=="expired"){
+                        if(!NoticeJob.visible && current!=null){
+                            prefs.edit().remove(slot).apply()
+                            NoticeJob.sync(context)
+                        }
+                        return
+                    }
                     val host=context as? HomeActivity?:return
+                    if(req.optString("action")=="ready"){
+                        NoticeJob.sync(host)
+                        val showing=host.homeReady()
+                        sender.postMessage(WebMessage(org.json.JSONObject().put("family",showing).put("id",req.optInt("id")).toString()))
+                        return
+                    }
                     if(req.optString("action")=="widgets"){
                         sender.postMessage(WebMessage(Widgets.info(host,org.json.JSONObject()).put("id",req.optInt("id")).toString()))
                         return
@@ -98,6 +131,10 @@ class SessionVault(private val context:Context, private val origin:String, homeI
                                 prefs.edit().putBoolean("notifications",data.getBoolean("ha"))
                                     .putBoolean("background",data.getBoolean("background")).apply()
                             }
+                            "backgroundLogin" -> {
+                                check(current!=null)
+                                host.backgroundLogin(req.optJSONObject("data")?.optString("entry").orEmpty())
+                            }
                             "permissions" -> host.startActivity(android.content.Intent(
                                 android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,host.packageName))
@@ -111,8 +148,12 @@ class SessionVault(private val context:Context, private val origin:String, homeI
                     }.isSuccess)
                     return
                 }
-                if(raw.isEmpty()){Widgets.clear(context);ConnectJob.clear(context);NoticeJob.sync(context)}
-                if(runCatching{save(raw)}.isSuccess)current=prefs.getString(slot,null)
+                if(runCatching{save(raw)}.isSuccess){
+                    tokens=raw
+                    current=prefs.getString(slot,null)
+                    if(raw.isEmpty()){Widgets.clear(context);ConnectJob.clear(context)}
+                    NoticeJob.sync(context)
+                }
             }
         })
         val onlyMail=!prefs.getBoolean("notifications",true) ||
@@ -127,6 +168,6 @@ class SessionVault(private val context:Context, private val origin:String, homeI
             web.evaluateJavascript("window.domOpenSupport=true",null)
             context.intent.action=null
         }
-        web.postWebMessage(WebMessage("dom-session:"+read(),arrayOf(pair[1])),Uri.parse(origin))
+        web.postWebMessage(WebMessage("dom-session:"+tokens,arrayOf(pair[1])),Uri.parse(origin))
     }
 }

@@ -57,7 +57,7 @@ function wNode0(n, x, y) {
     name, sub: v.res != null && v.res < 10 ? "пора менять" : v.days != null ? `${fmt(v.days, 0)} дн` : "", subCls: v.res != null && v.res < 10 ? "bc" : ""};
   return {r: 54, svg: `<g transform="translate(${x},${y})" data-nav="w_regen" class="hot">${v.reg ? `<circle r="62" class="halo C"/>` : ""}<circle r="54" class="bg ${v.reg ? "onc" : !v.link ? "bad" : ""}"/>${ringS(46, v.res, vcol(v), 6)}
       ${v.reg ? `<g class="orbit"><circle r="58" fill="none" style="stroke:var(--cold)" stroke-width="2" stroke-dasharray="30 334" stroke-linecap="round"/></g>
-        <text y="-2" text-anchor="middle" class="n cc">${v.stN ? `этап ${fmt(v.stN, 0)}` : "промывка"}</text><text y="16" text-anchor="middle" class="l">${v.left != null ? fmt(v.left, 0) + " мин" : ""}</text>` :
+        <text y="-2" text-anchor="middle" class="n cc">${v.stN ? `этап ${fmt(v.stN, 0)}` : "промывка"}</text><text y="16" text-anchor="middle" class="l">${v.left != null ? rinseTime(v.left) : ""}</text>` :
         `<text y="2" text-anchor="middle" class="vb">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text><text y="20" text-anchor="middle" class="l">${v.link ? "ресурс" : "нет связи"}</text>`}</g>`,
     name: v.name, sub: vsub(v), subCls: v.reg ? "cc" : ""};
 }
@@ -220,7 +220,7 @@ function wsColsGeo(d, G) {
   if (d.so && d.salt != null) s += pp(`M${xS + hw / 2} ${hy + 10 * k} H${tx + tw - 27} Q${tx + tw - 15} ${hy + 10 * k} ${tx + tw - 15} ${hy + 22 * k} V${G.tankY - 7}`, "B", regS);
   lbl += drainG(dc, dy, d.anyReg) + `<text x="${dc}" y="${dy + 36}" text-anchor="middle" class="cap">дренаж${d.anyReg ? " · сброс" : ""}</text>`;
   if (d.so && d.salt != null) lbl += saltG(d, tx, G.tankY, tw - 10, G.tankH, id) + (G.compact ? "" : `<text x="${tx + (tw - 10) / 2}" y="${G.tankY + G.tankH + 18}" text-anchor="middle" class="cap">солевой бак</text>`);
-  const vlabel = (v, x, reg) => `<text x="${x}" y="${bot + 22}" text-anchor="middle" class="n" ${G.compact ? `style="font-size:12px"` : ""}>${v.name}</text><text x="${x}" y="${bot + 38}" text-anchor="middle" class="l ${reg ? "cc" : ""}">${reg ? (G.compact ? "промывка" : esc((v.stage || "промывка").slice(0, 18))) : esc(vsub(v))}</text>${reg && !G.compact && v.left != null ? `<text x="${x}" y="${bot + 53}" text-anchor="middle" class="l cc">ещё ${fmt(v.left, 0)} мин</text>` : ""}`;
+  const vlabel = (v, x, reg) => `<text x="${x}" y="${bot + 22}" text-anchor="middle" class="n" ${G.compact ? `style="font-size:12px"` : ""}>${v.name}</text><text x="${x}" y="${bot + 38}" text-anchor="middle" class="l ${reg ? "cc" : ""}">${reg ? (G.compact ? "промывка" : esc((v.stage || "промывка").slice(0, 18))) : esc(vsub(v))}</text>${reg && !G.compact && v.left != null ? `<text x="${x}" y="${bot + 53}" text-anchor="middle" class="l cc">ещё ${rinseTime(v.left)}</text>` : ""}`;
   if (d.ox) lbl += colG(d.ox, xO, top, bot, cw, id, d.flowing && !regO) + headG(d.ox, xO, top, hw, k) + vlabel(d.ox, xO, regO);
   if (d.so) lbl += colG(d.so, xS, top, bot, cw, id, d.flowing && !regS) + headG(d.so, xS, top, hw, k) + vlabel(d.so, xS, regS);
   const bbl = (bb, x, t) => bbG(bb, x, y0, G.cartH, capW) + `<text x="${x}" y="${y0 + G.cartH + 24}" text-anchor="middle" class="l">${t}</text><text x="${x}" y="${y0 + G.cartH + 40}" text-anchor="middle" class="n ${bb.res < 10 ? "bc" : ""}">${bb.res != null ? fmt(bb.res, 0) + "%" : "—"}</text>`;
@@ -254,7 +254,7 @@ function wCard(kind, v, x, y, w, h, d) {
     <text x="18" y="30" class="n">${v.name}</text><text x="${w - 18}" y="30" text-anchor="end" class="l ${v.reg ? "cc" : ""}">${v.reg ? "промывка" : v.link ? "в работе" : "нет связи"}</text>
     <g transform="translate(46,${h / 2 + 12})">${ringS(28, v.res, vcol(v), 6)}<text y="5" text-anchor="middle" class="n">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text></g>
     ${v.reg ? `<g transform="translate(46,${h / 2 + 12})"><g class="orbit"><circle r="36" fill="none" style="stroke:var(--cold)" stroke-width="2" stroke-dasharray="24 300" stroke-linecap="round"/></g></g>` : ""}
-    <text x="92" y="${h / 2 + 6}" class="v">${v.reg ? (v.left != null ? fmt(v.left, 0) + " мин" : "") : v.rem != null ? fmtAuto(v.rem) + " м³" : "—"}</text>
+    <text x="92" y="${h / 2 + 6}" class="v">${v.reg ? (v.left != null ? rinseTime(v.left) : "") : v.rem != null ? fmtAuto(v.rem) + " м³" : "—"}</text>
     <text x="92" y="${h / 2 + 24}" class="l ${v.reg ? "cc" : ""}">${v.reg ? esc((v.stage || "регенерация").slice(0, 22)) : "до промывки"}</text></g>`;
 }
 function wsTiles(d) {

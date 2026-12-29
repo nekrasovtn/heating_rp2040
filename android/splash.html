@@ -7,15 +7,43 @@
 body{margin:0;overflow:hidden;background:#1b243e;color:#fff8ec;font:16px Inter,sans-serif}
 .sky,.shade{position:fixed;inset:0;width:100%;height:100%;display:block}
 .shade{background:linear-gradient(180deg,#131e3726,transparent 50%,#16203508 58%,#15202ff5 100%)}
-header,footer{position:fixed;text-align:center;width:100%;left:0}
+header{position:fixed;text-align:center;width:100%;left:0}
 header{top:12%;animation:rise .75s both}
 h1{font-size:clamp(34px,10vw,54px);font-weight:600;letter-spacing:-.055em;margin:8px 0}
 small{font-size:12px;letter-spacing:.24em;text-transform:uppercase;color:#ffd2aa}
-footer{bottom:8%;font-size:18px;animation:rise .7s .9s both}
+
 .drift{animation:drift 5s ease-out both}
 @keyframes rise{from{transform:translateY(12px);opacity:0}}
 @keyframes drift{to{transform:translateX(26px)}}
-@media(orientation:landscape){header{width:32%;top:10%}footer{width:32%}h1{font-size:5vw}}
+@media(orientation:landscape){header{width:32%;top:10%}h1{font-size:5vw}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+*{-webkit-tap-highlight-color:transparent}
+header{top:7%;pointer-events:none}
+.shade{background:linear-gradient(#10172b40,transparent 33%,#17203408 47%,#131f37db 95%)}
+main{position:fixed;bottom:4%;left:50%;transform:translateX(-50%);width:min(92%,440px);padding:24px 20px 16px;text-align:center;max-height:47%;overflow:auto;scrollbar-width:none;border-radius:32px;background:linear-gradient(145deg,#3446669e,#101929b0);border:1px solid #ffffff3d;box-shadow:0 12px 40px #0e1b3029,inset 0 1px #ffffff18;backdrop-filter:blur(22px) saturate(135%);animation:arrive .65s .24s both}
+h2{font-size:23px;margin:6px 0;letter-spacing:-.04em;font-weight:600}
+p{font-size:14px;color:#e1e9fa;line-height:1.45;margin:6px auto 16px;overflow-wrap:anywhere}
+button,input{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;font:550 15px Inter,sans-serif;letter-spacing:-.015em;border:1px solid #ffffff22;border-radius:17px;min-height:50px;padding:12px 15px;margin-top:9px;color:white;background:#eef5ff17;transition:background .22s}
+button:active{background:#ffffff49}
+button span{font-size:21px;line-height:1}
+input{background:#0d172b69;outline-color:#ffbb89}
+input::placeholder{color:#c6d3e6}
+.primary{color:#2c1f24;background:linear-gradient(120deg,#ffdab6,#ffac7e);border:none;overflow-wrap:anywhere}
+.link{background:none;border:none;color:#ffddbe;margin-top:3px}
+#error{color:#ffcca3;margin:0}
+#error:not(:empty){margin:12px 0}
+.radar{position:relative;display:grid;place-items:center;margin:0 auto 15px;background:#ffe4c3;border-radius:50%;width:48px;height:48px;color:#663e33}
+.radar i{border-radius:50%;position:absolute;inset:0;border:1px solid #ffdab1;animation:pulse 3s ease-out infinite;pointer-events:none}
+.radar i:nth-child(2){animation-delay:-1s}.radar i:nth-child(3){animation-delay:-2s}
+.found .radar{background:#98eed6;color:#184f49}
+.found i,.empty i{display:none}
+main svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.radar svg{width:30px;height:30px}
+#homes button,main>div{animation:rise .35s both}
+@keyframes pulse{from{transform:scale(.88);opacity:.85}to{transform:scale(2.4);opacity:0}}
+@keyframes arrive{from{opacity:0;transform:translate(-50%,22px)}}
+@media(min-aspect-ratio:1/1){main{left:auto;right:4%;transform:none;width:43%;max-height:92%;animation:rise .5s both}header{left:3%;width:42%}}
+@media(max-height:500px){header{display:none}main{max-height:92%}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 </style></head>
 <body>
@@ -30,7 +58,7 @@ const svg=document.querySelector("svg");
 svg.setAttribute("preserveAspectRatio","xMidYMid meet");
 function fit(){
   const ratio=innerWidth/innerHeight,w=Math.min(720,Math.max(500,ratio*412)),h=w/ratio;
-  svg.setAttribute("viewBox", [Math.min(720-w,474-w/2),220-h*.51,w,h].join(" "));
+  svg.setAttribute("viewBox", [ratio>1?170:Math.min(720-w,474-w/2),220-h*(ratio>1?.50:.37),w,h].join(" "));
 }
 fit();onresize=fit;
 svg.querySelector("defs").insertAdjacentHTML("afterend",'<rect x="-2000" y="-2000" width="5000" height="2001" fill="#1b243e"/><rect x="-2000" y="338" width="5000" height="2000" fill="'+(winter?'#748baa':'#437057')+'"/>');
@@ -84,6 +112,81 @@ function draw(now){
 }
 requestAnimationFrame(draw);
 </script>
-<div class="shade"></div><header><small>Бойлерная</small><h1>Мой дом</h1></header>
-<footer>Добро пожаловать</footer>
+<div class="shade"></div>
+<header><small>Бойлерная</small><h1>Мой дом</h1></header>
+<main>
+  <div id="search">
+    <div class="radar"><i></i><i></i><i></i><svg viewBox="0 0 32 32"><path d="M4 15 16 5l12 10v12H4Z M16 27V14m0 7 6-5m-6 7-5-4"/><circle cx="16" cy="13" r="1"/><circle cx="22" cy="16" r="1"/><circle cx="11" cy="19" r="1"/></svg></div>
+    <h2 id="heading" aria-live="polite">Ищем ваш дом</h2>
+    <p id="subtitle">Проверяем сеть Wi-Fi рядом с вами</p>
+    <div id="homes"></div>
+    <button id="options">Другие способы входа <span>›</span></button>
+  </div>
+  <div id="manual" hidden>
+    <h2>Подключение</h2><p>Введите адрес Home Assistant или откройте приглашение Connect.</p>
+    <form><input type="url" required placeholder="http://homeassistant.local:8123" aria-label="Адрес Home Assistant" autocorrect="off" autocomplete="off" spellcheck="false">
+    <p id="error" role="alert"></p>
+    <button class="primary">Продолжить <span>→</span></button></form>
+    <button id="connect"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4m-7 4h3m4 0v-1"/></svg> QR-код или ссылка Connect</button>
+    <button class="link" id="again">Искать ещё раз</button>
+  </div>
+  <div id="trust" hidden>
+    <h2>Домашняя сеть</h2><p id="address"></p>
+    <p>Адрес использует HTTP. Данные могут быть перехвачены. Продолжайте только в доверенной сети.</p>
+    <button id="approve" class="primary">Доверяю этой сети</button>
+    <button id="cancel" class="link">Назад</button>
+  </div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let selected="",previous="search",page="search";
+const homes=new Set();
+function panel(name){
+  page=name;
+  for(const id of ["search","manual","trust"])$(id).hidden=name!==id;
+  document.querySelector("main").scrollTop=0;
+}
+function request(action,value=""){
+  location.href="welcome://"+action+"?value="+encodeURIComponent(value);
+}
+function pick(url){
+  if(/^http:\/\//i.test(url)){
+    selected=url;previous=page;$("address").textContent=url;panel("trust");
+  }else request("open",url);
+}
+function found(url){
+  if(homes.has(url))return;
+  homes.add(url);
+  $("search").className="found";
+  $("heading").textContent=homes.size>1?"Выберите дом":"Нашли ваш дом";
+  $("subtitle").textContent="Home Assistant в вашей сети";
+  const entry=document.createElement("button");
+  entry.className="primary";
+  entry.textContent=url.replace(/^https?:\/\//i,"");
+  const arrow=document.createElement("span");arrow.textContent="→";entry.append(arrow);
+  entry.onclick=()=>pick(url);
+  $("homes").append(entry);
+}
+function empty(){
+
+  if(homes.size)return;
+  $("search").className="empty";
+  $("heading").textContent="Дом не найден";
+  $("subtitle").textContent="Убедитесь, что телефон и Home Assistant в одной сети Wi-Fi.";
+  $("options").textContent="Указать адрес или QR-код";$("options").className="primary";
+  const retry=$("again").cloneNode(true);retry.id="retry";retry.onclick=()=>request("retry");$("search").append(retry);
+}
+function invalid(){panel("manual");$("error").textContent="Проверьте адрес. Используйте HTTPS или локальный адрес HTTP.";}
+function back(){
+  if(page==="search")return false;
+  panel(page==="trust"?previous:"search");return true;
+}
+$("options").onclick=()=>panel("manual");
+$("approve").onclick=()=>request("trust",selected);
+$("cancel").onclick=back;
+$("again").onclick=()=>request("retry");
+$("connect").onclick=()=>request("connect");
+document.querySelector("form").noValidate=true;
+document.querySelector("form").onsubmit=e=>{e.preventDefault();pick(document.querySelector("input").value.trim());};
+</script>
 </body></html>

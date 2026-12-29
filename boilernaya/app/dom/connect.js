@@ -68,7 +68,8 @@
     });
     window.domBack=()=>{
       if(app.hidden)return "server";
-      if(app.sheet?.open)app.dismiss();
+      if(app.choice?.open)app.choice.close();
+      else if(app.sheet?.open)app.dismiss();
       else if(app.main.querySelector("dom-home-systems")?.back())return "handled";
       else if(app.view==="plant" && app.plantDetail)app.main.querySelector("[data-ui=plant-back]")?.click();
       else if(app.draft)app.page.querySelector('[data-ui="cancel"]')?.click();
@@ -159,15 +160,15 @@
       const user=await HAWS.getUser(connection);
       const scheme=matchMedia("(prefers-color-scheme: dark)");
       const fetchWithAuth=async(path,opts={})=>{
-        if(!/^\/api\/(config\/script\/config\/[a-z0-9_]+|(?:image|camera)_proxy\/[a-z0-9_.]+)$/.test(path))throw Error("Некорректный адрес");
+        if(!/^\/api\/(config\/(?:script|automation)\/config\/[a-z0-9_]+|(?:image|camera)_proxy\/[a-z0-9_.]+)$/.test(path))throw Error("Некорректный адрес");
         if(auth.expired)await auth.refreshAccessToken();
         return fetch(path,{...opts,redirect:"error",headers:{...opts.headers,Authorization:"Bearer "+auth.accessToken}});
       };
       const snapshot={connection,callWS,fetchWithAuth,user,callService:(...args)=>HAWS.callService(connection,...args),logout};
       const queued=[];
-      let noticesStarted=false;
+      let noticesStarted=false,familyOpen=false;
       const startNotices=()=>{
-        if(!androidClient || !app.h?.user || document.hidden || !vault?.mail)return;
+        if(familyOpen || !androidClient || !app.h?.user || document.hidden || !vault?.mail)return;
         app.setupNotices().catch(()=>{}).finally(()=>app.promoPrompt());
       };
       const sync=()=>{
@@ -179,7 +180,17 @@
         app.model={...snapshot};
         if(androidClient && !noticesStarted){
           noticesStarted=true;
-          setTimeout(startNotices,1800);
+          const ready=async()=>{
+            if(document.hidden)return;
+            const info=await vault?.mail?.("ready").catch(()=>null);
+            if(info?.family){
+              familyOpen=true;
+              window.addEventListener("boilernaya-family-closed",()=>{familyOpen=false;startNotices();},{once:true});
+            }
+            else setTimeout(startNotices,1800);
+          };
+          if(document.hidden)document.addEventListener("visibilitychange",ready,{once:true});
+          else void ready();
           window.addEventListener("boilernaya-foreground",()=>{
             if(app.modal==="mail" && app.sheet?.open)app.mailSheet();
             else startNotices();

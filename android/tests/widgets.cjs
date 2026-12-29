@@ -10,8 +10,11 @@ for(const period of ["day","night"]){
     for(const suffix of ["","_lit"])art(season+"_"+period+suffix);
     art("sky_"+season+"_"+period);
   }
-  for(let i=0;i<6;i++)art("clouds_"+period+(i||""));
+  art("glass_snow_"+period);
 }
+for(const coat of ["cold","warm"])for(const person of ["adult","kid"])for(let i=0;i<3;i++)art("person_"+coat+"_"+person+i);
+for(const layer of ["snow","rain","clouds"])assert([...entries].some(n=>n.endsWith("/widget_"+layer+".xml")),layer);
+for(const arch of ["armeabi-v7a","arm64-v8a","x86","x86_64"])assert(entries.has("lib/"+arch+"/libzxingcpp_android.so"));
 const parts=["degreesC","equipmentFor","plantReading","utilitySummary","plantView","loadFraction","widgetReadings"].map(name=>{
   const start=bundle.indexOf("function "+name+"(");
   assert(start>=0,name);
@@ -57,6 +60,8 @@ assert.equal(read("climate.absent").room,undefined);
 assert.equal(read().home.lit,false);
 state("light.hall","on");
 assert.equal(read().home.lit,true);
+assert.equal(read("",[]).home.lit,false);
+assert.equal(read("",["switch.unavailable"]).home.lit,false);
 state("climate.room","unavailable",{current_temperature:26});
 assert.equal(read("climate.room").room.value,"—");
 assert(!JSON.stringify(cards).includes("secret"));

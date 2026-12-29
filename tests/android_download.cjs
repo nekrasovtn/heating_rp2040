@@ -27,7 +27,7 @@ const http = require("node:http");
         res.end(fs.readFileSync(path.join(root,file)));
       };
       if (!url) return send("static/index.html","text/html; charset=utf-8");
-      if (url === "static/appearance.js" || url === "static/hydraulics.js") return send(url,"text/javascript");
+      if (url === "static/appearance.js" || url === "static/hydraulics.js" || url === "static/screens.js") return send(url,"text/javascript");
       if (url === "api/android/apk") {
         res.setHeader("Content-Disposition",'attachment; filename="moy-dom-'+android.version+'.apk"');
         return send("android/moy-dom.apk","application/vnd.android.package-archive");
@@ -40,6 +40,7 @@ const http = require("node:http");
     const link = page.getByRole("link",{name:"Скачать APK"});
     async function check() {
       await link.waitFor();
+      assert.match(await page.locator(".dom-phone").innerText(),/Подпись изменилась/);
       assert.equal(await link.evaluate(a=>a.href),base+"api/android/apk");
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     }
@@ -49,7 +50,7 @@ const http = require("node:http");
     for (const [channel,connect] of [
       ["stable", {enabled:false}],
       ["beta", {enabled:true,subscription_active:false}],
-      ["developer", {enabled:true,subscription_active:true,external_url:"https://example.test"}],
+      ["developer", {enabled:true,subscription_active:true,external_url:"https://example.test/connect/home/00000000-0000-4000-8000-000000000001"}],
       ["stable", {revocation_pending:true}]
     ]) {
       state.app.channel = channel;

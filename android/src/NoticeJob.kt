@@ -18,7 +18,15 @@ class NoticeJob : JobService() {
         private fun target(context: Context):String? {
             val p=context.getSharedPreferences("home",MODE_PRIVATE)
             if(!Widgets.background(context) && !ConnectJob.fallback(context) && (!p.getBoolean("notifications",true) || !p.getBoolean("background",true)))return null
-            return https(context)
+            return signedIn(context)
+        }
+        fun signedIn(context:Context):String? {
+            val p=context.getSharedPreferences("home",MODE_PRIVATE)
+            val external=p.getString("external","")
+            return listOfNotNull(https(context),Server.origin(p.getString("origin","").orEmpty())).firstOrNull { url->
+                val homeId=if(url==external)p.getString("connectHome","").orEmpty() else ""
+                url.startsWith("https://") && p.contains("session:$url:$homeId")
+            }
         }
         fun https(context:Context):String? {
             val p=context.getSharedPreferences("home",MODE_PRIVATE)
@@ -94,12 +102,28 @@ class NoticeJob : JobService() {
                 return true
             }
         }
-        web.loadUrl(origin+Server.START)
-        handler.postDelayed({finish()},20000)
+        // Old Connect installations use a 30-day routing cookie. Restore only
+        // the saved route, before loading a page with the encrypted HA session.
+        val server=prefs.getString("connectServer",null)
+        val cookies=CookieManager.getInstance()
+        fun currentRoute()=web===browser && !visible && target(this)==origin &&
+            (routed.isEmpty() || prefs.getString("connectHome","")==routed && prefs.getString("external","")==origin)
+        fun load(){ if(currentRoute())web.loadUrl(origin+Server.START) else finish() }
+        val hasRoute=cookies.getCookie(origin).orEmpty().split(';').any{it.trim()=="connect_home=$routed"}
+        if(server==origin && routed.isNotEmpty() && !hasRoute){
+            Thread {
+                val dest=runCatching{Connect.resolve("$origin/connect/home/$routed",routed)}.getOrNull()
+                handler.post {
+                    if(!currentRoute() || dest?.origin!=origin || dest.cookie==null)finish()
+                    else cookies.setCookie(origin,dest.cookie){ok->if(ok)load() else finish()}
+                }
+            }.start()
+        }else load()
+        handler.postDelayed({finish()},30000)
         handler.postDelayed(object:Runnable{
             override fun run(){
                 if(web!==browser)return
-                if(visible || target(this@NoticeJob)!=origin)return finish()
+                if(!currentRoute())return finish()
                 web.evaluateJavascript("window.noticeResult"){result->
                     if(web!==browser)return@evaluateJavascript
                     if(result?.startsWith("[")!=true)handler.postDelayed(this,600)

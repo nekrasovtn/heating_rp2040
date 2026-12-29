@@ -55,6 +55,8 @@ const path=require("node:path");
         set(map,"binary_sensor/Valve link","binary_sensor.link"+n,"on");
         set(W,"text_sensor/"+name+" next regeneration","sensor.next"+n,"Завтра в 03:00");
       }
+      set(W,"binary_sensor/Regenerating","binary_sensor.washing","on");
+      set(W,"sensor/Oxidizer regeneration left","sensor.left",11.8,"min");
       set(W,"sensor/Salt level","sensor.salt",69,"%");
       set(W,"sensor/BB20 in resource","sensor.in_res",76,"%");
       set(W,"sensor/Septic today","sensor.septic",385,"л");
@@ -115,6 +117,8 @@ const path=require("node:path");
       await page.locator(".pl-"+key+" .pl-graph .chart").waitFor();
       const links=await page.locator(".pl-screen [data-plant-page]").evaluateAll(els=>els.map(e=>e.dataset.plantPage));
       assert.equal(links.includes("energy"),key==="energy");
+      assert(await page.locator(".pl-lead").evaluate(e=>e.querySelector(".pl-routes").getBoundingClientRect().top-e.querySelector(".pl-hero").getBoundingClientRect().bottom>=10));
+      if(key==="water")assert.match(await page.locator(".pl-filter").first().innerText(),/11 мин 48 с/);
       if(key==="heat")assert.match(await page.locator(".pl-screen").innerText(),/83 мин/);
       if(key==="vent")assert.match(await page.locator(".pl-screen").innerText(),/804/);
       for(const id of links)routes.add(id);

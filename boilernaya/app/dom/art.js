@@ -6,7 +6,7 @@ function degreesC(value,unit){
 }
 function weatherSample(state,a={}){
   const wind=Number(a.wind_speed)||0,unit=String(a.wind_speed_unit||"km/h").toLowerCase();
-  return {state,wind:clamp(wind*({"mph":.447,"kn":.514,"m/s":1,"м/с":1}[unit]||1/3.6),0,30),
+  return {state,wind:clamp(wind*({"mph":.447,"kn":.514,"kt":.514,"knots":.514,"ft/s":.3048,"m/s":1,"м/с":1}[unit]||1/3.6),0,30),
     temp:degreesC(a.temperature,a.temperature_unit)};
 }
 const gardenHour=3600000;
@@ -224,7 +224,11 @@ function moveSky(app){
 
 function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,bearing=270) {
   const {night}=sun;
-  const snow=weather.startsWith("snow"), wet=/rain|pouring|lightning|snow/.test(weather);
+  const compass=["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
+  const index=compass.indexOf(String(bearing).toUpperCase());
+  bearing=index>=0?index*22.5:Number.isFinite(+bearing)?+bearing:270;
+  const cross=-Math.sin(bearing*Math.PI/180);
+  const wet=/rain|pouring|snow|hail/.test(weather);
   const season=Math.floor((new Date().getMonth()+1)%12/3);
   const grassColor=night?"#334c4b":season===0?"#8b8161":season===3?"#a97044":"#619359";
   const frost=depth>.48,branch=clamp((depth-.27)*2.5,0,1),roof=clamp((depth-.23)*1.45,0,1);
@@ -239,7 +243,7 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
     ${branch?`<path opacity="${branch}" d="M-8-41 0-63 9-39 2-43-1-40-4-44ZM-12-27l9-10-2 7 3 2-8-1Z" fill="#ecf8ff"/>`:""}
     <path d="M0-57v43l16 5-11-12 8 2-11-11 7 1-7-12 4 1Z" fill="#121e2d" opacity=".23"/></g></g>`;
   const grove=(y,n,c)=>Array.from({length:31},(_,i)=>pine(i*24,y+Math.sin(i*.48)*11,n*(.7+Math.sin(i*15)*.27),c)).join("");
-  return `<svg class="sky" data-season="${season}" data-dir="${+bearing>0 && +bearing<180?-1:1}" data-wind="${wind}" data-depth="${depth}" data-water="${pool}" data-temp="${temp??""}" data-weather="${esc(weather)}" data-night="${night}" data-lit="${lit}" style="--lean:${Math.min(wind*.52,9)}deg;--gust:${(4.5-3*Math.min(1,wind/16)).toFixed(2)}s" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="none">
+  return `<svg class="sky" data-season="${season}" data-dir="${+bearing>0 && +bearing<180?-1:1}" data-wind="${wind}" data-cross="${cross}" data-depth="${depth}" data-water="${pool}" data-temp="${temp??""}" data-weather="${esc(weather)}" data-night="${night}" data-lit="${lit}" style="--lean:${Math.min(wind*.52,9)}deg;--gust:${(4.5-3*Math.min(1,wind/16)).toFixed(2)}s" viewBox="0 0 720 338" aria-hidden="true" preserveAspectRatio="none">
     <defs>
       <linearGradient id="sky" x2="0" y2="1">${sky.map((c,i)=>`<stop offset="${i*.38}" stop-color="${c}"/>`).join("")}</linearGradient>
       <radialGradient id="halo"><stop stop-color="#fff5c3"/><stop offset="1" stop-color="#ffeba5" stop-opacity="0"/></radialGradient>
@@ -341,8 +345,6 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <rect x="559" y="198" width="8" height="14" rx="1" fill="#273338"/>
     </g>
     ${frontGarden(depth,pool,season,night,grassColor)}
-    <path d="M470 333C295 338 90 336 90 282C90 250 172 248 224 240L224 244C176 254 114 259 114 282C114 313 343 314 470 305Z"
-      fill="${depth>.12?"#93aec5":night?"#958277":"#d3b797"}" opacity=".53"/>
     ${pine(251,286,2.48,"#213938")}
     ${weather==="fog"?'<rect width="720" height="338" fill="#dbe4ed" opacity=".36"/>':""}
     <rect width="720" height="338" fill="url(#haze)"/>
@@ -375,8 +377,7 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       ${[759,796,841,884,1268,1336,1376,1431,1724,1756,1812,2160,2224].map((x,i)=>pine(x,279+i%3*7,[2.8,1.8,2.2,1.4][i%4],night?"#213445":"#2e5553")).join("")}
     </g>
     ${pine(716,303,3.5,"#193439")}
-    ${wet?`<g class="drops ${snow?"snow":""}" stroke="#fff9" stroke-linecap="round" stroke-width="${snow?5:2}">${Array.from({length:65},(_,i)=>`<path d="M${i*59%720} ${i*83%420-70}${snow?"v1":"l-4 12"}"/>`).join("")}</g>`:""}
-  </svg><div class="family-film" aria-hidden="true"><canvas width="1440" height="384"></canvas></div>`;
+  </svg><div class="family-film" aria-hidden="true"><canvas width="1440" height="384"></canvas>${wet?'<canvas class="drops" width="900" height="423"></canvas>':""}</div>`;
 }
 
 window.boilernayaSplash=()=>{

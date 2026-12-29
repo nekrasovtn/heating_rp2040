@@ -96,7 +96,12 @@ const path = require("node:path");
     await shoot("tree");
     assert.ok(await page.evaluate(()=>JSON.parse(localStorage.getItem(dom.garden.key)).snowman>.9));
     await shoot("snowman");
-    assert.notEqual(await visit(7,16),"pile");
+    assert.equal(await visit(7,16),"repair");
+    await shoot("repair");
+    await page.evaluate(()=>{for(let t=16;t<40;t+=.25)dom.family.draw(t,7);});
+    assert.equal(await visit(4,11),"birds");
+    assert.equal(await visit(10,12),"repair");
+    await shoot("lost-hat");
     const day=async n=>{
       await page.clock.setFixedTime(new Date(2026,11,n,14));
       await page.evaluate(()=>dom.render());

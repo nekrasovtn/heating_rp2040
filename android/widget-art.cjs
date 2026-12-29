@@ -6,7 +6,7 @@ const fs=require("node:fs"),path=require("node:path"),{chromium}=require("playwr
   try{
     const page=await browser.newPage();
     await page.addScriptTag({content:'const esc=String,clamp=(x,l,h)=>Math.max(l,Math.min(x,h)),fmt=String;'});
-    for(const file of ["art","equipment"])await page.addScriptTag({path:path.join(__dirname,"../boilernaya/app/dom/"+file+".js")});
+    for(const file of ["art","equipment","family"])await page.addScriptTag({path:path.join(__dirname,"../boilernaya/app/dom/"+file+".js")});
     const layers=await page.evaluate(async()=>{
       const images={};
       async function save(key,svg,w=720,h=338){
@@ -17,6 +17,26 @@ const fs=require("node:fs"),path=require("node:path"),{chromium}=require("playwr
         const canvas=document.createElement("canvas");
         canvas.width=w;canvas.height=h;
         canvas.getContext("2d").drawImage(obj,0,0);
+        if(key.startsWith("sky_")){
+          // Frosted left edge behind readings. The launcher cannot blur wallpaper.
+          const pane=document.createElement("canvas");
+          pane.width=w;pane.height=h;
+          const ctx=pane.getContext("2d");
+          ctx.filter="blur(13px)";
+          ctx.drawImage(obj,-10,-10,w+20,h+20);
+          const house=new Image();
+          house.src="data:image/webp;base64,"+images[key.slice(4)];
+          await house.decode();
+          ctx.drawImage(house,0,0);
+          ctx.filter="none";
+          const fade=ctx.createLinearGradient(0,0,w*.51,0);
+          fade.addColorStop(0,"#fff");
+          fade.addColorStop(.59,"#fffe");
+          fade.addColorStop(1,"#fff0");
+          ctx.globalCompositeOperation="destination-in";
+          ctx.fillStyle=fade;ctx.fillRect(0,0,w,h);
+          images["glass_"+key.slice(4)]=pane.toDataURL("image/webp",.83).split(",")[1];
+        }
         images[key]=canvas.toDataURL("image/webp",.92).split(",")[1];
       }
       const root=document.createElement("div");
@@ -35,17 +55,6 @@ const fs=require("node:fs"),path=require("node:path"),{chromium}=require("playwr
           await save(season+"_"+time+(lit?"_lit":""),backdrop.outerHTML);
           if(!lit){
             const clouds=svg.querySelectorAll(".drift");
-            if(season==="summer"){
-              const group=Array.from(clouds).slice(0,3).map((el,i)=>{
-                el.parentNode.setAttribute("transform","translate("+[90,352,625][i]+" "+[32,53,39][i]+")");
-                return el.parentNode.outerHTML;
-              }).join("");
-              // Six positions share one continuous track. The launcher interpolates between them.
-              for(let i=0;i<6;i++){
-                const track=[-720,0,720].map(dx=>'<g transform="translate('+(120*i+dx)+' 0)">'+group+'</g>').join("");
-                await save("clouds_"+time+(i||""),'<svg viewBox="0 0 720 338">'+track+'</svg>');
-              }
-            }
             const first=clouds[0].parentNode;
             while(first.nextSibling)first.nextSibling.remove();
             first.remove();
@@ -54,9 +63,18 @@ const fs=require("node:fs"),path=require("node:path"),{chromium}=require("playwr
           }
         }
       }
-      for(const snow of [true,false]){
-        root.innerHTML=scene(false,snow?"snowy":"rainy",{night:false,x:0,y:0});
-        await save(snow?"flakes":"rain",'<svg viewBox="0 0 720 338">'+root.querySelector(".drops").outerHTML+'</svg>');
+      // Three independent slots let RemoteViews show the selected household,
+      // including a child, with the same coats and poses as the phone.
+      for(const cold of [true,false])for(const kid of [false,true])for(let i=0;i<3;i++){
+        const canvas=document.createElement("canvas");
+        canvas.width=720;canvas.height=338;
+        const family=Object.assign(Object.create(GardenFamily.prototype),{
+          c:canvas.getContext("2d"),moves:new Map(),time:.7,cold,cast:[{id:i,kid}]
+        });
+        const x=[501,573,416][i],y=[305,312,319][i];
+        family.oval(x,y,26,6,"#12213438");
+        family.person(0,x,y,i===1?-1:1,kid?.99:1.23,i===1?"tea":"wave",1);
+        images["person_"+(cold?"cold":"warm")+"_"+(kid?"kid":"adult")+i]=canvas.toDataURL("image/webp",.95).split(",")[1];
       }
       for(const [key,color] of Object.entries({heat:"#ffa271",vent:"#4fe1c6",energy:"#ffc464",septic:"#51d2e7",soft:"#7ab9ff",ox:"#ffc064",room:"#efa279"})){
         const svg=key==="room"?objectArt("climate","heat",{},"room"):

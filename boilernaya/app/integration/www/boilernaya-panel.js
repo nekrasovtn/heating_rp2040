@@ -236,7 +236,45 @@ class Ctx {
   }
 }
 
-/* История за сутки для мини-графиков: один запрос на все сущности, обновление раз в 5 минут. */
+// Shared recorder reader for the HA panels and the mobile dashboard.
+// Preserve on/off samples for binary spans. Only numeric sensors have a statistics fallback.
+async function recorderBatch(hass, ids, hours) {
+  const start_time = new Date(Date.now() - hours * 3600e3).toISOString();
+  const read = async msg => {
+    let timer;
+    try {
+      return await Promise.race([hass.callWS(msg), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("История не ответила")), 15000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
+  const time = v => Number.isFinite(+v) ? +v * (+v < 1e11 ? 1000 : 1) : Date.parse(v);
+  const history = await read({type: "history/history_during_period", start_time, entity_ids: ids,
+    minimal_response: true, no_attributes: true, significant_changes_only: false}).catch(() => null);
+  const series = {};
+  for (const id of ids) {
+    const rows = history?.[id];
+    series[id] = (Array.isArray(rows) ? rows : []).map(p =>
+      [time(p.lu ?? p.lc ?? p.last_updated ?? p.last_changed), p.s ?? p.state])
+      .filter(p => Number.isFinite(p[0])).sort((a,b) => a[0] - b[0]);
+  }
+  const missing = ids.filter(id => hours >= 24 && id.startsWith("sensor.") &&
+    !series[id].some(p => Number.isFinite(parseFloat(p[1]))));
+  const stats = missing.length && await read({type: "recorder/statistics_during_period", start_time,
+    statistic_ids: missing, period: hours === 24 ? "5minute" : "hour", types: ["mean","state"], units: {}}).catch(() => null);
+  const estimated = new Set();
+  for (const id of missing) {
+    if (!Array.isArray(stats?.[id])) continue;
+    const points = stats[id].map(p => [time(p.start), p.mean ?? p.state]).filter(p => p.every(Number.isFinite));
+    if (points.length) {
+      series[id] = points.sort((a,b) => a[0] - b[0]);
+      estimated.add(id);
+    }
+  }
+  return {series, estimated, failed: !history};
+}
+
+/* История за сутки для мини-графиков. */
 class History {
   constructor() { this.data = {}; this.t = 0; this.busy = false; this.want = new Set(); }
   need(eid) { if (eid) this.want.add(eid); }
@@ -247,15 +285,22 @@ class History {
     if (!force && !missing && Date.now() - this.t < 300000) return false;
     this.busy = true;
     try {
-      const r = await hass.callWS({type: "history/history_during_period", start_time: new Date(Date.now() - 24 * 3600e3).toISOString(),
-        entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false});
-      for (const id of ids) this.data[id] = (r[id] || []).map(p => [((p.lu ?? p.lc) || 0) * 1000, p.s]);
+      for (let i = 0; i < ids.length; i += 12) {
+        const {series} = await recorderBatch(hass, ids.slice(i, i + 12), 24);
+        for (const [id, rows] of Object.entries(series)) {
+          if (rows.length || !this.data[id]) this.data[id] = rows;
+        }
+      }
       this.t = Date.now();
       return true;
     } catch (e) { console.warn("Бойлерная: история", e); return false; } finally { this.busy = false; }
   }
   series(eid, hass) { return toSeries(this.data[eid] || [], eid && hass.states[eid]); }
   onSpans(eid, hass) { return toSpans(this.data[eid] || [], eid && hass.states[eid]); }
+}
+function rinseTime(minutes) {
+  const sec = Math.max(0, Math.round(minutes * 60));
+  return Math.floor(sec / 60) + " мин" + (sec % 60 ? " " + sec % 60 + " с" : "");
 }
 function toSeries(raw, st) {
   const out = [];
@@ -291,10 +336,10 @@ async function chartData(hass, eid, hours, hourly = false) {
       }
     } catch (e) { /* нет статистики - берём историю */ }
   }
-  const r = await hass.callWS({type: "history/history_during_period", start_time: start, entity_ids: [eid],
-    minimal_response: true, no_attributes: true, significant_changes_only: false});
-  const raw = (r[eid] || []).map(p => [((p.lu ?? p.lc) || 0) * 1000, p.s]);
-  return isBin ? {spans: toSpans(raw, hass.states[eid]), kind: "bin"} : {pts: toSeries(raw, hass.states[eid]), kind: "hist"};
+  const {series, estimated} = await recorderBatch(hass, [eid], hours);
+  const raw = series[eid];
+  return isBin ? {spans: toSpans(raw, hass.states[eid]), kind: "bin"} :
+    {pts: toSeries(raw, hass.states[eid]), kind: estimated.has(eid) ? "stat" : "hist"};
 }
 /* ================================================================== графики */
 let GID = 0;
@@ -1249,7 +1294,7 @@ function wNode0(n, x, y) {
     name, sub: v.res != null && v.res < 10 ? "пора менять" : v.days != null ? `${fmt(v.days, 0)} дн` : "", subCls: v.res != null && v.res < 10 ? "bc" : ""};
   return {r: 54, svg: `<g transform="translate(${x},${y})" data-nav="w_regen" class="hot">${v.reg ? `<circle r="62" class="halo C"/>` : ""}<circle r="54" class="bg ${v.reg ? "onc" : !v.link ? "bad" : ""}"/>${ringS(46, v.res, vcol(v), 6)}
       ${v.reg ? `<g class="orbit"><circle r="58" fill="none" style="stroke:var(--cold)" stroke-width="2" stroke-dasharray="30 334" stroke-linecap="round"/></g>
-        <text y="-2" text-anchor="middle" class="n cc">${v.stN ? `этап ${fmt(v.stN, 0)}` : "промывка"}</text><text y="16" text-anchor="middle" class="l">${v.left != null ? fmt(v.left, 0) + " мин" : ""}</text>` :
+        <text y="-2" text-anchor="middle" class="n cc">${v.stN ? `этап ${fmt(v.stN, 0)}` : "промывка"}</text><text y="16" text-anchor="middle" class="l">${v.left != null ? rinseTime(v.left) : ""}</text>` :
         `<text y="2" text-anchor="middle" class="vb">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text><text y="20" text-anchor="middle" class="l">${v.link ? "ресурс" : "нет связи"}</text>`}</g>`,
     name: v.name, sub: vsub(v), subCls: v.reg ? "cc" : ""};
 }
@@ -1412,7 +1457,7 @@ function wsColsGeo(d, G) {
   if (d.so && d.salt != null) s += pp(`M${xS + hw / 2} ${hy + 10 * k} H${tx + tw - 27} Q${tx + tw - 15} ${hy + 10 * k} ${tx + tw - 15} ${hy + 22 * k} V${G.tankY - 7}`, "B", regS);
   lbl += drainG(dc, dy, d.anyReg) + `<text x="${dc}" y="${dy + 36}" text-anchor="middle" class="cap">дренаж${d.anyReg ? " · сброс" : ""}</text>`;
   if (d.so && d.salt != null) lbl += saltG(d, tx, G.tankY, tw - 10, G.tankH, id) + (G.compact ? "" : `<text x="${tx + (tw - 10) / 2}" y="${G.tankY + G.tankH + 18}" text-anchor="middle" class="cap">солевой бак</text>`);
-  const vlabel = (v, x, reg) => `<text x="${x}" y="${bot + 22}" text-anchor="middle" class="n" ${G.compact ? `style="font-size:12px"` : ""}>${v.name}</text><text x="${x}" y="${bot + 38}" text-anchor="middle" class="l ${reg ? "cc" : ""}">${reg ? (G.compact ? "промывка" : esc((v.stage || "промывка").slice(0, 18))) : esc(vsub(v))}</text>${reg && !G.compact && v.left != null ? `<text x="${x}" y="${bot + 53}" text-anchor="middle" class="l cc">ещё ${fmt(v.left, 0)} мин</text>` : ""}`;
+  const vlabel = (v, x, reg) => `<text x="${x}" y="${bot + 22}" text-anchor="middle" class="n" ${G.compact ? `style="font-size:12px"` : ""}>${v.name}</text><text x="${x}" y="${bot + 38}" text-anchor="middle" class="l ${reg ? "cc" : ""}">${reg ? (G.compact ? "промывка" : esc((v.stage || "промывка").slice(0, 18))) : esc(vsub(v))}</text>${reg && !G.compact && v.left != null ? `<text x="${x}" y="${bot + 53}" text-anchor="middle" class="l cc">ещё ${rinseTime(v.left)}</text>` : ""}`;
   if (d.ox) lbl += colG(d.ox, xO, top, bot, cw, id, d.flowing && !regO) + headG(d.ox, xO, top, hw, k) + vlabel(d.ox, xO, regO);
   if (d.so) lbl += colG(d.so, xS, top, bot, cw, id, d.flowing && !regS) + headG(d.so, xS, top, hw, k) + vlabel(d.so, xS, regS);
   const bbl = (bb, x, t) => bbG(bb, x, y0, G.cartH, capW) + `<text x="${x}" y="${y0 + G.cartH + 24}" text-anchor="middle" class="l">${t}</text><text x="${x}" y="${y0 + G.cartH + 40}" text-anchor="middle" class="n ${bb.res < 10 ? "bc" : ""}">${bb.res != null ? fmt(bb.res, 0) + "%" : "—"}</text>`;
@@ -1446,7 +1491,7 @@ function wCard(kind, v, x, y, w, h, d) {
     <text x="18" y="30" class="n">${v.name}</text><text x="${w - 18}" y="30" text-anchor="end" class="l ${v.reg ? "cc" : ""}">${v.reg ? "промывка" : v.link ? "в работе" : "нет связи"}</text>
     <g transform="translate(46,${h / 2 + 12})">${ringS(28, v.res, vcol(v), 6)}<text y="5" text-anchor="middle" class="n">${v.res != null ? fmt(v.res, 0) + "%" : "—"}</text></g>
     ${v.reg ? `<g transform="translate(46,${h / 2 + 12})"><g class="orbit"><circle r="36" fill="none" style="stroke:var(--cold)" stroke-width="2" stroke-dasharray="24 300" stroke-linecap="round"/></g></g>` : ""}
-    <text x="92" y="${h / 2 + 6}" class="v">${v.reg ? (v.left != null ? fmt(v.left, 0) + " мин" : "") : v.rem != null ? fmtAuto(v.rem) + " м³" : "—"}</text>
+    <text x="92" y="${h / 2 + 6}" class="v">${v.reg ? (v.left != null ? rinseTime(v.left) : "") : v.rem != null ? fmtAuto(v.rem) + " м³" : "—"}</text>
     <text x="92" y="${h / 2 + 24}" class="l ${v.reg ? "cc" : ""}">${v.reg ? esc((v.stage || "регенерация").slice(0, 22)) : "до промывки"}</text></g>`;
 }
 function wsTiles(d) {
@@ -1492,7 +1537,7 @@ function wsTilesC(d) {
 /* ================================================================== стили */
 const STYLE = `
 :host{display:block;min-height:100vh;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
-*{box-sizing:border-box}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 .wrap{--glass2:color-mix(in srgb,var(--solid) 62%,transparent);min-height:100vh;background:var(--bgimg);background-attachment:fixed;color:var(--ink)}
 .i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:12px 20px;backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px);background:color-mix(in srgb,var(--bg) 55%,transparent);border-bottom:1px solid var(--line)}
@@ -1619,8 +1664,8 @@ button.sw:disabled{opacity:.5;cursor:default;transform:none}
 .cmb svg.big{width:100%;height:auto;display:block;touch-action:pan-y}
 .cmb .gl{stroke:var(--line);stroke-width:1}.cmb .ax{font-size:11px;fill:var(--muted)}
 .cmb{transition:opacity .2s}.cmb.busy{opacity:.45}
-.cmb .line{animation:drawln .7s ease-out both}.cmb .area{animation:ovin .6s both;animation-name:fadein}
-@keyframes drawln{from{stroke-dasharray:3000;stroke-dashoffset:3000}to{stroke-dasharray:3000;stroke-dashoffset:0}}
+.cmb .line{animation:fadein .42s ease-out both}.cmb .area{animation:ovin .6s both;animation-name:fadein}
+
 @keyframes fadein{from{opacity:0}}
 .tip{position:absolute;left:0;top:0;pointer-events:none;background:color-mix(in srgb,var(--ink) 82%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:var(--solid);padding:6px 10px;border-radius:10px;font-size:12px;opacity:0;transition:opacity .15s;width:120px;text-align:center}
 .tip b{display:block;font-size:14px}.tip span{opacity:.8}
@@ -2766,7 +2811,7 @@ Object.assign(BoilernayaPanel.prototype, {
           <div class="r"><div class="k">Следующая регенерация</div><div class="v">${esc(when(ctx.txt(E(v.next))))}</div></div>
           <div class="r chartable" data-chart="${E(v.day) || ""}" data-title="${v.name}: вода за сутки"><div class="k">Сегодня</div><div class="v">${day != null ? fmtAuto(day * (ctx.unit(E(v.day)) === "м³" || ctx.unit(E(v.day)) === "m³" ? 1000 : 1)) + " л" : "—"}</div></div>
         </div></div>
-      ${reg ? `<div style="margin-top:12px"><div class="zt"><b style="font-size:13px">${esc(stage || "регенерация")}</b><span class="sp"></span><span class="muted">${left != null ? `осталось ${fmt(left, 0)} мин` : ""}</span></div>
+      ${reg ? `<div style="margin-top:12px"><div class="zt"><b style="font-size:13px">${esc(stage || "регенерация")}</b><span class="sp"></span><span class="muted">${left != null ? `осталось ${rinseTime(left)}` : ""}</span></div>
         <div class="bar big" style="margin-top:6px"><i style="width:${clamp(prog || 0, 0, 100)}%;background:var(--cold)"></i></div></div>` : ""}
       <div class="chartable" style="margin-top:8px" data-chart="${flow || ""}" data-color="cold" data-title="${v.name}: расход">${spark(this._hist.series(flow, this._hass), {color: "cold", h: 36})}</div>
       <div class="zfoot"><span>расход сейчас ${fmtAuto(ctx.num(flow))} ${esc(ctx.unit(flow))}</span>${ctx.num(E(v.regen30)) != null ? `<span>регенераций за 30 дней: ${fmt(ctx.num(E(v.regen30)), 0)}</span>` : ""}</div>

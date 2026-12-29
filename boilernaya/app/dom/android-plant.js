@@ -247,7 +247,7 @@ const androidPlant=(()=>{
         const amount=washing?["Осталось",link.left,"мин"]:["До промывки",link.remaining,"м³",2];
         return `<div class="pl-filter" style="--valve:${v.accent}">
           <button data-plant="${v.key}"><i style="--pct:${pct??0}%"><b>${pct==null?"—":Math.round(pct)+"%"}</b></i>
-          <span><strong>${title}</strong><small>${washing?"Промывка":present(amount)?reading(amount)+" до промывки":"Ресурс фильтра"}</small></span>${icon("right")}</button>
+          <span><strong>${title}</strong><small>${washing?(present(amount)?"Осталось "+reading(amount):"Промывка"):present(amount)?reading(amount)+" до промывки":"Ресурс фильтра"}</small></span>${icon("right")}</button>
           <button data-section="wash" data-system="${v.key}">${icon("cycle")}${available(states[link.next])?esc(states[link.next].state):"Промывка"}</button></div>`;
       }).join("");
       body+=group("Очистка воды",filters?`<div class="pl-trends">${filters}</div>`:"","");

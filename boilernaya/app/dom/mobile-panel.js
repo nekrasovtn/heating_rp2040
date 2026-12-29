@@ -112,5 +112,5 @@ class HomeSystems extends BoilernayaPanel {
   }
 }
 HomeSystems.pages=PAGES;
-HomeSystems.curves={linePath,thin,chartSummary};
+HomeSystems.curves={linePath,thin,chartSummary,recorderBatch};
 if(!customElements.get("dom-home-systems"))customElements.define("dom-home-systems",HomeSystems);

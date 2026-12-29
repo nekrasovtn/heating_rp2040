@@ -356,6 +356,7 @@ class DomApplication extends HTMLElement {
       const cols=width>=1000?6:width>=670?4:width>=515?3:2;
       if(width && this.cols!==cols){this.cols=cols;this.render();}
     });
+    this.installChoices(this.page);
     this.page.addEventListener("click",e=>this.onClick(e));
     this.page.addEventListener("input",e=>this.onInput(e));
     this.page.addEventListener("change",e=>this.onInput(e));
@@ -363,6 +364,9 @@ class DomApplication extends HTMLElement {
     this.page.addEventListener("pointermove",e=>this.dragMove(e));
     for(const ev of ["pointerup","pointercancel","lostpointercapture"])
       this.page.addEventListener(ev,e=>this.endDrag(e));
+    this.sheet.addEventListener("pointerdown",e=>this.dialInput(e));
+    for(const type of ["pointermove","pointerup","pointercancel","lostpointercapture","keydown"])
+      this.sheet.addEventListener(type,e=>this.dialInput(e));
     this.sheet.addEventListener("pointerdown",chartCursor);
     this.sheet.addEventListener("pointermove",chartCursor);
     this.sheet.addEventListener("cancel",e=>{e.preventDefault();this.dismiss();});
@@ -428,6 +432,7 @@ class DomApplication extends HTMLElement {
       document.removeEventListener("scrollend",this.scrollIdle);
       this.scrollIdle();
     }
+    this.choice?.close();
     this.stopPrinter?.();
     document.removeEventListener("visibilitychange",this.familyForeground);
     window.removeEventListener("boilernaya-foreground",this.familyForeground);
@@ -450,7 +455,7 @@ class DomApplication extends HTMLElement {
     if(!prev || h?.user?.id!==prev.user?.id){
       if(prev){
         this.saved=this.draft=this.drag=this.selected=null;
-        this.historyCache.clear();
+        this.historyCache=new Map();
         this.remotes.clear();
         this.mapFrame?.controller?.abort();
         this.mapFrame=null;
@@ -465,6 +470,7 @@ class DomApplication extends HTMLElement {
         this.systems=[];
         this.houseReady=false;
         this.fallback={};
+        this.choice?.close();
         this.sheet.close();
         this.defaults=this.plantConfig=this.shared=null;
       }
@@ -486,7 +492,7 @@ class DomApplication extends HTMLElement {
       if(this.cfg?.standalone || this.cfg?.linked)void this.loadHouse();
     }else if(registryChanged || h.user!==prev.user || h.themes!==prev.themes || h.userData!==prev.userData ||
       !this.watched?.length || this.watched.some(id=>h.states[id]!==prev.states[id]) ||
-      Object.keys(h.states).some(id=>!prev.states[id] && /^(light|weather|script|scene|camera|image)\./.test(id)))this.refresh();
+      Object.keys(h.states).some(id=>!prev.states[id] && /^(light|weather|script|scene|automation|camera|image)\./.test(id)))this.refresh();
   }
   refresh(){
     if(this.scrolling){this.pendingRefresh=true;return;}
@@ -835,7 +841,7 @@ class DomApplication extends HTMLElement {
     }).join("")}</div>`;
   }
   scenes(){
-    const ids=Object.keys(this.h.states).filter(k=>!isLauncher(k) && ["scene","script"].includes(domainOf(k)));
+    const ids=Object.keys(this.h.states).filter(k=>!isLauncher(k) && ["scene","script","automation"].includes(domainOf(k)));
     this.watched.push(...ids);
     return sceneLibrary(this,ids);
   }
@@ -1059,6 +1065,9 @@ class DomApplication extends HTMLElement {
       !this.plants.heat?.ids.includes(id) && !/улиц|наруж|outdoor|outside/i.test(id+" "+this.nameOf(id))) || roomTemp?.source;
     const degrees=temp && (temp===roomTemp?.source?roomTemp.n:states[temp].state);
     const lights=Object.keys(states).filter(id=>this.displayType(id)==="light" && !this.entities[id]?.disabled_by);
+    const selected=this.getLayout().houseLights;
+    const houseLights=houseLampIds(this,selected);
+    houseLights.forEach(watch);
     lights.forEach(watch);
     const windows=ids.filter(id=>["door","window","opening"].includes(states[id]?.attributes?.device_class) && available(states[id]));
     const count=group=>group.filter(id=>states[id]?.state==="on").length;
@@ -1139,7 +1148,7 @@ class DomApplication extends HTMLElement {
     const rows=visible.length>3?2:visible.length?1:0;
     const size=this.getLayout().heroSize;
     return `<section class="summary ${dark?"night":""}" data-size="${["large","compact"].includes(size)?size:"normal"}" data-rows="${rows}">
-      ${scene(count(lights)>0,states[weather]?.state||"",sun,landscape(this,weather,watch(H["sensor/K1 Улица: температура"])),rows*98+(pages.length>1?36:0)+(size==="large"?1:0),wa?.wind_bearing)}
+      ${scene(count(houseLights)>0,states[weather]?.state||"",sun,landscape(this,weather,watch(H["sensor/K1 Улица: температура"])),rows*98+(pages.length>1?36:0)+(size==="large"?1:0),wa?.wind_bearing)}
       <div class="hero ${dark?"night":""}">
       ${primary?`<button class="skycopy" data-details="${esc(primary)}">
       <span class="row">${icon(primary===weather?"weather":"climate")}${primary===weather?"На улице":"В доме"}</span>
@@ -1183,7 +1192,7 @@ class DomApplication extends HTMLElement {
     }
     if(!update && (this.parentDevice || this.fromSummary))this.sheet.querySelector(".spread button").outerHTML=btn("close","back",this.fromSummary?"К сводке":"К устройству");
     const root=this.sheet.querySelector(".inspect");
-    if(!root || root.querySelector("input:active,select:focus"))return;
+    if(!root || this.dialDrag?.el.isConnected || root.querySelector("input:active,select:focus"))return;
     if(!this.watched.includes(id))this.watched.push(id);
     const type=domainOf(id);
     const content=this.device({mode:"full",inspect:true,hours:this.period,room:this.roomOf(id)},{id},false,false);
@@ -1463,11 +1472,13 @@ class DomApplication extends HTMLElement {
             const setTemp=dir=>+clamp(+a.temperature+dir*step,min,max).toFixed(2);
             if(w.inspect){
               const arc=clamp((a.temperature-min)*100/(max-min),0,100);
-              display=`<div class="dial">
+              display=`<div class="dial" role="slider" tabindex="0" aria-description="Перетащите бегунок для точной настройки или коснитесь нужного места на дуге." aria-label="Заданная температура" aria-valuenow="${+a.temperature}"
+                aria-valuemin="${+min}" aria-valuemax="${+max}" data-step-temp="${+step}" data-temp-id="${esc(id)}">
                 <svg viewBox="0 0 220 186" aria-hidden="true">
                   <path class="ticks" d="M37 163A90 90 0 1 1 183 163" fill="none" stroke="var(--line)" stroke-width="16" stroke-dasharray="2 5"/>
                   <path d="M48 154A76 76 0 1 1 172 154" stroke="var(--chip)" stroke-width="8" stroke-linecap="round" fill="none"/>
                   <path class="arc" d="M48 154A76 76 0 1 1 172 154" pathLength="100" stroke="var(--tone)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${arc} 100" fill="none"/>
+                  <circle class="thumb" cx="48" cy="154" r="8" fill="var(--solid)" stroke="var(--tone)" stroke-width="4" transform="rotate(${arc*2.507} 110 110.05)"/>
                 </svg><div><small>Установлено</small><strong>${fmt(a.temperature)}°</strong><small>${esc(status)}</small></div></div>`;
               status="";
             }
@@ -1519,6 +1530,7 @@ class DomApplication extends HTMLElement {
       if(numeric(s))points.push([Date.now(),Number(value)]);
       extra=points.length>1?plot(points,hours,w.chart||this.ui.chart,"shade"+(++this.uid),{unit:a.unit_of_measurement,big:w.inspect,mean:cached?.mean}):
         `<small>${cached?.error?"История недоступна":cached?.ready?"Нет истории за "+hours+" ч":"История · "+hours+" ч"}</small>`;
+      if(w.inspect && cached?.estimated)extra+="<small>По статистике Home Assistant</small>";
     }
     if(full && !extra && !showPlot && !display && s?.last_changed){
       const changed=new Date(s.last_changed);
@@ -1540,25 +1552,27 @@ class DomApplication extends HTMLElement {
       ${actions.length?`<div class="actions">${actions.join("")}</div>`:""}${extra}</div>`;
   }
   async loadHistory(){
-    const groups=new Map();
+    const cache=this.historyCache,groups=new Map(),h=this.h;
     for(const [key,{id,hours}] of this.requests){
-      if(Date.now()-(this.historyCache.get(key)?.time||0)<300000)continue;
-      this.historyCache.set(key,{...this.historyCache.get(key),time:Date.now()});
+      const old=cache.get(key);
+      if(old?.loading || old && Date.now()-old.time<(old.error || !old.points?.length?15000:300000))continue;
+      cache.set(key,{...old,loading:true});
       if(!groups.has(hours))groups.set(hours,[]);
       groups.get(hours).push(id);
     }
     for(const [hours,ids] of groups){
-      try{
-        const data=await this.h.callWS({type:"history/history_during_period",start_time:new Date(Date.now()-hours*3600000).toISOString(),
-          entity_ids:ids,minimal_response:true,no_attributes:true,significant_changes_only:false});
-        for(const id of ids){
-          const raw=(data[id]||[]).map(p=>[(p.lu??p.lc)*1000,parseFloat(p.s)]).filter(p=>p.every(Number.isFinite));
-          this.historyCache.set(hours+":"+id,historySeries(raw,hours));
+      for(let i=0;i<ids.length;i+=12){
+        if(cache!==this.historyCache)return;
+        const batch=ids.slice(i,i+12);
+        const {series,estimated,failed}=await curves.recorderBatch(h,batch,hours);
+        for(const id of batch){
+          const key=hours+":"+id,old=cache.get(key);
+          const points=series[id].map(([t,v])=>[t,parseFloat(v)]).filter(p=>Number.isFinite(p[1]));
+          if(points.length)cache.set(key,{...historySeries(points,hours),estimated:estimated.has(id)});
+          else cache.set(key,{...old,loading:false,time:Date.now(),ready:true,error:failed || !!old?.points?.length});
         }
-      }catch{
-        for(const id of ids)this.historyCache.set(hours+":"+id,{time:Date.now(),error:true});
+        this.refresh();
       }
-      this.refresh();
     }
   }
 
@@ -1860,20 +1874,13 @@ class DomApplication extends HTMLElement {
       this.sceneQuery=val;
       return this.render();
     }
-    if(this.modal==="compose" && el.hasAttribute("data-device-query")){
-      const box=el.closest("[data-step]"),step=this.composer.steps[+box.dataset.step];
-      const select=box.querySelector("[data-part=id]");
-      select.innerHTML=stepChoices(this,step,val);
-      if(select.value!==step.id){
-        step.id="";
-        box.querySelector("[data-part=action]")?.remove();
-        box.querySelector("label")?.remove();
-        this.sheet.querySelectorAll(".step-summary li")[+box.dataset.step].textContent="Выберите устройство";
-      }
+    if(this.modal==="compose" && el.hasAttribute("data-combine")){this.composer.combine=val;return scenarioSummary(this);}
+    if(this.modal==="compose" && el.closest("[data-rule]")){
+      if(el.tagName!=="SELECT" || event.type==="change"){changeRule(this,el);scenarioSummary(this);}
       return;
     }
     if(this.modal==="compose" && (el.hasAttribute("data-script-title") || el.dataset.part)){
-      if(el.tagName!=="SELECT"||event.type==="change")changeStep(this,el);
+      if(el.tagName!=="SELECT"||event.type==="change"){changeStep(this,el);scenarioSummary(this);}
       return;
     }
     if(this.modal==="choose-fact" && el.hasAttribute("data-fact-query")){
@@ -1881,6 +1888,15 @@ class DomApplication extends HTMLElement {
       return;
     }
     if(this.draft && this.modal==="facts" && !home){
+      if(el.matches("[data-lamp],[data-auto-lights]")){
+        if(event.type!=="change")return;
+        const lamps=this.sheet.querySelector(".house-lamps");
+        const auto=lamps.querySelector("[data-auto-lights]").checked;
+        lamps.querySelector("div").hidden=auto;
+        if(auto)delete this.draft.houseLights;
+        else this.draft.houseLights=[...lamps.querySelectorAll("[data-lamp]:checked")].map(e=>e.dataset.lamp);
+        return;
+      }
       if(el.hasAttribute("data-count") && event.type==="change"){
         this.draft.factCount=val;metricSettings(this);
       }else if(el.dataset.slot!=null || el.dataset.caption!=null){
@@ -1958,6 +1974,148 @@ class DomApplication extends HTMLElement {
     if(["mode","width","height","x","y"].includes(prop))this.widgetSheet(w);
     else this.sheet.querySelector(".preview").innerHTML=this.tile(w,true);
   }
+  // Preserve select/value, validation and change listeners. A single modal owns
+  // touch, keyboard and accessibility activation, including nested system views.
+  installChoices(root){
+    const selectOf=e=>e.composedPath().find(node=>node.tagName==="SELECT" && !node.disabled && !node.multiple && node.size<=1);
+    root.addEventListener("mousedown",e=>{if(selectOf(e))e.preventDefault();},true);
+    for(const type of ["click","keydown"])root.addEventListener(type,e=>{
+      if(type==="keydown" && ![" ","Enter","ArrowDown","ArrowUp"].includes(e.key))return;
+      const select=selectOf(e);
+      if(!select)return;
+      e.preventDefault();
+      e.stopPropagation();
+      if(!this.choice?.open)this.openChoices(select);
+    },true);
+  }
+  openChoices(select){
+    const label=select.labels?.[0]?.firstChild;
+    const title=select.getAttribute("aria-label")||(label?.nodeType===3 && label.textContent.trim())||"Выбор";
+    const devices=select.matches("[data-part=id],[data-rule-field=id]");
+    const labels=new Map([...catalogTypes,["temperature","Температура"],["humidity","Влажность"],
+      ["power","Мощность"],["pressure","Давление"],["energy","Энергия"],["illuminance","Освещённость"],
+      ["battery","Заряд"],["co2","Углекислый газ"],["binary_sensor","Другие датчики"],["wait","Пауза"]]);
+    const normalize=s=>s.toLowerCase().replaceAll("ё","е");
+    const rows=[...select.options].filter(o=>!o.disabled && !o.hidden && !o.parentElement.disabled).map(o=>{
+      const id=o.value,entity=devices && this.h.states[id],name=entity?this.nameOf(id):o.label;
+      let kind=entity?cardKind(this,id):id;
+      if(entity && kind==="sensor" && labels.has(entity.attributes.device_class))kind=entity.attributes.device_class;
+      const category=devices && id?labels.get(kind)||DOMAIN[kind]?.[0]||"Другие":"";
+      const room=entity && this.roomOf(id);
+      const detail=entity?[room && this.roomName(room),id].filter(Boolean).join(" · "):"";
+      return {o,name,detail,category,text:normalize([name,detail,category,id,entity?hardwareText(this,id):""].join(" "))};
+    });
+    const types=[...new Set(rows.map(r=>r.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ru"));
+    const dialog=this.choice=document.createElement("dialog");
+    dialog.className="choices";
+    dialog.setAttribute("aria-label",title);
+    dialog.innerHTML='<div class="row spread"><h2>'+esc(title)+'</h2><button aria-label="Закрыть" data-close>'+icon("close")+'</button></div>'+
+      (devices||rows.length>8?'<input type="search" autocomplete="off" placeholder="'+(devices?"Название, комната или ID":"Поиск")+'" aria-label="Поиск">':"")+
+      (types.length>1?'<div class="choice-types">'+["Все",...types].map((s,i)=>'<button data-type="'+i+'" aria-pressed="'+(!i)+'">'+esc(s)+'</button>').join("")+'</div>':"")+
+      '<div class="choice-list"></div>';
+    const list=dialog.querySelector(".choice-list"),query=dialog.querySelector("input");
+    let category="";
+    const render=()=>{
+      const words=normalize(query?.value||"").trim().split(/\s+/);
+      const matches=rows.filter(row=>(!category || category===row.category) && words.every(s=>row.text.includes(s)));
+      list.innerHTML=matches.map(({o,name,detail})=>
+        '<button data-index="'+o.index+'" aria-pressed="'+o.selected+'"><span>'+esc(name)+(detail?'<small>'+esc(detail)+'</small>':"")+
+        '</span>'+(o.selected?'<b aria-hidden="true">✓</b>':"")+'</button>').join("")||"<p>Ничего не найдено</p>";
+      list.scrollTop=0;
+    };
+    query?.addEventListener("input",render);
+    dialog.addEventListener("input",e=>e.stopPropagation());
+    dialog.addEventListener("change",e=>e.stopPropagation());
+    dialog.addEventListener("click",e=>{
+      e.stopPropagation();
+      const b=e.target.closest("button");
+      if(!b){
+        const r=dialog.getBoundingClientRect();
+        if(e.target===dialog && (e.clientY<r.top || e.clientY>r.bottom || e.clientX<r.left || e.clientX>r.right))dialog.close();
+        return;
+      }
+      if(b.hasAttribute("data-type")){
+        category=types[+b.dataset.type-1]||"";
+        for(const chip of dialog.querySelectorAll("[data-type]"))chip.setAttribute("aria-pressed",String(chip===b));
+        return render();
+      }
+      dialog.close();
+      if(b.dataset.index==null || !select.isConnected || select.selectedIndex===+b.dataset.index)return;
+      select.selectedIndex=+b.dataset.index;
+      for(const type of ["input","change"])select.dispatchEvent(new select.ownerDocument.defaultView.Event(type,{bubbles:true}));
+    });
+    dialog.addEventListener("close",()=>{
+      dialog.remove();
+      if(this.choice===dialog)this.choice=null;
+      if(select.isConnected)select.focus({preventScroll:true});
+    },{once:true});
+    render();
+    this.page.append(dialog);
+    dialog.showModal();
+    list.querySelector('[aria-pressed=true]')?.scrollIntoView({block:"nearest"});
+  }
+  dialInput(e){
+    const el=e.target.closest(".dial");
+    if(!el || this.modal!=="device")return;
+    const id=el.dataset.tempId,min=+el.getAttribute("aria-valuemin"),max=+el.getAttribute("aria-valuemax"),step=+el.dataset.stepTemp;
+    if(id!==this.inspectId || !(max>min && step>0))return;
+    const current=+this.h.states[id]?.attributes.temperature;
+    if(!Number.isFinite(current))return;
+    const send=v=>{
+      const temperature=+clamp(v,min,max).toFixed(2);
+      if(temperature!==current)this.command(id,"set_temperature",{temperature});
+      else this.inspect(id,true);
+    };
+    if(e.type==="keydown"){
+      const delta={ArrowUp:1,ArrowRight:1,ArrowLeft:-1,ArrowDown:-1}[e.key];
+      if(delta){e.preventDefault();send(current+step*delta);}
+      return;
+    }
+    const rect=el.querySelector("svg").getBoundingClientRect();
+    const x=(e.clientX-rect.left)*220/rect.width-110,y=(e.clientY-rect.top)*186/rect.height-110.05;
+    // The SVG arc is centred at (110,110.05) and sweeps clockwise across the top.
+    const half=Math.PI-Math.asin(62/76);
+    let angle=Math.atan2(x,-y);
+    // Keep the thumb at its closest endpoint while the finger crosses the gap.
+    if(this.dialDrag?.el===el && Math.abs(angle)>half)
+      angle=this.dialDrag.value<(min+max)/2?-half:half;
+    if(e.type==="pointerdown"){
+      if(e.button!==0 || !e.isPrimary || Math.hypot(x,y)<48 || Math.abs(angle)>half+.22 || this.offline || this.pending.has(id))return;
+      el.setPointerCapture(e.pointerId);
+      const thumb=(current-min)/(max-min)*2*half-half;
+      // Grip the knob for fine adjustment. Tapping elsewhere still seeks directly.
+      const precise=Math.abs(angle-thumb)<.32;
+      this.dialDrag={el,pointer:e.pointerId,precise,angle,raw:current,value:precise?current:null};
+    }
+    const drag=this.dialDrag;
+    if(drag?.el!==el || drag.pointer!==e.pointerId)return;
+    if(e.type==="pointercancel" || e.type==="lostpointercapture"){
+      this.dialDrag=null;
+      return this.inspect(id,true);
+    }
+    if(Math.hypot(x,y)>30 && (Math.abs(angle)<=half+.22 || drag.value==null)){
+      const ratio=clamp((angle+half)/(2*half),0,1);
+      const scale=(max-min)/(2*half);
+      if(drag.precise){
+        const delta=angle-drag.angle;
+        if(Math.abs(delta)<Math.PI)drag.raw=clamp(drag.raw+delta*Math.min(scale*.52,step*5),min,max);
+        drag.angle=angle;
+      }else drag.raw=min+ratio*(max-min);
+      // A small dead band prevents flicker across a half-step as the finger lifts.
+      if(drag.value==null || Math.abs(drag.raw-drag.value)>=step*.63 || drag.raw===max || drag.raw===min)
+        drag.value=+clamp(min+Math.round((drag.raw-min)/step)*step,min,max).toFixed(2);
+      const value=drag.value;
+      const progress=(value-min)/(max-min);
+      el.setAttribute("aria-valuenow",value);
+      el.querySelector("strong").textContent=fmt(value)+"°";
+      el.querySelector(".arc").setAttribute("stroke-dasharray",progress*100+" 100");
+      el.querySelector(".thumb").setAttribute("transform","rotate("+progress*250.7+" 110 110.05)");
+    }
+    if(e.type==="pointerup"){
+      this.dialDrag=null;
+      send(drag.value);
+    }
+  }
   async command(id,service,args,speed=false){
     if(this.offline || this.draft || this.pending.has(id) || !available(this.h.states[id]))return;
     const requested=(speed || service==="set_fan_speed") && {speed:args.fan_speed??args.option,until:Date.now()+15000};
@@ -2007,6 +2165,25 @@ class DomApplication extends HTMLElement {
       if(!response.ok || !payload?.ok)throw new Error(payload?.error || "Обновите «Бойлерную» и Connect и повторите.");
       return payload.data;
     }finally{clearTimeout(timer);}
+  }
+  async subscriptionSheet(){
+    const bound=document.documentElement.dataset.bound==="true" || !!document.documentElement.dataset.connectHome;
+    this.showSheet("subscription","Бойлерная Connect",`<div data-subscription role="status">
+      <strong>${bound?"Телефон подключён к дому":"Проверяем подписку…"}</strong></div>
+      <button data-ui="pair-home">${bound?"Подключить другой дом":"Сканировать QR или ввести ссылку"}</button>`);
+    const slot=this.sheet.querySelector("[data-subscription]");
+    try{
+      const data=await this.contact({action:"status"},slot);
+      if(!slot.isConnected)return;
+      const until=new Date(data.subscription_until||"");
+      const state=!data.enabled?"В этом доме Connect не подключён":
+        data.subscription_active===false?"Подписка неактивна":data.subscription_active?"Подписка активна":"Connect подключён";
+      slot.innerHTML=`<h3>${state}</h3>${data.enabled?`<p>${esc(data.plan||"Бойлерная Connect")}${data.lifetime?" · Бессрочно":Number.isFinite(+until)?" · до "+until.toLocaleDateString("ru-RU"):""}</p>
+        <small>${bound?"Телефон привязан к Connect":"Для удалённого доступа подключите телефон по QR-коду дома"}</small>`:""}`;
+    }catch{
+      if(slot.isConnected)slot.insertAdjacentHTML("beforeend","<p>Срок подписки можно проверить в «Бойлерной» в Home Assistant.</p>");
+      if(!bound && slot.isConnected)slot.querySelector("strong").textContent="Статус подписки недоступен";
+    }
   }
   supportSheet(){
     this.showSheet("support","Задать вопрос",`<div class="mail-box">
@@ -2172,19 +2349,20 @@ class DomApplication extends HTMLElement {
     const show=info=>{
       window.domDirectMail=info.enabled || !info.wanted;
       window.domOnlyConnect=!info.ha;
+      const ready=info.https && info.backgroundReady!==false;
       const connected=info.enabled || info.fallback;
       direct.setAttribute("aria-checked",String(!!(info.permission && connected)));
       direct.dataset.next=connected?"disable":"enable";
       slot.querySelector("[data-info]").textContent=info.enabled?
         "Напрямую · "+(info.checked?"проверено "+new Date(info.checked).toLocaleString("ru-RU"):"ожидаем проверку"):
-        info.fallback?(info.https?"Через Home Assistant":"Для фоновой проверки нужен адрес HTTPS"):
+        info.fallback?(ready?"Через Home Assistant":"Для фоновой проверки включите режим ниже"):
         info.wanted?"Ожидает подключения":"Отключено на этом телефоне";
       for(const field of slot.querySelectorAll("[data-option]")){
         const bg=field.dataset.option==="background";
-        field.disabled=bg && (!info.ha || !info.https);
-        field.setAttribute("aria-checked",String(!!(info.permission && info.ha && (!bg || info.https && info.background))));
+        field.disabled=false;
+        field.setAttribute("aria-checked",String(!!(info.permission && info.ha && (!bg || ready && info.background))));
       }
-      slot.querySelector("[data-ha-info]").textContent=info.https?"":"Для работы в фоне укажите адрес HTTPS в разделе «Сеть».";
+      slot.querySelector("[data-ha-info]").textContent=ready?"":info.https?"Включите фоновый режим и войдите по внешнему адресу.":"Включите фоновый режим, чтобы подключить этот дом через Connect или HTTPS.";
       slot.querySelector("[data-ui=permissions]").hidden=!!info.permission;
       if(!info.permission)status.textContent="Уведомления запрещены в Android.";
       direct.disabled=false;
@@ -2204,7 +2382,16 @@ class DomApplication extends HTMLElement {
       }else if(action==="home"){
         if(!info.permission)info=await bridge.mail("permission");
         if(info.permission){
-          const values={ha:info.ha,background:info.background};
+          if(button.dataset.option==="background" && (!info.https || info.backgroundReady===false)){
+            status.textContent="Проверяем доступ к дому…";
+            const data=await this.contact({action:"status"},slot).catch(()=>null);
+            if(!slot.isConnected)return;
+            const entry=data?.enabled && data.subscription_active!==false?data.external_url||"":"";
+            const result=await bridge.mail("backgroundLogin",{entry});
+            status.textContent=result.ok?"":"Не удалось начать подключение. Откройте настройки сети.";
+            return;
+          }
+          const values={ha:info.ha || button.dataset.option==="background",background:info.background};
           values[button.dataset.option]=button.getAttribute("aria-checked")!=="true";
           info=await bridge.mail("home",values);
         }
@@ -2438,6 +2625,7 @@ class DomApplication extends HTMLElement {
       await this.persist(layout);
       if(this.draft!==draft)return;
       this.saved = layout;
+      this.queueWidgets?.();
       this.draft = null;
       this.note(this.personal?"Сохранено в вашем профиле":"Обзор сохранён.");
     } catch (error) {
@@ -2486,6 +2674,25 @@ class DomApplication extends HTMLElement {
       this.sheet.close();
       return this.command(this.printStop,"press",{});
     }
+    if(ui==="test-rules" && this.modal==="compose")return previewRules(this);
+    if(ui==="toggle-rule"){
+      const on=this.h.states[entity].state==="on";
+      return this.showSheet("confirm",this.nameOf(entity),`<p>${on?"Приостановить будущие запуски? Текущие действия продолжатся.":"Включить автоматический запуск в Home Assistant?"}</p>
+        <button class="primary" data-service="${on?"turn_off":"turn_on"}" data-entity="${esc(entity)}" data-args='${on?'{"stop_actions":false}':'{}'}'>${on?"Выключить":"Включить"}</button>`);
+    }
+    if(this.modal==="compose" && (ui==="add-rule" || ui==="remove-rule")){
+      const m=this.composer;
+      if(m.busy)return;
+      if(ui==="add-rule")m.rules.push(newRule(this,ruleSources(this,"weather").length?"weather":"time"));
+      else{
+        if(m.rules.length===1 && m.otherwise.length && !confirm("Удалить последнее условие и действия «Иначе»?"))return;
+        m.rules.splice(+button.closest("[data-rule]").dataset.rule,1);
+        if(!m.rules.length)m.otherwise=[];
+      }
+      compose(this);
+      this.sheet.querySelector(`[data-rule="${m.rules.length-1}"]`)?.scrollIntoView({block:"nearest"});
+      return;
+    }
     if(ui==="scene-filter"){this.sceneFilter=button.dataset.filter;return this.render();}
     if(ui==="scene-pin"){
       if(this.pins.has(entity))this.pins.delete(entity);else this.pins.add(entity);
@@ -2497,7 +2704,7 @@ class DomApplication extends HTMLElement {
     if(this.modal==="compose" && ["save-script","add-step","add-delay","drop-step","earlier","later","free-step"].includes(ui)){
       if(this.composer.busy)return;
       if(ui==="save-script")return saveScript(this,button);
-      const steps=this.composer.steps;
+      const branch=button.closest("[data-branch]").dataset.branch,steps=this.composer[branch];
       let i=+button.closest("[data-step]")?.dataset.step;
       if(ui==="add-step" || ui==="add-delay"){
         if(steps.length>=20)return;
@@ -2510,7 +2717,7 @@ class DomApplication extends HTMLElement {
         i+=ui==="earlier"?-1:1;
         steps.splice(i,0,step);
       }
-      return compose(this,Math.min(i,steps.length-1));
+      return compose(this,Math.min(i,steps.length-1),branch);
     }
     if(ui==="house-size" && this.draft){
       this.remember();
@@ -2601,8 +2808,21 @@ class DomApplication extends HTMLElement {
     if(ui==="rooms"){this.sheet.close();return this.navigate("rooms");}
 
     if(nativeHome){
-      if(ui==="widgets")return this.widgetGallery?.();
-      if(ui==="pin-widget" || ui==="rear")return this.widgetAction?.(ui,button.dataset.key);
+      if(ui==="subscribe")return this.subscriptionSheet();
+      if(ui==="pair-home"){
+        this.sheet.close();
+        return location.assign(this.phoneSettingsPath("subscribe"));
+      }
+      if(["widgets","pin-widget","rear"].includes(ui)){
+        if(ui==="widgets")this.showSheet("widgets","Виджеты","<p>Загружаем карточки для рабочего стола…</p>");
+        try{
+          if(ui==="widgets")await this.widgetGallery();
+          else await this.widgetAction(ui,button.dataset.key);
+        }catch{
+          if(this.modal==="widgets")this.showSheet("widgets","Виджеты",'<p>Удерживайте свободное место на рабочем столе Android и выберите «Виджеты» → «Мой дом».</p><button data-ui="widgets">Повторить</button>');
+        }
+        return;
+      }
       if(ui==="advanced")return this.extraSettings();
       if(ui==="support")return this.supportSheet();
       if(ui==="kind"){
@@ -2620,7 +2840,7 @@ class DomApplication extends HTMLElement {
     }
     if(ui==="display" && nativeHome && ["dark","light","auto"].includes(button.dataset.mode))
       return location.assign("./display?mode="+button.dataset.mode);
-    if(nativeHome && ["subscribe","app-version","family","server"].includes(ui))
+    if(nativeHome && ["app-version","family","server"].includes(ui))
       return location.assign(this.phoneSettingsPath({"app-version":"updates",server:"settings"}[ui]||ui));
     if(ui==="licenses" && nativeHome){
       const files=["BOILERNAYA-NOTICE.txt","THIRD-PARTY.txt","HAWS-LICENSE.md","INTER-LICENSE.txt","LICENSE.txt","NOTICE.txt","ZXING-LICENSE.txt"];

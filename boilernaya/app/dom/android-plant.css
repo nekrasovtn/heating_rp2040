@@ -110,7 +110,7 @@ header .row .plant-style{padding:0 12px;border-radius:22px;font-size:13px;font-w
 @container(max-width:145px){.pl-read strong{font-size:30px}}
 .pl-heading{display:flex;align-items:center;gap:7px;letter-spacing:-.02em;color:var(--ink);font-weight:620;font-size:15px}
 .pl-heading .icon{color:var(--pl);width:20px;height:20px}
-.pl-lead{gap:12px}
+.pl-lead{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:14px}
 .pl-routes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .pl-route{position:relative;min-width:0;background:linear-gradient(125deg,color-mix(in srgb,var(--pl) 8%,transparent),transparent),var(--paper);border:1px solid var(--line);border-radius:calc(var(--radius)*.76);padding:13px 10px;text-align:left;justify-content:start;letter-spacing:-.025em;font-size:14px;min-height:60px;font-weight:580;overflow-wrap:anywhere;backdrop-filter:blur(var(--surface-blur))}
 .pl-route>.icon:first-child{color:var(--pl);flex:none;width:21px;height:21px}

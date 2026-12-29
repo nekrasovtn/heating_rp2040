@@ -40,7 +40,9 @@ class SettingsSheet(
         card.isClickable=true
         val opacity=(255*(1-glass.coerceIn(0,90)*.0055)).toInt()
         card.background=GradientDrawable().apply {
-            setColor((solid and 0xffffff) or (opacity shl 24))
+            orientation=GradientDrawable.Orientation.TL_BR
+            colors=intArrayOf((solid and 0xffffff) or (minOf(255,opacity+23) shl 24),
+                (solid and 0xffffff) or (opacity shl 24))
             setStroke(dp(1),(ink and 0xffffff) or 0x19000000)
             val r=dp(29).toFloat()
             cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)

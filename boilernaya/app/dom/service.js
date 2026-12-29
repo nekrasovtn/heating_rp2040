@@ -7,8 +7,10 @@ function styleComponent(page,doc){
   }
   if(doc.getElementById("home-style"))return;
   const css=doc.createElement("style");
+  page.getRootNode().host?.installChoices?.(doc);
   css.id="home-style";
   css.textContent=`
+    *{-webkit-tap-highlight-color:transparent}
     .update-picture{display:block;width:82px;height:60px;margin-bottom:8px;--machine:var(--home-pop)}
     .update-picture>svg{width:100%;height:100%;filter:drop-shadow(0 5px 5px #0e1e321c)}
     :root,body:is(.service-view,.updates-view){

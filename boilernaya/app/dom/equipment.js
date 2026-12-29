@@ -86,6 +86,10 @@ function plantReading(metric,states){
   if(raw==null || raw==="")return ["—",""];
   if(!Number.isFinite(+raw))return [raw,""];
   const unit=s.attributes.unit_of_measurement || defaultUnit;
+  if(defaultUnit==="мин" && metric[0]==="Осталось"){
+    const seconds=Math.max(0,Math.round(+raw*(/^(s|с)$/.test(unit)?1:60)));
+    return [Math.floor(seconds/60)+" мин"+(seconds%60?" "+seconds%60+" с":""),""];
+  }
   if(defaultUnit==="л" && /^(?:м|m)(?:³|3)$/.test(unit) && Math.abs(+raw)<1)
     return [(+raw*1000).toLocaleString("ru",{maximumFractionDigits:1}),"л"];
   return [(+raw).toLocaleString("ru",{maximumFractionDigits:digits}),
