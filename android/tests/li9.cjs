@@ -81,7 +81,8 @@ async function run(browser, real, web) {
     add("lock", "lock_central", "locked");
     add("binary_sensor", "charge_gun_ac", "on");
     add("binary_sensor", "charge_gun_dc", "off");
-    add("switch", "sw_wheel_heat", "off");
+    if (web) add("fan", "fan_wheel_heat", "off", { percentage: 0 });
+    else add("switch", "sw_wheel_heat", "off");
     add("climate", "climate_front", "auto", { min_temp: 16, max_temp: 30, temperature: 22 });
     for (const seat of ["fl", "fr", "sl", "sr", "tl", "tr"]) {
       add("fan", "fan_seat_" + seat + "_heat", "off", { percentage: 0 });
@@ -257,6 +258,12 @@ async function run(browser, real, web) {
     await locate(card + ".toCard").scrollIntoViewIfNeeded();
     if (process.env.SHOTS) await page.waitForTimeout(2250);
     await shot("tile");
+    const quickWheel = ".quickSeats .quickWheel:first-child";
+    await tap(card + quickWheel);
+    await locate(card + quickWheel + '[aria-pressed="true"].heating').waitFor();
+    await shot("wheel");
+    await tap(card + quickWheel);
+    await locate(card + quickWheel + '[aria-pressed="false"]').waitFor();
     await tap(card + ".toCard");
     await shot("main");
     if (web?.dashboard) {
@@ -266,6 +273,16 @@ async function run(browser, real, web) {
     assert.equal(await locate(sheet + ".view0 .caption b").textContent(), real ? "71 %" : "68 %");
     if (real) {
       assert.deepEqual(reads, [keys.lock_central]);
+      for (const [status, caption] of [
+        ["电池保温", "Обогрев батареи"],
+        ["电池加热", "Подогрев батареи"],
+        ["电池保温中", "Обогрев батареи"],
+        ["充电中", "Заряжается"]
+      ]) {
+        emit(keys.charge_status, status);
+        await locate(sheet + '.charge h3:has-text("' + caption + '")').waitFor();
+        await locate(card + '.readout:has-text("' + caption + '")').waitFor();
+      }
       // External changes arrive through HA without a call_service response.
       emit(keys.lock_central, "unlocked");
       emit(keys.climate_front, "off");
@@ -279,7 +296,19 @@ async function run(browser, real, web) {
       await locate(card + '.keyBtn[title="Машина закрыта"]').waitFor();
       await locate(sheet + '#welcomeGlow[opacity="0"]').waitFor({ state: "attached" });
     }
-    assert.equal(commands.length, 0);
+    assert.equal(commands.length, real ? 2 : 0);
+    if (real) {
+      const wheel = keys.sw_wheel_heat || keys.fan_wheel_heat;
+      assert.deepEqual(commands.map((c) => c.service), [web ? "set_percentage" : "turn_on", "turn_off"]);
+      if (web) assert.equal(commands[0].service_data.percentage, 33);
+      assert(commands.every((c) => c.service_data.entity_id === wheel));
+      emit(wheel, "unavailable");
+      await locate(sheet + quickWheel + ":disabled").waitFor();
+      emit(wheel, "off");
+      await locate(sheet + quickWheel + ":enabled").waitFor();
+    }
+    await press(quickWheel);
+    await locate(card + quickWheel + '[aria-pressed="true"]').waitFor();
     const light = locate(sheet + "#welcomeGlow");
     assert.equal(await light.getAttribute("opacity"), "0");
     await press(".keyBtn");
@@ -337,6 +366,9 @@ async function run(browser, real, web) {
     await press(".clim .switcher");
     await press('.clim [aria-label="Увеличить температуру"]');
     assert.equal(await locate(sheet + ".temp").textContent(), "23 °C");
+    assert.equal(await locate(sheet + ".wheelToggle").getAttribute("aria-pressed"), "true");
+    await press(".wheelToggle");
+    await locate(card + quickWheel + '[aria-pressed="false"]').waitFor();
     await press(".wheelToggle");
     await shot("climate");
     const client = await page.context().newCDPSession(page);
@@ -396,7 +428,7 @@ async function run(browser, real, web) {
     await press('.topmenu button:has-text("Размеры")');
     await shot("sizes");
     await press(".miniGo");
-    await press(".quickSeats button");
+    await press('.quickSeats button[aria-label*="Водитель"]');
     if (real) {
       const sent = commands.map((m) => [m.service, m.service_data]);
       const includes = (service, data) =>
@@ -409,7 +441,8 @@ async function run(browser, real, web) {
       for (const hvac_mode of ["auto", "off"])
         includes("set_hvac_mode", { entity_id: keys.climate_front, hvac_mode });
       includes("set_temperature", { entity_id: keys.climate_front, temperature: 23 });
-      includes("turn_on", { entity_id: keys.sw_wheel_heat });
+      if (web) includes("set_percentage", { entity_id: keys.fan_wheel_heat, percentage: 33 });
+      else includes("turn_on", { entity_id: keys.sw_wheel_heat });
       for (const percentage of [33, 66, 100])
         includes("set_percentage", { entity_id: keys.fan_seat_fl_heat, percentage });
       includes("turn_off", { entity_id: keys.fan_seat_fl_vent });
@@ -464,7 +497,8 @@ async function run(browser, real, web) {
       assert(await locate(sheet + ".keyBtn").isDisabled());
       assert(await locate(sheet + ".limit button").isDisabled());
       await page.evaluate((host) => document.querySelector(host).setOnline(false), host);
-      assert(await locate(sheet + ".quickSeats button").isDisabled());
+      assert(await locate(sheet + quickWheel).isDisabled());
+      assert(await locate(sheet + '.quickSeats button[aria-label*="Водитель"]').isDisabled());
     } else {
       assert.equal(commands.length, 0);
       assert.equal(reads.length, 0);

@@ -43,7 +43,9 @@ const LiVehicle = (() => {
       未充电: "Не заряжается",
       预约充电: "По расписанию",
       电池加热: "Подогрев батареи",
-      电池保温: "Поддержание тепла",
+      电池加热中: "Подогрев батареи",
+      电池保温: "Обогрев батареи",
+      电池保温中: "Обогрев батареи",
       3: "Заряжается",
       30: "Заряжается",
       130: "Зарядка завершена",
@@ -418,7 +420,8 @@ const LiVehicle = (() => {
         else if (key === "limit" && before.targets.includes(value))
           await send("num_charge_limit", "set_value", { value });
         else if (key === "wheel" && before.canWheel) {
-          if (this.entity("sw_wheel_heat")) await send("sw_wheel_heat", value ? "turn_on" : "turn_off");
+          if (["on", "off"].includes(this.entity("sw_wheel_heat")?.state))
+            await send("sw_wheel_heat", value ? "turn_on" : "turn_off");
           else await fan("fan_wheel_heat", value ? 1 : 0);
         } else if (/^seat[0-5]$/.test(key) && Number.isInteger(value) && Math.abs(value) <= 3) {
           const i = +key.slice(4),

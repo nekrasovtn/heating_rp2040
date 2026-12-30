@@ -1524,6 +1524,28 @@ button.lockDot:after {
 .quickSeats button.heating i.lit {
   background: currentColor;
 }
+.quickSeats .quickWheel {
+  flex: 0 0 44px;
+}
+.quickSeats .quickWheel .icon {
+  width: 22px;
+  height: 22px;
+}
+@container (max-width: 344px) {
+  .page .quickSeats {
+    gap: 5px;
+  }
+  .page .quickSeats button {
+    gap: 4px;
+    padding-inline: 3px;
+    font-size: 12px;
+  }
+}
+@container (max-width: 298px) {
+  .page .quickSeats button:not(.quickWheel) .icon {
+    display: none;
+  }
+}
 .nums button:after {
   background: linear-gradient(to right, #12151860, transparent 28% 72%, #12151860);
   mask-image: linear-gradient(transparent, #000 38% 72%, transparent);

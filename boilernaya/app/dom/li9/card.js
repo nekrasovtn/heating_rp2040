@@ -1002,8 +1002,12 @@ ${handlePositions
   }
   const flashLevels = (n) =>
     `<span class="litMarks" aria-hidden="true">${[1, 2, 3].map((step) => `<i class="${step <= Math.abs(n) ? "lit" : ""}"></i>`).join("")}</span>`;
+  function steeringButton(quick = false) {
+    const style = quick ? "quickWheel" : "pill wheelToggle";
+    return `<button ${allowed("wheel", live.canWheel)} class="${style} ${wheelHot ? "heating" : ""}" aria-pressed="${wheelHot}" aria-label="Подогрев руля" title="Подогрев руля" ${on("click", toggleSteering)}>${icon("wheel")}${quick ? "" : "Подогрев руля"}</button>`;
+  }
   function quickButtons() {
-    return `<div class="pair quickSeats">${[0, 1]
+    return `<div class="pair quickSeats">${steeringButton(true)}${[0, 1]
       .map(
         (i) =>
           `<button ${allowed("seat" + i, live.heat[i])} class="${chairLevels[i] > 0 ? "heating" : ""}" aria-label="Подогрев, ${chairs[i]}, ${degree(chairLevels[i])}" ${on(
@@ -1152,12 +1156,7 @@ ${handlePositions
   }
 
   function climate() {
-    return `<div class="split"><h2>Климат</h2><button ${allowed("wheel", live.canWheel)} class="pill wheelToggle ${wheelHot ? "heating" : ""}" aria-pressed="${wheelHot}" ${on(
-      "click",
-      (event) => {
-        toggleSteering(event.currentTarget);
-      }
-    )}>${icon("wheel")}Подогрев руля</button></div>
+    return `<div class="split"><h2>Климат</h2>${steeringButton()}</div>
 ${thermostat(true)}
 <div class="mapWrap">
 <div class="seatMap">
