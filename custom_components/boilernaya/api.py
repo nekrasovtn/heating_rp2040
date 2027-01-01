@@ -27,6 +27,7 @@ def async_register(hass: HomeAssistant) -> None:
         return
     hass.data[_REGISTERED] = True
     websocket_api.async_register_command(hass, ws_info)
+    websocket_api.async_register_command(hass, ws_phone_ota)
     websocket_api.async_register_command(hass, ws_configure)
     websocket_api.async_register_command(hass, ws_hydraulics)
     websocket_api.async_register_command(hass, ws_alice_preview)
@@ -65,6 +66,25 @@ def _candidates(hass: HomeAssistant) -> dict[str, list[dict[str, Any]]]:
     out["notify"] = [{"entity_id": s, "name": s} for s in sorted(svcs)
                      if s not in ("notify", "persistent_notification", "send_message")]
     return out
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "boilernaya/mobile_ota",
+    vol.Required("identity"): vol.All(str, vol.Match(r"^[0-9a-f]{64}$")),
+})
+@websocket_api.async_response
+async def ws_phone_ota(hass: HomeAssistant, connection, msg) -> None:
+    """Authenticated HA users can link their phone, without changing any settings."""
+    from .ota_bundle import Bundle
+    if not _entry(hass):
+        connection.send_error(msg["id"], "not_ready", "Бойлерная ещё не настроена")
+        return
+    try:
+        bundle = Bundle(hass.config.path(".storage"))
+        linked = await hass.async_add_executor_job(bundle.link_phone, msg["identity"])
+    except (OSError, ValueError):
+        linked = False
+    connection.send_result(msg["id"], {"linked": linked})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "boilernaya/info"})

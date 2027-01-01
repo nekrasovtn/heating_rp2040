@@ -158,6 +158,21 @@
       connection=await HAWS.createConnection({auth});
       const callWS=msg=>connection.sendMessagePromise(msg);
       const user=await HAWS.getUser(connection);
+      if(androidClient){
+        // Only a digest of a random OTA credential crosses the WebView boundary.
+        let pending=false,nextTry=0;
+        window.domBindOta=identity=>{
+          if(!/^[a-f0-9]{64}$/.test(identity))return false;
+          if(window.domBoundOta===identity)return true;
+          if(pending||Date.now()<nextTry)return false;
+          pending=true;
+          nextTry=Date.now()+60000;
+          callWS({type:"boilernaya/mobile_ota",identity}).then(result=>{
+            if(result?.linked)window.domBoundOta=identity;
+          }).catch(()=>{}).finally(()=>{pending=false;});
+          return false;
+        };
+      }
       const scheme=matchMedia("(prefers-color-scheme: dark)");
       const fetchWithAuth=async(path,opts={})=>{
         if(!/^\/api\/(config\/(?:script|automation)\/config\/[a-z0-9_]+|(?:image|camera)_proxy\/[a-z0-9_.]+)$/.test(path))throw Error("Некорректный адрес");

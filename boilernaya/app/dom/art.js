@@ -180,6 +180,25 @@ function daylight(sun,weather){
   return {night,x:Math.round((222+279*t)*10)/10,y:Math.round((80-height*46)*10)/10};
 }
 
+// Keep the sky fixed when HA refreshes readings. A seeded distribution avoids
+// diagonal rows and gives the narrow and panoramic layouts the same stars.
+const nightStars=(()=>{
+  let seed=12731;
+  const roll=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const scatter=(start,width,n)=>Array.from({length:n},()=>{
+    const x=(start+roll()*width).toFixed(1),y=(3+roll()*114).toFixed(1);
+    const size=roll()**2;
+    const r=(.55+size*1.35).toFixed(2),opacity=(.36+.32*roll()+size*.32).toFixed(2);
+    const color=roll()<.26?"#bcdcff":"#fff7dd";
+    return `<circle cx="${x}" cy="${y}" r="${r}" fill="${color}" opacity="${opacity}"/>`;
+  }).join("");
+  return `<g class="night-stars">${scatter(0,720,44)}<g class="garden-edge">${scatter(720,1730,106)}</g></g>`;
+})();
+
+// Each layer has a different repeat distance. The copies move with their
+// original, leaving only six animations even on a wide wall panel.
+const cloudSpan=[1080,1210,1050,1165,1070,1120];
+
 // Each cloud crosses the whole scene off-screen before returning. Wind changes
 // affect speed without jumping back to the beginning when new HA states arrive.
 function moveSky(app){
@@ -193,12 +212,12 @@ function moveSky(app){
     if(still){cloud.flight?.cancel();cloud.flight=null;continue;}
     if(!cloud.flight){
       const offset=+cloud.dataset.offset;
-      const duration=1000*(148-i*13.7);
+      const span=cloudSpan[i],duration=1000*(148-i*13.7)*span/1080;
       const path=Array.from({length:9},(_,j)=>({
-        transform:"translate("+(j*135-180-offset)+"px,"+(Math.sin(j*Math.PI/2+i)*4).toFixed(2)+"px)"
+        transform:"translate("+(j*span/8-180-offset)+"px,"+(Math.sin(j*Math.PI/2+i)*4).toFixed(2)+"px)"
       }));
       cloud.flight=cloud.animate(path,{duration,iterations:Infinity});
-      cloud.flight.currentTime=duration*(180+offset)/1080;
+      cloud.flight.currentTime=duration*(180+offset)/span;
     }
     const flight=cloud.flight,direction=+svg.dataset.dir<0?"reverse":"normal";
     if(flight.effect.getTiming().direction!==direction){
@@ -258,9 +277,9 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <linearGradient id="portico" x2="0" y2="1"><stop stop-color="#181422" stop-opacity=".68"/><stop offset=".42" stop-color="#201e2b" stop-opacity=".17"/><stop offset="1" stop-color="#201e2b" stop-opacity="0"/></linearGradient>
       <pattern id="wood" width="7" height="8" patternUnits="userSpaceOnUse"><rect width="7" height="8" fill="${night?"#80503d":"#bf8354"}"/><path d="M1 0V8" stroke="#674638" stroke-width="2"/><path d="M3 0V8" stroke="#ffca87" opacity=".6"/></pattern>
     </defs>
-    <rect y="-48" width="720" height="49" fill="${sky[0]}"/>
-    <rect width="720" height="338" fill="url(#sky)"/>
-    ${night?Array.from({length:35},(_,i)=>`<circle cx="${i*103%710}" cy="${i*41%111}" r="${i%2+.65}" fill="#fffae8"/>`).join(""):""}
+    <rect y="-48" width="2450" height="49" fill="${sky[0]}"/>
+    <rect width="2450" height="338" fill="url(#sky)"/>
+    ${night?nightStars:""}
     <g class="sun-body" transform="translate(${sun.x} ${sun.y})" data-x="${sun.x}" data-y="${sun.y}" opacity="${wet?.22:weather==="cloudy"?.43:1}">
       <circle class="corona" r="115" fill="url(#halo)" opacity="${night?.25:.84}"/>
       <circle r="${night?17:25}" fill="${night?"#f5f8ff":"#fff7cf"}"/>
@@ -269,9 +288,13 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
     </g>
     ${[[105,66,.68],[391,55,.52],[608,85,.93],[245,100,.88],[-65,32,.74],[500,18,.44]].map(([x,y,k],i)=>
       `<g transform="translate(${x} ${y})"><g class="drift" data-offset="${x}" data-layer="${i}">
-        <g transform="scale(${k*(overcast||wet?1.26:1)})" opacity="${(night?.24:wet?.82:overcast?.77:.52)*(1-i%3*.13)}">
+        <g id="sky-cloud-${i}" transform="scale(${k*(overcast||wet?1.26:1)})" opacity="${(night?.24:wet?.82:overcast?.77:.52)*(1-i%3*.13)}">
         <path d="M-95 10Q-81-1-56 2Q-42-17-23-11C-6-48 38-42 49-13Q64-17 74 1Q94 1 101 10Q7 17-95 10" fill="${night?"#a2b9de":wet?"#dee7f2":"#fff9ef"}"/>
         <path d="M-92 10Q-55 1-26 5Q-4-8 19 0Q41-13 65 4L101 10Q-12 21-92 10" fill="#89a3bf" opacity=".35"/>
+      </g>
+      <g class="garden-edge">
+        <use href="#sky-cloud-${i}" x="${cloudSpan[i]}"/>
+        <use href="#sky-cloud-${i}" x="${2*cloudSpan[i]}"/>
       </g></g></g>`).join("")}
     <path fill="#958c99" opacity=".44" d="M0 218 162 122 209 162 302 118l31 15 28-18 83 54 86-47 38 3 62-47 90 72v163H0Z"/>
     <path fill="#697e8a" opacity=".62" d="M0 235l100-86 76 41 130-40 92 43 90-26 48 20 130-89 54 14v166H0Z"/>
@@ -358,8 +381,6 @@ function scene(lit,weather,sun,{depth=0,pool=0,wind=0,temp=null}={},yard=0,beari
       <rect width="720" height="201" fill="url(#haze)"/>
     </g>`:""}
     <g class="garden-edge">
-      <path d="M719 0H2450V338H719Z" fill="url(#sky)"/>
-      ${night?Array.from({length:43},(_,i)=>`<circle cx="${738+i*149%1680}" cy="${9+i*47%96}" r="${i%2+.6}" fill="#fffae8" opacity=".7"/>`).join(""):""}
       <path d="M719 158Q794 96 918 137T1130 111Q1240 60 1360 118T1680 95T2100 136L2450 76V338H719Z" fill="${night?"#454b69":"#879cac"}" opacity=".66"/>
       <path d="M719 146Q823 129 946 180T1230 161Q1320 107 1510 158T1870 126T2190 155T2450 150V338H719Z" fill="${night?"#34405a":"#64868a"}"/>
       <path d="M719 210Q865 231 980 201T1310 216T1670 190T2020 197T2450 204V338H719Z" fill="${night?"#27394e":"#4d736a"}"/>

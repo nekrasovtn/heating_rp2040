@@ -23,6 +23,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 
 from .const import CONF_FW_URL, DEFAULT_FW_URL
 from .hub import Hub
+from .ota_bundle import Bundle
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class RpFirmwareUpdate(UpdateEntity):
         self.hub = hub
         self._attr_unique_id = f"{hub.entry.entry_id}_rp_firmware"
         self._attr_device_info = hub.device_info("heating")
+        self._ota_id: str | None = None
         self._manifest: tuple[int, str, int] | None = None
         self._installing = False
         self._retried = False
@@ -143,15 +145,51 @@ class RpFirmwareUpdate(UpdateEntity):
             self._installing = False
         self.async_write_ha_state()
 
+    def _private_file(self, name):
+        # Keep user-supplied mirrors independent of the built-in OTA source.
+        source = (self.hub.opts.get(CONF_FW_URL) or DEFAULT_FW_URL).strip()
+        channel = self.hub.opts.get("channel") or "stable"
+        if source.rstrip("/") != DEFAULT_FW_URL.rstrip("/"):
+            return None
+        client = Bundle(self.hass.config.path(".storage"))
+        folder = getattr(self, "folder", "")
+        modular = self.hub.opts.get("system") == "modular"
+        if folder and not modular:
+            raise ValueError("Для прошивки модуля выберите модульную систему")
+        path = "ota/" + ("modular/" if modular else "") + (folder + "/" if folder else "") + name
+        rid, files = client.files([path], fresh=name != "manifest.txt", channel=channel)
+        return rid, files[path]
+
+    async def _file(self, name, timeout):
+        result = await self.hass.async_add_executor_job(self._private_file, name)
+        if result is not None:
+            return result
+        sess = async_get_clientsession(self.hass)
+        async with sess.get(self._base + name + self._nc(), timeout=timeout) as response:
+            if response.status != 200:
+                raise HomeAssistantError(f"Файл прошивки недоступен (HTTP {response.status})")
+            return None, await response.read()
+
+    async def _firmware(self, timeout):
+        expected = self._ota_id
+        try:
+            rid, data = await self._file("firmware.bin.gz", timeout)
+        except Exception as err:
+            raise HomeAssistantError("Не удалось проверить источник прошивки. Повторите проверку обновлений.") from err
+        if rid != expected:
+            raise HomeAssistantError("Источник или сборка изменились. Проверьте обновления заново.")
+        return data
+
     async def _check(self, _now=None) -> None:
         try:
-            sess = async_get_clientsession(self.hass)
-            async with sess.get(self._base + "manifest.txt" + self._nc(), timeout=20) as r:
-                if r.status != 200:
-                    return
-                parts = (await r.text()).split()
+            rid, raw = await self._file("manifest.txt", 20)
+            parts = raw.decode().split()
             self._manifest = (int(parts[0]), parts[1].lower(), int(parts[2]))
+            self._ota_id = rid
         except Exception as err:  # noqa: BLE001
+            if self._ota_id is not None:
+                self._manifest = None
+                self._ota_id = None
             _LOGGER.debug("manifest.txt недоступен: %s", err)
         self.async_write_ha_state()
 
@@ -190,7 +228,7 @@ class RpFirmwareUpdate(UpdateEntity):
 
     @property
     def release_url(self) -> str | None:
-        return "https://github.com/nekrasovtn/heating_rp2040/commits/main"
+        return None
 
     async def async_install(self, version, backup, **kwargs) -> None:
         if (why := self._mismatch()):
@@ -200,11 +238,7 @@ class RpFirmwareUpdate(UpdateEntity):
         if not self._manifest:
             raise HomeAssistantError("Не удалось прочитать manifest.txt с адреса прошивки")
         size, md5, _code = self._manifest
-        sess = async_get_clientsession(self.hass)
-        async with sess.get(self._base + "firmware.bin.gz" + self._nc(), timeout=60) as r:
-            if r.status != 200:
-                raise HomeAssistantError(f"Файл прошивки недоступен (HTTP {r.status})")
-            data = await r.read()
+        data = await self._firmware(60)
         if len(data) != size or hashlib.md5(data).hexdigest() != md5:
             raise HomeAssistantError("Скачанный файл не совпадает с manifest.txt (размер/MD5)")
         folder = self.hass.config.path("www", "rp2040")
@@ -365,11 +399,7 @@ class ModuleFirmwareUpdate(RpFirmwareUpdate):
         if not self._manifest:
             raise HomeAssistantError("Не удалось прочитать manifest.txt прошивки модуля")
         size, md5, code = self._manifest
-        sess = async_get_clientsession(self.hass)
-        async with sess.get(self._base + "firmware.bin.gz" + self._nc(), timeout=120) as r:
-            if r.status != 200:
-                raise HomeAssistantError(f"Файл прошивки недоступен (HTTP {r.status})")
-            data = await r.read()
+        data = await self._firmware(120)
         if len(data) != size or hashlib.md5(data).hexdigest() != md5:
             raise HomeAssistantError("Скачанный файл не совпадает с manifest.txt (размер/MD5)")
         todo = [m for m in mods if m["online"] and m["ver"] != code] or [m for m in mods if m["online"]]

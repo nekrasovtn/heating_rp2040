@@ -8,6 +8,10 @@ RUN apk add --no-cache python3 py3-aiohttp py3-cryptography ca-certificates
 RUN (timeout 180 apk add --no-cache libusb py3-usb \
      || echo "py3-usb недоступен - прошивка RP2040 через USB HA отключена") || true
 
+# ADB нужен developer-мастеру установки и восстановления TPP06 по локальной сети.
+RUN (timeout 180 apk add --no-cache android-tools \
+     || echo "android-tools недоступен - установка и восстановление TPP06 отключены") || true
+
 # esptool + pyserial - прошивка экрана и термостатов по USB компьютера с HA (из любого браузера).
 # Тоже необязательно: не поставилось - этот способ подскажет другой (браузер / файлы).
 RUN (timeout 300 apk add --no-cache py3-pyserial py3-pip py3-cryptography py3-yaml \

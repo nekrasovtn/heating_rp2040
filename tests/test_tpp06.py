@@ -1,4 +1,5 @@
 import ast
+import asyncio
 import base64
 import json
 import os
@@ -9,7 +10,7 @@ from string import Template
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import yaml
 
@@ -72,8 +73,20 @@ class Tpp06Tests(unittest.IsolatedAsyncioTestCase):
             "states": {},
         }
         self.collect = AsyncMock(return_value=self.info)
+        self.recovery_panel = SimpleNamespace(
+            status=Mock(return_value={"running": False, "recoverable": True}),
+            restore=Mock(return_value={"running": False, "phase": "reboot-requested"}),
+        )
+        self.recovery_args = []
+
+        def recovery_factory(host, mac, journal_dir):
+            self.recovery_args.append((host, mac, journal_dir))
+            return self.recovery_panel
+
         scope = {
-            "os": os, "re": re, "json": json, "shutil": shutil,
+            "os": os, "re": re, "json": json, "shutil": shutil, "asyncio": asyncio,
+            "tpp06_recovery": SimpleNamespace(Recovery=recovery_factory),
+            "_tpp06_recovery_lock": asyncio.Lock(),
             "ESP_DIR": str(self.esp_dir),
             "PKG_DIR": str(ROOT / "esphome" / "boilernaya"),
             "PIN_KEYS": (), "ROLE_BOARD": {},
@@ -88,7 +101,7 @@ class Tpp06Tests(unittest.IsolatedAsyncioTestCase):
         functions = (
             "parse_wrapper", "role_boards", "esp_wrappers", "_old_value", "read_secrets", "set_secret",
             "add_secrets", "_tpp06_secret_value", "_tpp06_registry_mac", "tpp06_profile_text",
-            "tpp06_wrapper_text", "tpp06_prepare",
+            "tpp06_wrapper_text", "tpp06_prepare", "tpp06_recovery_target", "tpp06_recovery_operation",
         )
         nodes = selected_nodes(functions, ("TPP06_METRIC_MAP",))
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SERVER), "exec"), scope)
@@ -292,6 +305,91 @@ api:
         self.assertEqual((self.esp_dir / "boilernaya" / "tpp06-runtime" / "old-panel.yaml").read_text(encoding="utf-8"), first_profile)
         self.assertEqual(self.scope["read_secrets"]()["panel_ota_password"], "existing-ota")
         self.assertNotIn("api_key", result)
+
+    def test_recovery_target_accepts_only_prepared_panel_without_exposing_secrets(self):
+        path = self.write_old_panel()
+        self.write_secrets()
+        with self.assertRaises(HAError) as caught:
+            self.scope["tpp06_recovery_target"](path.name)
+        self.assertEqual(caught.exception.code, "config")
+
+        path.write_text(self.scope["tpp06_wrapper_text"](
+            "old-panel", "Старая панель", "boilernaya/tpp06-runtime/old-panel.yaml",
+        ), encoding="utf-8")
+        result = self.scope["tpp06_recovery_target"](path.name)
+        self.assertEqual(result, (path.name, "192.0.2.188", MAC))
+        public = json.dumps(result, ensure_ascii=False)
+        self.assertNotIn(API_KEY, public)
+        self.assertNotIn("test-ota-password", public)
+
+        for config in ("../old-panel.yaml", "secrets.yaml", "missing.yaml", "bad_name.yaml"):
+            with self.subTest(config=config), self.assertRaises(HAError) as caught:
+                self.scope["tpp06_recovery_target"](config)
+            self.assertEqual(caught.exception.code, "config")
+
+    async def test_recovery_operation_is_developer_only_and_requires_confirmation(self):
+        path = self.write_old_panel()
+        self.write_secrets()
+        path.write_text(self.scope["tpp06_wrapper_text"](
+            "old-panel", "Старая панель", "boilernaya/tpp06-runtime/old-panel.yaml",
+        ), encoding="utf-8")
+        operation = self.scope["tpp06_recovery_operation"]
+
+        self.channel = "stable"
+        with self.assertRaises(HAError) as caught:
+            await operation(path.name, False)
+        self.assertEqual(caught.exception.code, "channel")
+        self.channel = "developer"
+
+        result = await operation(path.name, False)
+        self.assertTrue(result["recoverable"])
+        self.assertEqual(result["config"], path.name)
+        self.recovery_panel.status.assert_called_once_with()
+        self.recovery_panel.restore.assert_not_called()
+
+        with self.assertRaises(HAError) as caught:
+            await operation(path.name, True, "ДА")
+        self.assertEqual(caught.exception.code, "confirmation")
+        self.recovery_panel.restore.assert_not_called()
+
+        result = await operation(path.name, True, "ESPHOME")
+        self.assertEqual(result["phase"], "reboot-requested")
+        self.recovery_panel.restore.assert_called_once_with()
+        self.assertEqual(self.recovery_args, [
+            ("192.0.2.188", MAC, "/data/tpp06-recovery"),
+            ("192.0.2.188", MAC, "/data/tpp06-recovery"),
+        ])
+        public = json.dumps(result, ensure_ascii=False)
+        self.assertNotIn(API_KEY, public)
+        self.assertNotIn(MAC, public)
+
+    async def test_recovery_route_forwards_action_and_rejects_unknown_action(self):
+        operation = AsyncMock(return_value={"running": True})
+        scope = {
+            "tpp06_recovery_operation": operation, "HAError": HAError,
+            "tpp06_recovery": SimpleNamespace(RecoveryError=RuntimeError),
+            "panel_admin": AsyncMock(return_value="admin-user"),
+            "ok": lambda value: value, "fail": lambda message, status=400: {"error": message, "status": status},
+            "LOG": Mock(),
+        }
+        node = selected_nodes(("api_tpp06_recovery",))[0]
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(SERVER), "exec"), scope)
+        request = SimpleNamespace(method="POST", json=AsyncMock(return_value={
+            "action": "restore", "config": "old-panel.yaml", "confirmation": "ESPHOME",
+        }))
+        self.assertEqual(await scope["api_tpp06_recovery"](request), {"running": True})
+        operation.assert_awaited_once_with("old-panel.yaml", True, "ESPHOME")
+
+        operation.reset_mock()
+        request.json.return_value = {"action": "install", "config": "old-panel.yaml"}
+        self.assertIn("error", await scope["api_tpp06_recovery"](request))
+        operation.assert_not_awaited()
+
+        scope["panel_admin"].return_value = None
+        request.json.return_value = {"action": "restore", "config": "old-panel.yaml"}
+        denied = await scope["api_tpp06_recovery"](request)
+        self.assertEqual(denied["status"], 403)
+        operation.assert_not_awaited()
 
     async def test_prepare_route_forwards_selected_device_id(self):
         prepare = AsyncMock(return_value={"config": "old-panel.yaml"})

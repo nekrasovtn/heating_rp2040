@@ -454,6 +454,17 @@ class ConnectManager:
         LOG.info("Chisel %s для %s установлен после проверки SHA-256", CHISEL_VERSION, architecture)
         return str(folder / "chisel")
 
+    def ota_identity(self, origin: str, identity: bytes) -> dict:
+        """Bind this OTA key to our home without sending tunnel credentials."""
+        state = self._state
+        if not state.get("enabled") or origin != state.get("origin"):
+            return {}
+        home = uuid.UUID(state["home_id"])
+        secret = state["access_token"].split(".", 1)[1]
+        message = b"boilernaya-ota-home-v1:" + home.bytes + identity
+        proof = hmac.new(hashlib.sha256(secret.encode()).digest(), message, hashlib.sha256)
+        return {"X-OTA-Home": str(home), "X-OTA-Proof": proof.hexdigest()}
+
     def status(self) -> dict:
         state = self._state
         enabled = state.get("enabled") is True

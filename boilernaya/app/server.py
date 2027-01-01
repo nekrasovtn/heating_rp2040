@@ -29,6 +29,9 @@ import aiohttp
 from aiohttp import web
 
 import generator
+import tpp06 as panel_service
+import tpp06_recovery
+from tpp06_login import SavedLogins
 import connect as connect_client
 
 LOG = logging.getLogger("boilernaya")
@@ -70,6 +73,7 @@ TPP06_NODE = "sensor/Узел TPP06"
 TPP06_PHOTO_BYTES = 320 * 480 * 2
 TPP06_PHOTO_CHUNK = 6144
 _tpp06_photo_lock = asyncio.Lock()
+_tpp06_recovery_lock = asyncio.Lock()
 TPP06_ENTITY_FIELDS = {
     **{f"button{i}": (f"Кнопка {i} — сущность HA", "button") for i in range(1, 4)},
     **{f"quick{i}": (f"Центр · сущность {i}", "quick") for i in range(1, 7)},
@@ -886,7 +890,7 @@ ESP_DIR = "/homeassistant/esphome"
 PKG_DIR = ESP_DIR + "/boilernaya"
 GH_REPO = "nekrasovtn/heating_rp2040"
 ESP_REPO = f"https://raw.githubusercontent.com/{GH_REPO}/main/esphome/boilernaya/"
-# каналы обновлений: стабильный - ветка main, бета - ветка beta (прошивки, тексты изменений и само приложение)
+# Подписанные комплекты для всех трёх каналов. Старый каталог beta хранит также запуск из OTA.
 BETA_DIR = "/data/beta"
 RUNNING_BETA = os.path.abspath(HERE).startswith(BETA_DIR)
 APP_RUN_ID = uuid.uuid4().hex
@@ -897,21 +901,42 @@ if RUNNING_BETA:
             RUNNING_BETA_VERSION = fh.read().strip() or None
 
 
-_ota = runpy.run_path(os.path.join(HERE, "ota_bundle.py"))["Bundle"]("/homeassistant/.storage")
+_ota = runpy.run_path(os.path.join(INTEG_SRC, "ota_bundle.py"))["Bundle"]("/homeassistant/.storage")
 
 
 def private_channel(ch: str | None = None) -> bool:
-    return (ch or update_channel()) == "developer"
+    return (ch or update_channel()) in ("developer", "stable", "beta")
 
 
 async def ota_files(names, *, fresh=False):
-    _, files = await asyncio.to_thread(_ota.files, names, fresh=fresh)
+    _, files = await asyncio.to_thread(_ota.files, names, fresh=fresh, channel=update_channel())
     return files
 
 
 def update_channel() -> str:
     ch = load_settings().get("channel")
     return ch if ch in ("beta", "developer") else "stable"
+
+
+_ota.identity = getattr(connect_manager, "ota_identity", None)
+_ota.preference = update_channel
+_select_lock = asyncio.Lock()
+
+
+def ota_error(err):
+    from urllib.error import HTTPError
+
+    if isinstance(err, HTTPError):
+        err.close()
+        return {401: "Проверьте ключ устройства в Центре OTA.",
+                403: "Доступ ограничен. Проверьте разрешённые каналы и ключ устройства в Центре OTA.",
+                404: "В выбранном канале пока нет открытого выпуска.",
+                409: "Выбор канала изменился. Повторите проверку."}.get(err.code, "Центр OTA пока недоступен.")
+    if isinstance(err, PermissionError):
+        return "Проверьте права на ключ устройства и регистрацию в Центре OTA."
+    if type(err) is LookupError:
+        return str(err)
+    return "Проверьте связь с Центром OTA и подпись выпуска."
 
 
 async def sync_channel_to_integration() -> bool:
@@ -1015,17 +1040,18 @@ async def channel_info(ch: str) -> dict:
     import re as _re
     out: dict = {"app": None, "integration": None, "fw": {}}
     if private_channel(ch):
-        if update_channel() != "developer":
+        if update_channel() != ch:
             return out
         app, integration, esp = "boilernaya/config.yaml", "custom_components/boilernaya/manifest.json", "esphome/boilernaya/versions.json"
         try:
-            rid, files = await asyncio.to_thread(_ota.files, [app, integration, esp])
+            rid, files = await asyncio.to_thread(_ota.files, [app, integration, esp], channel=ch)
             out["ota_id"] = rid
             out["app"] = _re.search(rb'(?m)^version: *"?([0-9.]+)', files[app])[1].decode()
             out["integration"] = json.loads(files[integration])["version"]
             v = json.loads(files[esp])
             out["fw"] = {k: v[k]["version"] for k in ROLE_KEYS if isinstance(v.get(k), dict) and "version" in v[k]}
         except Exception as err:
+            out["message"] = ota_error(err)
             LOG.warning("Версии OTA недоступны (%s)", type(err).__name__)
         return out
     base = await esp_repo_base(ch)
@@ -1225,6 +1251,8 @@ def parse_wrapper(txt: str) -> dict:
     if not m:
         m = re.search(r"(?m)^\s+core:\s*!include\s+boilernaya/(tpp06/panel-base\.yaml)\s*$", txt)
     out["file_pkg"] = m.group(1) if m else None
+    if not m and re.search(r"(?m)^\s+core:\s*!include\s+boilernaya/tpp06-runtime/tpp06-[a-f0-9]{12}-base\.yaml\s*$", txt):
+        out["file_pkg"] = "tpp06/panel-base.yaml"
     m = re.search(r"boilernaya/boards/([\w-]+)\.yaml", txt)
     out["board"] = m.group(1) if m else None
     for k in ("device_name", "friendly_name", "rp_fw_url", "panel_name", "panel_friendly_name", "panel_mac", "panel_ip") + PIN_KEYS:
@@ -1501,6 +1529,15 @@ async def tpp06_prepare(config: str | None, device_name: str | None, friendly_na
     with open(path, encoding="utf-8") as fh:
         old = fh.read()
     parsed = parse_wrapper(old)
+    if re.fullmatch(r"tpp06-[a-f0-9]{12}\.yaml", config) and "tpp06-runtime/" + config[:-5] + "-base.yaml" in old:
+        hw = panel_service.mac(config[6:-5])
+        sec = read_secrets()
+        if not hw or panel_service.mac(_tpp06_secret_value(parsed.get("panel_mac"), sec)) != hw:
+            raise HAError("identity", "MAC конфигурации не совпадает с именем файла.")
+        try:
+            return await panel_yaml(hw, _tpp06_secret_value(parsed.get("panel_ip"), sec), ver)
+        except panel_service.PanelError as exc:
+            raise HAError("identity", str(exc)) from None
     current = parsed.get("file_pkg") == "tpp06/panel-base.yaml"
     if parsed.get("file_pkg") and not current:
         raise HAError("config", "Выбран YAML другого контроллера, а не панели TPP06")
@@ -1549,6 +1586,43 @@ async def tpp06_prepare(config: str | None, device_name: str | None, friendly_na
     os.replace(path + ".tmp", path)
     return {"config": config, "device_name": device_name, "version": ver["tpp06"]["version"],
             "board": None, "existing": True}
+
+
+def tpp06_recovery_target(config: str | None) -> tuple[str, str, str]:
+    """Resolve only an existing prepared panel; never create a new identity."""
+    config = config or ""
+    if config != os.path.basename(config) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.yaml", config):
+        raise HAError("config", "Выберите существующий YAML панели TPP06")
+    path = os.path.join(ESP_DIR, config)
+    if not os.path.isfile(path):
+        raise HAError("config", "Файл панели не найден в ESPHome Device Builder")
+    with open(path, encoding="utf-8") as fh:
+        parsed = parse_wrapper(fh.read())
+    if parsed.get("file_pkg") != "tpp06/panel-base.yaml":
+        raise HAError("config", "Сначала подготовьте эту панель в мастере «Бойлерной»")
+    secrets_map = read_secrets()
+    host = _tpp06_secret_value(parsed.get("panel_ip"), secrets_map) or ""
+    mac = (_tpp06_secret_value(parsed.get("panel_mac"), secrets_map) or "").lower()
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+        raise HAError("identity", "В сохранённой конфигурации панели нет корректного адреса")
+    if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", mac):
+        raise HAError("identity", "В сохранённой конфигурации панели нет корректного MAC")
+    return config, host, mac
+
+
+async def tpp06_recovery_operation(config: str | None, restore: bool, confirmation: str | None = None) -> dict:
+    if update_channel() != "developer":
+        raise HAError("channel", "Восстановление TPP06 доступно только в канале developer")
+    config, host, mac = tpp06_recovery_target(config)
+    if restore and confirmation != "ESPHOME":
+        raise HAError("confirmation", "Подтвердите восстановление словом ESPHOME")
+    if _tpp06_recovery_lock.locked():
+        raise HAError("busy", "Другая операция восстановления TPP06 уже выполняется")
+    async with _tpp06_recovery_lock:
+        panel = tpp06_recovery.Recovery(host, mac, "/data/tpp06-recovery")
+        operation = panel.restore if restore else panel.status
+        result = await asyncio.get_running_loop().run_in_executor(None, operation)
+        return {**result, "config": config, "adb": True}
 
 
 async def download_esp_package(ver: dict) -> None:
@@ -1701,11 +1775,11 @@ async def esp_prepare(role: str, config: str | None, device_name: str | None,
             "api_key": api_key, "board": board}
 
 
-async def esp_adopt(device_name: str, api_key: str) -> dict:
+async def esp_adopt(device_name: str, api_key: str, address: str | None = None) -> dict:
     """Добавить новый контроллер в HA (интеграция ESPHome) после первой прошивки."""
     flow = await ha.rest("POST", "/config/config_entries/flow", {"handler": "esphome"})
     step = await ha.rest("POST", f"/config/config_entries/flow/{flow['flow_id']}",
-                         {"host": f"{device_name}.local", "port": 6053})
+                         {"host": address or f"{device_name}.local", "port": 6053})
     for _ in range(3):
         if step.get("type") == "create_entry":
             return {"ok": True}
@@ -2010,6 +2084,279 @@ async def api_ventilation_sources(req):
     return ok(sources)
 
 
+def panel_configs():
+    rows = esp_wrappers({"tpp06": {"file": "tpp06/panel-base.yaml"}})
+    sec = read_secrets()
+    for row in rows:
+        hw = panel_service.mac(_tpp06_secret_value(row.get("panel_mac"), sec))
+        if hw:
+            yield hw, row, _tpp06_secret_value(row.get("panel_ip"), sec)
+
+
+def panel_match(hw):
+    rows = [row for key, row, _ in panel_configs() if key == hw]
+    if len(rows) > 1:
+        raise panel_service.PanelError("В ESPHome несколько конфигураций с этим MAC. Проверьте файлы панели.")
+    return rows[0] if rows else None
+
+
+async def panel_yaml(hw, ip, ver=None):
+    """Keep the original ESPHome identity on recovery. Isolate keys on new installations."""
+    from pathlib import Path
+    hw = panel_service.mac(hw)
+    if not hw:
+        raise panel_service.PanelError("Не определён MAC панели.")
+    short = hw.replace(":", "")
+    node = "tpp06-" + short
+    config = node + ".yaml"
+    prefix = "bn_" + short + "_"
+    existing = panel_match(hw)
+    sec = read_secrets()
+    if existing and existing["file"] != config:
+        if existing["panel_mac"] != "!secret panel_mac" or existing["panel_ip"] != "!secret panel_ip":
+            raise panel_service.PanelError("Нестандартный YAML. Используйте восстановление программы с панели.")
+        result = await tpp06_prepare(existing["file"], None, None)
+        set_secret("panel_ip", ip)
+        return result
+    directory = Path(ESP_DIR)
+    path = directory / config
+    if path.exists() and (not existing or existing["device_name"] != node
+            or existing["panel_mac"] != "!secret " + prefix + "mac"):
+        raise panel_service.PanelError("Имя файла уже занято. Чужой YAML не изменён.")
+    if existing:
+        try:
+            if len(base64.b64decode(sec[prefix + "api_key"], validate=True)) != 32 or not sec[prefix + "ota_password"]:
+                raise ValueError
+        except (KeyError, ValueError):
+            raise panel_service.PanelError("Ключи панели отсутствуют. Восстановите secrets.yaml из копии HA.") from None
+    ver = ver or await esp_versions(force=True)
+    if not ver or not isinstance(ver.get("tpp06"), dict):
+        raise panel_service.PanelError("В этом канале нет пакета TPP06.")
+    info = await collect()
+    await download_esp_package(ver)
+    profile = tpp06_profile_text(info)
+    runtime = Path(PKG_DIR) / "tpp06-runtime"
+    runtime.mkdir(exist_ok=True)
+    core = (Path(PKG_DIR) / "tpp06/panel-base.yaml").read_text(encoding="utf-8")
+    if any("!secret panel_" + key not in core for key in ("api_key", "ota_password")):
+        raise panel_service.PanelError("Формат пакета панели изменился. Обновите приложение.")
+    relative = "boilernaya/tpp06-runtime/" + node
+    friendly = (existing or {}).get("friendly_name") or "Панель TPP06 " + short[-4:].upper()
+    wrapper = tpp06_wrapper_text(node, friendly, relative + ".yaml")
+    wrapper = wrapper.replace("boilernaya/tpp06/panel-base.yaml", relative + "-base.yaml")
+    if not existing:
+        add_secrets({prefix + "api_key": _gen_key(), prefix + "ota_password": _gen_pass(),
+                     prefix + "mac": hw, prefix + "ip": ip})
+    if panel_service.mac(read_secrets().get(prefix + "mac")) != hw:
+        raise panel_service.PanelError("MAC в secrets.yaml не совпадает. Запись отменена.")
+    if read_secrets().get(prefix + "ip") != ip:
+        set_secret(prefix + "ip", ip)
+    if existing:
+        shutil.copy2(path, str(path) + ".bak-tpp06")
+    for target, content in ((runtime / (node + ".yaml"), profile),
+                            (runtime / (node + "-base.yaml"), core.replace("!secret panel_", "!secret " + prefix)),
+                            (path, wrapper.replace("!secret panel_", "!secret " + prefix))):
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(content, encoding="utf-8")
+        tmp.replace(target)
+    return dict(config=config, device_name=node, version=ver["tpp06"]["version"], existing=bool(existing), board=None)
+
+
+async def panel_admin(req):
+    uid = req.headers.get("X-Remote-User-Id") if req.remote == "172.30.32.2" else None
+    if not uid or update_channel() != "developer":
+        return None
+    users = await ha.call({"type": "config/auth/list"})
+    if any(u.get("id") == uid and u.get("is_active") and
+           (u.get("is_owner") or "system-admin" in (u.get("group_ids") or [])) for u in users):
+        return uid
+    return None
+
+
+async def panel_status(actor, ip, expected, token=None, login=False, password=None, save_login=False):
+    ps = panel_service
+    ip = ps.address(ip)
+    logins = SavedLogins(actor)
+    if token:
+        entry = ps.ticket(token, actor)
+        if entry["ip"] != ip or login != (entry["state"] is None):
+            raise ps.PanelError("Проверьте выбранную панель и запрос входа ещё раз.")
+        expected = entry["expected"]
+        panel = ps.detach(token)["panel"]
+    else:
+        if login:
+            raise ps.PanelError("Панель не запрашивала пароль.")
+        for key, session in list(ps.TICKETS.items()):
+            if session["actor"] == actor and session["ip"] == ip:
+                await ps.close_session(key)
+        panel = ps.Panel(ip)
+    try:
+        if login:
+            await panel.console.login(password)
+        try:
+            view = await panel_inventory(panel, expected)
+        except ps.LoginRequired:
+            saved = await logins.lookup(panel, expected)
+            if not saved:
+                return {"ip": ip, "login": True, "allowSave": bool(panel.transport),
+                        "token": ps.remember(actor, ip, None, panel, expected)}
+            hw, secret = saved
+            del saved
+            try:
+                await panel.console.login(secret)
+            except ps.LoginDenied:
+                logins.forget(hw)
+                raise ps.PanelError("Панель отклонила сохранённый пароль. Автовход отключён. Проверьте панель снова.") from None
+            finally:
+                del secret
+            view = await panel_inventory(panel, hw)
+            view["automatic"] = True
+        if login and save_login:
+            try:
+                view["saveOK"] = await logins.enroll(panel, view, password)
+            except (OSError, ValueError):
+                view["saveOK"] = False
+        del password
+        view["saved"] = logins.saved()
+        view["token"] = ps.remember(actor, ip, view.copy(), panel, view["mac"])
+        return view
+    except BaseException:
+        await panel.close()
+        raise
+
+
+async def panel_inventory(panel, expected):
+    ps = panel_service
+    state = await panel.inspect()
+    hw = state["mac"]
+    if expected and ps.mac(expected) != hw:
+        raise ps.PanelError("На этом IP другая панель. Найдите устройство заново.")
+    view = ps.summary(panel.ip, state)
+    await ps.confirm_boot(panel, view)
+    rows = [row for key, row, _ in panel_configs() if key == hw]
+    if len(rows) == 1:
+        view["config"] = rows[0]["file"]
+        view["node"] = rows[0]["device_name"]
+    if state.get("api") == "yes":
+        try:
+            devices, entries, states = await asyncio.gather(
+                ha.call({"type": "config/device_registry/list"}), ha.call({"type": "config/entity_registry/list"}),
+                ha.call({"type": "get_states"}))
+            view["linked"] = ps.linked(hw, devices, entries, states, view.get("node"))
+        except HAError:
+            view["linked"] = None
+    return view
+
+
+async def panel_action(actor, data, req):
+    ps = panel_service
+    action = data.get("action")
+    if action == "list":
+        devs, states = await asyncio.gather(ha.call({"type": "config/device_registry/list"}),
+                                            ha.call({"type": "get_states"}))
+        known = {hw: (row["friendly_name"] or row["device_name"], ip) for hw, row, ip in panel_configs()}
+        return dict(devices=ps.discover(devs, states, known), adb=bool(shutil.which("adb")),
+                    saved=SavedLogins(actor).saved())
+    if ps.LOCK.locked():
+        raise ps.PanelError("Идёт обслуживание панели. Дождитесь окончания операции.")
+    async with ps.LOCK:
+        if action == "tools":
+            return await ps.install_tools()
+        if action == "forget":
+            logins = SavedLogins(actor)
+            hw = ps.mac(data.get("mac"))
+            logins.forget(hw)
+            for key, entry in list(ps.TICKETS.items()):
+                if entry["actor"] == actor and (entry["state"] or {}).get("mac") == hw:
+                    await ps.close_session(key)
+            return {"saved": logins.saved()}
+        token = data.get("token")
+        if action in ("inspect", "login"):
+            return await panel_status(actor, data.get("ip"), data.get("expected"), token,
+                                      action == "login", data.pop("password", None), data.get("saveLogin") is True)
+        entry = ps.ticket(token, actor)
+        if action == "close":
+            await ps.close_session(token)
+            return {"closed": True}
+        panel, state = await ps.same_device(entry, reboot=action == "reboot")
+        hw = state["mac"]
+        if action == "reboot":
+            try:
+                return await panel.reboot(state)
+            finally:
+                await ps.close_session(token)
+        if action == "adopt":
+            row = panel_match(hw)
+            if not row or state.get("api") != "yes" or state["kind"] != "ours":
+                raise ps.PanelError("Дождитесь запуска программы панели и проверьте её YAML.")
+            prefix = "bn_" + hw.replace(":", "") + "_" if row["file"] == "tpp06-" + hw.replace(":", "") + ".yaml" else "panel_"
+            key = read_secrets().get(prefix + "api_key")
+            if not key:
+                raise ps.PanelError("Не найден ключ API в secrets.yaml.")
+            result = await esp_adopt(row["device_name"], key, panel.ip)
+            if not result.get("ok"):
+                raise ps.PanelError("HA не подключился. Проверьте доступность ESPHome и сохранённый ключ API.")
+            return {"requested": True}
+        choices = ps.summary(panel.ip, state)["actions"]
+        if action == "prepare" and "install" in choices:
+            result = await panel_yaml(hw, panel.ip)
+            entry["node"] = result["device_name"]
+            return result
+        if action == "recover" and data.get("source") in ("original", "working", "program") and data["source"] in choices:
+            entry["consumed"] = True
+            return await panel.stage(state, data["source"])
+        if action == "install" and "install" in choices and entry.get("node"):
+            blob = await ps.upload(req, entry["node"])
+            entry["consumed"] = True
+            return await panel.stage(state, "install", blob, entry["node"])
+        raise ps.PanelError("Проверьте устройство ещё раз перед установкой.")
+
+
+@routes.post("/api/tpp06/program")
+@routes.post("/api/tpp06/service")
+async def api_tpp06_panel(req):
+    try:
+        actor = await panel_admin(req)
+        if not actor:
+            return fail("Откройте канал Developer через Home Assistant с правами администратора.", 403)
+        if req.path.endswith("/program"):
+            body = {"action": "install", "token": req.headers.get("X-TPP06-Session")}
+        elif req.content_type == "application/json":
+            body = await req.json()
+            if not isinstance(body, dict) or body.get("action") == "install":
+                return fail("Неверная команда панели.")
+        else:
+            return fail("Ожидается запрос мастера.")
+        return ok(await panel_action(actor, body, req))
+    except panel_service.PanelError as exc:
+        return fail(str(exc))
+    except HAError as exc:
+        return fail(exc.message if exc.code in ("profile", "role", "config", "identity") else
+                    "Проверьте доступ к Home Assistant и пакету ESPHome.")
+    except (OSError, ValueError, asyncio.TimeoutError, aiohttp.ClientError):
+        return fail("Операция прервана. Проверьте состояние панели и свободное место перед повтором.")
+
+
+@routes.get("/api/tpp06/recovery")
+@routes.post("/api/tpp06/recovery")
+async def api_tpp06_recovery(req):
+    try:
+        if not await panel_admin(req):
+            return fail("Восстановление TPP06 доступно администратору Home Assistant в канале Developer.", 403)
+        body = await req.json() if req.method == "POST" else req.query
+        restore = req.method == "POST" and body.get("action") == "restore"
+        if req.method == "POST" and body.get("action") not in ("check", "restore"):
+            return fail("Неизвестная операция восстановления TPP06")
+        return ok(await tpp06_recovery_operation(body.get("config"), restore, body.get("confirmation")))
+    except HAError as err:
+        return fail(err.message)
+    except tpp06_recovery.RecoveryError as err:
+        return fail(str(err), 409)
+    except Exception as err:  # noqa: BLE001
+        LOG.exception("Восстановление TPP06")
+        return fail(f"Ошибка восстановления TPP06: {type(err).__name__}", 500)
+
+
 @routes.post("/api/tpp06/entities")
 async def api_tpp06_entities(req):
     if update_channel() != "developer":
@@ -2262,6 +2609,7 @@ async def api_changelog(_req):
 async def api_esp(_req):
     ver = await esp_versions()
     return ok({"versions": ver, "addon": await esphome_addon(), "wrappers": esp_wrappers(ver),
+               "tpp06_recovery_available": update_channel() == "developer" and tpp06_recovery.available(),
                "wifi_ok": bool(read_secrets().get("wifi_ssid")), "wifi_ssid": read_secrets().get("wifi_ssid", ""),
                "uf2": "api/rp/uf2/classic",
                "uf2_modular": "api/rp/uf2/logic",
@@ -3078,10 +3426,6 @@ async def ota_code():
 
 @routes.post("/api/ota/source")
 async def api_ota_source(req):
-    from urllib.error import HTTPError
-
-    if not private_channel():
-        return fail("Выберите канал для разработчиков")
     if any(not job.task.done() for job in _component_jobs.values()):
         return fail("Дождитесь завершения установки")
     _chan_cache.update(t=0, data=None)
@@ -3091,24 +3435,15 @@ async def api_ota_source(req):
     if not code:
         return fail("Проверьте доступ к ключу в .storage/boilernaya-ota")
     try:
-        await asyncio.to_thread(_ota.snapshot, fresh=True)
+        await asyncio.to_thread(_ota.snapshot, fresh=True, channel=update_channel())
         await channels_state(force=True)
-        release = (_chan_cache["data"] or {}).get("developer") or {}
+        release = (_chan_cache["data"] or {}).get(update_channel()) or {}
         if not release.get("app"):
             raise ValueError("Нет описания выпуска")
         return ok({"code": code, "ready": True, "message":
                    f"Подпись проверена. Доступна «Бойлерная» {release['app']}. Выберите компоненты для установки."})
-    except PermissionError:
-        message = "Подтвердите заявку в Центре OTA, затем проверьте снова."
-    except HTTPError as err:
-        message = {403: "Регистрация отключена или доступ отозван.",
-                   404: "Откройте доступ к комплекту Бойлерной в Центре OTA."}.get(err.code, "Центр OTA пока недоступен.")
-        err.close()
-    except LookupError:
-        message = "Нет открытых выпусков для этой модели."
     except Exception as err:
-        LOG.warning("Проверка комплекта OTA (%s)", type(err).__name__)
-        message = "Не удалось получить или проверить подписанный комплект."
+        message = ota_error(err)
     return ok({"code": code, "message": message, "ready": False})
 
 
@@ -3118,9 +3453,10 @@ async def api_check_updates(_req):
         return fail("Не удалось передать канал обновлений в Home Assistant")
     if private_channel():
         try:
-            await asyncio.to_thread(_ota.snapshot, fresh=True)
-        except Exception:
-            return fail("Проверьте доступ устройства в Центре OTA и подпись выпуска")
+            await asyncio.to_thread(_ota.snapshot, fresh=True, channel=update_channel())
+        except Exception as err:
+            _chan_cache.update(t=0, data=None)
+            return fail(ota_error(err))
     _SHA_CACHE.pop(channel_branch(), None)
     await refresh_ha_updates()
     await esp_versions(force=True)
@@ -3144,12 +3480,12 @@ _chan_cache: dict = {"t": 0, "data": None}
 
 async def channels_state(force: bool = False) -> dict:
     import time as _t
-    if force or not _chan_cache["data"] or _t.time() - _chan_cache["t"] > 3600:
-        if private_channel():
-            st, bt, dev = {}, {}, await channel_info("developer")
-        else:
-            st, bt, dev = await asyncio.gather(channel_info("stable"), channel_info("beta"), channel_info("developer"))
-        _chan_cache.update(t=_t.time(), data={"stable": st, "beta": bt, "developer": dev})
+    ch = update_channel()
+    if force or not _chan_cache["data"] or _chan_cache.get("ch") != ch or _t.time() - _chan_cache["t"] > 3600:
+        data = {"stable": {}, "beta": {}, "developer": {}}
+        data[ch] = await channel_info(ch)
+        if update_channel() == ch:
+            _chan_cache.update(t=_t.time(), data=data, ch=ch)
     return _chan_cache["data"]
 
 
@@ -3229,8 +3565,8 @@ async def download_channel_archive(ch: str, report, expected=None) -> tuple[str 
     report(stage)
     if private_channel(ch):
         report("Проверяю подписанный комплект в Центре OTA")
-        rid, data = await asyncio.to_thread(_ota.snapshot, fresh=True)
-        if expected and rid != expected:
+        rid, data = await asyncio.to_thread(_ota.snapshot, fresh=True, channel=ch)
+        if ch != update_channel() or (expected and rid != expected):
             raise ValueError("Выпуск изменился. Обновите список версий и выберите пакет заново.")
         return rid, data
     if expected:
@@ -3292,31 +3628,53 @@ async def api_channel(req):
         return fail("Неизвестный канал")
     if ch is not None and any(not job.task.done() for job in _component_jobs.values()):
         return fail("Дождитесь завершения установки прошивки")
+    if ch is not None:
+        if _select_lock.locked():
+            return fail("Выбор канала уже меняется", 409)
+        async with _select_lock:
+            try:
+                await asyncio.to_thread(_ota.select, ch)
+            except Exception as err:
+                return fail(ota_error(err))
+            s = load_settings()
+            s["channel"] = ch
+            save_settings(s)
+            for cache in (_chan_cache, _versions_cache, _changelog_cache):
+                cache.update(t=0, data=None)
     s = load_settings()
     if "notify_updates" in b:
         s["notify_updates"] = bool(b["notify_updates"])
     if "notify_beta" in b:
         s["notify_beta"] = bool(b["notify_beta"])
-    if ch is not None:
-        s["channel"] = ch
-    save_settings(s)
+    if "notify_updates" in b or "notify_beta" in b:
+        save_settings(s)
     if ch is None:
         return ok({"restart": False, "channel": update_channel()})
 
-    info, esphome, release_notes, ha_ready = await asyncio.gather(
-        channel_info(ch), esp_versions(force=True), changelog(force=True), refresh_ha_channel()
-    )
-    _chan_cache["data"] = {**(_chan_cache["data"] or {}), ch: info}
-    ready = bool(info["app"] and info["integration"] and esphome and ha_ready)
-    return ok({"restart": False, "channel": update_channel(), "app": await app_info(),
-               "ready": ready, "changelog": release_notes})
+    info = await channel_info(ch)
+    if ch != update_channel():
+        return fail("Канал изменён в другом окне", 409)
+    _chan_cache.update(ch=ch, t=0, data={"stable": {}, "beta": {}, "developer": {}, ch: info})
+    ready = False
+    release_notes = {}
+    if info.get("app"):
+        esphome, release_notes, ha_ready = await asyncio.gather(
+            esp_versions(force=True), changelog(force=True), refresh_ha_channel()
+        )
+        ready = bool(info["integration"] and esphome and ha_ready)
+    else:
+        await sync_channel_to_integration()
+    if ch != update_channel():
+        return fail("Канал изменён в другом окне", 409)
+    return ok({"restart": False, "channel": ch, "app": await app_info(),
+               "message": info.get("message"), "ready": ready, "changelog": release_notes})
 
 
 
 async def _beta_outdated_check() -> None:
     """Бета уступает версии магазина; явный откат приложения не отменяется этой проверкой."""
     await asyncio.sleep(5)
-    if update_channel() == "developer" or os.path.exists(os.path.join(BETA_DIR, "rollback")):
+    if private_channel() or os.path.exists(os.path.join(BETA_DIR, "rollback")):
         return
     try:
         info = await app_info() or {}
@@ -3437,10 +3795,8 @@ async def check_and_notify_updates() -> None:
             cur_fw[role_of[k]] = m.group(1)
     sent = s.setdefault("notified_versions", {})
     lines = []
-    sources = (("developer", "Центр OTA"),) if private_channel() else (("stable", "стабильная"), ("beta", "бета"))
+    sources = ((update_channel(), "Центр OTA"),)
     for ch, title in sources:
-        if ch == "beta" and not s.get("notify_beta", update_channel() == "beta"):
-            continue
         c = (chans or {}).get(ch) or {}
         if c.get("app") and _vt(c["app"]) > _vt(cur_app) and sent.get(f"app-{ch}") != c["app"]:
             lines.append(f"приложение {c['app']} ({title})")
@@ -3451,7 +3807,7 @@ async def check_and_notify_updates() -> None:
                 sent[f"{role}-{ch}"] = v
     if not lines:
         return
-    save_settings(s)
+    save_settings({**load_settings(), "notified_versions": sent})
     msg = "Доступны новые версии: " + "; ".join(lines) + ". Обновить можно в приложении «Бойлерная» → «Обновления»."
     try:
         await ha.call({"type": "boilernaya/notify", "key": "app_update", "vals": {"message": msg}})
@@ -4175,6 +4531,41 @@ async def _profile_connection(reader, writer):
         writer.close()
 
 
+async def report_ota_start():
+    # A cached archive alone is not proof of installation. Only acknowledge
+    # a receipt in the directory from which this process has started.
+    if not RUNNING_BETA or not RUNNING_BETA_VERSION:
+        return
+    pending = os.path.join(HERE, ".ota-pending")
+    installed = os.path.join(HERE, ".ota-installed")
+    path = pending if os.path.isfile(pending) else installed
+    if not os.path.isfile(path):
+        return
+    try:
+        def receipt():
+            with open(path, encoding="ascii") as fh:
+                return json.load(fh)
+
+        rid, version = receipt()
+        if version != RUNNING_BETA_VERSION or not isinstance(rid, str) or not re.fullmatch("[a-f0-9]{64}", rid):
+            return
+        delay = 8
+        while True:
+            await asyncio.sleep(delay)
+            if receipt() != [rid, version]:
+                return
+            try:
+                if await asyncio.to_thread(_ota.report, rid, "installed"):
+                    if path == pending and receipt() == [rid, version]:
+                        os.replace(pending, installed)
+                    return
+            except Exception as err:
+                LOG.warning("Подтверждение установки OTA временно недоступно (%s)", type(err).__name__)
+            delay = min(3600, max(60, delay * 5))
+    except (OSError, ValueError, TypeError):
+        LOG.warning("Не удалось прочитать состояние установки OTA")
+
+
 async def on_startup(_app) -> None:
     await ha.start()
     await connect_manager.start()
@@ -4208,7 +4599,14 @@ async def on_startup(_app) -> None:
         LOG.exception("Обзор дома не зарегистрирован")
 
 
+    _app["ota_report"] = asyncio.create_task(report_ota_start())
+
+
 async def on_cleanup(_app) -> None:
+    if task := _app.get("ota_report"):
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
     if listener:=_app.get("offers_listener"):
         listener.close()
         await listener.wait_closed()

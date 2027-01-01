@@ -331,6 +331,7 @@ body:is(.service-view,.updates-view){background:var(--solid);--panel:color-mix(i
 <script src="static/appearance.js"></script>
 <script src="static/hydraulics.js"></script>
 <script src="static/screens.js"></script>
+<script src="static/tpp06.js"></script>
 </head>
 <body>
 <header>
@@ -839,7 +840,7 @@ const ROLES3 = [["heating_device", "🔥", "Отопление", "контрол
   ["ventilation_device", "🌀", "Вентиляция", "Вытяжной вентилятор с одним реле на ESP32-S3 N16R8"],
   ["water_device", "💧", "Обезжелезивание (оксидайзер)", "клапан без соли"],
   ["softener_device", "🧂", "Умягчитель или комбинированный фильтр", "клапан с солью"]];
-const TPP06_ROLE = ["tpp06_device", "🖥️", "Панель TPP06", "сенсорная Linux-панель; подключение и обновление по OTA"];
+const TPP06_ROLE = ["tpp06_device", "🖥️", "Панель TPP06", "Установка по Wi-Fi и обновления ESPHome"];
 const rolesAll = () => S.app?.channel === "developer" ? [...ROLES3, TPP06_ROLE] : ROLES3;
 // схема водоочистки по отмеченным клапанам. Один клапан с солью работает на «полной» прошивке
 // (она сама считает соль, ресурс и шлёт уведомления), поэтому в настройках он занимает место water_device.
@@ -1017,7 +1018,7 @@ function secLink() {
   const espRow = ([k, ico, title]) => { const dk = slot(k), v = draft.devices[dk];
     const name = v ? ((S.ha?.esphome_devices || []).find(d => d.id === v) || {}).name || S.ha?.devices?.[dk]?.name || "" : "";
     const t = k === "softener_device" && soloSoft() ? "Умягчитель" : title;
-    if (k === "tpp06_device") return `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${t}</b><small>Выберите существующее устройство ESPHome. Старую прошивку панели нельзя определить по имени автоматически.</small>
+    if (k === "tpp06_device") return `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${t}</b><small>Выберите устройство ESPHome или откройте мастер для новой панели.</small><button type="button" class="secondary" data-panel-open>Установка и восстановление</button>
       <label class="field" style="margin-top:8px">${select(k, v, S.ha?.esphome_devices || [], "— выберите панель —", "data-dev")}</label></div>${v ? `<span class="okpill">выбрана</span>` : `<span class="badpill">не выбрана</span>`}</div>`;
     return `<div class="brow"><span class="ti">${ico}</span><div style="flex:1"><b>${t}</b><small>${v ? "найдена: " + esc(name) : "не найдена"}</small></div>${v ? `<span class="okpill">на связи</span>` : `<span class="badpill">нет</span>`}</div>`; };
   const miss = used.filter(([k]) => !draft.devices[slot(k)]);
@@ -2054,8 +2055,14 @@ async function waitForAppStart(target, previousRun, report) {
 }
 
 async function applyComponent(component, report) {
-  const {component:kind, role, haname, entity, target, deviceid} = component;
-  const ota_id = S.app?.ota_enabled ? S.app?.channels?.developer?.ota_id : undefined;
+  const {component:kind, role, haname, entity, target, deviceid, config} = component;
+  const ota_id = S.app?.ota_enabled ? S.app?.channels?.[S.app.channel]?.ota_id : undefined;
+  if (kind === "tpp06_recovery") {
+    await recoverTpp06(config, report);
+    const ok = await flashEsp("tpp06", {port:"OTA", config, haName:haname, device_id:deviceid, onProgress:report});
+    if (!ok) throw new Error("Запуск ESPHome восстановлен, но OTA не завершена. Подробности в журнале прошивки");
+    return "Запуск ESPHome восстановлен, прошивка обновлена";
+  }
   if (kind === "esp") {
     const ok = await flashEsp(role, {port:"OTA", haName:haname, device_id:deviceid, onProgress:report});
     if (!ok) throw new Error("Установка ESPHome не завершена. Подробности в журнале прошивки");
@@ -2140,7 +2147,10 @@ async function selectUpdateChannel(target) {
     const selected = result.channel || result.app?.channel;
     if (selected) S.app = {...S.app, ...result.app, channel:selected};
     if (selected && selected !== target) throw new Error("Канал изменён в другом окне");
-    if (result.ready === false) throw new Error("Не удалось получить версии. Нажмите «Проверить обновления».");
+    if (result.ready === false) {
+      ESP = {}; CL = {}; notesRequest = null; notesKey = null;
+      throw new Error(result.message || "Не удалось получить версии. Нажмите «Проверить обновления».");
+    }
 
     const [state, esp, changelog] = await Promise.all([
       api("api/state?light=1"), api("api/esp"),
@@ -2171,11 +2181,11 @@ async function selectUpdateChannel(target) {
 }
 
 function otaSourceCard(app, locked) {
-  const version = app.channels?.developer?.app;
+  const version = app.channels?.[app.channel]?.app;
   const ready = version && !channelLoadError;
-  const status = checkingOta ? "Проверка…" : ready ? "Доступ открыт" : "Developer";
+  const status = checkingOta ? "Проверка…" : ready ? "Доступ открыт" : CHANNEL_NAMES[app.channel];
   const hint = ready ? `Подписанный комплект ${esc(version)}. Установка запускается отдельно.` :
-    "Нажмите «Проверить доступ». В админке Connect откройте «Центр OTA» → «Устройства», сверьте код и разрешите заявку. Затем повторите проверку.";
+    esc(app.channels?.[app.channel]?.message || "Нажмите «Проверить доступ». Устройство регистрируется автоматически, если это разрешено в Центре OTA.");
   return `<div class="ota-box" aria-busy="${checkingOta}">
     <div class="ota-label"><b>Центр OTA</b><span role="status" class="ota-state${ready ? " ready" : ""}">${status}</span></div>
     ${app.ota_code ? `<div><div class="muted">Код устройства</div><code class="ota-code">${esc(app.ota_code)}</code></div>` : ""}
@@ -2195,21 +2205,21 @@ function secChannel(app) {
       ...Object.entries(c.fw || {}).filter(([,v]) => v).map(([role, v]) => `${esc(roleTitle(role) || role)} ${esc(v)}`)].filter(Boolean);
     return `<div class="radio ${ch === value ? "on" : ""} ${locked ? "locked" : ""}" data-chan="${value}">
       <input type="radio" name="update-channel" aria-label="${CHANNEL_NAMES[value]}" ${ch === value ? "checked" : ""} ${locked ? "disabled" : ""}>
-      <span><b>${CHANNEL_NAMES[value]}</b><small>${description}</small><small>${versions.join(" · ") || "Список версий недоступен"}</small></span></div>`;
+      <span><b>${CHANNEL_NAMES[value]}</b><small>${description}</small><small>${versions.join(" · ") || (app.ota_enabled && ch !== value ? "Проверим при выборе" : "Список версий недоступен")}</small></span></div>`;
   };
   return `<div class="ucard"><b>Канал обновлений</b>
     <div class="muted" style="margin:4px 0 8px">Установленная версия приложения — ${esc(runningAppVersion(app) || "—")}.${app.beta_failed ? " Не удалось запустить обновление. Восстановлена стабильная версия." : ""}</div>
     <div class="channel-options" role="radiogroup" aria-label="Канал обновлений">
     ${radio("stable", "Проверенные выпуски для повседневного использования.")}
     ${radio("beta", "Ранний доступ к новым функциям. Возможны ошибки.")}
-    ${(ch === "developer" || localStorage.getItem("developerChannel") === "1") ? radio("developer", "Экспериментальные версии для тестирования.") : ""}
+    ${(app.ota_enabled || ch === "developer" || localStorage.getItem("developerChannel") === "1") ? radio("developer", "Экспериментальные версии для тестирования.") : ""}
     </div>
-    ${ch === "developer" && !switchingChannel ? otaSourceCard(app, locked) : ""}
+    ${(app.ota_enabled || ch === "developer") && !switchingChannel ? otaSourceCard(app, locked) : ""}
     <div class="channel-feedback${channelLoadError ? " bad" : ""}" role="status">${switchingChannel
       ? `<span>Переключаюсь на «${CHANNEL_NAMES[ch]}». Загружаю список версий…</span>${progressBar(null, "Загрузка списка версий")}`
       : esc(channelNotice)}</div>
     <div class="row" style="margin-top:8px"><button data-all-direction="Обновить">Обновить всё</button><button data-all-direction="Откатить">Откатить всё</button></div>
-    <div class="hint">${app.ota_enabled ? "Комплект Developer поступает из Центра OTA. Для установки выберите нужный компонент." : "Смена канала только обновляет список версий. Для установки выберите отдельный компонент или нажмите «Обновить всё». Для возврата к предыдущим версиям выберите «Откатить всё»."}</div>
+    <div class="hint">${app.ota_enabled ? "Комплект выбранного канала поступает из Центра OTA. Для установки выберите нужный компонент." : "Смена канала только обновляет список версий. Для установки выберите отдельный компонент или нажмите «Обновить всё». Для возврата к предыдущим версиям выберите «Откатить всё»."}</div>
     ${toggleRaw("notifupd", s.notify_updates !== false, "Уведомлять о новых версиях", "Проверять обновления приложения и прошивок каждые 6 часов")}
     ${app.ota_enabled ? "" : toggleRaw("notifbeta", s.notify_beta ?? ch === "beta", "Уведомлять о бета-версиях", "В том числе при выборе стабильного канала")}</div>`;
 }
@@ -2226,11 +2236,15 @@ function espRows() {
     const title = roleTitle(role);
     const name = (d.name || "").trim();
     const duplicate = name === title || role === "tpp06" && /^TPP06[ -]Panel$/i.test(name);
-    const attrs = `data-role="${role}" data-haname="${esc(d.orig || d.name || "")}" data-deviceid="${esc(d.device_id || "")}"`;
+    const panels = role === "tpp06" ? (ESP?.wrappers || []).filter(w => w.role === "tpp06") : [];
+    const panel = panels.find(w => [w.device_name, w.friendly_name].includes(d.orig || d.name)) || (panels.length === 1 ? panels[0] : null);
+    const attrs = `data-role="${role}" data-haname="${esc(d.orig || d.name || "")}" data-deviceid="${esc(d.device_id || "")}"${panel ? ` data-config="${esc(panel.file)}"` : ""}`;
     const wiring = role === "tpp06" ? "" : `<button type="button" class="ghost" data-wiring="${role}" data-board="${esc(boardsOf(role).def || "")}" title="Схема подключения">ⓘ</button>`;
+    const recovery = role === "tpp06" && panel && ESP?.tpp06_recovery_available
+      ? ` <button class="secondary" data-component="tpp06_recovery" data-direction="Восстановить" ${attrs} data-target="${esc(latest || "")}" ${busy || FWB.busy ? "disabled" : ""}>Восстановить</button>` : "";
     return updRow(esc(!name || duplicate ? title : `${title} · ${name}`),
       versionLabel(cur, latest),
-      wiring + (cur ? componentButton("esp", cur, latest, attrs) : latest ? `<button data-component="esp" data-direction="Обновить" ${attrs} data-target="${esc(latest)}" ${busy || FWB.busy ? "disabled" : ""}>Установить</button>` : ""),
+      wiring + (cur ? componentButton("esp", cur, latest, attrs) : latest ? `<button data-component="esp" data-direction="Обновить" ${attrs} data-target="${esc(latest)}" ${busy || FWB.busy ? "disabled" : ""}>Установить</button>` : "") + recovery,
       whatsNew(role, cur, latest), role); }).join("");
 }
 function toggleRaw(id, on, title, small) {
@@ -2474,7 +2488,8 @@ function domAndroid(d) {
   return `<section class="dom-phone">
     <div class="row"><svg viewBox="0 0 52 52" class="app-icon" aria-hidden="true"><circle cx="32" cy="18" r="7" fill="#ff8758"/><path d="M9 26 23 14 37 26M12 24v13h8v-9h6v9h10v-8" stroke="#fff9ed" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
     <div><b>Мой дом для Android</b><div class="hint">Версия ${esc(d.android.version)} · Android 8+</div></div></div>
-    <p class="hint">Для входа по домашней сети подписка не нужна. Тестовая сборка получает обновления из developer.</p>
+    <p class="hint">Телефон получает обновления с сервера Connect по каналу, выбранному в «Бойлерной». Для обновлений и входа по домашней сети подписка не нужна.</p>
+    <p class="hint"><b>Переход с 0.6.34.</b> Скачайте APK и установите поверх прежней версии. Затем откройте дом в приложении.</p>
     <p class="hint"><b>Переход с 0.6.30 и более ранних версий.</b> Подпись изменилась. Сначала скачайте APK, сохраните адрес HA и проверьте данные входа. Затем удалите прежний «Мой дом», установите APK и войдите заново. Местные настройки и виджеты сбросятся. Подписка сохранится.</p>
     <div class="row actions"><a class="pill apk" href="api/android/apk" download="moy-dom-${esc(d.android.version)}.apk">Скачать APK</a>
       ${phone?`<a class="pill" href="${esc(connect)}" target="_top">Открыть в приложении</a>`:""}</div>
@@ -2897,6 +2912,7 @@ function modal(title, onProgress) {
           },
           log: open => { m.querySelector("[data-ld]").open = open; },
           done: () => { cl.disabled = false; m.querySelector("[data-foot]").textContent = ""; },
+          close: () => m.remove(),
           act: html => { const a = m.querySelector("[data-act]"); a.innerHTML = html; return a; }};
 }
 // ESPHome Device Builder: сначала сборка (compile), потом загрузка (upload).
@@ -2928,7 +2944,7 @@ async function runEsphome(config, port, m) {
 }
 // подготовить файлы на HA и собрать прошивку (общий шаг всех способов)
 async function buildEsp(role, opts, m) {
-  m.status("Скачиваю прошивку с GitHub и готовлю файлы…");
+  m.status("Получаю прошивку и готовлю файлы…");
   if (opts.port === "OTA" && !opts.config) { const w = (ESP.wrappers || []).filter(x => x.role === role); if (w.length === 1) opts.config = w[0].file; }
   if (opts.port === "OTA" && !opts.config && opts.haName) {   // найти файл устройства в ESPHome по имени
     const dv = await fetch(ESP.addon.ingress_url + "devices").then(x => x.json()).catch(() => ({}));
@@ -3048,6 +3064,53 @@ async function adoptEsp(p, m) {
   clearInterval(tick);
   m.status(a.ok ? "✓ Готово: контроллер на связи и добавлен в Home Assistant." : "Плата не нашлась в сети. Проверьте, что она включена и Wi-Fi указан верно (имя сети и пароль), затем нажмите «Искать ещё раз».", a.ok ? "ok" : "bad");
   return a.ok;
+}
+async function recoverTpp06(config, onProgress) {
+  if (!config) throw new Error("Не найден подготовленный YAML панели TPP06");
+  const m = modal("Восстановление запуска TPP06", onProgress);
+  const report = (text, kind = "") => { m.status(text, kind); onProgress?.(text); };
+  try {
+    report("Проверяю сохранённый ESPHome и локальный guard…");
+    let state = await api("api/tpp06/recovery", {action:"check", config});
+    if (!state.running) {
+      if (!state.recoverable) throw new Error(state.reason || "Сохранённый запуск ESPHome не найден");
+      report("Панель готова к восстановлению. NAND и заводские файлы не изменяются.");
+      const area = m.act(`<div class="help"><b>Будет выбран сохранённый режим ESPHome и запрошена одна перезагрузка.</b><div class="hint" style="margin-top:6px">После возврата API приложение автоматически соберёт и установит актуальную прошивку. Повторная перезагрузка не выполняется.</div><div class="row" style="margin-top:10px"><button type="button" data-restore>Восстановить и обновить</button></div></div>`);
+      await new Promise((resolve, reject) => {
+        const button = area.querySelector("[data-restore]");
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            report("Выбираю ESPHome и запрашиваю одну перезагрузку…");
+            state = await api("api/tpp06/recovery", {action:"restore", config, confirmation:"ESPHOME"});
+            area.innerHTML = "";
+            resolve();
+          } catch (error) { button.disabled = false; reject(error); }
+        };
+      });
+    }
+    const deadline = Date.now() + 240000;
+    let failures = 0;
+    while (!state.running && Date.now() < deadline) {
+      report("Жду запуск ESPHome и сетевой API…");
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      try {
+        state = await api("api/tpp06/recovery", {action:"check", config});
+        failures = 0;
+      } catch (error) {
+        if (++failures >= 5) throw error;
+      }
+    }
+    if (!state.running) throw new Error("ESPHome не запустился за 4 минуты. Повторную перезагрузку не отправляю; проверьте панель и журнал");
+    report("✓ ESPHome запущен. Перехожу к актуальной OTA.", "ok");
+    m.done();
+    await new Promise(resolve => setTimeout(resolve, 700));
+    m.close();
+  } catch (error) {
+    report("Ошибка восстановления: " + error.message, "bad");
+    m.log(true); m.done();
+    throw error;
+  }
 }
 async function flashEsp(role, opts = {}) {
   if (role === "tpp06" && opts.port !== "OTA") return toast("Панель TPP06 обновляется только по OTA через ESPHome Device Builder", true);
@@ -3318,10 +3381,12 @@ function flDone() {
     <button type="button" class="secondary" data-flexit>${S.ha?.entry ? "Закончить" : "К настройке системы"}</button></div>`;
 }
 function flPage() {
+  if (FL.dev === "tpp06" && S.app?.channel === "developer") return PanelWifi.page();
   if (FDEV[FL.dev]?.k==="os") return MoyScreens.flash(FL.dev);
   const d = FDEV[FL.dev];
   if (!d) {   // 1. какая плата
     return `<div class="wzhead"><h2>Какую плату прошиваем?</h2><div class="hint">Подойдёт новая плата, заменённая или та, что сейчас на старой прошивке. Остальные устройства и настройки не меняются.</div></div>
+      ${S.app?.channel === "developer" ? PanelWifi.entry() : ""}
       ${FGROUPS.map(([g, keys]) => `<div class="lbl2">${g}</div><div class="tiles">${keys.map(k => `<button type="button" class="tile" data-fldev="${k}"><span class="ti">${FDEV[k].ic}</span><span><b>${esc(FDEV[k].t)}</b><small>${esc(FDEV[k].d)}</small></span></button>`).join("")}</div>`).join("")}`;
   }
   const head = `<div class="wzhead"><div class="chipline"><span class="ti">${d.ic}</span><b>${esc(d.t)}</b></div>`;
@@ -3881,8 +3946,8 @@ function secTpp06Appearance() {
 }
 
 function secTpp06Entities() {
-  if (!S.ha.devices?.tpp06_device) return `<div class="hint">Подключите панель TPP06 в мастере устройств.</div>`;
-  const access = tpp06AccessCard(S.ha.devices.tpp06_device.id);
+  if (!S.ha.devices?.tpp06_device) return PanelWifi.entry() + `<div class="hint">Подключите панель TPP06 в мастере устройств.</div>`;
+  const access = PanelWifi.entry() + tpp06AccessCard(S.ha.devices.tpp06_device.id);
   if (!S.ha.tpp06_configurable) return `${access}<div class="hint">Обновите прошивку TPP06 до 0.4.0 или новее.</div>`;
   const targets = S.ha.candidates?.vent_entities || [];
   const toggles = ["switch", "light", "fan", "input_boolean", "button"];
@@ -4142,7 +4207,7 @@ const serviceSections={
 };
 function serviceTiles(tabs){
   return `<div class="service-grid">${Object.entries(serviceSections)
-    .filter(([id])=>tabs.some(([key])=>key===id) && (id!=="tpp06Entities" || S.ha.devices?.tpp06_device))
+    .filter(([id])=>tabs.some(([key])=>key===id))
     .map(([id,[label,info,color,path]])=>`<button data-tab="${id}" style="--tile-color:${color}">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>
       <strong>${label}</strong><small>${info}</small></button>`).join("")}</div>`;
@@ -4208,6 +4273,7 @@ function render() {
   });
   bindInputs(app);
   MoyScreens.bind(app);
+  PanelWifi.bind(app);
   hydraulicSetup();
   const panelAccess = app.querySelector("[data-tpp06-access]");
   if (panelAccess) {
